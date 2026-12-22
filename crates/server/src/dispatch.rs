@@ -46,6 +46,15 @@ pub type Call<'a> = Pin<Box<dyn Future<Output = Option<Reply<Value>>> + Send + '
 /// What runs the commands: the app core, or a stand-in in tests.
 pub trait Backend: Send + Sync {
     fn call<'a>(&'a self, name: &'a str, args: Args) -> Call<'a>;
+
+    /// How the request being answered reached the server (`https://host`), before an Instagram command runs.
+    fn note_origin(&self, _url: &str, _trusted: bool) {}
+
+    /// Facebook's answer to the login (`/instagram/callback`), handled in-process. Blocks until the login ends. None: no login can be
+    /// answered here.
+    fn login_callback(&self, _query: &std::collections::HashMap<String, String>) -> Option<clipkit_instagram::service::LoginPage> {
+        None
+    }
 }
 
 /// The app core as a backend.
@@ -54,6 +63,14 @@ pub struct CoreBackend(pub Arc<Core>);
 impl Backend for CoreBackend {
     fn call<'a>(&'a self, name: &'a str, args: Args) -> Call<'a> {
         Box::pin(call_core(&self.0, name, args))
+    }
+
+    fn note_origin(&self, url: &str, trusted: bool) {
+        self.0.instagram_note_origin(url, trusted);
+    }
+
+    fn login_callback(&self, query: &std::collections::HashMap<String, String>) -> Option<clipkit_instagram::service::LoginPage> {
+        Some(self.0.instagram_login_callback(query))
     }
 }
 

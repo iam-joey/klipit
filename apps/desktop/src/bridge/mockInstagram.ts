@@ -23,7 +23,7 @@ const STEPS: [InstagramState, string][] = [
 
 /** "posted": two accounts with reels already posted and their numbers; "statsreconnect": the same, but the second account's login cannot read the numbers;
  * "lessons": eight reels that have all had their two days, so that "What works" has lessons to show. */
-export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect" | "posted" | "statsreconnect" | "lessons";
+export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect" | "posted" | "statsreconnect" | "lessons" | "http";
 
 const NOW = () => Math.floor(Date.now() / 1000);
 const HOUR = 3600;
@@ -164,7 +164,12 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt, boost
     const best = found.filter((pick) => pick.verdict === "good").map((pick) => pick.post_id);
     return { picks: found, best };
   };
-  const status = (): InstagramStatus => ({ redirect_url: REDIRECT, app_id: appId, has_secret: secret, accounts: accounts.map((a) => ({ ...a })), practice: false, scopes: SCOPES });
+  // "http": the web app reached over plain http on a Tailscale name, which Facebook refuses.
+  const redirectOf = () =>
+    scenario === "http"
+      ? { redirect_url: "http://macmini.tail1234.ts.net:47820/instagram/callback", redirect_ok: false, redirect_problem: "Facebook only accepts https addresses to come back to, and this one is http://macmini.tail1234.ts.net:47820/instagram/callback. Reach Clipkit over https and start the server with --public-url https://your-address.", web: true }
+      : { redirect_ok: true, redirect_problem: null, web: false };
+  const status = (): InstagramStatus => ({ redirect_url: REDIRECT, app_id: appId, has_secret: secret, accounts: accounts.map((a) => ({ ...a })), practice: false, scopes: SCOPES, ...redirectOf() });
   const delay = (ms: number) => (fast ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
   const change = (id: string, patch: Partial<InstagramPost>) => {
     const old = posts.find((p) => p.id === id);

@@ -47,8 +47,8 @@ pub struct AppState {
     /// When set, the `Host` of a request must be one of these (the defence against a web page that points its own name at this
     /// machine). Used when listening on this machine only, with no token.
     pub allowed_hosts: Option<Vec<String>>,
-    /// The port the Instagram login listens on inside the app, to hand Facebook's answer to.
-    pub callback_port: u16,
+    /// A reverse proxy in front sets `X-Forwarded-Proto` and `X-Forwarded-Host`: they may be believed (`--trust-proxy`).
+    pub trust_proxy: bool,
     /// Origins that may call the API from another web page (none: no CORS headers at all).
     pub cors_origins: Vec<String>,
 }
@@ -191,7 +191,21 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({ "ok": true, "version": state.version }))
 }
 
-async fn command(State(state): State<AppState>, Path(name): Path<String>, body: Bytes) -> Response {
+/// The address a request was made to, as the browser typed it (`https://host`): the proxy's word for the scheme and host only when it is
+/// trusted. Without one, the scheme is `http`, which is all the server itself speaks.
+pub fn origin_of(headers: &HeaderMap, trust_proxy: bool) -> Option<String> {
+    let first = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).and_then(|value| value.split(',').next()).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let host = trust_proxy.then(|| first("x-forwarded-host")).flatten().or_else(|| headers.get(header::HOST).and_then(|value| value.to_str().ok()).map(str::to_string))?;
+    let proto = trust_proxy.then(|| first("x-forwarded-proto")).flatten().filter(|proto| proto == "http" || proto == "https").unwrap_or_else(|| "http".into());
+    Some(format!("{proto}://{host}"))
+}
+
+async fn command(State(state): State<AppState>, Path(name): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    if name.starts_with("instagram_") {
+        if let Some(origin) = origin_of(&headers, state.trust_proxy) {
+            state.backend.note_origin(&origin, state.trust_proxy);
+        }
+    }
     if clipkit_app::DESKTOP_ONLY.contains(&name.as_str()) {
         return (StatusCode::NOT_IMPLEMENTED, Json(dispatch::unavailable(&name))).into_response();
     }
@@ -223,29 +237,66 @@ async fn events_stream(State(state): State<AppState>) -> Response {
     response
 }
 
-/// Facebook's answer to the login, when the server is reached at a public address: handed on to the login that waits inside the app.
+/// Facebook's answer to the login: finished here, in the server. The page tells the person, and the tab that is open on Clipkit (a
+/// `BroadcastChannel`) so that it refreshes.
 async fn instagram_callback(State(state): State<AppState>, request: Request) -> Response {
-    let query = request.uri().query().unwrap_or_default().to_string();
-    let port = state.callback_port;
-    let answer = tokio::task::spawn_blocking(move || {
-        let url = format!("http://127.0.0.1:{port}{}?{query}", clipkit_instagram::REDIRECT_PATH);
-        match ureq::get(&url).call() {
-            Ok(response) | Err(ureq::Error::Status(_, response)) => {
-                let status = response.status();
-                let kind = response.content_type().to_string();
-                let body = response.into_string().unwrap_or_default();
-                Some((status, kind, body))
+    let query: std::collections::HashMap<String, String> = request
+        .uri()
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
+        .filter(|(name, _)| !name.is_empty())
+        .map(|(name, value)| (percent_decode(name), percent_decode(value)))
+        .collect();
+    let backend = state.backend.clone();
+    let page = tokio::task::spawn_blocking(move || backend.login_callback(&query)).await.ok().flatten();
+    let page = page.unwrap_or(clipkit_instagram::service::LoginPage {
+        status: 404,
+        connected: false,
+        title: "No login is waiting".into(),
+        text: "Press Connect Instagram in Clipkit first.".into(),
+    });
+    let mut response = (StatusCode::from_u16(page.status).unwrap_or(StatusCode::OK), [(header::CONTENT_TYPE, "text/html; charset=utf-8")], login_page_html(&page)).into_response();
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    response
+}
+
+/// The name of the `BroadcastChannel` the login page speaks to Clipkit's own tab on (the UI listens, see `bridge/http.ts`).
+pub const LOGIN_CHANNEL: &str = "clipkit-instagram";
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn login_page_html(page: &clipkit_instagram::service::LoginPage) -> String {
+    let ok = page.connected;
+    format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Clipkit</title>\
+<body style=\"font:16px -apple-system,sans-serif;max-width:32em;margin:15vh auto;padding:0 1em\"><h2>{}</h2><p>{}</p>\
+<script>try{{var m={{type:\"instagram-login\",ok:{ok}}};new BroadcastChannel(\"{LOGIN_CHANNEL}\").postMessage(m);if(window.opener)window.opener.postMessage(m,\"*\");if({ok})setTimeout(function(){{window.close()}},1500)}}catch(e){{}}</script>",
+        html_escape(&page.title),
+        html_escape(&page.text),
+    )
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'+' => out.push(b' '),
+            b'%' if bytes.get(at + 1..at + 3).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) => {
+                out.push(u8::from_str_radix(std::str::from_utf8(&bytes[at + 1..at + 3]).unwrap_or("00"), 16).unwrap_or(b'?'));
+                at += 2;
             }
-            Err(_) => None,
+            other => out.push(other),
         }
-    })
-    .await
-    .ok()
-    .flatten();
-    match answer {
-        Some((status, kind, body)) => (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), [(header::CONTENT_TYPE, kind)], body).into_response(),
-        None => (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "No Instagram login is waiting. Press Connect Instagram in Clipkit first.").into_response(),
+        at += 1;
     }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Whether a name or address on the command line is this machine only.

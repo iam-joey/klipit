@@ -1197,3 +1197,230 @@ mod stats {
         assert!(rig.instagram.accounts().iter().find(|account| account.ig_user_id == GAMING).unwrap().needs_reconnect);
     }
 }
+
+/// The web app: Facebook's way back is the server's own route, answered in this process (no listener of our own).
+mod web_login {
+    use super::*;
+    use crate::service::{LoginPage, WebLogin};
+    use std::collections::HashMap;
+
+    const PUBLIC: &str = "https://clipkit.example.com";
+
+    fn web(fake: &FakeMeta, name: &str, login: WebLogin) -> Arc<Instagram> {
+        let instagram = Arc::new(Instagram::with(client(fake), Arc::new(Memory::default()), scratch(name).join("instagram.json"), false).with_web(login));
+        instagram.save_app(APP, SECRET).unwrap();
+        instagram
+    }
+
+    fn public(fake: &FakeMeta, name: &str) -> Arc<Instagram> {
+        web(fake, name, WebLogin { public_url: Some(PUBLIC.into()), trust_proxy: false, port: 47830 })
+    }
+
+    /// The pages are written by the browser's thread, a moment after `connect` returns.
+    fn pages_after(pages: &Arc<Mutex<Vec<LoginPage>>>, count: usize) -> Vec<LoginPage> {
+        for _ in 0..100 {
+            if pages.lock().unwrap().len() >= count {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        pages.lock().unwrap().clone()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Good,
+        /// A stranger's page first (wrong state), then the real answer.
+        StrangerThenGood,
+        Cancelled,
+        /// Facebook's cancel, but with a state that is not the login's: must not end the login.
+        ForgedCancelThenGood,
+    }
+
+    /// What the browser and the server's route do: read `state` from the login address, then call `complete_login` as `GET /instagram/callback` would.
+    fn browser(instagram: &Arc<Instagram>, answer: Answer, pages: &Arc<Mutex<Vec<LoginPage>>>) -> impl Fn(&str) -> anyhow::Result<()> {
+        let (instagram, pages) = (instagram.clone(), pages.clone());
+        move |url: &str| {
+            let state = url.split(['?', '&']).find_map(|pair| pair.strip_prefix("state=")).unwrap().to_string();
+            let (instagram, pages) = (instagram.clone(), pages.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                let query = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect::<HashMap<_, _>>();
+                let call = |pairs: &[(&str, &str)]| {
+                    let page = instagram.complete_login(&query(pairs));
+                    pages.lock().unwrap().push(page);
+                };
+                match answer {
+                    Answer::Good => call(&[("code", "FAKECODE"), ("state", &state)]),
+                    Answer::StrangerThenGood => {
+                        call(&[("code", "FAKECODE"), ("state", "not-ours")]);
+                        call(&[("code", "FAKECODE"), ("state", &state)]);
+                    }
+                    Answer::Cancelled => call(&[("error", "access_denied"), ("error_description", "The user denied"), ("state", &state)]),
+                    Answer::ForgedCancelThenGood => {
+                        call(&[("error", "access_denied"), ("state", "forged")]);
+                        call(&[("code", "FAKECODE"), ("state", &state)]);
+                    }
+                }
+            });
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_good_answer_finishes_the_login_inside_the_server_and_the_page_says_connected() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-good");
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        // No local listener is used: the fixed port could be taken and nothing would change.
+        let _taken = std::net::TcpListener::bind("127.0.0.1:47813");
+        let accounts = instagram.connect(&Cancel::default(), &browser(&instagram, Answer::Good, &pages)).unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(instagram.accounts().len(), 2);
+        assert_eq!(instagram.token("17841400000001").unwrap(), page_token(1));
+        let pages = pages_after(&pages, 1);
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].connected && pages[0].status == 200 && pages[0].title == "Instagram is connected", "{:?}", pages[0]);
+        // The code was swapped with the address that was in the dialog, which is the one in the Meta app.
+        assert_eq!(fake.calls_to("GET", "/oauth/access_token")[0].query["redirect_uri"], format!("{PUBLIC}/instagram/callback"));
+        assert_eq!(fake.calls_to("GET", "/dialog/oauth").len(), 0, "the fake browser here never went to the dialog");
+    }
+
+    #[test]
+    fn a_wrong_state_is_refused_and_the_login_keeps_waiting_for_the_real_answer() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-state");
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        instagram.connect(&Cancel::default(), &browser(&instagram, Answer::StrangerThenGood, &pages)).unwrap();
+        let pages = pages_after(&pages, 2);
+        assert_eq!((pages[0].status, pages[0].connected), (400, false));
+        assert!(pages[0].title.contains("did not belong"));
+        assert!(pages[1].connected);
+        assert_eq!(instagram.accounts().len(), 2);
+    }
+
+    #[test]
+    fn the_person_cancelling_at_facebook_ends_the_login_with_a_plain_problem_and_a_page_that_says_so() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-cancel");
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        let error = instagram.connect(&Cancel::default(), &browser(&instagram, Answer::Cancelled, &pages)).unwrap_err();
+        assert!(format!("{error:#}").contains("did not let Clipkit in"), "{error:#}");
+        assert!(instagram.accounts().is_empty());
+        let pages = pages_after(&pages, 1);
+        assert!(!pages[0].connected && pages[0].title == "Instagram was not connected", "{:?}", pages[0]);
+        // Nothing waits any more: a second visit to the address is "no login is waiting".
+        assert_eq!(instagram.complete_login(&HashMap::new()).status, 404);
+    }
+
+    #[test]
+    fn a_cancel_with_the_wrong_state_cannot_end_somebody_elses_login() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-forged");
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        instagram.connect(&Cancel::default(), &browser(&instagram, Answer::ForgedCancelThenGood, &pages)).unwrap();
+        assert_eq!(pages_after(&pages, 2)[0].status, 400);
+        assert_eq!(instagram.accounts().len(), 2);
+    }
+
+    #[test]
+    fn a_page_that_fails_after_the_code_tells_the_person_why() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-fails");
+        // The swap fails: the code is not the one the fake knows.
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        let wrong = {
+            let (instagram, pages) = (instagram.clone(), pages.clone());
+            move |url: &str| {
+                let state = url.split(['?', '&']).find_map(|pair| pair.strip_prefix("state=")).unwrap().to_string();
+                let (instagram, pages) = (instagram.clone(), pages.clone());
+                std::thread::spawn(move || {
+                    let query: HashMap<String, String> = [("code".to_string(), "OLD".to_string()), ("state".to_string(), state)].into();
+                    pages.lock().unwrap().push(instagram.complete_login(&query));
+                });
+                Ok(())
+            }
+        };
+        assert!(instagram.connect(&Cancel::default(), &wrong).is_err());
+        let page = pages_after(&pages, 1)[0].clone();
+        assert!(!page.connected && page.text.contains("authorization code"), "{page:?}");
+    }
+
+    #[test]
+    fn a_second_login_cannot_start_while_one_waits_and_stopping_ends_the_wait() {
+        let fake = FakeMeta::start();
+        let instagram = public(&fake, "web-two");
+        let cancel = Cancel::default();
+        let second = {
+            let (instagram, cancel) = (instagram.clone(), cancel.clone());
+            move |_: &str| {
+                let (instagram, cancel) = (instagram.clone(), cancel.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let error = instagram.connect(&Cancel::default(), &|_| Ok(())).unwrap_err();
+                    assert!(format!("{error:#}").contains("already waiting"), "{error:#}");
+                    cancel.cancel();
+                });
+                Ok(())
+            }
+        };
+        let error = instagram.connect(&cancel, &second).unwrap_err();
+        assert!(format!("{error:#}").to_lowercase().contains("cancel") || format!("{error:#}").to_lowercase().contains("stopped"), "{error:#}");
+    }
+
+    #[test]
+    fn nothing_is_waiting_so_the_route_says_so() {
+        let fake = FakeMeta::start();
+        let page = public(&fake, "web-none").complete_login(&[("code".to_string(), "FAKECODE".to_string())].into());
+        assert_eq!((page.status, page.connected), (404, false));
+    }
+
+    #[test]
+    fn plain_http_on_another_machine_is_refused_before_anything_opens_and_says_how_to_get_https() {
+        let fake = FakeMeta::start();
+        let instagram = web(&fake, "web-http", WebLogin { public_url: Some("http://macmini.tail793269.ts.net:47820/".into()), trust_proxy: false, port: 47830 });
+        let opened = Arc::new(Mutex::new(false));
+        let flag = opened.clone();
+        let error = instagram.connect(&Cancel::default(), &move |_| { *flag.lock().unwrap() = true; Ok(()) }).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("only accepts https") && text.contains("--public-url") && text.contains("self-host-https"), "{text}");
+        assert!(!*opened.lock().unwrap(), "no browser tab was asked for");
+        let status = instagram.status();
+        assert!(!status.redirect_ok && status.redirect_problem.is_some() && status.web);
+        assert_eq!(status.redirect_url, "http://macmini.tail793269.ts.net:47820/instagram/callback");
+        // The Boost login is the same route, so it is refused the same way.
+        assert!(instagram.connect_for_ads(&Cancel::default(), &|_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn the_redirect_address_comes_from_public_url_or_a_trusted_proxy_or_is_localhost() {
+        let fake = FakeMeta::start();
+        let with = |name: &str, public_url: Option<&str>, trust_proxy: bool| web(&fake, name, WebLogin { public_url: public_url.map(str::to_string), trust_proxy, port: 47830 });
+        // --public-url wins, with or without a trailing slash, over anything a request says.
+        let a = with("d1", Some("https://a.example.com/"), true);
+        a.note_origin("https://evil.example", true);
+        assert_eq!(a.redirect_url(), "https://a.example.com/instagram/callback");
+        assert!(a.redirect_check().is_ok());
+        // Without it, behind a trusted proxy: the request's own https address.
+        let b = with("d2", None, true);
+        b.note_origin("https://host.tail1.ts.net", true);
+        assert_eq!(b.redirect_url(), "https://host.tail1.ts.net/instagram/callback");
+        assert!(b.redirect_check().is_ok());
+        // ...and its http address is refused.
+        b.note_origin("http://host.tail1.ts.net:47820", true);
+        assert!(b.redirect_check().unwrap_err().message.contains("only accepts https"));
+        // Not trusted: what the request says is not believed.
+        let c = with("d3", None, false);
+        c.note_origin("https://evil.example", false);
+        assert_eq!(c.redirect_url(), "http://localhost:47830/instagram/callback");
+        assert!(c.redirect_check().is_err(), "a browser on another machine would be sent to its own localhost");
+        // On this machine: fine.
+        c.note_origin("http://127.0.0.1:47830", false);
+        assert!(c.redirect_check().is_ok());
+        c.note_origin("http://localhost:47830", false);
+        assert!(c.redirect_check().is_ok());
+        // The desktop app keeps its own listener and address.
+        let desktop = instagram(&fake, "d4");
+        assert!(desktop.redirect_url().starts_with("http://localhost:") && desktop.redirect_check().is_ok() && !desktop.status().web);
+    }
+}

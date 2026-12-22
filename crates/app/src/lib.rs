@@ -37,9 +37,9 @@ pub type Reply<T> = Result<T, Problem>;
 pub struct Config {
     /// The version shown in About and written to the logs.
     pub version: String,
-    /// The address the Facebook login comes back to, when the person's browser is not on the same machine as the app
-    /// (`https://clipkit.example.com`). None: `http://localhost:47813/...`, which only works on the same machine.
-    pub public_url: Option<String>,
+    /// The web server: Facebook's login comes back to the server's own `/instagram/callback` (see `WebLogin`). None: the desktop app, which
+    /// waits for it on `http://localhost:47813/...` itself.
+    pub web: Option<clipkit_instagram::service::WebLogin>,
 }
 
 /// The state of a running app. Cheap to share: the shell keeps one for as long as it runs.
@@ -71,7 +71,7 @@ impl Core {
         })?;
         // Posts to Instagram wait in a saved list and are carried out one at a time; a post whose time came while the app was
         // closed goes now.
-        let posting = instagram::start(&host, runner.clone(), config.public_url.as_deref());
+        let posting = instagram::start(&host, runner.clone(), config.web);
         Ok(Self { version: config.version, host, runner, jobs: jobs::Jobs::default(), chats: chat::Chats::default(), posting })
     }
 

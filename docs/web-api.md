@@ -75,12 +75,19 @@ The built web UI (`--ui`), with `index.html` for any address that is not a file 
 
 ## Instagram login
 
-The Facebook login comes back to an address that is typed into the Meta app. The app waits for it on `127.0.0.1:47813` (`/instagram/callback`). Two cases:
+Facebook Login only accepts an `https` address to send the browser back to (plain `http` only for `localhost`). In the server the way back is a route of the server itself, `GET /instagram/callback`, which finishes the login in the same process: it checks `state` against the login that waits, hands over the code (or Facebook's "cancelled"), waits for the code to be swapped and the accounts found, and shows a small page, "Instagram is connected" or "Instagram was not connected" and why. The page also says so to the tab that has Clipkit open (`BroadcastChannel("clipkit-instagram")`, message `{type:"instagram-login", ok}`), and the Settings screen looks at the accounts again. The route needs no token (Facebook's redirect carries none); `state` is its secret. There is no second listener on 47813 in the server (the desktop app keeps its own).
 
-- The browser is on the same machine as the server: nothing to do. The address is `http://localhost:47813/instagram/callback`.
-- The server is reached at an address (`https://clipkit.example.com`): start it with `--public-url https://clipkit.example.com`. The address to put in the Meta app is then `https://clipkit.example.com/instagram/callback` (Settings shows it as `redirect_url`), and the server answers that path itself (without a token, because Facebook's redirect comes from another site) by handing it to the waiting login, which checks its own secret. A reverse proxy must pass that path to the server.
+The address Facebook is sent back to (`redirect_url` in `instagram_status`, which is what goes into the Meta app's "Valid OAuth Redirect URIs") is, in this order:
 
-`instagram_connect` and `instagram_boost_set_up` ask the browser to open the login page with a `web` event (`open_url`) and then wait up to five minutes for the answer.
+1. `--public-url` (`CLIPKIT_PUBLIC_URL`) plus `/instagram/callback`: `--public-url https://clipkit.example.com`. The safe choice: nothing a request says can change it.
+2. With `--trust-proxy` (`CLIPKIT_TRUST_PROXY`) and no `--public-url`: the address of the request, from `X-Forwarded-Host` and `X-Forwarded-Proto` (else `Host`, `http`). Only for a reverse proxy you control that sets those headers itself; anyone who can reach the server directly could otherwise make the login come back to an address of their choosing. It is also the last address an Instagram command was asked at, so it suits one address, not several.
+3. Otherwise `http://localhost:<port>/instagram/callback`, which works when the browser is on the machine that runs the server.
+
+A login is refused (a `Problem` with a fix, `400`; no tab is opened) when the address would be plain `http` on a name that is not `localhost`, `127.0.0.1` or `::1`, or when it would be `localhost` while the page was opened from another machine. `instagram_status` says the same ahead of time: `redirect_ok` and `redirect_problem`. How to get https: `docs/self-host-https.md`.
+
+`instagram_connect` and `instagram_boost_set_up` (the same route) ask the browser to open the login page with a `web` event (`open_url`) and then wait up to five minutes for the answer.
+
+Instagram's files (accounts, post queue, stats, boosts) are in the data folder. The Meta app's keys and the tokens are in the secret store (the Keychain on a Mac, else the encrypted file in the data folder; `CLIPKIT_SECRET_STORE`), never in a plain file. The post worker, the stats refresher (which also refreshes boosts) and boost recovery run in the server process.
 
 <!-- commands:begin (made by crates/server/tests/docs.rs; do not edit by hand) -->
 ### Commands

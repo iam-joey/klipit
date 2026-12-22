@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use clipkit_app::{Config, Core, Host};
+use clipkit_instagram::service::WebLogin;
 use clipkit_server::dispatch::CoreBackend;
 use clipkit_server::events::{Broadcast, WebBrowser};
 use clipkit_server::{default_roots, is_loopback, router, AppState};
@@ -26,9 +27,13 @@ struct Args {
     #[arg(long, env = "CLIPKIT_TOKEN", hide_env_values = true)]
     token: Option<String>,
     /// The address this server is reached at from outside (`https://clipkit.example.com`): the Facebook login comes back to
-    /// `<public-url>/instagram/callback`, which has to be in the Meta app.
+    /// `<public-url>/instagram/callback`, which has to be in the Meta app, and which the server answers itself.
     #[arg(long, env = "CLIPKIT_PUBLIC_URL")]
     public_url: Option<String>,
+    /// Without --public-url: take the address from the request (`Host`, `X-Forwarded-Proto`, `X-Forwarded-Host`). Only behind a reverse
+    /// proxy you control that sets them; otherwise anyone can make the login come back to an address of their choosing.
+    #[arg(long, env = "CLIPKIT_TRUST_PROXY")]
+    trust_proxy: bool,
     /// A web page's address that may call the API from the browser (CORS). None by default: no page of another site may.
     #[arg(long = "cors-origin")]
     cors_origins: Vec<String>,
@@ -73,7 +78,7 @@ async fn main() -> anyhow_free::Result {
 
     let events = Arc::new(Broadcast::default());
     let host = Host::new(events.clone(), Arc::new(WebBrowser(events.clone())));
-    let core = Arc::new(Core::start(Config { version: version.clone(), public_url: args.public_url.clone() }, host)?);
+    let core = Arc::new(Core::start(Config { version: version.clone(), web: Some(WebLogin { public_url: args.public_url.clone(), trust_proxy: args.trust_proxy, port: args.port }) }, host)?);
 
     // Without a token, only a page that reached this machine by its own name may ask: not one that points its name at it.
     let allowed_hosts = (token.is_none()).then(|| {
@@ -93,7 +98,7 @@ async fn main() -> anyhow_free::Result {
         uploads: clipkit_app::uploads_dir(),
         version,
         allowed_hosts,
-        callback_port: clipkit_instagram::REDIRECT_PORT,
+        trust_proxy: args.trust_proxy,
         cors_origins: args.cors_origins.clone(),
     };
 
