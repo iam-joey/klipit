@@ -1,33 +1,45 @@
-//! What the engine tells the window while something runs. One event name, one shape: the front end listens once.
+//! What the shell tells the window while something runs. The core's events (`clipkit_app::events`) go out through [`WindowEvents`]; the
+//! app's own update has one more, here.
 
+use clipkit_app::{Browser, Events};
 use clipkit_engine::problem::Problem;
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
+use crate::commands::open_with_mac;
 use crate::updates::Status;
-
-/// The name every progress message is sent under.
-pub const CHANNEL: &str = "engine";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    /// A speech model is downloading, or has stopped. `state` is `running`, `done`, `paused` or `failed`; a paused or
-    /// failed download carries on from `done` bytes when started again.
-    Download {
-        id: String,
-        state: &'static str,
-        done: u64,
-        total: u64,
-        problem: Option<Problem>,
-    },
     /// The app's own update: looked for, downloading, ready to install.
     Update { status: Status },
-    /// A post to Instagram changed: a step further, done, or failed.
-    Instagram { post: clipkit_instagram::queue::Post },
 }
 
 pub fn send(app: &AppHandle, event: &impl Serialize) {
     // A window that is gone has nobody to tell.
-    let _ = app.emit(CHANNEL, event);
+    let _ = app.emit(clipkit_app::ENGINE_CHANNEL, event);
+}
+
+/// The core's events, emitted to the window; a finished job also shows the Mac's notification.
+pub struct WindowEvents(pub AppHandle);
+
+impl Events for WindowEvents {
+    fn emit(&self, channel: &str, payload: Value) {
+        let _ = self.0.emit(channel, payload);
+    }
+
+    fn runner_event(&self, event: &clipkit_engine::runner::Event) {
+        crate::notify::ready(&self.0, event);
+    }
+}
+
+/// The person's own browser, through the Mac's `open`.
+pub struct MacBrowser;
+
+impl Browser for MacBrowser {
+    fn open(&self, url: &str) -> Result<(), Problem> {
+        open_with_mac(&[url.as_ref()])
+    }
 }

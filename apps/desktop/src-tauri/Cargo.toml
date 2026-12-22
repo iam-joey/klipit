@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
+clipkit-app = { path = "../../../crates/app" }
 clipkit-engine = { path = "../../../crates/engine" }
 clipkit-instagram = { path = "../../../crates/instagram" }
 serde = { version = "1", features = ["derive"] }

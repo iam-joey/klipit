@@ -1,6 +1,6 @@
 //! The chat editor in the app: one conversation about one clip, edited by the person's own Claude Code through the engine's tools.
 //!
-//! The window asks with commands and hears back with `chat` events, the same way a job reports. All the work is the engine's
+//! The screen asks with commands and hears back with `chat` events, the same way a job reports. All the work is the engine's
 //! (`clipkit_engine::chat`); this file keeps what is open, runs a turn on its own thread, and turns what happens into messages.
 //!
 //! Only one chat is open at a time (opening another closes the first): a chat holds a clip in memory and, once it has been
@@ -17,18 +17,14 @@ use clipkit_engine::chat::spread;
 use clipkit_engine::paths;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results;
-use clipkit_engine::runner::Runner;
 use clipkit_engine::settings;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
 
-use crate::commands::Reply;
-
-/// The name every chat message is sent under.
-pub const CHANNEL: &str = "chat";
+use crate::events::{Host, CHAT_CHANNEL};
+use crate::{blocking, problem, Core, Reply};
 
 #[derive(Default)]
-pub struct Chats {
+pub(crate) struct Chats {
     open: Mutex<Option<Open>>,
 }
 
@@ -76,7 +72,7 @@ impl Chats {
     /// Ends the open chat of a video, if that is the one open, before the video's files are removed: it stops any turn that is
     /// running and lets go of the clip, so that nothing writes into the folder while it is being deleted. A turn that does not end
     /// within a few seconds is an error (the files are left alone).
-    pub fn close_for(&self, key: &str) -> Reply<()> {
+    pub(crate) fn close_for(&self, key: &str) -> Reply<()> {
         let open = {
             let mut open = self.open();
             if open.as_ref().is_some_and(|open| open.key == key) {
@@ -102,12 +98,12 @@ impl Chats {
     }
 
     /// The video whose chat is open, if one is.
-    pub fn open_key(&self) -> Option<String> {
+    pub(crate) fn open_key(&self) -> Option<String> {
         self.open().as_ref().map(|open| open.key.clone())
     }
 
     /// Ends the open chat (and the program it started). Called when the app closes.
-    pub fn close_all(&self) {
+    pub(crate) fn close_all(&self) {
         let Some(open) = self.open().take() else {
             return;
         };
@@ -221,132 +217,115 @@ fn view(key: &str, handle: &Handle) -> ChatView {
     }
 }
 
-fn problem(error: anyhow::Error) -> Problem {
-    Problem::of(&error)
-}
+impl Core {
+    /// Whether the chat can be used: Claude Code installed, new enough, signed in. Takes a second or so (it asks the program).
+    pub async fn chat_status(&self) -> Reply<Availability> {
+        blocking(|| Ok(claude::check())).await
+    }
 
-/// Whether the chat can be used: Claude Code installed, new enough, signed in. Takes a second or so (it asks the program).
-#[tauri::command]
-pub async fn chat_status() -> Reply<Availability> {
-    tauri::async_runtime::spawn_blocking(claude::check)
-        .await
-        .map_err(|error| {
-            Problem::new(Code::Unexpected, "Something went wrong inside the app.")
-                .detail(error.to_string())
+    /// The models the chat can run on, and which is chosen.
+    pub async fn chat_models(&self) -> Reply<Vec<ChatModel>> {
+        Ok(models())
+    }
+
+    /// Opens the chat of a clip (closing any other), with what was said before. No program is started until the first message.
+    pub async fn chat_open(&self, key: String, clip: String) -> Reply<ChatView> {
+        if self.runner.current().is_some_and(|job| job.video_key.as_deref() == Some(key.as_str())) {
+            return Err(Problem::new(Code::Busy, "The clips of this video are being made right now.").fix("Open the chat when that is done."));
+        }
+        // The same chat again: no change.
+        if let Ok(handle) = self.chats.handle(&key, &clip) {
+            return Ok(view(&key, &handle));
+        }
+        let previous = self.chats.open().take();
+        let folder = results::folder_of(&key);
+        let (opened_key, opened_clip) = (key.clone(), clip.clone());
+        let handle = blocking(move || -> Reply<Arc<Handle>> {
+            if let Some(previous) = previous {
+                previous.handle.cancel.store(true, Ordering::Relaxed);
+                previous.handle.driver().close();
+            }
+            let driver = Driver::open(&paths::home(), &folder, &format!("{opened_clip}.json"), Options::new(settings::load().chat_model())).map_err(problem)?;
+            Ok(Arc::new(Handle { cancel: driver.cancel_flag(), driver: Mutex::new(driver), busy: AtomicBool::new(false), folder, clip: opened_clip }))
         })
-}
-
-/// The models the chat can run on, and which is chosen.
-#[tauri::command]
-pub fn chat_models() -> Vec<ChatModel> {
-    models()
-}
-
-/// Opens the chat of a clip (closing any other), with what was said before. No program is started until the first message.
-#[tauri::command]
-pub async fn chat_open(
-    chats: State<'_, Chats>,
-    runner: State<'_, Runner>,
-    key: String,
-    clip: String,
-) -> Reply<ChatView> {
-    if runner
-        .current()
-        .is_some_and(|job| job.video_key.as_deref() == Some(key.as_str()))
-    {
-        return Err(Problem::new(
-            Code::Busy,
-            "The clips of this video are being made right now.",
-        )
-        .fix("Open the chat when that is done."));
+        .await?;
+        let shown = view(&key, &handle);
+        *self.chats.open() = Some(Open { key: opened_key, clip: handle.clip.clone(), handle });
+        Ok(shown)
     }
-    // The same chat again: no change.
-    if let Ok(handle) = chats.handle(&key, &clip) {
-        return Ok(view(&key, &handle));
-    }
-    let previous = chats.open().take();
-    let folder = results::folder_of(&key);
-    let (opened_key, opened_clip) = (key.clone(), clip.clone());
-    let handle = tauri::async_runtime::spawn_blocking(move || -> Reply<Arc<Handle>> {
-        if let Some(previous) = previous {
-            previous.handle.cancel.store(true, Ordering::Relaxed);
-            previous.handle.driver().close();
+
+    /// Closes the chat: the program it started ends, and its history stays on the disk.
+    pub async fn chat_close(&self, key: String, clip: String) -> Reply<()> {
+        let open = {
+            let mut open = self.chats.open();
+            if open.as_ref().is_some_and(|open| open.key == key && open.clip == clip) {
+                open.take()
+            } else {
+                None
+            }
+        };
+        if let Some(open) = open {
+            open.handle.cancel.store(true, Ordering::Relaxed);
+            // The program ends when the last holder lets go of the driver: a running turn sees the stop and lets go.
+            let _ = blocking(move || {
+                open.handle.driver().close();
+                Ok(())
+            })
+            .await;
         }
-        let driver = Driver::open(
-            &paths::home(),
-            &folder,
-            &format!("{opened_clip}.json"),
-            Options::new(settings::load().chat_model()),
-        )
-        .map_err(problem)?;
-        Ok(Arc::new(Handle {
-            cancel: driver.cancel_flag(),
-            driver: Mutex::new(driver),
-            busy: AtomicBool::new(false),
-            folder,
-            clip: opened_clip,
-        }))
-    })
-    .await
-    .map_err(|error| {
-        Problem::new(Code::Unexpected, "Something went wrong inside the app.")
-            .detail(error.to_string())
-    })??;
-    let shown = view(&key, &handle);
-    *chats.open() = Some(Open {
-        key: opened_key,
-        clip: handle.clip.clone(),
-        handle,
-    });
-    Ok(shown)
-}
-
-/// Closes the chat: the program it started ends, and its history stays on the disk.
-#[tauri::command]
-pub async fn chat_close(chats: State<'_, Chats>, key: String, clip: String) -> Reply<()> {
-    let open = {
-        let mut open = chats.open();
-        if open
-            .as_ref()
-            .is_some_and(|open| open.key == key && open.clip == clip)
-        {
-            open.take()
-        } else {
-            None
-        }
-    };
-    if let Some(open) = open {
-        open.handle.cancel.store(true, Ordering::Relaxed);
-        // The program ends when the last holder lets go of the driver: a running turn sees the stop and lets go.
-        let _ = tauri::async_runtime::spawn_blocking(move || open.handle.driver().close()).await;
+        Ok(())
     }
-    Ok(())
-}
 
-/// Stops the turn that is running: the program is ended, and what it already changed stays (and can be undone).
-#[tauri::command]
-pub fn chat_stop(chats: State<Chats>, key: String, clip: String) -> Reply<()> {
-    chats
-        .handle(&key, &clip)?
-        .cancel
-        .store(true, Ordering::Relaxed);
-    Ok(())
-}
-
-/// Chooses the model the chat runs on (Sonnet or Haiku). Takes effect from the next message.
-#[tauri::command]
-pub fn chat_set_model(chats: State<Chats>, model: String) -> Reply<settings::Settings> {
-    let mut saved = settings::load();
-    saved.chat_model = Some(model);
-    settings::save(&saved).map_err(problem)?;
-    let saved = settings::load();
-    if let Some(open) = chats.open().as_ref() {
-        // A turn that is running goes on with the model it began with.
-        if !open.handle.busy.load(Ordering::Relaxed) {
-            open.handle.driver().set_model(&saved.chat_model());
-        }
+    /// Stops the turn that is running: the program is ended, and what it already changed stays (and can be undone).
+    pub async fn chat_stop(&self, key: String, clip: String) -> Reply<()> {
+        self.chats.handle(&key, &clip)?.cancel.store(true, Ordering::Relaxed);
+        Ok(())
     }
-    Ok(saved)
+
+    /// Chooses the model the chat runs on (Sonnet or Haiku). Takes effect from the next message.
+    pub async fn chat_set_model(&self, model: String) -> Reply<settings::Settings> {
+        let mut saved = settings::load();
+        saved.chat_model = Some(model);
+        settings::save(&saved).map_err(problem)?;
+        let saved = settings::load();
+        if let Some(open) = self.chats.open().as_ref() {
+            // A turn that is running goes on with the model it began with.
+            if !open.handle.busy.load(Ordering::Relaxed) {
+                open.handle.driver().set_model(&saved.chat_model());
+            }
+        }
+        Ok(saved)
+    }
+
+    /// The person said something. Returns at once; the answer comes as `chat` messages.
+    pub async fn chat_send(&self, key: String, clip: String, text: String) -> Reply<()> {
+        let handle = self.chats.handle(&key, &clip)?;
+        tracing::info!(chars = text.chars().count(), "chat message sent");
+        start(self.host.clone(), handle, key, Work::Say(text))
+    }
+
+    /// Takes back the last change (the same as saying "undo", without asking the model).
+    pub async fn chat_undo(&self, key: String, clip: String) -> Reply<()> {
+        let handle = self.chats.handle(&key, &clip)?;
+        start(self.host.clone(), handle, key, Work::Undo)
+    }
+
+    pub async fn chat_redo(&self, key: String, clip: String) -> Reply<()> {
+        let handle = self.chats.handle(&key, &clip)?;
+        start(self.host.clone(), handle, key, Work::Redo)
+    }
+
+    /// Makes the change of turn `turn` (a look, a caption style, a layout) on the video's other clips too.
+    pub async fn chat_apply_to_all(&self, key: String, clip: String, turn: u32) -> Reply<()> {
+        let handle = self.chats.handle(&key, &clip)?;
+        start(self.host.clone(), handle, key, Work::ApplyToAll(turn))
+    }
+
+    /// Takes the change of turn `turn` back on the other clips it was applied to.
+    pub async fn chat_undo_on_all(&self, key: String, clip: String, turn: u32) -> Reply<()> {
+        let handle = self.chats.handle(&key, &clip)?;
+        start(self.host.clone(), handle, key, Work::UndoOnAll(turn))
+    }
 }
 
 enum Work {
@@ -358,7 +337,7 @@ enum Work {
 }
 
 /// Runs `work` on a thread of its own and reports with `chat` messages. Returns at once.
-fn start(app: AppHandle, handle: Arc<Handle>, key: String, work: Work) -> Reply<()> {
+fn start(host: Host, handle: Arc<Handle>, key: String, work: Work) -> Reply<()> {
     if handle
         .busy
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -374,7 +353,7 @@ fn start(app: AppHandle, handle: Arc<Handle>, key: String, work: Work) -> Reply<
         let clip = handle.clip.clone();
         let turn = driver.history.turns.last().map_or(1, |turn| turn.n + 1);
         let send = |message: &Message| {
-            let _ = app.emit(CHANNEL, message);
+            host.send(CHAT_CHANNEL, message);
         };
         send(&Message::Started {
             key: &key,
@@ -473,59 +452,6 @@ fn undo_on_all(driver: &mut Driver, handle: &Handle, n: u32) -> anyhow::Result<T
         &origin.spread,
     )?;
     driver.record_spread(n, Vec::new())
-}
-
-/// The person said something. Returns at once; the answer comes as `chat` messages.
-#[tauri::command]
-pub fn chat_send(
-    app: AppHandle,
-    chats: State<Chats>,
-    key: String,
-    clip: String,
-    text: String,
-) -> Reply<()> {
-    let handle = chats.handle(&key, &clip)?;
-    tracing::info!(chars = text.chars().count(), "chat message sent");
-    start(app, handle, key, Work::Say(text))
-}
-
-/// Takes back the last change (the same as saying "undo", without asking the model).
-#[tauri::command]
-pub fn chat_undo(app: AppHandle, chats: State<Chats>, key: String, clip: String) -> Reply<()> {
-    let handle = chats.handle(&key, &clip)?;
-    start(app, handle, key, Work::Undo)
-}
-
-#[tauri::command]
-pub fn chat_redo(app: AppHandle, chats: State<Chats>, key: String, clip: String) -> Reply<()> {
-    let handle = chats.handle(&key, &clip)?;
-    start(app, handle, key, Work::Redo)
-}
-
-/// Makes the change of turn `turn` (a look, a caption style, a layout) on the video's other clips too.
-#[tauri::command]
-pub fn chat_apply_to_all(
-    app: AppHandle,
-    chats: State<Chats>,
-    key: String,
-    clip: String,
-    turn: u32,
-) -> Reply<()> {
-    let handle = chats.handle(&key, &clip)?;
-    start(app, handle, key, Work::ApplyToAll(turn))
-}
-
-/// Takes the change of turn `turn` back on the other clips it was applied to.
-#[tauri::command]
-pub fn chat_undo_on_all(
-    app: AppHandle,
-    chats: State<Chats>,
-    key: String,
-    clip: String,
-    turn: u32,
-) -> Reply<()> {
-    let handle = chats.handle(&key, &clip)?;
-    start(app, handle, key, Work::UndoOnAll(turn))
 }
 
 #[cfg(test)]

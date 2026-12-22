@@ -1,0 +1,32 @@
+[package]
+name = "clipkit-server"
+version = "0.1.0"
+edition = "2021"
+description = "Clipkit as a web app: the app core behind an HTTP API, serving the built web UI. Run it, open a browser."
+
+[lib]
+name = "clipkit_server"
+
+[[bin]]
+name = "clipkit-server"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+clap = { version = "4", features = ["derive", "env"] }
+clipkit-app = { path = "../app" }
+clipkit-engine = { path = "../engine" }
+clipkit-instagram = { path = "../instagram" }
+futures-util = { version = "0.3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+tracing = "0.1.44"
+ureq = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

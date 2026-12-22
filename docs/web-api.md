@@ -1,0 +1,202 @@
+# Clipkit web API
+
+`clipkit-server` runs the Clipkit engine as an HTTP server and serves the web UI, so a browser is the whole app. The API is
+the desktop app's own commands over HTTP: the same names, the same arguments, the same answers and the same errors.
+
+## Running it
+
+```sh
+npm run build:web          # in apps/desktop: builds the browser UI into apps/desktop/dist-web
+cargo run -p clipkit-server -- --ui apps/desktop/dist-web
+# Clipkit is at http://127.0.0.1:47820/
+```
+
+| Flag | Env | Default | |
+|---|---|---|---|
+| `--host` | `CLIPKIT_HOST` | `127.0.0.1` | Address to listen on. Anything but this machine needs a token. |
+| `--port` | `CLIPKIT_PORT` | `47820` | |
+| `--ui <dir>` | `CLIPKIT_UI` | `ui` beside the program, else `apps/desktop/dist-web` | The built web UI. A missing folder is a warning, the API still runs. |
+| `--token` | `CLIPKIT_TOKEN` | none | See Security. |
+| `--public-url` | `CLIPKIT_PUBLIC_URL` | none | Where the server is reached from outside. See Instagram login. |
+| `--cors-origin <origin>` | | none | A page of another site that may call the API from the browser. Repeatable. Off by default. |
+
+Everything the app keeps (settings, videos, uploads) is in the engine's home folder (`CLIPKIT_HOME` when set).
+
+## Security
+
+- It listens on `127.0.0.1` unless told otherwise.
+- When `--host` is anything but this machine (`0.0.0.0`, a LAN address, a name), a token is required: `CLIPKIT_TOKEN`, or one made up and printed at start (`http://host:port/?token=...`). Requests carry it as `Authorization: Bearer <token>`, or in the cookie `clipkit_token`, which opening `/?token=<token>` sets (HttpOnly, SameSite=Strict) before redirecting to `/`. The event stream needs only the cookie. Without it every address, the UI included, answers `401` with a `Problem` (code `not_signed_in`).
+- Put it behind HTTPS (a reverse proxy) before exposing it beyond a trusted network: the token is a password and the server speaks plain HTTP.
+- With no token (this machine only), a request whose `Host` is not `localhost`/`127.0.0.1`/the bound or public host is refused, which stops a web page from pointing its own name at your machine (DNS rebinding). Any request that is not a GET and carries an `Origin` of another site is refused (`403`).
+- No CORS headers unless `--cors-origin` is given.
+- `GET /api/file` serves only what is below (see there). `POST /api/upload` only accepts video, sound and picture files.
+
+## Endpoints
+
+### `POST /api/cmd/{name}`
+
+`{name}` is the exact Tauri command name. The body is the JSON object the UI passes to `invoke(name, args)`, with camelCase keys as Tauri takes them (snake_case is accepted too); no body is `{}`.
+
+- Success: `200`, the command's return value as JSON (`null` for a command that returns nothing).
+- Failure: the same `Problem` JSON the Tauri command rejects with, `{ code, message, fix, subject, detail }` (see `crates/engine/src/problem.rs` for the codes), with a status that fits: `400` bad input, `404` not found / no such command, `409` busy or cancelled, `502` an outside service failed, `504` took too long, `500` anything else. A command that is not available in the web app answers `501`.
+- A wrong or missing argument is `400` with code `bad_input`.
+
+Commands that take time return at once with a job and report with events (below), as on the desktop.
+
+### `GET /api/events`
+
+Server-Sent Events. Every event the desktop emits to its window is sent as `event: <name>` / `data: <the same JSON>`. Names:
+
+| Event | Payload |
+|---|---|
+| `engine` | Job, clip, transcript, camera, download and Instagram events (`{ "type": ..., ... }`), as the desktop's `engine` channel. |
+| `chat` | The chat editor's messages (`started`, `event`, `done`, `failed`), as the desktop's `chat` channel. |
+| `web` | Web app only: `{ "type": "open_url", "url": "https://..." }`: the server wants the person's browser to open this page (the Facebook login). Open it in a new tab. |
+
+The desktop's `update` events (the app's own updater) are not sent. A keep-alive comment (`: ping`) comes every 15 seconds. A listener that falls far behind misses events: ask the commands again (`job_line`, `get_job`) after reconnecting.
+
+### `GET /api/file?path=<absolute path>[&download=1]`
+
+Streams a file the app made: videos with HTTP `Range` (`206`, `Content-Range`, `Accept-Ranges: bytes`) so that seeking works, pictures and sound. Replaces the desktop's asset protocol (`convertFileSrc`). With `download=1` it sends `Content-Disposition: attachment; filename=<basename>`.
+
+Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, ogg, flac, jpg, png, webp, gif) inside the app's folders are served: each video's work folder (`videos`), the studio's pictures (`art`, `pictures`), the uploads folder, and the export folders (the one in Settings, and the default movies folder). The path must be absolute, with no `..`; links are resolved first, so one that leads outside does not get through. Anything else is `404` with a `Problem`.
+
+### `POST /api/upload`
+
+`multipart/form-data` with one file part (any field name). The first file is saved in the uploads folder (`<home>/uploads`) under a new unique name and the answer is `{ "path": "<absolute path>" }`, which can be used anywhere a local file path is taken (`find_clips` `input`, a logo or background picture, a post cover) and is served by `/api/file`. Failures are a `Problem` (`400` not a video, sound or picture file / nothing uploaded). The body is streamed to disk; there is no size limit but the disk's.
+
+### `GET /api/health`
+
+`{ "ok": true, "version": "<the app's version>" }` (or `401` when a token is needed and not sent).
+
+### Everything else
+
+The built web UI (`--ui`), with `index.html` for any address that is not a file (the UI's own routes). An unknown `/api/...` address is `404` with a `Problem`, not the page.
+
+## Instagram login
+
+The Facebook login comes back to an address that is typed into the Meta app. The app waits for it on `127.0.0.1:47813` (`/instagram/callback`). Two cases:
+
+- The browser is on the same machine as the server: nothing to do. The address is `http://localhost:47813/instagram/callback`.
+- The server is reached at an address (`https://clipkit.example.com`): start it with `--public-url https://clipkit.example.com`. The address to put in the Meta app is then `https://clipkit.example.com/instagram/callback` (Settings shows it as `redirect_url`), and the server answers that path itself (without a token, because Facebook's redirect comes from another site) by handing it to the waiting login, which checks its own secret. A reverse proxy must pass that path to the server.
+
+`instagram_connect` and `instagram_boost_set_up` ask the browser to open the login page with a `web` event (`open_url`) and then wait up to five minutes for the answer.
+
+<!-- commands:begin (made by crates/server/tests/docs.rs; do not edit by hand) -->
+### Commands
+
+All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase` or `snake_case`); a type written `Option<T>` may be left out. Types are the Rust types of the app core (`crates/app`, `crates/engine`, `crates/instagram`); they serialize exactly as the desktop app's commands do.
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `about` | none | `About` |
+| `add_api_provider` | `preset`: `String`, `model`: `Option<String>`, `key`: `String` | `()` |
+| `api_presets` | none | `Vec<&'static ApiPreset>` |
+| `app_info` | none | `AppInfo` |
+| `cancel_job` | `id`: `i64` | `bool` |
+| `chat_apply_to_all` | `key`: `String`, `clip`: `String`, `turn`: `u32` | `()` |
+| `chat_close` | `key`: `String`, `clip`: `String` | `()` |
+| `chat_models` | none | `Vec<ChatModel>` |
+| `chat_open` | `key`: `String`, `clip`: `String` | `ChatView` |
+| `chat_redo` | `key`: `String`, `clip`: `String` | `()` |
+| `chat_send` | `key`: `String`, `clip`: `String`, `text`: `String` | `()` |
+| `chat_set_model` | `model`: `String` | `Settings` |
+| `chat_status` | none | `Availability` |
+| `chat_stop` | `key`: `String`, `clip`: `String` | `()` |
+| `chat_undo` | `key`: `String`, `clip`: `String` | `()` |
+| `chat_undo_on_all` | `key`: `String`, `clip`: `String`, `turn`: `u32` | `()` |
+| `check_thinking` | `live`: `bool` | `Thinking` |
+| `choices` | none | `Choices` |
+| `clear_my_style` | none | `()` |
+| `clear_stats` | none | `()` |
+| `current_job` | none | `Option<JobView>` |
+| `delete_old_videos` | `days`: `u32` | `Freed` |
+| `delete_video` | `key`: `String` | `Freed` |
+| `download_model` | `id`: `String` | `()` |
+| `export_clips` | `key`: `String`, `ids`: `Vec<String>`, `size`: `String` | `JobView` |
+| `export_place` | `key`: `String` | `ExportPlace` |
+| `find_clips` | `options`: `FindOptions` | `JobView` |
+| `free_up_video` | `key`: `String` | `Freed` |
+| `get_job` | `id`: `i64` | `Option<JobView>` |
+| `get_settings` | none | `Settings` |
+| `guess_type` | `input`: `String` | `String` |
+| `health_check` | none | `Health` |
+| `instagram_boost_ad_accounts` | none | `Vec<AdAccount>` |
+| `instagram_boost_choose_account` | `id`: `String` | `BoostStatus` |
+| `instagram_boost_pause` | `id`: `String` | `Boost` |
+| `instagram_boost_picks` | none | `BoostPicks` |
+| `instagram_boost_refresh` | none | `Vec<Boost>` |
+| `instagram_boost_resume` | `id`: `String` | `Boost` |
+| `instagram_boost_set_cap` | `max`: `u32` | `BoostStatus` |
+| `instagram_boost_set_up` | none | `BoostSetup` |
+| `instagram_boost_start` | `request`: `BoostRequest` | `Boost` |
+| `instagram_boost_status` | none | `BoostStatus` |
+| `instagram_boost_stop` | `id`: `String` | `Boost` |
+| `instagram_boosts` | none | `Vec<Boost>` |
+| `instagram_cancel_connect` | none | `bool` |
+| `instagram_check_accounts` | none | `Vec<Account>` |
+| `instagram_connect` | none | `InstagramStatus` |
+| `instagram_lessons` | none | `Lessons` |
+| `instagram_post` | `request`: `PostRequest` | `Vec<Post>` |
+| `instagram_posts` | `videoKey`: `Option<String>` | `Vec<Post>` |
+| `instagram_refresh_stats` | none | `RefreshedStats` |
+| `instagram_remove_account` | `id`: `String` | `InstagramStatus` |
+| `instagram_remove_post` | `id`: `String` | `bool` |
+| `instagram_retry` | `id`: `String` | `Post` |
+| `instagram_save_app` | `appId`: `String`, `appSecret`: `String` | `InstagramStatus` |
+| `instagram_stats` | none | `Vec<PostStats>` |
+| `instagram_status` | none | `InstagramStatus` |
+| `job_line` | none | `Vec<JobView>` |
+| `library` | none | `Vec<LocalModel>` |
+| `licences` | none | `Licences` |
+| `list_videos` | none | `Vec<VideoSummary>` |
+| `log_from_window` | `level`: `String`, `source`: `String`, `message`: `String` | `()` |
+| `make_cover` | `key`: `String`, `clip`: `String` | `PathBuf` |
+| `music_folder_status` | none | `FolderStatus` |
+| `my_style` | none | `Option<StyleChoice>` |
+| `open_video` | `key`: `String` | `Results` |
+| `pause_download` | `id`: `String` | `bool` |
+| `recent_logs` | none | `String` |
+| `remove_model` | `id`: `String` | `bool` |
+| `remove_speech_key` | `service`: `String` | `bool` |
+| `render_preview` | `key`: `String`, `clip`: `String`, `size`: `Option<u32>` | `Preview` |
+| `restyle` | `key`: `String`, `options`: `Restyle` | `JobView` |
+| `run_details` | `key`: `String` | `Vec<String>` |
+| `save_my_style` | `choice`: `StyleChoice` | `StyleChoice` |
+| `save_settings` | `settings`: `Settings` | `Settings` |
+| `save_speech_key` | `service`: `String`, `key`: `String` | `()` |
+| `send_report` | `note`: `String` | `Sent` |
+| `set_camera` | `key`: `String`, `rect`: `Option<Rect>` | `JobView` |
+| `set_ticks` | `key`: `String`, `ids`: `Vec<String>` | `()` |
+| `show_more` | `key`: `String` | `JobView` |
+| `speech_sources` | none | `Vec<Source>` |
+| `stats_text` | none | `String` |
+| `storage_usage` | none | `Usage` |
+| `studio_frame` | `key`: `String`, `clip`: `String`, `at`: `f64` | `Frame` |
+| `studio_look` | `key`: `String`, `clip`: `String`, `keys`: `Option<Vec<String>>` | `Look` |
+| `studio_picture` | `key`: `String`, `clip`: `String` | `PictureFound` |
+| `studio_preview_copy` | `key`: `String`, `clip`: `String` | `Picture` |
+| `style_blocked` | `choice`: `StyleChoice`, `kind`: `String` | `Vec<Blocked>` |
+| `style_catalog` | `kind`: `Option<String>` | `Served<'static>` |
+| `this_mac` | none | `ThisMac` |
+| `transcript_text` | `key`: `String` | `String` |
+| `usage_report` | none | `UsageReport` |
+
+### Not available in the web app
+
+These answer `501` with the problem "This is not available in the web app." (11 commands).
+
+| Command | Why |
+|---|---|
+| `allow_picture` | lets the desktop window open one picture file; the web app serves pictures from its own folders (upload one with `/api/upload`) |
+| `check_for_update` | the desktop app's own updater |
+| `copy_text` | the Mac's clipboard; the browser has its own (`navigator.clipboard`) |
+| `install_update` | the desktop app's own updater |
+| `open_logs_folder` | opens Finder; use `recent_logs` or `send_report` |
+| `open_sign_in` | opens Terminal on the Mac; sign in to the thinking model on the machine the server runs on |
+| `open_url` | opens the Mac's browser; the browser opens links itself |
+| `save_cover` | writes to a path chosen in a native save dialog; use `make_cover` and download the picture from `/api/file?...&download=1` |
+| `show_in_finder` | opens Finder |
+| `ui_probe_report` | the desktop window's test probe |
+| `update_status` | the desktop app's own updater |
+<!-- commands:end -->
