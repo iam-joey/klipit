@@ -167,7 +167,8 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         if request.method() == Method::GET && !request.uri().path().starts_with("/api/") {
             if let Some(given) = query_token(&request) {
                 if !same(&given, token) {
-                    return plain_problem(StatusCode::UNAUTHORIZED, Code::NotSignedIn, "That token is not the right one.");
+                    // Back to the page, which asks for the token again and says this one was not right (not a bare error page).
+                    return Redirect::to("/?wrong_token=1").into_response();
                 }
                 let rest: Vec<&str> = request.uri().query().unwrap_or_default().split('&').filter(|pair| !pair.starts_with("token=")).collect();
                 let to = if rest.is_empty() { request.uri().path().to_string() } else { format!("{}?{}", request.uri().path(), rest.join("&")) };
@@ -177,7 +178,10 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
                 return response;
             }
         }
-        if !authorize(&state, &headers) {
+        // The page itself (the built UI: code and fonts, nothing of the person's) is shown to anyone, so that a browser with no token yet
+        // gets the screen that asks for it and not a bare error. Everything that is the person's (`/api/...`) needs the token.
+        let page = matches!(*request.method(), Method::GET | Method::HEAD) && !request.uri().path().starts_with("/api/");
+        if !page && !authorize(&state, &headers) {
             let message = "A token is needed. Open the address with ?token=... once, or send Authorization: Bearer.";
             return plain_problem(StatusCode::UNAUTHORIZED, Code::NotSignedIn, message);
         }

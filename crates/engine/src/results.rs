@@ -662,9 +662,14 @@ pub fn export_place(key: &str) -> Result<ExportPlace> {
     })
 }
 
-/// The transcript written so far for a video, as plain text.
+/// The words said in a video so far; empty while there is no transcript yet (a video whose clips are being made opens before its
+/// words are written, and that is not a failure).
 pub fn transcript_text(key: &str) -> Result<String> {
-    let transcript = speech::saved(&folder_of(key))?;
+    let transcript = match speech::saved(&folder_of(key)) {
+        Ok(transcript) => transcript,
+        Err(error) if Problem::of(&error).code == Code::NoTranscript => return Ok(String::new()),
+        Err(error) => return Err(error),
+    };
     Ok(transcript
         .sentences
         .iter()
@@ -725,7 +730,9 @@ mod tests {
                 folder_of("youtube-abc"),
                 paths::videos_dir().join("youtube-abc")
             );
-            assert!(transcript_text("../../../../etc").is_err());
+            // A key that leads out of the folder reads nothing, and a video with no transcript yet has no words, which is not a failure.
+            assert_eq!(transcript_text("../../../../etc").unwrap(), "");
+            assert_eq!(transcript_text("youtube-abc").unwrap(), "");
         });
     }
 

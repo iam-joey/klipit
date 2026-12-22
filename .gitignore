@@ -14,3 +14,5 @@ apps/desktop/.tools-cache/
 # private test songs (never committed, never bundled)
 music-test/
 *.private.m4a
+apps/desktop/test-results/
+apps/desktop/playwright-report/

@@ -7,6 +7,7 @@
 
 pub mod captions;
 pub mod deepgram;
+pub mod fake;
 pub mod hindi;
 pub mod keyterms;
 pub mod models;
@@ -181,6 +182,9 @@ pub trait SpeechModel {
 
 /// The speech model or cloud service called `id`.
 pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
+    if id == fake::ID && fake::enabled() {
+        return Ok(Box::new(fake::FakeSpeech));
+    }
     match services::find(id) {
         Some(service) => Ok(service.open()),
         None => models::find(id).map(models::open).ok_or_else(|| {
