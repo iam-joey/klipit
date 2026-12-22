@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Card, InstagramPost, QuickLook, SongCard } from "../../bridge/types";
 import { latestPerAccount } from "../../lib/instagram";
 import { lookSource } from "../../lib/look";
+import { versioned } from "../../lib/platform";
 import { toProblem } from "../../lib/problem";
 import { useBridge } from "../../context";
 import { formatClock, hasMature, plural, recipeLabel } from "../../lib/results";
@@ -105,7 +106,7 @@ function Cover({ videoKey, card, cover }: { videoKey?: string; card: Card; cover
   const { file, made, failed, setFailed } = cover;
   return (
     <div className="panel-row top">
-      <div className="cover">{file ? <img src={`${bridge.assetUrl(file)}?v=${card.cover_version ?? made?.file ?? 0}`} alt={`Cover for ${card.title}`} /> : <span>{failed ? "No cover" : "Making the cover…"}</span>}</div>
+      <div className="cover">{file ? <img src={versioned(bridge.assetUrl(file), card.cover_version ?? made?.file ?? 0)} alt={`Cover for ${card.title}`} /> : <span>{failed ? "No cover" : "Making the cover…"}</span>}</div>
       <div className="stack grow" style={{ gap: 6 }}>
         <p className="muted small">The picture to use as the cover of the Reel.</p>
         {failed ? <p className="small" style={{ color: "var(--warn)" }}>{failed}</p> : null}
@@ -143,7 +144,7 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
   return (
     <article className={`clip ${ticked ? "" : "unticked"} ${current ? "current" : ""}`} aria-label={card.title} data-clip-id={card.id} onPointerDown={onCurrent} onFocus={onCurrent}>
       <div className="clip-media">
-        {look ? <video controls preload="metadata" onPlay={onCurrent} src={lookSource(bridge, look)} aria-label={`Quick look at ${card.title} with your changes`} /> : card.preview ? <video controls preload="none" onPlay={onCurrent} poster={poster} src={`${bridge.assetUrl(card.preview)}?v=${card.preview_version}`} aria-label={`Preview of ${card.title}`} /> : poster ? <img src={poster} alt="" /> : <span>Making the preview…</span>}
+        {look ? <video controls preload="metadata" onPlay={onCurrent} src={lookSource(bridge, look)} aria-label={`Quick look at ${card.title} with your changes`} /> : card.preview ? <video controls preload="none" onPlay={onCurrent} poster={poster} src={versioned(bridge.assetUrl(card.preview), card.preview_version)} aria-label={`Preview of ${card.title}`} /> : poster ? <img src={poster} alt="" /> : <span>Making the preview…</span>}
       </div>
       <div className="clip-body">
         <div className="clip-title">

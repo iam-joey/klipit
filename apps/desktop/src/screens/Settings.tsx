@@ -4,6 +4,7 @@ import { useBridge, useSpeechSources } from "../context";
 import { modelLine } from "../lib/cost";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
+import { Reveal } from "../ui/web";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
 import { InstagramCard } from "./InstagramCard";
@@ -275,7 +276,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           ["Each video’s work folder", info.videos_folder],
         ].map(([title, path]) => (
           <Setting key={path} title={title} help={<span className="path selectable" title={path}>{path}</span>}>
-            <Button onClick={() => void bridge.showInFinder(path).catch((thrown) => setProblem(toProblem(thrown)))}>Show in Finder</Button>
+            <Reveal path={path} onProblem={setProblem} />
           </Setting>
         ))}
       </Card>

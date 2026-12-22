@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Card, InstagramAccount, InstagramPost, InstagramStatus, Problem } from "../../bridge/types";
 import { useBridge, useOpenSettings } from "../../context";
 import { CAPTION_LIMIT, SOON, localValue, secondsOf } from "../../lib/instagram";
+import { versioned } from "../../lib/platform";
 import { toProblem } from "../../lib/problem";
 import { Button, ErrorNotice, Switch } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
@@ -79,7 +80,7 @@ export function PostDialog({ videoKey, card, onQueued, onClose }: { videoKey: st
   }, [bridge, videoKey, card.id, card.cover]);
   const coverFile = card.cover ?? made;
   const accounts = status?.accounts ?? [];
-  const cover = mine?.url ?? (coverFile ? `${bridge.assetUrl(coverFile)}?v=${card.cover_version ?? 0}` : null);
+  const cover = mine?.url ?? (coverFile ? versioned(bridge.assetUrl(coverFile), card.cover_version ?? 0) : null);
   const length = [...caption].length;
   const seconds = later ? secondsOf(at) : null;
   const tooSoon = later && (seconds === null || seconds < Date.now() / 1000 + SOON);
