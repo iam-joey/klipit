@@ -63,6 +63,8 @@ pub struct Instagram {
     practice: bool,
     /// The port the login listens on (tests use others, so that they can run side by side).
     port: u16,
+    /// The address Facebook sends the browser back to, when it is not `localhost:<port>` (the web app behind a public address).
+    redirect: Option<String>,
 }
 
 fn refused(message: impl Into<String>) -> Problem {
@@ -102,7 +104,7 @@ impl Instagram {
 
     /// With the accounts kept in `file`.
     pub fn with(client: Client, secrets: Arc<dyn SecretStore>, file: PathBuf, practice: bool) -> Self {
-        Self { client, secrets, file, accounts: Mutex::new(()), practice, port: crate::REDIRECT_PORT }
+        Self { client, secrets, file, accounts: Mutex::new(()), practice, port: crate::REDIRECT_PORT, redirect: None }
     }
 
     pub fn on_port(mut self, port: u16) -> Self {
@@ -110,9 +112,16 @@ impl Instagram {
         self
     }
 
+    /// Makes the login come back to `url` (see [`crate::redirect_url_at`]) instead of the localhost address. The app still listens on its own
+    /// port: whatever serves `url` has to hand the request on to `http://127.0.0.1:<port>/instagram/callback`.
+    pub fn with_redirect_url(mut self, url: String) -> Self {
+        self.redirect = Some(url);
+        self
+    }
+
     /// The address the Facebook login sends the browser back to.
     pub fn redirect_url(&self) -> String {
-        format!("http://localhost:{}{}", self.port, crate::REDIRECT_PATH)
+        self.redirect.clone().unwrap_or_else(|| format!("http://localhost:{}{}", self.port, crate::REDIRECT_PATH))
     }
 
     pub fn is_practice(&self) -> bool {

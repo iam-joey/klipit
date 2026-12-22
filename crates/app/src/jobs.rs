@@ -1,12 +1,12 @@
 //! The things running right now that the person can stop: a download, a video.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use clipkit_engine::export::Cancel;
 
-#[derive(Default)]
-pub struct Jobs(Mutex<HashMap<String, Cancel>>);
+#[derive(Default, Clone)]
+pub struct Jobs(Arc<Mutex<HashMap<String, Cancel>>>);
 
 impl Jobs {
     /// Registers a job. `None` when one with this name is already running, so a button pressed twice starts it once.

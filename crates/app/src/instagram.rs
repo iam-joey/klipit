@@ -1,6 +1,6 @@
-//! Posting to Instagram: what the window asks (log in, the connected accounts, a post), and the worker that carries the posts out.
+//! Posting to Instagram: what the screen asks (log in, the connected accounts, a post), and the worker that carries the posts out.
 //!
-//! The work is `clipkit_instagram`'s. This file connects it to the window (events, commands) and to the engine's runner, which exports the clip
+//! The work is `clipkit_instagram`'s. This file connects it to the screen (events, commands) and to the engine's runner, which exports the clip
 //! that is about to be posted: the same export as the Export button, at full quality with the clip's current settings.
 //!
 //! `CLIPKIT_IG_PRACTICE` turns on the practice mode: a stand-in for Meta runs inside the app, the keys are kept in memory, and the whole flow
@@ -23,20 +23,17 @@ use clipkit_instagram::queue::{ClipFacts, ExportIssue, Exported, Exporter, NewPo
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
 use clipkit_instagram::service::{Account, Instagram, Status};
 use clipkit_instagram::stats::{PostStats, Round, Stats, StatsWorker};
-use tauri::{AppHandle, State};
 
-use crate::commands::{blocking, open_with_mac, Reply};
-use crate::events::{send, Event};
-use crate::guard;
-use crate::jobs::Jobs;
+use crate::events::{Event, Host};
+use crate::{blocking, guard, problem, Core, Reply};
 
 /// Everything the commands need.
-pub struct Posting {
-    instagram: Arc<Instagram>,
-    queue: Arc<Queue>,
+pub(crate) struct Posting {
+    pub(crate) instagram: Arc<Instagram>,
+    pub(crate) queue: Arc<Queue>,
     worker: Arc<Worker>,
     /// How each posted Reel is doing, and the background asking that keeps it up to date.
-    stats: Arc<Stats>,
+    pub(crate) stats: Arc<Stats>,
     stats_worker: Arc<StatsWorker>,
     /// Running posted reels as paid ads (see `boost.rs`), only after the person sets Boost up.
     pub(crate) boosts: Arc<Boosts>,
@@ -45,10 +42,6 @@ pub struct Posting {
 }
 
 pub(crate) const CONNECT_JOB: &str = "instagram-connect";
-
-pub(crate) fn problem(error: anyhow::Error) -> Problem {
-    Problem::of(&error)
-}
 
 /// Exports a clip through the runner, as the Export button does, and says where its files are.
 struct RunnerExporter(Runner);
@@ -107,7 +100,7 @@ fn export_fraction(view: &JobView) -> Option<f64> {
 }
 
 /// Starts the posting worker. Called once, when the app opens: what a closed app left half done is sorted out first.
-pub fn start(app: &AppHandle, runner: Runner) -> Posting {
+pub(crate) fn start(host: &Host, runner: Runner, public_url: Option<&str>) -> Posting {
     let practice = std::env::var("CLIPKIT_IG_PRACTICE").ok().filter(|word| !word.trim().is_empty());
     let (instagram, fake): (Instagram, Option<FakeMeta>) = match &practice {
         Some(word) => {
@@ -123,10 +116,15 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
         }
         None => (Instagram::new(Arc::new(Keychain)), None),
     };
+    // Behind a web address (the web app on another machine), Facebook sends the browser back there: `/instagram/callback` of the server.
+    let instagram = match public_url {
+        Some(base) => instagram.with_redirect_url(clipkit_instagram::redirect_url_at(base)),
+        None => instagram,
+    };
     let instagram = Arc::new(instagram);
     let queue = Arc::new(Queue::open(practice.is_some()));
-    let handle = app.clone();
-    queue.on_change(move |post| send(&handle, &Event::Instagram { post: post.clone() }));
+    let handle = host.clone();
+    queue.on_change(move |post| handle.send(crate::events::CHANNEL, &Event::Instagram { post: post.clone() }));
     let worker = Arc::new(Worker::new(queue.clone(), instagram.clone(), Arc::new(RunnerExporter(runner))));
     let running = worker.clone();
     std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
@@ -141,98 +139,10 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
 }
 
 impl Posting {
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.worker.stop();
         self.stats_worker.stop();
     }
-}
-
-/// The Instagram part of Settings: the address to paste into the Meta app, the keys saved, the connected accounts.
-#[tauri::command]
-pub async fn instagram_status(posting: State<'_, Posting>) -> Reply<Status> {
-    let instagram = posting.instagram.clone();
-    // Asking the Keychain starts a program, so not on the window's thread.
-    blocking(move || Ok(instagram.status())).await
-}
-
-/// Keeps the App ID and App Secret in the Keychain. An empty secret keeps the one saved. Neither is logged.
-#[tauri::command]
-pub async fn instagram_save_app(posting: State<'_, Posting>, app_id: String, app_secret: String) -> Reply<Status> {
-    let instagram = posting.instagram.clone();
-    blocking(move || {
-        instagram.save_app(&app_id, &app_secret).map_err(problem)?;
-        Ok(instagram.status())
-    })
-    .await
-}
-
-/// Logs in with Facebook: opens the person's browser, waits for the answer on the localhost address (up to five minutes, or until stopped), and
-/// finds every Page with an Instagram account. Returns the accounts as they are now.
-#[tauri::command]
-pub async fn instagram_connect(posting: State<'_, Posting>, jobs: State<'_, Jobs>) -> Reply<Status> {
-    let Some(cancel) = jobs.start(CONNECT_JOB) else {
-        return Err(Problem::new(Code::BadInput, "A login is already waiting for Facebook.").fix("Finish it in the browser, or press Stop."));
-    };
-    let instagram = posting.instagram.clone();
-    let result = blocking(move || {
-        let open = |url: &str| -> anyhow::Result<()> {
-            guard::check_web_address(url)?;
-            tracing::info!("opening the Facebook login in the browser");
-            Ok(open_with_mac(&[url.as_ref()])?)
-        };
-        instagram.connect(&cancel, &open).map_err(problem)?;
-        Ok(instagram.status())
-    })
-    .await;
-    jobs.finish(CONNECT_JOB);
-    result
-}
-
-/// Stops a login that is waiting for Facebook.
-#[tauri::command]
-pub fn instagram_cancel_connect(jobs: State<Jobs>) -> bool {
-    jobs.cancel(CONNECT_JOB)
-}
-
-#[tauri::command]
-pub async fn instagram_remove_account(posting: State<'_, Posting>, id: String) -> Reply<Status> {
-    let instagram = posting.instagram.clone();
-    blocking(move || {
-        instagram.remove_account(&id).map_err(problem)?;
-        Ok(instagram.status())
-    })
-    .await
-}
-
-/// Asks Instagram about each connected account: a login that no longer works is marked for reconnecting.
-#[tauri::command]
-pub async fn instagram_check_accounts(posting: State<'_, Posting>) -> Reply<Vec<Account>> {
-    let instagram = posting.instagram.clone();
-    blocking(move || Ok(instagram.check_accounts())).await
-}
-
-/// The posts, of one video when `video_key` is given.
-#[tauri::command]
-pub fn instagram_posts(posting: State<Posting>, video_key: Option<String>) -> Vec<Post> {
-    posting.queue.list(video_key.as_deref())
-}
-
-/// How each posted Reel is doing: the readings kept so far, one entry per post (the window matches them to the posts by id).
-#[tauri::command]
-pub fn instagram_stats(posting: State<Posting>) -> Vec<PostStats> {
-    posting.stats.list()
-}
-
-/// The Refresh button: asks Instagram about every posted Reel now (not one asked about a few minutes ago), then gives the readings and which
-/// accounts cannot read them until they are connected again.
-#[tauri::command]
-pub async fn instagram_refresh_stats(posting: State<'_, Posting>) -> Reply<RefreshedStats> {
-    let (stats, queue, instagram) = (posting.stats.clone(), posting.queue.clone(), posting.instagram.clone());
-    blocking(move || {
-        let round = stats.refresh(&queue, &instagram, true);
-        Ok(RefreshedStats { stats: stats.list(), round })
-    })
-    .await
 }
 
 /// A post's clip facts: written down at posting, or looked up in the clip for an older post (and kept from then on).
@@ -247,49 +157,13 @@ fn recipe_of(queue: &Queue, post: &Post) -> Option<ClipFacts> {
     })
 }
 
-/// What works: which kinds of clips did best, learned from the posted Reels' numbers. A post made before the clip's facts were kept with it gets them
-/// from its clip, when that is still there (and keeps them from then on).
-#[tauri::command]
-pub async fn instagram_lessons(posting: State<'_, Posting>) -> Reply<Lessons> {
-    let (stats, queue) = (posting.stats.clone(), posting.queue.clone());
-    blocking(move || {
-        let posts = queue.list(None);
-        let readings = stats.list();
-        let inputs: Vec<Input> = posts.iter().map(|post| Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe: recipe_of(&queue, post) }).collect();
-        Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
-    })
-    .await
-}
-
-/// Boost pick: for each posted Reel, whether it is worth boosting (see `clipkit_instagram::boost_pick`).
-#[tauri::command]
-pub async fn instagram_boost_picks(posting: State<'_, Posting>) -> Reply<BoostPicks> {
-    let (stats, queue, boosts) = (posting.stats.clone(), posting.queue.clone(), posting.boosts.clone());
-    blocking(move || {
-        let posts = queue.list(None);
-        let readings = stats.list();
-        let made = boosts.list();
-        let inputs: Vec<PickInput> = posts
-            .iter()
-            .map(|post| PickInput {
-                post,
-                stats: readings.iter().find(|item| item.post_id == post.id),
-                seconds: recipe_of(&queue, post).map(|recipe| recipe.seconds).filter(|seconds| *seconds > 0.0),
-                boosts: made.iter().filter(|boost| boost.post_id == post.id).map(|boost| boost.stage).collect(),
-            })
-            .collect();
-        Ok(boost_pick::pick(&inputs, clipkit_engine::library::now()))
-    })
-    .await
-}
-
 #[derive(serde::Serialize)]
 pub struct RefreshedStats {
     pub stats: Vec<PostStats>,
     pub round: Round,
 }
 
-/// What the window sends to post a clip.
+/// What the screen sends to post a clip.
 #[derive(serde::Deserialize)]
 pub struct PostRequest {
     pub video_key: String,
@@ -303,35 +177,148 @@ pub struct PostRequest {
     pub post_at: Option<i64>,
 }
 
-/// Queues a post for each chosen account. The worker takes them up from here: the clip is exported, then sent.
-#[tauri::command]
-pub async fn instagram_post(posting: State<'_, Posting>, request: PostRequest) -> Reply<Vec<Post>> {
-    let (queue, instagram) = (posting.queue.clone(), posting.instagram.clone());
-    blocking(move || {
-        let new = NewPost {
-            video_key: request.video_key,
-            clip_id: request.clip_id,
-            title: request.title,
-            accounts: request.accounts,
-            caption: request.caption,
-            cover: request.cover,
-            share_to_feed: request.share_to_feed,
-            post_at: request.post_at,
+impl Core {
+    /// The Instagram part of Settings: the address to paste into the Meta app, the keys saved, the connected accounts.
+    pub async fn instagram_status(&self) -> Reply<Status> {
+        let instagram = self.posting.instagram.clone();
+        // Asking the Keychain starts a program, so not on the caller's thread.
+        blocking(move || Ok(instagram.status())).await
+    }
+
+    /// Keeps the App ID and App Secret in the Keychain. An empty secret keeps the one saved. Neither is logged.
+    pub async fn instagram_save_app(&self, app_id: String, app_secret: String) -> Reply<Status> {
+        let instagram = self.posting.instagram.clone();
+        blocking(move || {
+            instagram.save_app(&app_id, &app_secret).map_err(problem)?;
+            Ok(instagram.status())
+        })
+        .await
+    }
+
+    /// Logs in with Facebook: opens the person's browser, waits for the answer on the redirect address (up to five minutes, or until stopped), and
+    /// finds every Page with an Instagram account. Returns the accounts as they are now.
+    pub async fn instagram_connect(&self) -> Reply<Status> {
+        let Some(cancel) = self.jobs.start(CONNECT_JOB) else {
+            return Err(Problem::new(Code::BadInput, "A login is already waiting for Facebook.").fix("Finish it in the browser, or press Stop."));
         };
-        queue.add(new, &instagram.accounts(), instagram.is_practice()).map_err(problem)
-    })
-    .await
-}
+        let instagram = self.posting.instagram.clone();
+        let browser = self.host.browser.clone();
+        let result = blocking(move || {
+            let open = |url: &str| -> anyhow::Result<()> {
+                guard::check_web_address(url)?;
+                tracing::info!("opening the Facebook login in the browser");
+                Ok(browser.open(url)?)
+            };
+            instagram.connect(&cancel, &open).map_err(problem)?;
+            Ok(instagram.status())
+        })
+        .await;
+        self.jobs.finish(CONNECT_JOB);
+        result
+    }
 
-#[tauri::command]
-pub fn instagram_retry(posting: State<Posting>, id: String) -> Reply<Post> {
-    posting.queue.retry(&id).map_err(problem)
-}
+    /// Stops a login that is waiting for Facebook.
+    pub async fn instagram_cancel_connect(&self) -> Reply<bool> {
+        Ok(self.jobs.cancel(CONNECT_JOB))
+    }
 
-/// Takes a post off the list: cancels one that waits for its time, or clears one that is over.
-#[tauri::command]
-pub fn instagram_remove_post(posting: State<Posting>, id: String) -> Reply<bool> {
-    posting.queue.remove(&id).map_err(problem)
+    pub async fn instagram_remove_account(&self, id: String) -> Reply<Status> {
+        let instagram = self.posting.instagram.clone();
+        blocking(move || {
+            instagram.remove_account(&id).map_err(problem)?;
+            Ok(instagram.status())
+        })
+        .await
+    }
+
+    /// Asks Instagram about each connected account: a login that no longer works is marked for reconnecting.
+    pub async fn instagram_check_accounts(&self) -> Reply<Vec<Account>> {
+        let instagram = self.posting.instagram.clone();
+        blocking(move || Ok(instagram.check_accounts())).await
+    }
+
+    /// The posts, of one video when `video_key` is given.
+    pub async fn instagram_posts(&self, video_key: Option<String>) -> Reply<Vec<Post>> {
+        Ok(self.posting.queue.list(video_key.as_deref()))
+    }
+
+    /// How each posted Reel is doing: the readings kept so far, one entry per post (the screen matches them to the posts by id).
+    pub async fn instagram_stats(&self) -> Reply<Vec<PostStats>> {
+        Ok(self.posting.stats.list())
+    }
+
+    /// The Refresh button: asks Instagram about every posted Reel now (not one asked about a few minutes ago), then gives the readings and which
+    /// accounts cannot read them until they are connected again.
+    pub async fn instagram_refresh_stats(&self) -> Reply<RefreshedStats> {
+        let (stats, queue, instagram) = (self.posting.stats.clone(), self.posting.queue.clone(), self.posting.instagram.clone());
+        blocking(move || {
+            let round = stats.refresh(&queue, &instagram, true);
+            Ok(RefreshedStats { stats: stats.list(), round })
+        })
+        .await
+    }
+
+    /// What works: which kinds of clips did best, learned from the posted Reels' numbers. A post made before the clip's facts were kept with it gets them
+    /// from its clip, when that is still there (and keeps them from then on).
+    pub async fn instagram_lessons(&self) -> Reply<Lessons> {
+        let (stats, queue) = (self.posting.stats.clone(), self.posting.queue.clone());
+        blocking(move || {
+            let posts = queue.list(None);
+            let readings = stats.list();
+            let inputs: Vec<Input> = posts.iter().map(|post| Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe: recipe_of(&queue, post) }).collect();
+            Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
+        })
+        .await
+    }
+
+    /// Boost pick: for each posted Reel, whether it is worth boosting (see `clipkit_instagram::boost_pick`).
+    pub async fn instagram_boost_picks(&self) -> Reply<BoostPicks> {
+        let (stats, queue, boosts) = (self.posting.stats.clone(), self.posting.queue.clone(), self.posting.boosts.clone());
+        blocking(move || {
+            let posts = queue.list(None);
+            let readings = stats.list();
+            let made = boosts.list();
+            let inputs: Vec<PickInput> = posts
+                .iter()
+                .map(|post| PickInput {
+                    post,
+                    stats: readings.iter().find(|item| item.post_id == post.id),
+                    seconds: recipe_of(&queue, post).map(|recipe| recipe.seconds).filter(|seconds| *seconds > 0.0),
+                    boosts: made.iter().filter(|boost| boost.post_id == post.id).map(|boost| boost.stage).collect(),
+                })
+                .collect();
+            Ok(boost_pick::pick(&inputs, clipkit_engine::library::now()))
+        })
+        .await
+    }
+
+    /// Queues a post for each chosen account. The worker takes them up from here: the clip is exported, then sent.
+    pub async fn instagram_post(&self, request: PostRequest) -> Reply<Vec<Post>> {
+        let (queue, instagram) = (self.posting.queue.clone(), self.posting.instagram.clone());
+        blocking(move || {
+            let new = NewPost {
+                video_key: request.video_key,
+                clip_id: request.clip_id,
+                title: request.title,
+                accounts: request.accounts,
+                caption: request.caption,
+                cover: request.cover,
+                share_to_feed: request.share_to_feed,
+                post_at: request.post_at,
+            };
+            queue.add(new, &instagram.accounts(), instagram.is_practice()).map_err(problem)
+        })
+        .await
+    }
+
+    pub async fn instagram_retry(&self, id: String) -> Reply<Post> {
+        self.posting.queue.retry(&id).map_err(problem)
+    }
+
+    /// Takes a post off the list: cancels one that waits for its time, or clears one that is over.
+    pub async fn instagram_remove_post(&self, id: String) -> Reply<bool> {
+        self.posting.queue.remove(&id).map_err(problem)
+    }
 }
 
 #[cfg(test)]
