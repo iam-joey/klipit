@@ -38,11 +38,23 @@ pub struct Source {
 
 /// Every source and whether it is ready, without going on the internet.
 pub fn list() -> Vec<Source> {
-    list_with(|service| service.key().is_some(), ModelSpec::installed)
+    let mut sources = list_with(|service| service.key().is_some(), ModelSpec::installed);
+    // Only for the browser tests (CLIPKIT_FAKE_SPEECH): a source that is always ready, and the one used.
+    if super::fake::enabled() {
+        for source in &mut sources {
+            source.is_default = false;
+        }
+        sources.insert(0, Source { id: super::fake::ID, label: "Test speech", kind: Kind::Local, ready: true, problem: None, is_default: true, good_for: "Only for tests", approx_mb: None });
+    }
+    sources
 }
 
 /// The id of the source to transcribe with: the one chosen in the settings when it is ready, otherwise the first that is.
 pub fn default_source() -> Result<&'static str> {
+    // Only for the browser tests (CLIPKIT_FAKE_SPEECH).
+    if super::fake::enabled() {
+        return Ok(super::fake::ID);
+    }
     let sources = list();
     let chosen = crate::settings::load().speech_model;
     let chosen = chosen.and_then(|id| {

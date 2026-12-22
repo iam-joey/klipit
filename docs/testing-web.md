@@ -1,0 +1,65 @@
+# Testing the web app in a browser
+
+`npm run test:e2e` (in `apps/desktop`) drives the real web UI in a real browser (Chromium, through Playwright) against the real
+`clipkit-server`. Nothing is mocked in the page or the server except the two things that cost money or need a big download: the model
+that picks clips and the speech-to-text (below).
+
+## Running it
+
+```sh
+cd apps/desktop
+npm install
+npx playwright install --only-shell chromium     # once: about 220 MB
+npm run test:e2e
+```
+
+- The browser goes to `PLAYWRIGHT_BROWSERS_PATH` when that is set, otherwise to Playwright's own cache folder
+  (`~/Library/Caches/ms-playwright` on a Mac). Only the headless shell is needed (`--only-shell`): about 220 MB, against about 600 MB
+  for the full Chromium and its headless shell together.
+- `ffmpeg` has to be on the PATH (it makes the 90-second test video, once, in the system's temporary folder).
+- The suite builds `dist-web` and `clipkit-server` itself (`npm run build:web`, `cargo build -p clipkit-server`), starts the server on port
+  `47861` (`E2E_PORT`) with a token (`E2E_TOKEN`, default `e2e-token`) and a temporary `CLIPKIT_HOME`, and stops it and deletes the home at
+  the end. The first run compiles the server, which takes minutes; later runs take seconds to build.
+- `E2E_SKIP_BUILD=1` skips the web build (the server is still built; cargo does nothing when it is up to date). `E2E_KEEP=1` keeps the
+  temporary home (logs and all) for a look after a failure. `npx playwright test e2e/flow.spec.ts` runs one file.
+- Use a `CARGO_TARGET_DIR` that no other checkout builds into. Checkouts that share one target folder overwrite each other's
+  `clipkit-server` there, and the suite would then run someone else's server. (The suite copies the program it built to its temporary
+  folder right away, but a build of another checkout that is "up to date" in the shared folder can still hand back the wrong one.)
+
+The suite (10 tests) runs in about 2.5 minutes once the server is built (one browser, one server, one test after another; two of the
+tests wait for a real job of about 40 seconds).
+
+## No paid service, nothing of the person's
+
+The test server is started with `CLIPKIT_FAKE_PICKER=1` and `CLIPKIT_FAKE_SPEECH=1`, both test-only switches that do nothing when unset:
+
+- `CLIPKIT_FAKE_PICKER` puts a test model (`crates/engine/src/model/fake.rs`) first among the thinking models. It reads the prompts the
+  engine really sends, answers "what kind of video" with podcast, and for each window of the transcript returns one clip built from what
+  the window's schema requires (about 40 seconds, from the second sentence). Every other question (names to proofread, titles to check)
+  is refused as a busy model would, which the engine copes with. So the real picking code runs: windows, ranking, the checks that drop
+  clips, layouts, captions, rendering and export.
+- `CLIPKIT_FAKE_SPEECH` (`crates/engine/src/speech/fake.rs`) makes the transcript from a script of distinct sentences timed over the
+  length of the sound. The test video is a moving test picture and a tone, so it has no speech to hear.
+- `CLIPKIT_FAKE_SLOW_MS` (the suite sets 2500) makes both take a few seconds, so that a job can be looked at while it runs.
+- The server also gets `CLIPKIT_SECRET_STORE=file`, a throw-away passphrase and an empty key for every service, so that no key the person
+  saved in their Keychain or environment can be read, and exports go inside the temporary home.
+
+## What it covers
+
+| File | Scenario |
+|---|---|
+| `auth.spec.ts` | No token: the page loads and asks for the token (the page is public, `/api/...` is not); a wrong token brings the screen back saying so; `/?token=` loads the app, sets an HttpOnly cookie and leaves the address clean; pasting the right token gets in. |
+| `flow.spec.ts` | Upload by the file chooser, Find clips, progress bars that only move forward, the transcript arriving on the event stream while the job runs, the clips on Results, a clip's video served with `Range` (206) and playing (duration, no error), Export, the Download link answering 200 with `Content-Disposition: attachment`, and the browser's download event. Dropping a file on the page: an upload with a visible progress bar that fills the link box. |
+| `screens.spec.ts` | Style Studio on a clip: the preview and the tiles are drawn from the clip's picture (not blank, not black, none failed). Settings: loads, no Show in Finder / updates / logs folder / licence-folder buttons, the folder chooser is the "Folder on the server" dialog. Posted with no Instagram: its empty state, no error. |
+| `reload.spec.ts` | Reload in the middle of a job: Results comes back with the job's progress and finishes. Server killed and started again: the page opens a new event stream and hears a job started afterwards, with no reload. |
+
+Every test also fails on any console error, uncaught page error, failed request or 4xx/5xx answer (`fixtures.ts`), unless the test says
+that it expects one (a refused token, a server that is down).
+
+## What it does not cover
+
+- Instagram, Meta and YouTube (the suite never reaches them). The Posted screen is only seen with nothing posted.
+- The real model's and the real speech model's answers (see above for what the fakes do). That check is done by hand, with Whisper and
+  Claude Code on a Mac.
+- Other browsers (Safari, Firefox) and phones. Playwright's Chromium plays H.264, which is what the clips are.
+- Long videos and many jobs at once.

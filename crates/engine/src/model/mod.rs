@@ -8,6 +8,7 @@
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod fake;
 pub mod prices;
 pub mod schema;
 
@@ -253,8 +254,13 @@ impl Default for AskOptions {
 /// Every provider Clipkit knows, in the order it prefers them: the user's
 /// subscriptions first, then the API services they have configured.
 pub fn providers() -> Vec<Box<dyn ModelProvider>> {
-    let mut list: Vec<Box<dyn ModelProvider>> =
-        vec![Box::new(claude::ClaudeCode), Box::new(codex::Codex)];
+    let mut list: Vec<Box<dyn ModelProvider>> = Vec::new();
+    // Only for the browser tests: never on unless CLIPKIT_FAKE_PICKER is set.
+    if fake::enabled() {
+        list.push(Box::new(fake::FakePicker));
+    }
+    list.push(Box::new(claude::ClaudeCode));
+    list.push(Box::new(codex::Codex));
     list.extend(
         api::configured()
             .into_iter()

@@ -287,12 +287,16 @@ async fn an_upload_is_kept_in_the_uploads_folder_and_can_be_shown() {
 async fn a_server_with_a_token_answers_only_those_who_have_it() {
     use clipkit_app::Events;
     let h = harness("token", Some("s3cret"));
-    for uri in ["/api/health", "/", "/api/file?path=/etc/hosts", "/api/events"] {
+    for uri in ["/api/health", "/api/file?path=/etc/hosts", "/api/events"] {
         let (status, _, bytes) = send(&h.app, get(uri)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
         assert_eq!(json_of(&bytes)["code"], "not_signed_in");
     }
     assert_eq!(send(&h.app, cmd("nothing", "{}")).await.0, StatusCode::UNAUTHORIZED);
+    // The page itself is shown without the token (it is what asks for it); a path of the API under it is not.
+    let (status, _, bytes) = send(&h.app, get("/")).await;
+    assert_eq!((status, bytes.as_slice()), (StatusCode::OK, b"<h1>Clipkit</h1>".as_slice()));
+    assert_eq!(send(&h.app, get("/api/nothing")).await.0, StatusCode::UNAUTHORIZED);
     // The Authorization header.
     let bearer = |token: &str| Request::get("/api/health").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap();
     assert_eq!(send(&h.app, bearer("s3cret")).await.0, StatusCode::OK);
@@ -302,7 +306,8 @@ async fn a_server_with_a_token_answers_only_those_who_have_it() {
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/"));
     let cookie = headers[header::SET_COOKIE].to_str().unwrap().to_string();
     assert!(cookie.starts_with("clipkit_token=s3cret;") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"), "{cookie}");
-    assert_eq!(send(&h.app, get("/?token=wrong")).await.0, StatusCode::UNAUTHORIZED);
+    let (status, headers, _) = send(&h.app, get("/?token=wrong")).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap(), headers.get(header::SET_COOKIE).is_none()), (StatusCode::SEE_OTHER, "/?wrong_token=1", true));
     // The cookie alone is enough, which is all that an event stream can send.
     let with_cookie = |uri: &str| Request::get(uri).header(header::COOKIE, "other=1; clipkit_token=s3cret").body(Body::empty()).unwrap();
     assert_eq!(send(&h.app, with_cookie("/api/health")).await.0, StatusCode::OK);

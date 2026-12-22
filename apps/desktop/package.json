@@ -16,7 +16,8 @@
     "tauri:build": "node scripts/build-app.mjs",
     "tauri:build:mine": "CLIPKIT_MUSIC=1 node scripts/build-app.mjs",
     "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs && node scripts/bundle-music.mjs",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
@@ -25,6 +26,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.10.0",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.13",

@@ -14,6 +14,8 @@ import type { Problem } from "../bridge/types";
 /** "Paste your Clipkit token": shown when the server answered 401. The server sets its cookie when the page is opened with `/?token=…`, so that is where this goes. */
 export function TokenScreen() {
   const [value, setValue] = useState("");
+  // The server sends a token it refused back here with this mark.
+  const refused = new URLSearchParams(window.location.search).has("wrong_token");
   const submit = () => {
     const token = value.trim();
     if (!token) return;
@@ -24,6 +26,7 @@ export function TokenScreen() {
     <div className="page" style={{ maxWidth: 480, margin: "80px auto" }}>
       <h2>Paste your Clipkit token</h2>
       <p className="muted">This Clipkit server asks for a token before it lets you in. It was printed when the server started.</p>
+      {refused ? <div className="notice error" role="alert">That token is not the right one. Check it and try again.</div> : null}
       <form className="row" onSubmit={(event) => (event.preventDefault(), submit())}>
         <input className="field grow" type="password" aria-label="Clipkit token" autoFocus autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} />
         <Button variant="primary" type="submit" disabled={!value.trim()}>

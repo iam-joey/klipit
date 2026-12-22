@@ -38,6 +38,16 @@ describe("web: token screen", () => {
   });
 });
 
+describe("web: a refused token", () => {
+  it("says so when the server sent the token back with the mark", async () => {
+    vi.stubGlobal("location", { ...window.location, search: "?wrong_token=1" });
+    render(<TokenGate><p>the app</p></TokenGate>);
+    notifyUnauthorized();
+    expect((await screen.findByRole("alert")).textContent).toContain("That token is not the right one");
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("web: swaps for desktop-only actions", () => {
   const withBridge = (node: React.ReactNode) => render(<BridgeProvider bridge={createMockBridge("ready", { fast: true, freeze: true })}><DownloadsProvider>{node}</DownloadsProvider></BridgeProvider>);
 
