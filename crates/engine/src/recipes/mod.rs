@@ -1114,6 +1114,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), text);
     }
 
+    #[cfg(feature = "private-music")]
     #[test]
     fn a_preset_puts_a_song_of_the_music_folder_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
         crate::process::with_home("preset-music", || {

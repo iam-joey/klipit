@@ -11,6 +11,7 @@ import { InstagramCard } from "./InstagramCard";
 import { BoostLimitCard } from "./posted/BoostLimitCard";
 import { StorageCard } from "./StorageCard";
 import { UsageCard } from "./Usage";
+import { musicEnabled } from "../lib/flags";
 
 /** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
 function useSettings(setProblem: (problem: Problem | null) => void) {
@@ -228,14 +229,16 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           ) : null}
           <Button onClick={() => void chooseFolder()}>Choose…</Button>
         </Setting>
-        <Setting title="My music folder" help={<MusicFolderHelp folder={settings.music_folder} status={music} />}>
-          {settings.music_folder ? (
-            <Button variant="plain" onClick={() => update({ music_folder: null })}>
-              Remove
-            </Button>
-          ) : null}
-          <Button onClick={() => void chooseMusicFolder()}>Choose…</Button>
-        </Setting>
+        {musicEnabled() ? (
+          <Setting title="My music folder" help={<MusicFolderHelp folder={settings.music_folder} status={music} />}>
+            {settings.music_folder ? (
+              <Button variant="plain" onClick={() => update({ music_folder: null })}>
+                Remove
+              </Button>
+            ) : null}
+            <Button onClick={() => void chooseMusicFolder()}>Choose…</Button>
+          </Setting>
+        ) : null}
         <Setting title="Swear words" help="Nothing is censored unless you choose it. This is the starting choice for new videos; you can change it for one video in More options, or for all its clips on the Results screen.">
           <SwearSelect label="Swear words" value={settings.swears} onChange={(swears) => update({ swears })} />
         </Setting>

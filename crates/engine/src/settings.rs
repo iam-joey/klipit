@@ -165,6 +165,9 @@ impl Settings {
 
 /// The music folder chosen in the settings kept in `home`, if any.
 pub fn music_folder(home: &std::path::Path) -> Option<PathBuf> {
+    if !cfg!(feature = "private-music") {
+        return None;
+    }
     paths::read_json::<Settings>(&home.join(FILE))?.music_folder
 }
 

@@ -1,0 +1,30 @@
+# What the public release leaves out. Read by scripts/oss-export.sh; every line is one of the "remove" entries of docs/oss/audit.md.
+# A line ending in / is a folder (everything under it); any other line is a path or a shell pattern (* matches across folders).
+# Blank lines and lines starting with # are ignored.
+
+# --- the founder's music: songs, votes, tags, the pack and drop tools, the synthetic beds -----------------
+sounds/music/
+sounds/make_music.py
+scripts/music-folder-pack.sh
+crates/engine/examples/song_drops.rs
+crates/engine/src/music/songs.rs
+crates/engine/src/music/suggested.rs
+
+# --- research: reel studies, downloaded-reel tooling, creator pages, a GPL song-identification experiment -----
+research/
+docs/research/
+
+# --- clip files made from other people's test videos -------------------------------------------------------
+examples/
+
+# --- release and hosting details of the private repository / the founder's accounts -------------------------
+docs/RELEASING.md
+site/
+
+# --- the export tooling itself and the audit (they name the private files) ---------------------------------
+oss-exclude.txt
+scripts/oss-export.sh
+scripts/oss-replace.txt
+scripts/oss-denylist.txt
+scripts/oss-scan-allow.txt
+docs/oss/audit.md

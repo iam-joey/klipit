@@ -5,6 +5,7 @@
 import { heightOf, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import { leadOf, type Lead } from "@captions/played.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
+import { musicEnabled } from "./flags";
 
 /** How a background picture of the app's own is named until the screen has its file (`art:head`). */
 export const ART = "art:";
@@ -97,7 +98,7 @@ export const optionsFor = (group: StyleGroup, kind: StyleKind): StyleOption[] =>
 export const isPickable = (option: StyleOption, kind: StyleKind): boolean => option.status === "ready" && option.applies.includes(kind);
 
 /** The sections the screen offers as steps: those the list offers that have something to show for a video of the catalog's kind. (The cards and the moves are not offered: the templates set them.) */
-export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.offered !== false && section.groups.some((group) => optionsFor(group, kindOf(catalog)).length > 0));
+export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.offered !== false && (section.id !== "music" || musicEnabled()) && section.groups.some((group) => optionsFor(group, kindOf(catalog)).length > 0));
 
 /** Whether a group matters with the choice as it is (`StyleGroup.when`): where the title sits only when there is a title, how the card comes in only when the clip ends on one. */
 export const groupMatters = (group: StyleGroup, choice: StyleChoice): boolean => Object.entries(group.when ?? {}).every(([other, options]) => options!.includes(choice[other as StyleGroupId]));

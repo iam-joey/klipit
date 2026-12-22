@@ -8,6 +8,7 @@ pub mod extend;
 pub mod guard;
 pub mod mcp;
 pub mod more;
+#[cfg(feature = "private-music")]
 pub mod music;
 pub mod post;
 pub mod preview;

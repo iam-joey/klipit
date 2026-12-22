@@ -29,6 +29,7 @@ import { Transcript } from "./results/Transcript";
 import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
 import { useInstagramPosts } from "./results/useInstagramPosts";
 import { useResults } from "./results/useResults";
+import { musicEnabled } from "../lib/flags";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
 
@@ -280,15 +281,17 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
             </label>
             {/* Music on or off for every clip, right here: the same as the switch in "Change the look of all clips" at the bottom. With no music
                 folder there is no song to give, so turning it on asks for the folder first. */}
-            <Switch
-              checked={cards.some((card) => card.music_on)}
-              disabled={active}
-              label="Music"
-              onChange={(on) => {
-                if (on && !hasMusicFolder) chooseMusicFolder();
-                else if (key) void start(() => bridge.restyle(key, { music: on }));
-              }}
-            />
+            {musicEnabled() ? (
+              <Switch
+                checked={cards.some((card) => card.music_on)}
+                disabled={active}
+                label="Music"
+                onChange={(on) => {
+                  if (on && !hasMusicFolder) chooseMusicFolder();
+                  else if (key) void start(() => bridge.restyle(key, { music: on }));
+                }}
+              />
+            ) : null}
             {/* The best few seconds first, then the clip from its start, on every clip (the engine picks the moment when a clip has none). */}
             <Switch
               checked={cards.some((card) => card.hook_on)}

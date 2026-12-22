@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::beats::{analyse, Analysis, LISTEN_SECONDS};
 use super::dsp::{decode, mono, RATE};
 use super::mood::Mood;
+#[cfg(feature = "private-music")]
 use super::songs;
 use crate::clips::ClipFile;
 use crate::{paths, settings};
@@ -151,6 +152,10 @@ impl Library {
     /// The person's music folder and whether it is the development test library: the one the settings name, or in a development
     /// build `CLIPKIT_MUSIC_TEST` when it is set. `None`: no music.
     pub fn music_folder(home: &Path) -> Option<(PathBuf, bool)> {
+        // The public build has no music: no folder is ever read.
+        if !cfg!(feature = "private-music") {
+            return None;
+        }
         // Unit tests see only what they are given, whatever the shell they run from has set.
         #[cfg(debug_assertions)]
         if let Some(test) = std::env::var_os(TEST_ENV).filter(|_| !cfg!(test)) {
@@ -162,6 +167,10 @@ impl Library {
     /// The tracks that ship with the app, the person's own in `home` (which replace a shipped one of the same id) and the music folder's
     /// songs; only the last are `mine`, the ones chosen for a clip.
     pub fn open(home: &Path) -> Result<Self> {
+        // The public build has no music: an empty library, so no bed or song is ever found.
+        if !cfg!(feature = "private-music") {
+            return Ok(Self::default());
+        }
         let folder = Self::music_folder(home);
         Self::open_with(home, folder.as_ref().map(|(folder, test)| (folder.as_path(), *test)))
     }
@@ -194,9 +203,12 @@ impl Library {
     fn songs_in(home: &Path, folder: &Path, test: bool) -> Result<Vec<Listed>> {
         let mut songs = Self::load(folder)?.tracks;
         let listed: Vec<String> = songs.iter().map(|listed| listed.track.file.clone()).collect();
+        #[cfg(feature = "private-music")]
         if test {
             songs.retain(|listed| !listed.track.is_private() || songs::find(&listed.track.id).is_some());
         }
+        #[cfg(not(feature = "private-music"))]
+        let _ = test;
         let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
             .into_iter()
             .flatten()
@@ -393,7 +405,7 @@ pub fn analysis(home: &Path, file: &Path) -> Result<Analysis> {
     Ok(found)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "private-music"))]
 mod tests {
     use super::*;
     use crate::process::scratch;

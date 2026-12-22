@@ -8,6 +8,7 @@ use super::tools::Tool;
 pub fn tools() -> Vec<Tool> {
     let mut tools = Vec::new();
     tools.extend(super::extend::tools());
+    #[cfg(feature = "private-music")]
     tools.extend(super::music::tools());
     tools.extend(super::post::tools());
     tools

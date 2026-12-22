@@ -16,7 +16,7 @@ KEEP_RESULT = ["type", "subtype", "is_error", "result", "usage", "total_cost_usd
 
 
 def clean(text):
-    text = text.replace("/Users/joey", "/Users/someone")
+    text = re.sub(r"/Users/[A-Za-z0-9._-]+", "/Users/someone", text)
     return re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "00000000-0000-4000-8000-000000000000", text)
 
 

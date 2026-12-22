@@ -27,5 +27,5 @@ export default defineConfig(({ mode }) => ({
     proxy: { "/api": { target: process.env.CLIPKIT_SERVER ?? "http://127.0.0.1:47820", changeOrigin: false } },
   },
   build: { target: "safari15", outDir: mode === "web" ? "dist-web" : "dist", emptyOutDir: true },
-  test: { environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
+  test: { env: { VITE_CLIPKIT_MUSIC: "1" }, environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
 }));

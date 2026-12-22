@@ -22,7 +22,9 @@ mod mood;
 pub mod card;
 pub mod run;
 pub mod select;
+#[cfg(feature = "private-music")]
 pub mod songs;
+#[cfg(feature = "private-music")]
 pub mod suggested;
 
 pub use beats::{align, analyse, nearest, snap, Analysis};
@@ -78,7 +80,7 @@ pub fn beats_on_clip(analysis: &Analysis, music: &Music, clip_seconds: f64) -> V
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "private-music"))]
 mod tests {
     use super::*;
 
@@ -113,7 +115,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "private-music"))]
 pub(crate) mod testing {
     use std::path::{Path, PathBuf};
 

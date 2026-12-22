@@ -138,7 +138,7 @@ fn text(song_pick: &Pick, backup: Option<&Pick>, start_line: &str, volume: u32) 
     lines.join("\n")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "private-music"))]
 mod tests {
     use super::*;
     use crate::clips::Music;

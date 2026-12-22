@@ -779,6 +779,7 @@ mod tests {
         adult.blur_mature = Some(false);
         let shown = super::card(&adult, &row, Path::new("/nowhere"));
         assert!(shown.mature.len() == 1 && !shown.blur_mature);
+        #[cfg(feature = "private-music")]
         with_home("results-card-song", || {
             crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
             clip.music = Some(crate::clips::Music::new("one"));

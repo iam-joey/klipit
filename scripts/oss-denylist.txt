@@ -1,0 +1,15 @@
+# Extended regular expressions (grep -E) that must not appear anywhere in the exported tree. One per line. Case-insensitive.
+iam-joey
+darushyam
+\bjoey\b
+Users/joey
+t3-scratch
+\bklipit\b
+100\.87\.
+Aloboi
+Ravyn Lenae
+Max Richter
+ICEDMANE
+songs\.json
+suggested_songs
+music\.zip

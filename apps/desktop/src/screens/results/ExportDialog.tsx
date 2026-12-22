@@ -6,6 +6,7 @@ import { toProblem } from "../../lib/problem";
 import { plural, sizeNote } from "../../lib/results";
 import { Button } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
+import { musicEnabled } from "../../lib/flags";
 
 const SONGS: { id: ExportSongs; label: string; note: string }[] = [
   { id: "with", label: "With song", note: "The clip's song is mixed under the voice. Ready to post." },
@@ -67,15 +68,17 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
           </button>
         ))}
       </div>
-      <div className="sizes" role="radiogroup" aria-label="Music">
-        {SONGS.map((option) => (
-          <button key={option.id} type="button" role="radio" aria-checked={songs === option.id} className="size" onClick={() => setSongs(option.id)}>
-            <strong>{option.label}</strong>
-            <span className="muted small">{option.note}</span>
-          </button>
-        ))}
-      </div>
-      {!hasMusicFolder ? (
+      {musicEnabled() ? (
+        <div className="sizes" role="radiogroup" aria-label="Music">
+          {SONGS.map((option) => (
+            <button key={option.id} type="button" role="radio" aria-checked={songs === option.id} className="size" onClick={() => setSongs(option.id)}>
+              <strong>{option.label}</strong>
+              <span className="muted small">{option.note}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {musicEnabled() && !hasMusicFolder ? (
         <div className="row spread">
           <p className="muted small">No music folder is set, so these clips have no song: they export with the voice alone. Choose a folder of your songs to put one under each clip.</p>
           <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>
@@ -94,7 +97,7 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
           <div>{trouble} Press Change… to choose another folder.</div>
         </div>
       ) : null}
-      <p className="muted small">Each clip gets its own folder with its video, cover picture, caption, and a small text file with the song, where to start it and how loud. If you change the folder, clips you exported before stay in the old one.</p>
+      <p className="muted small">Each clip gets its own folder with its video, cover picture and caption{musicEnabled() ? ", and a small text file with the song, where to start it and how loud" : ""}. If you change the folder, clips you exported before stay in the old one.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" disabled={place === null || trouble !== null} onClick={() => onExport(size, songs)}>
