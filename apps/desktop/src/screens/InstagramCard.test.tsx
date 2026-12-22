@@ -97,4 +97,37 @@ describe("Settings → Instagram", () => {
     const steps = screen.getAllByRole("listitem").filter((item) => item.closest("ol"));
     expect(steps[1].textContent).toContain("instagram_manage_insights");
   });
+
+  it("on a web server that is not on https, says so, shows the address to fix, and does not offer Connect", async () => {
+    open("http");
+    expect(await screen.findByLabelText("Redirect address")).toHaveProperty("textContent", "http://macmini.tail1234.ts.net:47820/instagram/callback");
+    const notice = screen.getByRole("alert", { name: "Redirect address problem" });
+    expect(notice.textContent).toContain("only accepts https");
+    expect(notice.textContent).toContain("--public-url");
+    expect((screen.getByRole("button", { name: "Connect Instagram" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows no address warning when the address is fine", async () => {
+    open("keys");
+    await screen.findByLabelText("Redirect address");
+    expect(screen.queryByRole("alert", { name: "Redirect address problem" })).toBeNull();
+  });
+
+  it("looks at the accounts again when the login page in the other tab says it is done", async () => {
+    const { bridge } = open("keys");
+    expect(await screen.findByText("No Instagram account is connected")).toBeTruthy();
+    await bridge.instagramConnect();
+    expect(screen.queryByText("2 accounts connected")).toBeNull();
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "instagram-login", ok: true }, origin: window.location.origin }));
+    expect(await screen.findByText("2 accounts connected")).toBeTruthy();
+  });
+
+  it("ignores a message from another site", async () => {
+    const { bridge } = open("keys");
+    expect(await screen.findByText("No Instagram account is connected")).toBeTruthy();
+    await bridge.instagramConnect();
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "instagram-login", ok: true }, origin: "https://evil.example" }));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText("2 accounts connected")).toBeNull();
+  });
 });

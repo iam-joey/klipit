@@ -32,7 +32,7 @@ pub fn run() {
             clipkit_engine::logging::log_start(clipkit_engine::brand::name(), &version);
             // The folders the app keeps its files in, the runner and the Instagram worker are the core's.
             let host = Host::new(Arc::new(events::WindowEvents(app.handle().clone())), Arc::new(events::MacBrowser));
-            app.manage(Core::start(Config { version, public_url: None }, host)?);
+            app.manage(Core::start(Config { version, web: None }, host)?);
             // The window may show a preview or a picture from any video's work folder, and nothing else of the disk.
             app.asset_protocol_scope().allow_directory(clipkit_engine::paths::videos_dir(), true)?;
             menu::install(app.handle())?;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { InstagramAccount, InstagramStatus, Problem } from "../bridge/types";
 import { useBridge } from "../context";
+import { onInstagramLogin } from "../lib/loginChannel";
 import { toProblem } from "../lib/problem";
 import { Badge, Button, Card, ErrorNotice } from "../ui";
 
@@ -72,6 +73,15 @@ export function InstagramCard() {
       current = false;
     };
   }, [bridge, fail]);
+
+  // The login's last page (in the tab Facebook sent the browser to) says it is done: look at the accounts again.
+  useEffect(
+    () =>
+      onInstagramLogin(() => {
+        bridge.instagramStatus().then((found) => setStatus(found), () => {});
+      }),
+    [bridge],
+  );
 
   if (!status) {
     return <Card>{problem ? <ErrorNotice problem={problem} /> : <p className="muted">Looking at Instagram…</p>}</Card>;
@@ -161,6 +171,12 @@ export function InstagramCard() {
               {copied ? "Copied" : "Copy"}
             </Button>
           </div>
+          {!status.redirect_ok ? (
+            <div className="notice" role="alert" aria-label="Redirect address problem">
+              <div className="notice-title">This address cannot be used yet</div>
+              <div>{status.redirect_problem ?? "Facebook only accepts https addresses."} See docs/self-host-https.md for the steps.</div>
+            </div>
+          ) : null}
         </div>
 
         <details className="ig-how" open={status.accounts.length === 0}>
@@ -181,7 +197,7 @@ export function InstagramCard() {
           {connecting ? (
             <Button onClick={() => void bridge.instagramCancelConnect()}>Stop</Button>
           ) : (
-            <Button variant="primary" disabled={!keysSaved} onClick={() => void connect()}>
+            <Button variant="primary" disabled={!keysSaved || !status.redirect_ok} onClick={() => void connect()}>
               {status.accounts.length === 0 ? "Connect Instagram" : "Connect more accounts"}
             </Button>
           )}

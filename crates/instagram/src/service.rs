@@ -53,6 +53,45 @@ pub struct Status {
     /// The practice mode: a stand-in for Meta, nothing really posted.
     pub practice: bool,
     pub scopes: Vec<&'static str>,
+    /// Whether Facebook can send the browser back to `redirect_url` (https, or this machine). When not, `redirect_problem` says why and how to fix it.
+    pub redirect_ok: bool,
+    pub redirect_problem: Option<String>,
+    /// The server answers the login itself (the web app), instead of the desktop app's own listener.
+    pub web: bool,
+}
+
+/// How the web app is reached, for the Facebook login's way back.
+#[derive(Debug, Clone, Default)]
+pub struct WebLogin {
+    /// `--public-url`: where the server is reached from outside (`https://clipkit.example.com`).
+    pub public_url: Option<String>,
+    /// `--trust-proxy`: a reverse proxy sets `X-Forwarded-Proto`/`Host`, so the address of the request may stand in for `public_url`.
+    pub trust_proxy: bool,
+    /// The port the server itself listens on (the address used when it is only reached on this machine).
+    pub port: u16,
+}
+
+/// How a request reached the server: its address as the browser typed it, and whether a trusted proxy vouched for it.
+#[derive(Debug, Clone)]
+struct Origin {
+    url: String,
+    trusted: bool,
+}
+
+/// What Facebook's way back shows the person.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginPage {
+    pub status: u16,
+    pub connected: bool,
+    pub title: String,
+    pub text: String,
+}
+
+/// A login waiting for Facebook's answer in the web app.
+struct Pending {
+    state: String,
+    code_tx: Option<std::sync::mpsc::Sender<Result<String, Problem>>>,
+    done_rx: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
 }
 
 pub struct Instagram {
@@ -65,6 +104,10 @@ pub struct Instagram {
     port: u16,
     /// The address Facebook sends the browser back to, when it is not `localhost:<port>` (the web app behind a public address).
     redirect: Option<String>,
+    /// The web app: the login's way back is a route of the server, answered in this process (see [`Instagram::complete_login`]).
+    web: Option<WebLogin>,
+    origin: Mutex<Option<Origin>>,
+    pending: Mutex<Option<Pending>>,
 }
 
 fn refused(message: impl Into<String>) -> Problem {
@@ -104,7 +147,7 @@ impl Instagram {
 
     /// With the accounts kept in `file`.
     pub fn with(client: Client, secrets: Arc<dyn SecretStore>, file: PathBuf, practice: bool) -> Self {
-        Self { client, secrets, file, accounts: Mutex::new(()), practice, port: crate::REDIRECT_PORT, redirect: None }
+        Self { client, secrets, file, accounts: Mutex::new(()), practice, port: crate::REDIRECT_PORT, redirect: None, web: None, origin: Mutex::new(None), pending: Mutex::new(None) }
     }
 
     pub fn on_port(mut self, port: u16) -> Self {
@@ -119,9 +162,101 @@ impl Instagram {
         self
     }
 
+    /// The web app: the login comes back to the server's own `/instagram/callback`, answered by [`Self::complete_login`].
+    pub fn with_web(mut self, web: WebLogin) -> Self {
+        self.web = Some(web);
+        self
+    }
+
+    /// Says how the request that is being answered reached the server (`https://host`), for the redirect address when there is no
+    /// `--public-url`. `trusted`: it comes from a proxy the person said to trust, so its scheme can be believed.
+    pub fn note_origin(&self, url: &str, trusted: bool) {
+        *self.origin.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Origin { url: url.trim_end_matches('/').to_string(), trusted });
+    }
+
+    fn origin(&self) -> Option<Origin> {
+        self.origin.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
     /// The address the Facebook login sends the browser back to.
     pub fn redirect_url(&self) -> String {
+        if let Some(web) = &self.web {
+            if let Some(public) = &web.public_url {
+                return crate::redirect_url_at(public);
+            }
+            if web.trust_proxy {
+                if let Some(origin) = self.origin().filter(|origin| origin.trusted) {
+                    return crate::redirect_url_at(&origin.url);
+                }
+            }
+            return format!("http://localhost:{}{}", web.port, crate::REDIRECT_PATH);
+        }
         self.redirect.clone().unwrap_or_else(|| format!("http://localhost:{}{}", self.port, crate::REDIRECT_PATH))
+    }
+
+    /// Whether Facebook can use [`Self::redirect_url`]: it accepts https, and plain http only for this machine. Says how to fix it when not.
+    pub fn redirect_check(&self) -> Result<(), Problem> {
+        let url = self.redirect_url();
+        let (scheme, rest) = url.split_once("://").unwrap_or(("http", &url));
+        let host = rest.split('/').next().unwrap_or_default();
+        let host = host.strip_prefix('[').map_or_else(|| host.rsplit_once(':').map_or(host, |(name, _)| name), |inner| inner.split(']').next().unwrap_or_default());
+        let loopback = host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback());
+        if scheme.eq_ignore_ascii_case("http") && !loopback {
+            return Err(refused(format!("Facebook only accepts https addresses to come back to, and this one is {url}."))
+                .fix("Reach Clipkit over https (docs/self-host-https.md: Tailscale HTTPS, or Caddy with your own domain) and start the server with --public-url https://your-address."));
+        }
+        // On this machine's own address while the browser is somewhere else: Facebook would send it back to the browser's own localhost.
+        if let (Some(web), Some(origin)) = (&self.web, self.origin()) {
+            let seen = origin.url.split_once("://").map_or(origin.url.as_str(), |(_, rest)| rest);
+            let seen = seen.strip_prefix('[').map_or_else(|| seen.rsplit_once(':').map_or(seen, |(name, _)| name), |inner| inner.split(']').next().unwrap_or_default());
+            let seen_local = seen.eq_ignore_ascii_case("localhost") || seen.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback());
+            if loopback && !seen_local && web.public_url.is_none() {
+                return Err(refused("This page was opened from another machine, but Facebook would send the login back to localhost, which is that machine, not this server.")
+                    .fix("Start the server with --public-url https://your-address (docs/self-host-https.md), or open Clipkit on this machine at http://localhost."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Facebook's way back, in the web app: the page the browser lands on. Checks `state` against the login that waits, hands the code to it,
+    /// and waits for the login to end, so that the page can tell the truth.
+    pub fn complete_login(&self, query: &std::collections::HashMap<String, String>) -> LoginPage {
+        let page = |status: u16, connected: bool, title: &str, text: &str| LoginPage { status, connected, title: title.into(), text: text.into() };
+        let done_rx = {
+            let mut pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(waiting) = pending.as_mut() else {
+                return page(404, false, "No login is waiting", "Press Connect Instagram in Clipkit, then log in.");
+            };
+            if query.get("state").map(String::as_str) != Some(waiting.state.as_str()) {
+                return page(400, false, "That did not belong to Clipkit", "Close this tab and press Connect Instagram in Clipkit.");
+            }
+            let Some(code_tx) = waiting.code_tx.take() else {
+                return page(409, false, "This login was already used", "Close this tab and go back to Clipkit.");
+            };
+            let answer = if let Some(error) = query.get("error") {
+                let said = query.get("error_description").map_or(error.as_str(), String::as_str);
+                Err(Problem::new(Code::Refused, "Facebook did not let Clipkit in.")
+                    .fix("Press Connect Instagram again, and tick every Page and permission it asks about.")
+                    .detail(crate::redact::clean(said)))
+            } else if let Some(code) = query.get("code").filter(|code| !code.is_empty()) {
+                crate::redact::know_secret(code);
+                Ok(code.clone())
+            } else {
+                waiting.code_tx = Some(code_tx);
+                return page(400, false, "Nothing came back", "Close this tab and try again.");
+            };
+            let failed = answer.is_err();
+            let _ = code_tx.send(answer);
+            if failed {
+                return page(200, false, "Instagram was not connected", "Go back to Clipkit and try again.");
+            }
+            waiting.done_rx.take()
+        };
+        match done_rx.and_then(|rx| rx.recv_timeout(Duration::from_secs(90)).ok()) {
+            Some(Ok(_)) => page(200, true, "Instagram is connected", "You can close this tab and go back to Clipkit."),
+            Some(Err(why)) => page(200, false, "Instagram was not connected", &why),
+            None => page(200, false, "Instagram was not connected", "Clipkit did not finish the login. Go back to Clipkit and try again."),
+        }
     }
 
     pub fn is_practice(&self) -> bool {
@@ -146,6 +281,7 @@ impl Instagram {
     }
 
     pub fn status(&self) -> Status {
+        let check = self.redirect_check();
         Status {
             redirect_url: self.redirect_url(),
             app_id: self.secrets.get(APP_ID),
@@ -153,6 +289,12 @@ impl Instagram {
             accounts: self.accounts(),
             practice: self.practice,
             scopes: crate::SCOPES.to_vec(),
+            redirect_ok: check.is_ok(),
+            redirect_problem: check.err().map(|problem| match &problem.fix {
+                Some(fix) => format!("{} {fix}", problem.message),
+                None => problem.message,
+            }),
+            web: self.web.is_some(),
         }
     }
 
@@ -214,24 +356,56 @@ impl Instagram {
 
     fn connect_with(&self, cancel: &Cancel, open: &dyn Fn(&str) -> Result<()>, scopes: &[&str], rerequest: bool, keep_user_login: bool) -> Result<Vec<Account>> {
         let (app_id, app_secret) = self.app()?;
+        self.redirect_check()?;
         let redirect = self.redirect_url();
-        let server = tiny_http::Server::http(("127.0.0.1", self.port)).map_err(|error| {
-            Problem::new(Code::BadInput, "Clipkit could not listen for Facebook's answer.")
-                .fix("Another program is using it, or a login is already waiting. Close that, then try again.")
-                .detail(error.to_string())
-        })?;
         let state = random_hex();
-        let url = self.client.login_url_with(&app_id, &redirect, &state, scopes, rerequest);
-        if self.practice {
-            practice_browser(&url);
+        let (code, done) = if self.web.is_some() {
+            let (code_rx, done_tx) = self.register(&state)?;
+            let done = Done { instagram: self, tx: Some(done_tx) };
+            let url = self.client.login_url_with(&app_id, &redirect, &state, scopes, rerequest);
+            if self.practice {
+                practice_browser(&url);
+            } else {
+                open(&url)?;
+            }
+            (wait_for_answer(&code_rx, cancel)?, Some(done))
         } else {
-            open(&url)?;
+            let server = tiny_http::Server::http(("127.0.0.1", self.port)).map_err(|error| {
+                Problem::new(Code::BadInput, "Clipkit could not listen for Facebook's answer.")
+                    .fix("Another program is using it, or a login is already waiting. Close that, then try again.")
+                    .detail(error.to_string())
+            })?;
+            let url = self.client.login_url_with(&app_id, &redirect, &state, scopes, rerequest);
+            if self.practice {
+                practice_browser(&url);
+            } else {
+                open(&url)?;
+            }
+            let code = wait_for_code(&server, &state, cancel)?;
+            drop(server);
+            (code, None)
+        };
+        let result = self.finish_login(&app_id, &app_secret, &redirect, &code, keep_user_login);
+        if let Some(done) = done {
+            done.say(match &result {
+                Ok(accounts) => Ok(accounts.len()),
+                Err(error) => {
+                    let problem = Problem::of(error);
+                    Err(match &problem.fix {
+                        Some(fix) => format!("{} {fix}", problem.message),
+                        None => problem.message,
+                    })
+                }
+            });
         }
-        let code = wait_for_code(&server, &state, cancel)?;
-        drop(server);
-        let short = self.client.user_token_for_code(&app_id, &app_secret, &redirect, &code).map_err(|failure| problem_of(&failure).fix("Check the App ID and App Secret, and that the redirect address above is in your Meta app."))?;
+        result
+    }
+
+    /// Swaps the code for a long-lived login and keeps every Page's account.
+    fn finish_login(&self, app_id: &str, app_secret: &str, redirect: &str, code: &str, keep_user_login: bool) -> Result<Vec<Account>> {
+        let short = self.client.user_token_for_code(app_id, app_secret, redirect, code).map_err(|failure| problem_of(&failure).fix("Check the App ID and App Secret, and that the redirect address above is in your Meta app."))?;
         crate::redact::know_secret(&short);
-        let long = self.client.long_lived_user_token(&app_id, &app_secret, &short).map_err(|failure| problem_of(&failure))?;
+        let long = self.client.long_lived_user_token(app_id, app_secret, &short).map_err(|failure| problem_of(&failure))?;
         crate::redact::know_secret(&long);
         let pages = self.client.pages(&long).map_err(|failure| problem_of(&failure))?;
         if pages.is_empty() {
@@ -251,6 +425,18 @@ impl Instagram {
         }
         tracing::info!(accounts = kept.len(), ads = keep_user_login, "instagram: connected");
         Ok(kept)
+    }
+
+    /// Starts waiting for Facebook's answer in the web app. One login at a time.
+    fn register(&self, state: &str) -> Result<(std::sync::mpsc::Receiver<Result<String, Problem>>, std::sync::mpsc::Sender<Result<usize, String>>)> {
+        let mut pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pending.is_some() {
+            return Err(refused("A login is already waiting for Facebook.").fix("Finish it in the browser, or press Stop.").into());
+        }
+        let (code_tx, code_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        *pending = Some(Pending { state: state.to_string(), code_tx: Some(code_tx), done_rx: Some(done_rx) });
+        Ok((code_rx, done_tx))
     }
 
     fn keep(&self, page: &PageInfo) -> Result<Account> {
@@ -341,15 +527,55 @@ impl Instagram {
     }
 }
 
+/// Ends a web login: whatever happens, the waiting is over, and the page Facebook's answer is showing hears how it went.
+struct Done<'a> {
+    instagram: &'a Instagram,
+    tx: Option<std::sync::mpsc::Sender<Result<usize, String>>>,
+}
+
+impl Done<'_> {
+    fn say(mut self, outcome: Result<usize, String>) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(outcome);
+        }
+    }
+}
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        // The send (if any) happened before this: the page's wait ends with the channel.
+        *self.instagram.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+/// Waits until the server hands over Facebook's answer, the person stops it, or the time is up.
+fn wait_for_answer(rx: &std::sync::mpsc::Receiver<Result<String, Problem>>, cancel: &Cancel) -> Result<String> {
+    let began = Instant::now();
+    loop {
+        cancel.check()?;
+        if began.elapsed() >= LOGIN_WAIT {
+            return Err(took_too_long().into());
+        }
+        match rx.recv_timeout(Duration::from_millis(300)) {
+            Ok(answer) => return answer.map_err(Into::into),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(took_too_long().into()),
+        }
+    }
+}
+
+fn took_too_long() -> Problem {
+    Problem::new(Code::TookTooLong, "Facebook did not answer in five minutes.")
+        .fix("Press Connect Instagram and finish the login in the browser. If Facebook said \"Invalid Scopes\", add every permission listed in the steps to your Meta app first.")
+}
+
 /// Waits until the browser comes back to the localhost address with a code, the person stops it, or the time is up.
 fn wait_for_code(server: &tiny_http::Server, state: &str, cancel: &Cancel) -> Result<String> {
     let began = Instant::now();
     loop {
         cancel.check()?;
         if began.elapsed() >= LOGIN_WAIT {
-            return Err(Problem::new(Code::TookTooLong, "Facebook did not answer in five minutes.")
-                .fix("Press Connect Instagram and finish the login in the browser. If Facebook said \"Invalid Scopes\", add every permission listed in the steps to your Meta app first.")
-                .into());
+            return Err(took_too_long().into());
         }
         let Some(request) = server.recv_timeout(Duration::from_millis(300))? else { continue };
         let url = request.url().to_string();

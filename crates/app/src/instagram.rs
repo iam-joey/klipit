@@ -21,7 +21,7 @@ use clipkit_instagram::fake::{FakeMeta, Trouble};
 use clipkit_instagram::lessons::{self, Input, Lessons};
 use clipkit_instagram::queue::{ClipFacts, ExportIssue, Exported, Exporter, NewPost, Post, Queue, State as PostState, Worker};
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
-use clipkit_instagram::service::{Account, Instagram, Status};
+use clipkit_instagram::service::{Account, Instagram, LoginPage, Status, WebLogin};
 use clipkit_instagram::stats::{PostStats, Round, Stats, StatsWorker};
 
 use crate::events::{Event, Host};
@@ -39,6 +39,8 @@ pub(crate) struct Posting {
     pub(crate) boosts: Arc<Boosts>,
     /// The practice mode's stand-in for Meta, kept alive for as long as the app runs.
     _fake: Option<FakeMeta>,
+    /// The background threads: the posts, the readings (and boosts' one-time recovery), by name.
+    threads: Vec<(&'static str, std::thread::JoinHandle<()>)>,
 }
 
 pub(crate) const CONNECT_JOB: &str = "instagram-connect";
@@ -100,7 +102,7 @@ fn export_fraction(view: &JobView) -> Option<f64> {
 }
 
 /// Starts the posting worker. Called once, when the app opens: what a closed app left half done is sorted out first.
-pub(crate) fn start(host: &Host, runner: Runner, public_url: Option<&str>) -> Posting {
+pub(crate) fn start(host: &Host, runner: Runner, web: Option<WebLogin>) -> Posting {
     let practice = std::env::var("CLIPKIT_IG_PRACTICE").ok().filter(|word| !word.trim().is_empty());
     let (instagram, fake): (Instagram, Option<FakeMeta>) = match &practice {
         Some(word) => {
@@ -116,9 +118,9 @@ pub(crate) fn start(host: &Host, runner: Runner, public_url: Option<&str>) -> Po
         }
         None => (Instagram::new(Arc::new(Keychain)), None),
     };
-    // Behind a web address (the web app on another machine), Facebook sends the browser back there: `/instagram/callback` of the server.
-    let instagram = match public_url {
-        Some(base) => instagram.with_redirect_url(clipkit_instagram::redirect_url_at(base)),
+    // The web app: Facebook sends the browser back to `/instagram/callback` of the server, which answers it in this process.
+    let instagram = match web {
+        Some(web) => instagram.with_web(web),
         None => instagram,
     };
     let instagram = Arc::new(instagram);
@@ -127,18 +129,24 @@ pub(crate) fn start(host: &Host, runner: Runner, public_url: Option<&str>) -> Po
     queue.on_change(move |post| handle.send(crate::events::CHANNEL, &Event::Instagram { post: post.clone() }));
     let worker = Arc::new(Worker::new(queue.clone(), instagram.clone(), Arc::new(RunnerExporter(runner))));
     let running = worker.clone();
-    std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
+    let posts_thread = std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
     let stats = Arc::new(Stats::open(practice.is_some()));
     let boosts = Arc::new(Boosts::open(instagram.clone(), queue.clone(), practice.is_some()));
     let recovering = boosts.clone();
-    std::thread::Builder::new().name("instagram-boost-recover".into()).spawn(move || recovering.recover()).expect("a thread");
+    let recover_thread = std::thread::Builder::new().name("instagram-boost-recover".into()).spawn(move || recovering.recover()).expect("a thread");
     let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()).with_boosts(boosts.clone()));
     let asking = stats_worker.clone();
-    std::thread::Builder::new().name("instagram-stats".into()).spawn(move || asking.run()).expect("a thread");
-    Posting { instagram, queue, worker, stats, stats_worker, boosts, _fake: fake }
+    let stats_thread = std::thread::Builder::new().name("instagram-stats".into()).spawn(move || asking.run()).expect("a thread");
+    let threads = vec![("instagram-posts", posts_thread), ("instagram-boost-recover", recover_thread), ("instagram-stats", stats_thread)];
+    Posting { instagram, queue, worker, stats, stats_worker, boosts, _fake: fake, threads }
 }
 
 impl Posting {
+    /// The names of the background threads that are still going (the posts and the readings run for as long as the app does).
+    pub(crate) fn running(&self) -> Vec<&'static str> {
+        self.threads.iter().filter(|(_, thread)| !thread.is_finished()).map(|(name, _)| *name).collect()
+    }
+
     pub(crate) fn stop(&self) {
         self.worker.stop();
         self.stats_worker.stop();
@@ -178,6 +186,22 @@ pub struct PostRequest {
 }
 
 impl Core {
+    /// The Instagram background threads that are running: the post worker and the stats refresher (which also refreshes boosts).
+    pub fn instagram_workers(&self) -> Vec<&'static str> {
+        self.posting.running()
+    }
+
+    /// The web server says how the request it is answering reached it, so that the login's way back can be that address (see
+    /// `Instagram::note_origin`).
+    pub fn instagram_note_origin(&self, url: &str, trusted: bool) {
+        self.posting.instagram.note_origin(url, trusted);
+    }
+
+    /// Facebook's answer to the login, as the server's `/instagram/callback` gets it. Waits for the login to end; call it off the async threads.
+    pub fn instagram_login_callback(&self, query: &std::collections::HashMap<String, String>) -> LoginPage {
+        self.posting.instagram.complete_login(query)
+    }
+
     /// The Instagram part of Settings: the address to paste into the Meta app, the keys saved, the connected accounts.
     pub async fn instagram_status(&self) -> Reply<Status> {
         let instagram = self.posting.instagram.clone();

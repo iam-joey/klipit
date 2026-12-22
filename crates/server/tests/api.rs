@@ -67,7 +67,7 @@ fn harness(name: &str, token: Option<&str>) -> Harness {
         uploads,
         version: "9.9.9".into(),
         allowed_hosts: None,
-        callback_port: 1,
+        trust_proxy: false,
         cors_origins: Vec::new(),
     };
     Harness { app: router(state), events, folder }
@@ -334,7 +334,7 @@ async fn a_page_of_another_site_cannot_ask() {
             uploads: folder.join("uploads"),
             version: "1".into(),
             allowed_hosts: Some(vec!["localhost".into(), "127.0.0.1".into()]),
-            callback_port: 1,
+            trust_proxy: false,
             cors_origins: Vec::new(),
         };
         router(state)

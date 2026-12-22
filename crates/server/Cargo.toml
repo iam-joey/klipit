@@ -32,5 +32,6 @@ tracing = "0.1.44"
 ureq = "2"
 
 [dev-dependencies]
+anyhow = "1"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

@@ -283,6 +283,11 @@ export interface InstagramStatus {
   practice: boolean;
   /** The permissions the login asks for. */
   scopes: string[];
+  /** Facebook can send the browser back to `redirect_url` (https, or this machine). When false, `redirect_problem` says why and how to fix it. */
+  redirect_ok: boolean;
+  redirect_problem: string | null;
+  /** The web app: the server answers the login itself. */
+  web: boolean;
 }
 
 export type InstagramState = "queued" | "exporting" | "uploading" | "processing" | "publishing" | "posted" | "failed";
