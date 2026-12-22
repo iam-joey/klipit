@@ -88,7 +88,9 @@ if (canSignUpdates) {
   env.TAURI_SIGNING_PRIVATE_KEY = keyFile;
   env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
 }
-run("npx", ["tauri", "build", "--bundles", "app", "--config", configFile], { env });
+// CLIPKIT_MUSIC=1 is the founder's own build: the songs feature in the engine, the music screens and the music beds (see docs/oss/audit.md).
+const music = process.env.CLIPKIT_MUSIC === "1" ? ["--features", "private-music"] : [];
+run("npx", ["tauri", "build", "--bundles", "app", "--config", configFile, ...music], { env: process.env.CLIPKIT_MUSIC === "1" ? { ...env, VITE_CLIPKIT_MUSIC: "1" } : env });
 
 const { dmg } = finishApp({ outDir, notarised: notarising, signedUpdates: canSignUpdates });
 if (notarising) notariseDisk(dmg);
