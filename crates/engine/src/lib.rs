@@ -47,3 +47,5 @@ pub mod stats;
 pub mod storage;
 pub mod studio;
 pub mod tools;
+pub(crate) mod vault;
+pub mod vision;

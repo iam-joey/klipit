@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/target
+work
+out
+runs
+*.mp4
+apps/desktop/dist
+apps/desktop/src-tauri/resources
+apps/desktop/src-tauri/target
+site
+prototype
+docker/data

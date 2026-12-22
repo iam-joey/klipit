@@ -4,6 +4,8 @@
 //! libraries it loads) all ship inside it, in `Contents/Resources/tools`, and the caption drawing program in `Contents/Resources/captions`. Each is
 //! looked for in this order:
 //!
+//! 0. the program the person names in an environment variable, when one is set and is a file: `CLIPKIT_FFMPEG`, `CLIPKIT_FFPROBE`, `CLIPKIT_YTDLP`,
+//!    `CLIPKIT_NODE`, `CLIPKIT_WHISPER_CLI` (for a Linux or Windows install, or a container, where nothing ships inside an app);
 //! 1. the app's own `Resources` folder: next to the running program (`../Resources`), or the folder in
 //!    `CLIPKIT_RESOURCES` when that is set. A development build (not a release one) also knows the folder
 //!    `apps/desktop/src-tauri/resources` in this repository, which `npm run fetch-tools` fills;
@@ -53,8 +55,17 @@ fn shipped_dirs(sub: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The environment variable that names the program `name`: `CLIPKIT_FFMPEG`, `CLIPKIT_YTDLP`, `CLIPKIT_WHISPER_CLI`.
+pub fn variable_for(name: &str) -> String {
+    let part = if name == "yt-dlp" { "YTDLP".to_string() } else { name.to_ascii_uppercase().replace('-', "_") };
+    format!("CLIPKIT_{part}")
+}
+
 /// The program called `name` (`node`, `ffmpeg`, `ffprobe`, `whisper-cli` or `yt-dlp`), in the order above.
 pub fn find(name: &str) -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os(variable_for(name)).map(PathBuf::from).filter(|path| path.is_file()) {
+        return Some(named);
+    }
     let mut dirs = shipped_dirs(TOOLS);
     dirs.push(paths::tools_dir());
     lookup(name, &dirs, !bundled_only())
@@ -286,6 +297,21 @@ mod tests {
         // `env` is on every Mac, but is not Clipkit's own.
         assert!(lookup("env", &dirs, true).is_some());
         assert_eq!(lookup("env", &dirs, false), None);
+    }
+
+    #[test]
+    fn a_program_can_be_named_in_the_environment() {
+        assert_eq!(variable_for("ffmpeg"), "CLIPKIT_FFMPEG");
+        assert_eq!(variable_for("yt-dlp"), "CLIPKIT_YTDLP");
+        assert_eq!(variable_for("whisper-cli"), "CLIPKIT_WHISPER_CLI");
+        let dir = scratch("tools-env");
+        tool_in(&dir, "my-own-whisper");
+        std::env::set_var("CLIPKIT_WHISPER_CLI", dir.join("my-own-whisper"));
+        assert_eq!(find("whisper-cli"), Some(dir.join("my-own-whisper")));
+        // A name that is not a file is no answer: the usual places are asked.
+        std::env::set_var("CLIPKIT_WHISPER_CLI", dir.join("missing"));
+        assert_ne!(find("whisper-cli"), Some(dir.join("missing")));
+        std::env::remove_var("CLIPKIT_WHISPER_CLI");
     }
 
     #[test]

@@ -154,11 +154,19 @@ impl Side {
     }
 }
 
-/// The folder all videos go in unless the person chose another: `~/Movies/<the product's folder name>`.
+/// The folder all videos go in unless the person chose another: `~/Movies/<the product's folder name>` on a Mac; elsewhere `exports` in the data
+/// folder when that was chosen (a Docker volume, a server: the videos are with everything else there), or `~/Videos/<the product's folder name>`.
 pub fn movies_folder() -> PathBuf {
-    paths::user_home()
-        .join("Movies")
-        .join(crate::brand::folder())
+    exports_in(paths::Os::THIS, &paths::user_home(), paths::chosen_home().as_deref(), crate::brand::folder())
+}
+
+/// [`movies_folder`] for a system `os`, a user's `home`, and the data folder when one was chosen (`CLIPKIT_HOME`, `CLIPKIT_DATA_DIR`).
+pub fn exports_in(os: paths::Os, home: &Path, chosen: Option<&Path>, folder: &str) -> PathBuf {
+    match (os, chosen) {
+        (paths::Os::Mac, _) => home.join("Movies").join(folder),
+        (_, Some(data)) => data.join("exports"),
+        _ => home.join("Videos").join(folder),
+    }
 }
 
 /// Where videos go when no folder is said: the export folder chosen in the settings (`movies_folder` when none is), in a
@@ -940,6 +948,16 @@ mod tests {
     const FINAL: (Mode, Songs, Size) = (Mode::Final, Songs::With, Size::P1080);
 
     #[test]
+    fn finished_videos_go_where_each_system_keeps_a_users_videos() {
+        use crate::paths::Os;
+        let home = Path::new("/home/me");
+        assert_eq!(exports_in(Os::Mac, home, None, "Clipkit"), Path::new("/home/me/Movies/Clipkit"));
+        assert_eq!(exports_in(Os::Mac, home, Some(Path::new("/data")), "Clipkit"), Path::new("/home/me/Movies/Clipkit"), "a Mac keeps its way");
+        assert_eq!(exports_in(Os::Other, home, None, "Clipkit"), Path::new("/home/me/Videos/Clipkit"));
+        assert_eq!(exports_in(Os::Other, home, Some(Path::new("/data")), "Clipkit"), Path::new("/data/exports"));
+    }
+
+    #[test]
     fn a_clean_export_has_no_music_any_other_keeps_it_and_the_card_goes_next_to_the_video() {
         let mut clip = crate::clips::tests::made();
         let home = scratch("export-song-home");
@@ -1472,7 +1490,11 @@ mod tests {
         let locked = root.join("locked");
         std::fs::create_dir(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
-        assert!(!may_write(&locked) && may_write(&root));
+        if may_write(&locked) {
+            // Root (a container) may write anywhere: a folder that is locked is only locked for someone else.
+            return;
+        }
+        assert!(may_write(&root));
         assert!(folder_problem(&locked).unwrap().contains("not allowed to save files in this folder"));
         assert!(folder_problem(&locked.join("new")).unwrap().contains("not allowed to make a folder inside"));
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
