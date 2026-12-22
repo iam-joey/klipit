@@ -3,6 +3,7 @@ import type { Card, Choices, RestyleOptions, SwearMode } from "../../bridge/type
 import { hasMature, restyleChanges } from "../../lib/results";
 import { SwearSelect } from "../../lib/swears";
 import { Button, Card as Panel, Switch } from "../../ui";
+import { musicEnabled } from "../../lib/flags";
 
 /**
  * Changes the look of every clip at once, and whether they have music. The clips are drawn again; the model is not asked again.
@@ -68,12 +69,14 @@ export function RestyleBar({ cards, choices, gaming, hasMusicFolder, onChooseMus
               <input type="range" min={0} max={2} step={0.1} style={{ width: 110 }} value={volume} disabled={!soundsOn} onChange={(e) => setVolume(Number(e.target.value))} aria-label="Sound effects volume for all clips" />
             </div>
           </div>
-          <div className="labelled">
-            <span>Music</span>
-            <div className="row">
-              <Switch checked={musicOn} onChange={setMusicOn} disabled={!hasMusicFolder && !was.musicOn} label="Music for all clips" />
+          {musicEnabled() ? (
+            <div className="labelled">
+              <span>Music</span>
+              <div className="row">
+                <Switch checked={musicOn} onChange={setMusicOn} disabled={!hasMusicFolder && !was.musicOn} label="Music for all clips" />
+              </div>
             </div>
-          </div>
+          ) : null}
           {gaming ? (
             <div className="labelled">
               <span>Hook</span>
@@ -96,7 +99,7 @@ export function RestyleBar({ cards, choices, gaming, hasMusicFolder, onChooseMus
             Apply to all clips
           </Button>
         </div>
-        {!hasMusicFolder ? (
+        {musicEnabled() && !hasMusicFolder ? (
           <div className="row spread">
             <p className="muted small">No music folder is set, so clips cannot be given a song. Choose a folder of your songs to turn music on.</p>
             <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>

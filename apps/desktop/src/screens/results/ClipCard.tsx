@@ -8,6 +8,7 @@ import { formatClock, hasMature, plural, recipeLabel } from "../../lib/results";
 import { Badge, Button } from "../../ui";
 import { PostLine } from "./InstagramStatus";
 import { ScoreDetails } from "./ScoreDetails";
+import { musicEnabled } from "../../lib/flags";
 
 /** A name for a file from a title: no slashes or other characters a Mac file name cannot have. */
 const fileName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) || "clip";
@@ -131,7 +132,7 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
   const cover = useCover(videoKey, card);
   const posts = instagram ? latestPerAccount(instagram.posts, card.id) : [];
-  const tabs: Tab[] = [...(videoKey ? (["caption", "cover"] as const) : []), ...(card.song ? (["song"] as const) : [])];
+  const tabs: Tab[] = [...(videoKey ? (["caption", "cover"] as const) : []), ...(card.song && musicEnabled() ? (["song"] as const) : [])];
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen && tabs.includes(chosen) ? chosen : (tabs[0] ?? null);
   const check = card.doubtful_words > 0 ? `${plural(card.doubtful_words, "word")} the speech model was not sure of. Play the clip and check its captions${onChat ? "; Edit with chat can fix the wording" : ""}.` : "";

@@ -1,0 +1,48 @@
+Clipkit: third-party notices (draft)
+====================================
+
+Clipkit is free software under the GNU Affero General Public License version 3 or any later version (see LICENSE).
+It uses and, in some builds, ships the following. Full detail and the reasoning are in docs/oss/third-party.md.
+The Mac app shows its own, longer list on its Licences page (apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt).
+
+Programs Clipkit runs as separate programs (not linked into it)
+---------------------------------------------------------------
+FFmpeg and ffprobe        GPL-3.0 (a GPL build with libx264 and libx265). https://ffmpeg.org
+                          Source: https://ffmpeg.org/releases/ . x264: https://code.videolan.org/videolan/x264
+                          The Mac app bundles a static build by Martin Riedl (https://ffmpeg.martin-riedl.de); a Docker
+                          image uses the distribution's ffmpeg package. You may ask for the source of the exact build you received.
+whisper.cpp and ggml      MIT. Copyright (c) 2023-2026 The ggml authors. https://github.com/ggml-org/whisper.cpp
+yt-dlp                    Unlicense (public domain); the standalone build also contains Python (PSF licence) and other libraries.
+                          https://github.com/yt-dlp/yt-dlp
+Node.js                   MIT, with V8, OpenSSL, ICU and others. https://github.com/nodejs/node
+Mozilla CA certificates   MPL-2.0. https://curl.se/docs/caextract.html
+
+Models (not part of the source licence)
+---------------------------------------
+Whisper speech models     MIT (OpenAI). Downloaded on first use from https://huggingface.co/ggerganov/whisper.cpp
+YuNet face detector       MIT. OpenCV Zoo. models/yunet.onnx
+MediaPipe Face Landmarker Apache-2.0. Google. Converted to ONNX: models/face_landmarks.onnx, models/face_blendshapes.onnx
+                          (licence text: models/MEDIAPIPE-LICENSE.txt)
+
+Fonts (packages/captions/fonts), SIL Open Font License 1.1, licence texts in packages/captions/fonts/licences/
+------------------------------------------------------------------------------------------------------------
+Inter, Nunito Sans, League Gothic, Gelasio, Great Vibes, Barlow Condensed, Quicksand, Noto Serif.
+
+Artwork
+-------
+Emoji stickers (packages/captions/stickers): Twemoji, copyright 2019 Twitter, Inc and other contributors, copyright 2022-present
+Jason Sofonia and Justine De Caires (the jdecked/twemoji fork, version 15.1.0). Creative Commons Attribution 4.0 International.
+https://github.com/jdecked/twemoji  (LICENSE-CC-BY-4.0.txt)
+
+Sound effects (sounds/sfx) and the studio head picture (crates/engine/src/studio/art) were made by scripts in this repository.
+
+Libraries
+---------
+Rust crates and npm packages are used under their own licences, all compatible with the AGPL-3.0: mostly MIT and Apache-2.0, with
+BSD, ISC, Zlib, Unlicense, Unicode-3.0, MPL-2.0 (file-level), CDLA-Permissive-2.0 and BlueOak-1.0.0 for a few.
+The full list is generated for each release (cargo about / cargo license, and the package-lock.json files).
+
+Trademarks
+----------
+FFmpeg is a trademark of Fabrice Bellard. Instagram and Meta are trademarks of Meta Platforms, Inc. YouTube is a trademark of Google LLC.
+Twitch is a trademark of Twitch Interactive, Inc. Clipkit is not affiliated with any of them.

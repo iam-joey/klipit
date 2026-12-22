@@ -939,6 +939,7 @@ mod tests {
 
     const FINAL: (Mode, Songs, Size) = (Mode::Final, Songs::With, Size::P1080);
 
+    #[cfg(feature = "private-music")]
     #[test]
     fn a_clean_export_has_no_music_any_other_keeps_it_and_the_card_goes_next_to_the_video() {
         let mut clip = crate::clips::tests::made();

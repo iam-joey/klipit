@@ -11,6 +11,12 @@ name = "clipkit_engine"
 name = "clipkit"
 path = "src/main.rs"
 
+[features]
+default = []
+# The founder's own music features: songs from a music folder, mood music, the song card, the CLI `music` command and the chat editor's music
+# tools. Off in the public build: with it off no music is ever chosen, mixed, exported or offered. See docs/oss/audit.md.
+private-music = []
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

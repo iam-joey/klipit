@@ -1,0 +1,6 @@
+# Paths (shell patterns) the secret scan skips because they hold fake keys on purpose (tests of the log scrubber, the Instagram fake).
+crates/engine/src/logging/redact.rs
+crates/instagram/src/redact.rs
+crates/instagram/src/fake.rs
+crates/instagram/src/fake/*
+crates/autopilot/src/*

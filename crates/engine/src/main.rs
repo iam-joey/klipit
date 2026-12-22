@@ -14,6 +14,7 @@ use clipkit_engine::layouts;
 use clipkit_engine::make;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
+#[cfg(feature = "private-music")]
 use clipkit_engine::music;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category, LengthKind};
@@ -219,6 +220,7 @@ enum Commands {
         action: EffectsAction,
     },
     /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Songs come from your music folder (the music_folder setting in settings.json); with none set there is no music. The bed sits under the voice and is pulled down by it. A final export has it, or is the voice alone with the song to add in Instagram on the clip's card (see list).
+    #[cfg(feature = "private-music")]
     Music {
         /// The path of the video's work folder, with its clip files already made.
         input: String,
@@ -520,6 +522,7 @@ enum EffectsAction {
 }
 
 #[derive(Subcommand)]
+#[cfg(feature = "private-music")]
 enum MusicAction {
     /// Show the clip's music, the card it gives (the song to add in Instagram, where to start it and how loud) and the tracks of the library (the songs of your music folder marked *), with their family, moods, tempo and licence.
     List,
@@ -845,6 +848,7 @@ fn run(command: Commands) -> Result<()> {
             lazy_captions,
             action,
         } => edit_effects(&input, &clip, source, lazy_captions, action),
+        #[cfg(feature = "private-music")]
         Commands::Music {
             input,
             clip,
@@ -1792,6 +1796,7 @@ fn write_posts(input: &str, clip: Option<&str>, force: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "private-music")]
 fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
     let (folder, _) = video_folder(input)?;
     let action = match &action {

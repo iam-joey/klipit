@@ -8,6 +8,10 @@ description = "A personal helper for one person: send a video link in Telegram, 
 name = "clipkit-autopilot"
 path = "src/main.rs"
 
+[features]
+# The founder's music features (off in the public build); see crates/engine/Cargo.toml.
+private-music = ["clipkit-engine/private-music"]
+
 [dependencies]
 clipkit-engine = { path = "../engine" }
 clipkit-instagram = { path = "../instagram" }

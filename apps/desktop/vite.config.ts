@@ -20,5 +20,5 @@ export default defineConfig({
   // The fonts and styles of the captions package are in packages/, above this folder.
   server: { port: 1420, strictPort: true, fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] } },
   build: { target: "safari15", outDir: "dist", emptyOutDir: true },
-  test: { environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
+  test: { env: { VITE_CLIPKIT_MUSIC: "1" }, environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
 });

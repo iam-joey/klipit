@@ -1,0 +1,21 @@
+# Literal replacements the export applies to the copied tree (never to the working tree): old=>new, one per line, longest first.
+# For text that is private or someone else's (real song names in mock data and tests) but whose files must stay.
+h6itam, DYSMANE & ICEDMANE=>Sample Artist Three
+ICEDMANE & DYSMANE=>Sample Artist Four
+sma$her & MC DA$ILVA=>Sample Artist Five
+Locrian Dominant (Slowed)=>Sample Song One
+FUNK TAKA (SLOWED)=>Sample Song Four
+BAILA LENTO (Slowed)=>Sample Backup Four
+Interstellar - Main Theme=>Sample Backup Three
+On the Nature of Daylight=>Sample Song Three
+ALL I WANT IS YOU=>Sample Backup Two
+CANTO DE LUNA=>Sample Backup One
+Gacabe & Jecabe=>Sample Artist Six
+The Kid LAROI=>Sample Artist Seven
+Ravyn Lenae=>Sample Artist Two
+Max Richter=>Sample Artist Eight
+Love Me Not=>Sample Song Two
+Aloboi=>Sample Artist One
+h6itam=>Sample Artist Three
+experience-einaudi=>private-track-two
+go-style-knoa=>private-track-one

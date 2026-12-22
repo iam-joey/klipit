@@ -3,6 +3,7 @@ import type { Health, MusicFolderStatus, Problem, ThisMac } from "../../bridge/t
 import { useBridge } from "../../context";
 import { toProblem } from "../../lib/problem";
 import { Badge, Button, Card, ErrorNotice, Tick, type TickState } from "../../ui";
+import { musicEnabled } from "../../lib/flags";
 
 /** The part of the first-launch checklist after the speech line and the thinking line: the app's own programs, the disk, the music folder and this Mac. */
 export function ChecksCard({ onReady }: { onReady: (ok: boolean) => void }) {
@@ -64,17 +65,19 @@ export function ChecksCard({ onReady }: { onReady: (ok: boolean) => void }) {
           title="Disk space"
           note={!disk ? "Checking…" : disk.free_gb === null ? "Could not tell how much room there is." : disk.low ? `Only ${disk.free_gb.toFixed(1)} GB is free. A long video needs about 10 GB while it is made: free some space.` : `${disk.free_gb.toFixed(0)} GB free.`}
         />
-        <Row
-          tick={tick(music?.found && music.songs > 0 ? "done" : music?.folder ? "problem" : "todo")}
-          title="My music folder"
-          badge="Optional"
-          note={musicNote(music)}
-          action={
-            <Button variant={music?.folder && music.found && music.songs > 0 ? "plain" : "secondary"} onClick={() => void chooseMusicFolder()}>
-              {music?.folder ? "Change folder" : "Choose folder"}
-            </Button>
-          }
-        />
+        {musicEnabled() ? (
+          <Row
+            tick={tick(music?.found && music.songs > 0 ? "done" : music?.folder ? "problem" : "todo")}
+            title="My music folder"
+            badge="Optional"
+            note={musicNote(music)}
+            action={
+              <Button variant={music?.folder && music.found && music.songs > 0 ? "plain" : "secondary"} onClick={() => void chooseMusicFolder()}>
+                {music?.folder ? "Change folder" : "Choose folder"}
+              </Button>
+            }
+          />
+        ) : null}
         <Row tick={tick(mac ? "done" : "todo")} title="This Mac" note={mac?.line ?? "Checking…"} />
       </div>
     </Card>

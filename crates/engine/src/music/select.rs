@@ -168,7 +168,7 @@ pub fn bed_with(home: &Path, listed: &Listed, clip: &ClipFile, mood: Mood) -> Mu
     music
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "private-music"))]
 mod tests {
     use super::*;
     use crate::music::testing::own_library;

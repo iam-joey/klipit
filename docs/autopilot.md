@@ -38,12 +38,12 @@ clipkit-autopilot telegram set-token
 
 Paste the token when it asks. It does not show as you type, and it is saved in the Mac's Keychain (service `clipkit-autopilot`), never in a file or a log.
 
-### 4. Tell it where your songs are
+### 4. Tell it where your songs are (builds with the `private-music` feature only)
 
-The clips are made with a song inside, from your music folder:
+In a build with the `private-music` feature, the clips are made with a song inside, from your music folder:
 
 ```
-clipkit-autopilot config set music_folder /Users/joey/clipkit/work/my-music
+clipkit-autopilot config set music_folder /Users/you/Music/my-songs
 ```
 
 (Times are understood as Indian time. To change that: `clipkit-autopilot config set timezone Europe/London`.)

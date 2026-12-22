@@ -68,10 +68,6 @@ Starter sound effects (built into the program)
   Licence: none needed. The seven sounds are made by code (sounds/make_sfx.py), not
   recorded or taken from anywhere.
 
-Starter music beds (music/)
-  Licence: CC0 1.0 (public domain dedication). The seven beds are made by code
-  (sounds/make_music.py), not recorded or taken from anywhere. music/NOTICE.md says more.
-
 Clipkit's own program and its libraries
   Licence: MIT and Apache-2.0 (Tauri) and many Rust libraries under the MIT,
   Apache-2.0 and similar licences.
