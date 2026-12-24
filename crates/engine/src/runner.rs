@@ -35,9 +35,9 @@ use crate::paths;
 use crate::picks::{self, LengthKind};
 use crate::problem::{Code, Problem};
 use crate::recipes::EditStyle;
-use crate::studio::{self, StyleChoice};
 use crate::results::{self, Results};
 use crate::speech;
+use crate::studio::{self, StyleChoice};
 
 /// Progress is sent at most this often, except when something changes.
 const SEND_EVERY: Duration = Duration::from_millis(250);
@@ -86,7 +86,11 @@ pub struct FindOptions {
     /// The edit style of the clips: "punch", "title_bar" or "dark_one_word". `None`: the person did not choose one, and the clips are a mix of them (a
     /// short clip's and a long clip's own), or have the person's saved style. Ignored when a layout or caption style is chosen. A find saved before this said
     /// "mix" for none, and is read as none.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "chosen_edit_style")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "chosen_edit_style"
+    )]
     pub edit_style: Option<String>,
     #[serde(default)]
     pub from: Option<f64>,
@@ -125,7 +129,12 @@ impl FindOptions {
     /// The look from Style Studio the new clips get: the one asked for, else (when nothing about the look was chosen here) the person's
     /// own saved style. `None` leaves the clips to the edit style, as they always were.
     fn studio_look(&self, home: &std::path::Path) -> Option<StyleChoice> {
-        if self.layout.as_deref().is_some_and(|layout| layout != adjust::AUTO) || self.style.is_some() {
+        if self
+            .layout
+            .as_deref()
+            .is_some_and(|layout| layout != adjust::AUTO)
+            || self.style.is_some()
+        {
             return None;
         }
         self.studio.clone().or_else(|| {
@@ -152,7 +161,9 @@ fn both() -> String {
 }
 
 /// Reads the edit style asked for, with the "mix" that finds saved before there was an absent value wrote for "not chosen" as none.
-fn chosen_edit_style<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+fn chosen_edit_style<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.filter(|style| style != "mix"))
 }
 
@@ -371,7 +382,11 @@ pub enum Event {
     /// The camera picture of a gaming video is ready, or the box changed.
     Camera { video_key: String },
     /// A phase (`make::PHASES`, counting from 1) of a job began or ended: for the stats, which time and measure it.
-    Phase { job_id: i64, number: usize, running: bool },
+    Phase {
+        job_id: i64,
+        number: usize,
+        running: bool,
+    },
 }
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -500,7 +515,11 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 impl Runner {
     /// Starts the runner and puts back in the line every job that was waiting or running when the app was last closed.
     pub fn start(sink: impl Fn(Event) + Send + Sync + 'static) -> Result<Self> {
-        Self::start_shared(Arc::new(sink), #[cfg(test)] None)
+        Self::start_shared(
+            Arc::new(sink),
+            #[cfg(test)]
+            None,
+        )
     }
 
     /// Starts a runner whose jobs run `fake` instead of the real work (the tests of the lines).
@@ -734,7 +753,8 @@ impl Runner {
             ));
         }
         for had in state.requests.values() {
-            let same_key = matches!((had.video(), request.video()), (Some(had), Some(asked)) if had == asked);
+            let same_key =
+                matches!((had.video(), request.video()), (Some(had), Some(asked)) if had == asked);
             let same_source = asked.is_some() && source_of(had, library) == asked;
             if same_key || same_source {
                 return Err(bad(
@@ -871,7 +891,12 @@ impl Runner {
         let state = self.lock();
         let id = [Stage::Make, Stage::Pick, Stage::Fetch]
             .iter()
-            .find_map(|stage| state.lanes[*stage as usize].running.first().map(|(id, _)| *id))
+            .find_map(|stage| {
+                state.lanes[*stage as usize]
+                    .running
+                    .first()
+                    .map(|(id, _)| *id)
+            })
             .or_else(|| {
                 [Stage::Make, Stage::Pick, Stage::Fetch]
                     .iter()
@@ -987,7 +1012,11 @@ impl Runner {
         let began = Instant::now()
             .checked_sub(earlier)
             .unwrap_or_else(Instant::now);
-        tracing::info!(request = request.for_log(), line = stage.name(), "job started");
+        tracing::info!(
+            request = request.for_log(),
+            line = stage.name(),
+            "job started"
+        );
         let library = match Library::open() {
             Ok(library) => library,
             Err(error) => return self.finish(id, request, Err(error), None, began),
@@ -1063,7 +1092,10 @@ impl Runner {
                 return Err(tracker);
             }
             // In one go, so that a stop asked for now finds the job in a line or being worked on.
-            state.lane(from).running.retain(|(running, _)| *running != id);
+            state
+                .lane(from)
+                .running
+                .retain(|(running, _)| *running != id);
             state.worked.insert(id, began.elapsed());
             if let Some(now) = tracker.picked_now.take() {
                 state.picked_now.insert(id, now);
@@ -1249,7 +1281,10 @@ impl Runner {
         let resolved;
         let options = match options.studio_look(&paths::home()) {
             Some(look) if options.studio.is_none() => {
-                resolved = FindOptions { studio: Some(look), ..options.clone() };
+                resolved = FindOptions {
+                    studio: Some(look),
+                    ..options.clone()
+                };
                 &resolved
             }
             _ => options,
@@ -1275,8 +1310,12 @@ impl Runner {
         // earlier lines only write what the video itself needs.
         let part = Part {
             stop_after: stage.stops_after(),
-            picked: (stage == Stage::Make)
-                .then(|| self.lock().picked_now.remove(&tracker.view.id).unwrap_or(false)),
+            picked: (stage == Stage::Make).then(|| {
+                self.lock()
+                    .picked_now
+                    .remove(&tracker.view.id)
+                    .unwrap_or(false)
+            }),
         };
         if stage == Stage::Make {
             tracker.on_video = Some(Box::new({
@@ -1455,11 +1494,10 @@ fn placeholder_title(request: &Request) -> Option<String> {
     if input.contains("://") {
         return Some(input.to_string());
     }
-    Some(
-        std::path::Path::new(input)
-            .file_stem()
-            .map_or_else(|| input.to_string(), |stem| stem.to_string_lossy().into_owned()),
-    )
+    Some(std::path::Path::new(input).file_stem().map_or_else(
+        || input.to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    ))
 }
 
 /// Whether two finds ask the model for different picks (anything else about them only changes the look).
@@ -1508,8 +1546,13 @@ struct Look {
 impl Look {
     fn of(options: &FindOptions) -> Self {
         // Checked when the find was asked for, so a choice that cannot be built here is simply left out.
-        let studio = options.studio.clone().filter(|_| options.layout.is_none() && options.style.is_none());
-        let studio_layout = studio.as_ref().and_then(|choice| choice.layout(&options.content_type));
+        let studio = options
+            .studio
+            .clone()
+            .filter(|_| options.layout.is_none() && options.style.is_none());
+        let studio_layout = studio
+            .as_ref()
+            .and_then(|choice| choice.layout(&options.content_type));
         Self {
             studio,
             layout: studio_layout.or_else(|| {
@@ -1519,13 +1562,20 @@ impl Look {
                     .filter(|layout| layout != adjust::AUTO)
             }),
             style: options.style.clone(),
-            edit_style: options.edit_style.as_deref().and_then(|style| EditStyle::parse(style).ok()).unwrap_or_default(),
+            edit_style: options
+                .edit_style
+                .as_deref()
+                .and_then(|style| EditStyle::parse(style).ok())
+                .unwrap_or_default(),
             sounds_on: Some(options.sounds_on),
             sounds_volume: Some(options.sounds_volume),
             swears: Some(options.swears),
             cleanup: options.cleanup,
             language: options.spoken_language(),
-            subtitles: options.subtitles.clone().filter(|file| !file.trim().is_empty()),
+            subtitles: options
+                .subtitles
+                .clone()
+                .filter(|file| !file.trim().is_empty()),
         }
     }
 }
@@ -1809,7 +1859,9 @@ impl Tracker {
             make::Event::Working(note) => {
                 // A new line is something that changed, and is shown at once: a step that then says nothing for minutes (a chat replay coming
                 // down) would otherwise go on showing the line before it.
-                let new = self.running().is_some_and(|(_, step)| step.note.as_deref() != Some(note.as_str()));
+                let new = self
+                    .running()
+                    .is_some_and(|(_, step)| step.note.as_deref() != Some(note.as_str()));
                 self.note(note.clone());
                 self.send(new);
             }
@@ -1840,7 +1892,10 @@ impl Tracker {
             make::Event::Transcribing { cloud } => self.cloud_speech = *cloud,
             make::Event::Transcript(transcript) => {
                 // Only the fetch line writes it down, and it is shown once.
-                if let (Some(key), true) = (self.view.video_key.clone(), self.find && self.quiet_steps <= 1) {
+                if let (Some(key), true) = (
+                    self.view.video_key.clone(),
+                    self.find && self.quiet_steps <= 1,
+                ) {
                     send_transcript(&self.runner, &key, transcript);
                 }
             }
@@ -1958,8 +2013,15 @@ impl Tracker {
                                 .folder
                                 .clone()
                                 .unwrap_or_else(|| results::folder_of(&key));
-                            let clip = crate::clips::load(&folder.join(crate::clips::CLIPS_FOLDER).join(format!("{}.json", done.id))).ok();
-                            let poster = results::make_poster(&folder, &done.id, &done.file, clip.as_ref()).ok();
+                            let clip = crate::clips::load(
+                                &folder
+                                    .join(crate::clips::CLIPS_FOLDER)
+                                    .join(format!("{}.json", done.id)),
+                            )
+                            .ok();
+                            let poster =
+                                results::make_poster(&folder, &done.id, &done.file, clip.as_ref())
+                                    .ok();
                             let _ =
                                 library.set_preview(&key, &done.id, &done.file, poster.as_deref());
                         }
@@ -2039,43 +2101,87 @@ mod tests {
 
     #[test]
     fn the_persons_own_subtitles_make_new_picks_and_a_find_from_before_has_none() {
-        let Request::Find(options) = find("/v/talk.mp4") else { unreachable!() };
+        let Request::Find(options) = find("/v/talk.mp4") else {
+            unreachable!()
+        };
         assert_eq!(Look::of(&options).subtitles, None);
-        let with = FindOptions { subtitles: Some("/s/talk.srt".into()), ..options.clone() };
+        let with = FindOptions {
+            subtitles: Some("/s/talk.srt".into()),
+            ..options.clone()
+        };
         assert_eq!(Look::of(&with).subtitles.as_deref(), Some("/s/talk.srt"));
         // A blank path is no subtitles. Words from a file are not the words that were heard, so the picks are made again; the same file is the same picks.
-        assert_eq!(Look::of(&FindOptions { subtitles: Some("  ".into()), ..options.clone() }).subtitles, None);
+        assert_eq!(
+            Look::of(&FindOptions {
+                subtitles: Some("  ".into()),
+                ..options.clone()
+            })
+            .subtitles,
+            None
+        );
         assert!(picks_differ(&options, &with));
-        assert!(!picks_differ(&with, &FindOptions { sounds_on: true, ..with.clone() }));
+        assert!(!picks_differ(
+            &with,
+            &FindOptions {
+                sounds_on: true,
+                ..with.clone()
+            }
+        ));
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("subtitles");
-        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().subtitles, None);
+        assert_eq!(
+            serde_json::from_value::<FindOptions>(old)
+                .unwrap()
+                .subtitles,
+            None
+        );
     }
 
     #[test]
     fn the_language_is_found_from_the_sound_unless_one_is_chosen_and_a_new_one_makes_new_picks() {
-        let Request::Find(options) = find("https://youtu.be/a") else { unreachable!() };
+        let Request::Find(options) = find("https://youtu.be/a") else {
+            unreachable!()
+        };
         assert_eq!(Look::of(&options).language, None);
         for said in [Some("auto"), Some(" Auto "), Some("")] {
-            let asked = FindOptions { language: said.map(String::from), ..options.clone() };
+            let asked = FindOptions {
+                language: said.map(String::from),
+                ..options.clone()
+            };
             assert_eq!(Look::of(&asked).language, None, "{said:?}");
             assert!(!picks_differ(&options, &asked), "{said:?}");
         }
-        let hindi = FindOptions { language: Some(" HI ".into()), ..options.clone() };
+        let hindi = FindOptions {
+            language: Some(" HI ".into()),
+            ..options.clone()
+        };
         assert_eq!(Look::of(&hindi).language.as_deref(), Some("hi"));
         // The transcript is made again in another language, so the picks and clips of the last time do not stand.
         assert!(picks_differ(&options, &hindi));
-        assert!(!picks_differ(&hindi, &FindOptions { language: Some("hi".into()), sounds_on: true, ..hindi.clone() }));
+        assert!(!picks_differ(
+            &hindi,
+            &FindOptions {
+                language: Some("hi".into()),
+                sounds_on: true,
+                ..hindi.clone()
+            }
+        ));
         // A find saved before there was a language is read as Auto.
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("language");
-        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().language, None);
+        assert_eq!(
+            serde_json::from_value::<FindOptions>(old).unwrap().language,
+            None
+        );
     }
 
     #[test]
-    fn new_clips_get_the_studio_look_asked_for_else_the_saved_style_and_never_over_a_layout_or_style_the_person_chose() {
+    fn new_clips_get_the_studio_look_asked_for_else_the_saved_style_and_never_over_a_layout_or_style_the_person_chose(
+    ) {
         let home = crate::process::scratch("runner-studio-home");
-        let Request::Find(options) = find("https://youtu.be/a") else { unreachable!() };
+        let Request::Find(options) = find("https://youtu.be/a") else {
+            unreachable!()
+        };
         // Nobody has opened the studio: the clips are as they always were.
         assert_eq!(options.studio_look(&home), None);
         let mut mine = StyleChoice::default();
@@ -2088,34 +2194,73 @@ mod tests {
             changed
         };
         // A layout or caption style chosen on the Home screen, an edit style other than the usual, or another kind of video, leaves the saved style out.
-        assert_eq!(own(|o| o.layout = Some("speaker_focus".into())).studio_look(&home), None);
-        assert_eq!(own(|o| o.style = Some("glow".into())).studio_look(&home), None);
-        assert_eq!(own(|o| o.edit_style = Some("punch".into())).studio_look(&home), None);
-        assert_eq!(own(|o| o.content_type = "gaming".into()).studio_look(&home), None);
+        assert_eq!(
+            own(|o| o.layout = Some("speaker_focus".into())).studio_look(&home),
+            None
+        );
+        assert_eq!(
+            own(|o| o.style = Some("glow".into())).studio_look(&home),
+            None
+        );
+        assert_eq!(
+            own(|o| o.edit_style = Some("punch".into())).studio_look(&home),
+            None
+        );
+        assert_eq!(
+            own(|o| o.content_type = "gaming".into()).studio_look(&home),
+            None
+        );
         // "Automatic" is not a choice of layout.
-        assert_eq!(own(|o| o.layout = Some(adjust::AUTO.into())).studio_look(&home), Some(mine));
+        assert_eq!(
+            own(|o| o.layout = Some(adjust::AUTO.into())).studio_look(&home),
+            Some(mine)
+        );
         // A look asked for with this find wins over the saved one, and its layout is the one the clips are planned with.
         let mut asked = StyleChoice::default();
         asked.set("frame", "solo");
         let find = own(|o| o.studio = Some(StyleChoice::default()));
         assert_eq!(find.studio_look(&home), Some(StyleChoice::default()));
-        let look = Look::of(&FindOptions { studio: Some(asked), ..find.clone() });
+        let look = Look::of(&FindOptions {
+            studio: Some(asked),
+            ..find.clone()
+        });
         assert_eq!(look.layout.as_deref(), Some("speaker_focus"));
         assert!(look.studio.is_some());
         assert_eq!(Look::of(&options).layout, None);
         // A find saved before there was an absent edit style said "mix" for it: it is read as not chosen, and a style that was chosen is kept.
         let mut saved = serde_json::to_value(&options).unwrap();
-        assert!(!saved.as_object().unwrap().contains_key("edit_style"), "none is not written");
-        for (written, expected) in [(serde_json::json!("mix"), None), (serde_json::json!(null), None), (serde_json::json!("punch"), Some("punch"))] {
+        assert!(
+            !saved.as_object().unwrap().contains_key("edit_style"),
+            "none is not written"
+        );
+        for (written, expected) in [
+            (serde_json::json!("mix"), None),
+            (serde_json::json!(null), None),
+            (serde_json::json!("punch"), Some("punch")),
+        ] {
             saved["edit_style"] = written;
-            assert_eq!(serde_json::from_value::<FindOptions>(saved.clone()).unwrap().edit_style.as_deref(), expected);
+            assert_eq!(
+                serde_json::from_value::<FindOptions>(saved.clone())
+                    .unwrap()
+                    .edit_style
+                    .as_deref(),
+                expected
+            );
         }
         saved.as_object_mut().unwrap().remove("edit_style");
-        assert_eq!(serde_json::from_value::<FindOptions>(saved).unwrap().edit_style, None);
+        assert_eq!(
+            serde_json::from_value::<FindOptions>(saved)
+                .unwrap()
+                .edit_style,
+            None
+        );
         // A find saved before the studio is read as having no look.
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("studio");
-        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().studio, None);
+        assert_eq!(
+            serde_json::from_value::<FindOptions>(old).unwrap().studio,
+            None
+        );
     }
 
     #[test]
@@ -2918,7 +3063,12 @@ mod tests {
             .collect();
         spans
             .iter()
-            .map(|(start, _)| spans.iter().filter(|(s, e)| s <= start && start < e).count())
+            .map(|(start, _)| {
+                spans
+                    .iter()
+                    .filter(|(s, e)| s <= start && start < e)
+                    .count()
+            })
             .max()
             .unwrap_or(0)
     }
@@ -2933,13 +3083,16 @@ mod tests {
     }
 
     #[test]
-    fn the_next_video_is_fetched_and_picked_while_the_one_before_is_made_and_goes_straight_on_when_it_is_done() {
+    fn the_next_video_is_fetched_and_picked_while_the_one_before_is_made_and_goes_straight_on_when_it_is_done(
+    ) {
         with_home("runner-overlap", || {
             at_once(VideosAtOnce::One);
             let (runner, log, _) = timed([100, 100, 500]);
             let first = runner.submit(find("https://a.example/1")).unwrap().id;
             let second = runner.submit(find("https://a.example/2")).unwrap().id;
-            wait_until("both to end", || ended(&runner, first) && ended(&runner, second));
+            wait_until("both to end", || {
+                ended(&runner, first) && ended(&runner, second)
+            });
             for id in [first, second] {
                 assert_eq!(runner.job(id).unwrap().state, JobState::Done);
             }
@@ -2948,12 +3101,28 @@ mod tests {
             let (_, second_picked_to) = span_of(&log, second, Stage::Pick);
             let (second_made_from, _) = span_of(&log, second, Stage::Make);
             // The second was fetched and picked while the first was being made...
-            assert!(second_fetched_to <= first_made_to, "{:?}", log.lock().unwrap());
-            assert!(second_picked_to <= first_made_to + 20, "{:?}", log.lock().unwrap());
+            assert!(
+                second_fetched_to <= first_made_to,
+                "{:?}",
+                log.lock().unwrap()
+            );
+            assert!(
+                second_picked_to <= first_made_to + 20,
+                "{:?}",
+                log.lock().unwrap()
+            );
             assert!(second_fetched_to > first_made_from || second_picked_to > first_made_from);
             // ...and its making begins when the first one's ends, not before and not much after.
-            assert!(second_made_from >= first_made_to, "{:?}", log.lock().unwrap());
-            assert!(second_made_from < first_made_to + 150, "{:?}", log.lock().unwrap());
+            assert!(
+                second_made_from >= first_made_to,
+                "{:?}",
+                log.lock().unwrap()
+            );
+            assert!(
+                second_made_from < first_made_to + 150,
+                "{:?}",
+                log.lock().unwrap()
+            );
             assert_eq!(most_together(&log, Stage::Make), 1);
         });
     }
@@ -2964,18 +3133,32 @@ mod tests {
             at_once(VideosAtOnce::Two);
             let (runner, log, _) = timed([120, 200, 300]);
             let ids: Vec<i64> = (1..=5)
-                .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
+                .map(|n| {
+                    runner
+                        .submit(find(&format!("https://a.example/{n}")))
+                        .unwrap()
+                        .id
+                })
                 .collect();
             wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
             assert_eq!(most_together(&log, Stage::Fetch), 1);
             assert_eq!(most_together(&log, Stage::Pick), 2);
-            assert_eq!(most_together(&log, Stage::Make), 2, "two at once was chosen");
+            assert_eq!(
+                most_together(&log, Stage::Make),
+                2,
+                "two at once was chosen"
+            );
         });
         with_home("runner-caps-one", || {
             at_once(VideosAtOnce::One);
             let (runner, log, _) = timed([20, 20, 150]);
             let ids: Vec<i64> = (1..=3)
-                .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
+                .map(|n| {
+                    runner
+                        .submit(find(&format!("https://a.example/{n}")))
+                        .unwrap()
+                        .id
+                })
                 .collect();
             wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
             assert_eq!(most_together(&log, Stage::Make), 1);
@@ -2989,14 +3172,23 @@ mod tests {
         std::fs::write(folder.join("transcript.json"), "{}").unwrap();
         let library = Library::open().unwrap();
         library
-            .upsert_video(key, &format!("https://a.example/{key}"), key, None, (60.0, 1920, 1080))
+            .upsert_video(
+                key,
+                &format!("https://a.example/{key}"),
+                key,
+                None,
+                (60.0, 1920, 1080),
+            )
             .unwrap();
-        library.upsert_clip(key, "c1", "A clip", 8.0, None, true).unwrap();
+        library
+            .upsert_clip(key, "c1", "A clip", 8.0, None, true)
+            .unwrap();
         folder
     }
 
     #[test]
-    fn a_video_in_a_line_is_not_deleted_or_freed_until_it_is_stopped_and_one_being_deleted_takes_no_new_job() {
+    fn a_video_in_a_line_is_not_deleted_or_freed_until_it_is_stopped_and_one_being_deleted_takes_no_new_job(
+    ) {
         with_home("runner-delete", || {
             let gate = Arc::new(AtomicBool::new(false));
             let held = gate.clone();
@@ -3015,55 +3207,97 @@ mod tests {
             let busy_folder = stored_video("youtube-busy");
             let idle_folder = stored_video("youtube-idle");
             let job = runner
-                .submit(Request::More { video: "youtube-busy".into() })
+                .submit(Request::More {
+                    video: "youtube-busy".into(),
+                })
                 .unwrap();
             wait_until("the job to run", || {
-                runner.job(job.id).is_some_and(|view| view.state == JobState::Running)
+                runner
+                    .job(job.id)
+                    .is_some_and(|view| view.state == JobState::Running)
             });
             assert!(runner.is_busy_with("youtube-busy"));
             assert!(!runner.is_busy_with("youtube-idle"));
             // A find of the same link counts as the same video.
-            let by_link = Library::open().unwrap().video("youtube-busy").unwrap().unwrap().origin;
+            let by_link = Library::open()
+                .unwrap()
+                .video("youtube-busy")
+                .unwrap()
+                .unwrap()
+                .origin;
             assert!(runner.submit(find(&by_link)).is_err());
 
-            for result in [runner.delete_video("youtube-busy"), runner.free_up_video("youtube-busy").map(|_| Default::default())] {
+            for result in [
+                runner.delete_video("youtube-busy"),
+                runner
+                    .free_up_video("youtube-busy")
+                    .map(|_| Default::default()),
+            ] {
                 let problem = Problem::of(&result.unwrap_err());
                 assert_eq!(problem.code, Code::Busy);
                 assert!(problem.fix.as_deref().unwrap().contains("Cancel"));
             }
             assert!(busy_folder.join("transcript.json").is_file());
-            assert!(Library::open().unwrap().video("youtube-busy").unwrap().is_some());
-            assert_eq!(Library::open().unwrap().clips("youtube-busy").unwrap().len(), 1);
+            assert!(Library::open()
+                .unwrap()
+                .video("youtube-busy")
+                .unwrap()
+                .is_some());
+            assert_eq!(
+                Library::open()
+                    .unwrap()
+                    .clips("youtube-busy")
+                    .unwrap()
+                    .len(),
+                1
+            );
             // Another video is deleted while this one runs; deleting one by one counts the one it left alone.
             let freed = runner
                 .delete_each(["youtube-busy".to_string(), "youtube-idle".to_string()])
                 .unwrap();
             assert_eq!((freed.videos, freed.skipped), (1, 1));
             assert!(!idle_folder.exists());
-            assert!(Library::open().unwrap().video("youtube-idle").unwrap().is_none());
+            assert!(Library::open()
+                .unwrap()
+                .video("youtube-idle")
+                .unwrap()
+                .is_none());
 
             // Stopped, it can go.
             assert!(runner.cancel(job.id));
             wait_until("the job to stop", || ended(&runner, job.id));
             assert!(!runner.is_busy_with("youtube-busy"));
             // While its files are being removed no job may start on it.
-            runner.lock().removing.push(("youtube-busy".into(), by_link.clone()));
+            runner
+                .lock()
+                .removing
+                .push(("youtube-busy".into(), by_link.clone()));
             assert!(runner.is_busy_with("youtube-busy"));
-            for request in [Request::More { video: "youtube-busy".into() }, find(&by_link)] {
+            for request in [
+                Request::More {
+                    video: "youtube-busy".into(),
+                },
+                find(&by_link),
+            ] {
                 let refused = runner.submit(request).unwrap_err();
                 assert!(Problem::of(&refused).message.contains("being deleted"));
             }
             runner.lock().removing.clear();
             runner.delete_video("youtube-busy").unwrap();
             assert!(!busy_folder.exists());
-            assert!(Library::open().unwrap().video("youtube-busy").unwrap().is_none());
+            assert!(Library::open()
+                .unwrap()
+                .video("youtube-busy")
+                .unwrap()
+                .is_none());
             // Nothing is left marked as being removed.
             assert!(runner.lock().removing.is_empty());
         });
     }
 
     #[test]
-    fn a_job_that_waits_says_where_in_line_and_behind_which_video_and_moves_up_when_one_is_taken_out() {
+    fn a_job_that_waits_says_where_in_line_and_behind_which_video_and_moves_up_when_one_is_taken_out(
+    ) {
         with_home("runner-waiting", || {
             at_once(VideosAtOnce::One);
             let gate = Arc::new(AtomicBool::new(false));
@@ -3082,7 +3316,9 @@ mod tests {
             .unwrap();
             let a = runner.submit(find("https://a.example/1")).unwrap();
             wait_until("the first to be fetched", || {
-                runner.job(a.id).is_some_and(|view| view.state == JobState::Running)
+                runner
+                    .job(a.id)
+                    .is_some_and(|view| view.state == JobState::Running)
             });
             let b = runner.submit(find("https://a.example/2")).unwrap();
             let c = runner.submit(find("https://a.example/3")).unwrap();
@@ -3091,25 +3327,39 @@ mod tests {
             assert_eq!(b.title.as_deref(), Some("https://a.example/2"));
             assert_eq!(
                 b.waiting,
-                Some(Waiting { place: 2, behind: "https://a.example/1".into() })
+                Some(Waiting {
+                    place: 2,
+                    behind: "https://a.example/1".into()
+                })
             );
             assert_eq!(
                 runner.job(c.id).unwrap().waiting,
-                Some(Waiting { place: 3, behind: "https://a.example/2".into() })
+                Some(Waiting {
+                    place: 3,
+                    behind: "https://a.example/2".into()
+                })
             );
-            assert_eq!(runner.line().iter().map(|view| view.id).collect::<Vec<_>>(), [a.id, b.id, c.id]);
+            assert_eq!(
+                runner.line().iter().map(|view| view.id).collect::<Vec<_>>(),
+                [a.id, b.id, c.id]
+            );
             // Taking the one in the middle out of the line moves the last one up, and says so.
             assert!(runner.cancel(b.id));
             assert_eq!(runner.job(b.id).unwrap().state, JobState::Cancelled);
             assert_eq!(
                 runner.job(c.id).unwrap().waiting,
-                Some(Waiting { place: 2, behind: "https://a.example/1".into() })
+                Some(Waiting {
+                    place: 2,
+                    behind: "https://a.example/1".into()
+                })
             );
             assert!(seen.lock().unwrap().iter().any(|event| matches!(event,
                 Event::Job { job } if job.id == c.id && job.waiting.as_ref().is_some_and(|w| w.place == 2))));
             assert!(!runner.cancel(b.id), "it is out of the line already");
             gate.store(true, Ordering::Relaxed);
-            wait_until("the rest to end", || ended(&runner, a.id) && ended(&runner, c.id));
+            wait_until("the rest to end", || {
+                ended(&runner, a.id) && ended(&runner, c.id)
+            });
             assert_eq!(runner.job(c.id).unwrap().state, JobState::Done);
             assert_eq!(runner.job(c.id).unwrap().waiting, None);
             assert!(runner.line().is_empty());
@@ -3140,21 +3390,42 @@ mod tests {
             // Two videos pick at once, so whichever is picked first takes the make line and the other waits for it: it is not always
             // the one asked for first.
             let waits = |id: i64| {
-                runner
-                    .job(id)
-                    .is_some_and(|view| view.steps[2].state == StepState::Done && view.waiting.is_some())
+                runner.job(id).is_some_and(|view| {
+                    view.steps[2].state == StepState::Done && view.waiting.is_some()
+                })
             };
-            wait_until("one of them to wait for the make line", || waits(a.id) || waits(b.id));
-            let (waiter, holder) = if waits(a.id) { (a.id, b.id) } else { (b.id, a.id) };
+            wait_until("one of them to wait for the make line", || {
+                waits(a.id) || waits(b.id)
+            });
+            let (waiter, holder) = if waits(a.id) {
+                (a.id, b.id)
+            } else {
+                (b.id, a.id)
+            };
             let waiting = runner.job(waiter).unwrap();
-            assert_eq!(waiting.state, JobState::Running, "it has begun: only its last steps wait");
+            assert_eq!(
+                waiting.state,
+                JobState::Running,
+                "it has begun: only its last steps wait"
+            );
             let states: Vec<StepState> = waiting.steps.iter().map(|step| step.state).collect();
-            assert_eq!(states, [StepState::Done, StepState::Done, StepState::Done, StepState::Waiting]);
+            assert_eq!(
+                states,
+                [
+                    StepState::Done,
+                    StepState::Done,
+                    StepState::Done,
+                    StepState::Waiting
+                ]
+            );
             assert_eq!(waiting.waiting.map(|w| w.place), Some(2));
             // It can be taken out of the line there, with its steps done.
             assert!(runner.cancel(waiter));
             assert_eq!(runner.job(waiter).unwrap().state, JobState::Cancelled);
-            assert_eq!(Library::open().unwrap().job(waiter).unwrap().unwrap().state, JobState::Cancelled);
+            assert_eq!(
+                Library::open().unwrap().job(waiter).unwrap().unwrap().state,
+                JobState::Cancelled
+            );
             gate.store(true, Ordering::Relaxed);
             wait_until("the other to end", || ended(&runner, holder));
             assert_eq!(runner.job(holder).unwrap().state, JobState::Done);
@@ -3184,7 +3455,11 @@ mod tests {
                 .unwrap();
                 let job = runner.submit(find("https://a.example/1")).unwrap();
                 wait_until("it to be in the line", || inside.load(Ordering::Relaxed));
-                assert!(runner.cancel(job.id), "stopped in the {} line", held_line.name());
+                assert!(
+                    runner.cancel(job.id),
+                    "stopped in the {} line",
+                    held_line.name()
+                );
                 wait_until("it to end", || ended(&runner, job.id));
                 let view = runner.job(job.id).unwrap();
                 assert_eq!(view.state, JobState::Cancelled, "{}", held_line.name());
@@ -3204,35 +3479,68 @@ mod tests {
             let library = Library::open().unwrap();
             let add = |request: &Request, state: JobState| {
                 let id = library
-                    .add_job(request.kind().name(), request.video(), &serde_json::to_string(request).unwrap())
+                    .add_job(
+                        request.kind().name(),
+                        request.video(),
+                        &serde_json::to_string(request).unwrap(),
+                    )
                     .unwrap();
                 library.set_job(id, state, None, None).unwrap();
                 id
             };
             // One was being made when the app closed, one was waiting, one was already done, and a new look was asked for.
-            library.upsert_video("youtube-r", "https://a.example/r", "R", None, (60.0, 1920, 1080)).unwrap();
+            library
+                .upsert_video(
+                    "youtube-r",
+                    "https://a.example/r",
+                    "R",
+                    None,
+                    (60.0, 1920, 1080),
+                )
+                .unwrap();
             let making = add(&find("https://a.example/1"), JobState::Running);
             let waiting = add(&find("https://a.example/2"), JobState::Queued);
             let done = add(&find("https://a.example/3"), JobState::Done);
             let restyle = add(
-                &Request::Restyle { video: "youtube-r".into(), change: Restyle::default() },
+                &Request::Restyle {
+                    video: "youtube-r".into(),
+                    change: Restyle::default(),
+                },
                 JobState::Queued,
             );
             drop(library);
             // Starting the runner is the restart: it takes the jobs up again.
             let (runner, log, _) = timed([30, 30, 60]);
-            wait_until("all to end", || [making, waiting, restyle].iter().all(|id| ended(&runner, *id)));
+            wait_until("all to end", || {
+                [making, waiting, restyle]
+                    .iter()
+                    .all(|id| ended(&runner, *id))
+            });
             for id in [making, waiting, restyle] {
                 assert_eq!(runner.job(id).unwrap().state, JobState::Done, "{id}");
-                assert_eq!(Library::open().unwrap().job(id).unwrap().unwrap().state, JobState::Done);
+                assert_eq!(
+                    Library::open().unwrap().job(id).unwrap().unwrap().state,
+                    JobState::Done
+                );
             }
-            assert_eq!(Library::open().unwrap().job(done).unwrap().unwrap().state, JobState::Done);
+            assert_eq!(
+                Library::open().unwrap().job(done).unwrap().unwrap().state,
+                JobState::Done
+            );
             // The finds went through the fetch line, then picking, then making, in the order they were asked for; the new look only made.
             assert!(span_of(&log, making, Stage::Fetch).0 < span_of(&log, waiting, Stage::Fetch).0);
             assert!(span_of(&log, making, Stage::Make).0 < span_of(&log, waiting, Stage::Make).0);
-            assert!(log.lock().unwrap().iter().all(|entry| entry.0 != restyle || entry.1 == Stage::Make));
+            assert!(log
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.0 != restyle || entry.1 == Stage::Make));
             assert!(log.lock().unwrap().iter().all(|entry| entry.0 != done));
-            assert!(Library::open().unwrap().unfinished_jobs().unwrap().is_empty());
+            assert!(Library::open()
+                .unwrap()
+                .unfinished_jobs()
+                .unwrap()
+                .is_empty());
         });
     }
 
@@ -3256,19 +3564,34 @@ mod tests {
             .unwrap();
             Library::open()
                 .unwrap()
-                .upsert_video("youtube-same", "https://a.example/same", "Same", None, (60.0, 1920, 1080))
+                .upsert_video(
+                    "youtube-same",
+                    "https://a.example/same",
+                    "Same",
+                    None,
+                    (60.0, 1920, 1080),
+                )
                 .unwrap();
             let first = runner.submit(find("https://a.example/same")).unwrap();
-            let refused = |result: Result<JobView>| Problem::of(&result.unwrap_err()).code == Code::BadInput;
+            let refused =
+                |result: Result<JobView>| Problem::of(&result.unwrap_err()).code == Code::BadInput;
             // The same link again, and a job on the video that the link is.
             assert!(refused(runner.submit(find(" https://a.example/same "))));
-            assert!(refused(runner.submit(Request::More { video: "youtube-same".into() })));
+            assert!(refused(runner.submit(Request::More {
+                video: "youtube-same".into()
+            })));
             assert!(runner.cancel(first.id));
             wait_until("it to end", || ended(&runner, first.id));
             // Once it is over the video can be worked on again; and then the link is refused while that runs.
-            let more = runner.submit(Request::More { video: "youtube-same".into() }).unwrap();
+            let more = runner
+                .submit(Request::More {
+                    video: "youtube-same".into(),
+                })
+                .unwrap();
             assert!(refused(runner.submit(find("https://a.example/same"))));
-            assert!(refused(runner.submit(Request::More { video: "youtube-same".into() })));
+            assert!(refused(runner.submit(Request::More {
+                video: "youtube-same".into()
+            })));
             gate.store(true, Ordering::Relaxed);
             wait_until("it to end", || ended(&runner, more.id));
         });
@@ -3300,17 +3623,37 @@ mod tests {
                 .find(|step| step.state == StepState::Running)
                 .map_or("-", |step| step.label);
             let said = match (&job.waiting, job.state) {
-                (Some(w), _) => format!("waiting, {} in line behind \"{}\", steps done: {}", w.place, w.behind.rsplit('/').next().unwrap_or(""), job.steps.iter().filter(|s| s.state == StepState::Done).count()),
+                (Some(w), _) => format!(
+                    "waiting, {} in line behind \"{}\", steps done: {}",
+                    w.place,
+                    w.behind.rsplit('/').next().unwrap_or(""),
+                    job.steps
+                        .iter()
+                        .filter(|s| s.state == StepState::Done)
+                        .count()
+                ),
                 (None, state) => format!("{} {step}", state.name()),
             };
             if seen.lock().unwrap().insert(job.id, said.clone()) != Some(said.clone()) {
                 let at = began.elapsed().as_secs_f64();
-                println!("[{at:7.1}s] job {} ({}): {said}", job.id, job.title.as_deref().unwrap_or("?").rsplit('/').next().unwrap_or("?"));
+                println!(
+                    "[{at:7.1}s] job {} ({}): {said}",
+                    job.id,
+                    job.title
+                        .as_deref()
+                        .unwrap_or("?")
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("?")
+                );
                 remember.lock().unwrap().push((job.id, at, said));
             }
         })
         .unwrap();
-        println!("mode {mode}: {} job(s) taken up again from the last run", runner.line().len());
+        println!(
+            "mode {mode}: {} job(s) taken up again from the last run",
+            runner.line().len()
+        );
         let mut ids = Vec::new();
         if mode != "resume" {
             for file in &files {
@@ -3327,21 +3670,43 @@ mod tests {
             // Close the app (without any goodbye) once the first video is being made and the next has been fetched.
             wait_until_long("the first to be rendering and the second to wait", || {
                 let log = log.lock().unwrap();
-                log.iter().any(|(id, _, said)| *id == ids[0] && said.contains("Rendering"))
-                    && log.iter().any(|(id, _, said)| *id == ids[1] && said.starts_with("waiting") && said.contains("steps done: 3"))
+                log.iter()
+                    .any(|(id, _, said)| *id == ids[0] && said.contains("Rendering"))
+                    && log.iter().any(|(id, _, said)| {
+                        *id == ids[1]
+                            && said.starts_with("waiting")
+                            && said.contains("steps done: 3")
+                    })
             });
-            println!("[{:7.1}s] the app is closed here, with jobs in every state", began.elapsed().as_secs_f64());
+            println!(
+                "[{:7.1}s] the app is closed here, with jobs in every state",
+                began.elapsed().as_secs_f64()
+            );
             std::process::exit(0);
         }
         if mode == "run" && ids.len() > 2 {
             // The third is still waiting: take it out of the line.
-            wait_until_long("the third to wait", || runner.job(ids[2]).is_some_and(|view| view.waiting.is_some()));
-            println!("[{:7.1}s] taking job {} out of the line: {}", began.elapsed().as_secs_f64(), ids[2], runner.cancel(ids[2]));
+            wait_until_long("the third to wait", || {
+                runner
+                    .job(ids[2])
+                    .is_some_and(|view| view.waiting.is_some())
+            });
+            println!(
+                "[{:7.1}s] taking job {} out of the line: {}",
+                began.elapsed().as_secs_f64(),
+                ids[2],
+                runner.cancel(ids[2])
+            );
         }
         wait_until_long("all to end", || ids.iter().all(|id| ended(&runner, *id)));
         for id in &ids {
             let view = runner.job(*id).unwrap();
-            println!("job {id}: {:?}, {} clips ready, problem {:?}", view.state, view.clips_done, view.problem.map(|p| p.message));
+            println!(
+                "job {id}: {:?}, {} clips ready, problem {:?}",
+                view.state,
+                view.clips_done,
+                view.problem.map(|p| p.message)
+            );
         }
     }
 

@@ -5,13 +5,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 /// `work` of every one of `items`, on up to `workers` threads (one at least), in the order of the items.
-pub fn map_parallel<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn map_parallel<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     map_parallel_with(items, workers, || (), |(), item| work(item))
 }
 
 /// The same, where each thread has a state of its own, made by `init` when the thread starts (and not at all when there is nothing to do) and handed to
 /// `work` with each item that thread takes.
-pub fn map_parallel_with<T: Sync, R: Send, S>(items: &[T], workers: usize, init: impl Fn() -> S + Sync, work: impl Fn(&mut S, &T) -> R + Sync) -> Vec<R> {
+pub fn map_parallel_with<T: Sync, R: Send, S>(
+    items: &[T],
+    workers: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, &T) -> R + Sync,
+) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let mut made: Vec<(usize, R)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers.max(1).min(items.len()))
@@ -29,7 +38,14 @@ pub fn map_parallel_with<T: Sync, R: Send, S>(items: &[T], workers: usize, init:
                 })
             })
             .collect();
-        handles.into_iter().flat_map(|handle| handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
     });
     made.sort_by_key(|(at, _)| *at);
     made.into_iter().map(|(_, result)| result).collect()
@@ -55,7 +71,12 @@ mod tests {
     #[test]
     fn no_items_start_no_thread_and_no_state() {
         let started = AtomicUsize::new(0);
-        let none: Vec<u8> = map_parallel_with(&[] as &[u8], 4, || started.fetch_add(1, Ordering::SeqCst), |_, _| 0);
+        let none: Vec<u8> = map_parallel_with(
+            &[] as &[u8],
+            4,
+            || started.fetch_add(1, Ordering::SeqCst),
+            |_, _| 0,
+        );
         assert!(none.is_empty());
         assert_eq!(started.load(Ordering::SeqCst), 0);
         // No threads asked for is one.
@@ -66,7 +87,12 @@ mod tests {
     fn each_thread_has_one_state_of_its_own_and_there_are_no_more_threads_than_items() {
         let started = AtomicUsize::new(0);
         let items: Vec<usize> = (0..3).collect();
-        let counted = map_parallel_with(&items, 8, || started.fetch_add(1, Ordering::SeqCst), |_, n| *n);
+        let counted = map_parallel_with(
+            &items,
+            8,
+            || started.fetch_add(1, Ordering::SeqCst),
+            |_, n| *n,
+        );
         assert_eq!(counted, items);
         assert!(started.load(Ordering::SeqCst) <= 3);
         // The state is kept from one item to the next of the same thread: the first item each thread takes finds it new.
@@ -82,7 +108,11 @@ mod tests {
         assert_eq!(tally.len(), 20);
         // (A thread that found the list taken already has a state and no item, so at most as many firsts as states.)
         let firsts = tally.iter().filter(|&&n| n == 1).count();
-        assert!((1..=made.load(Ordering::SeqCst)).contains(&firsts) && made.load(Ordering::SeqCst) <= 2, "{firsts} firsts, {} states", made.load(Ordering::SeqCst));
+        assert!(
+            (1..=made.load(Ordering::SeqCst)).contains(&firsts) && made.load(Ordering::SeqCst) <= 2,
+            "{firsts} firsts, {} states",
+            made.load(Ordering::SeqCst)
+        );
     }
 
     #[test]

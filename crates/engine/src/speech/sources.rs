@@ -44,7 +44,19 @@ pub fn list() -> Vec<Source> {
         for source in &mut sources {
             source.is_default = false;
         }
-        sources.insert(0, Source { id: super::fake::ID, label: "Test speech", kind: Kind::Local, ready: true, problem: None, is_default: true, good_for: "Only for tests", approx_mb: None });
+        sources.insert(
+            0,
+            Source {
+                id: super::fake::ID,
+                label: "Test speech",
+                kind: Kind::Local,
+                ready: true,
+                problem: None,
+                is_default: true,
+                good_for: "Only for tests",
+                approx_mb: None,
+            },
+        );
     }
     sources
 }

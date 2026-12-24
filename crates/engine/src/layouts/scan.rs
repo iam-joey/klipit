@@ -239,7 +239,8 @@ pub fn scan(
         &settings.scan,
     );
     let began = Instant::now();
-    let (samples, overlays, overlays_secs) = look_for_faces(&part, to - from, (width, height), &shots, settings, faces)?;
+    let (samples, overlays, overlays_secs) =
+        look_for_faces(&part, to - from, (width, height), &shots, settings, faces)?;
     tracing::info!(
         clip = name,
         frames = times.len(),
@@ -488,7 +489,10 @@ fn look_for_faces(
     // Graphics laid over the picture, from all the looks, in pixels of the video.
     let began = Instant::now();
     let scale = to_source as f32;
-    let looked: Vec<_> = samples.iter().map(|sample| overlays::face_boxes(&sample.faces, scale)).collect();
+    let looked: Vec<_> = samples
+        .iter()
+        .map(|sample| overlays::face_boxes(&sample.faces, scale))
+        .collect();
     let moments: Vec<f64> = samples.iter().map(|sample| sample.t).collect();
     let overlays = watcher
         .finish(&moments, cuts, &looked)

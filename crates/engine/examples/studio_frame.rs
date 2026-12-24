@@ -10,12 +10,18 @@ fn main() -> anyhow::Result<()> {
     };
     clipkit_engine::logging::init("studio-frame");
     let folder = clipkit_engine::results::folder_of(&key);
-    let id = std::fs::read_dir(folder.join("clips"))?.flatten().find_map(|entry| {
-        let id = entry.path().file_stem()?.to_string_lossy().into_owned();
-        id.starts_with(&clip).then_some(id)
-    });
+    let id = std::fs::read_dir(folder.join("clips"))?
+        .flatten()
+        .find_map(|entry| {
+            let id = entry.path().file_stem()?.to_string_lossy().into_owned();
+            id.starts_with(&clip).then_some(id)
+        });
     let started = std::time::Instant::now();
-    let frame = clipkit_engine::studio::frame_for_video(&key, &id.ok_or_else(|| anyhow::anyhow!("no such clip"))?, at.parse()?)?;
+    let frame = clipkit_engine::studio::frame_for_video(
+        &key,
+        &id.ok_or_else(|| anyhow::anyhow!("no such clip"))?,
+        at.parse()?,
+    )?;
     eprintln!("frame in {:.1}s", started.elapsed().as_secs_f64());
     println!("{}", serde_json::to_string(&frame)?);
     Ok(())

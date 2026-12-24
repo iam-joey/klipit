@@ -358,7 +358,11 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         patches: Vec::new(),
         cuts,
         words: clip_words(&words, &changed),
-        hook: Hook { lines, highlight, short: None },
+        hook: Hook {
+            lines,
+            highlight,
+            short: None,
+        },
         layout_settings,
         planned_for: None,
         studio_choice: None,

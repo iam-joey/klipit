@@ -11,12 +11,16 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::AnyThread;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
-    kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8, kCVReturnSuccess, CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress,
-    CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress,
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8, kCVReturnSuccess, CVPixelBuffer,
+    CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 use objc2_foundation::{NSArray, NSDictionary};
-use objc2_vision::{VNGeneratePersonSegmentationRequest, VNGeneratePersonSegmentationRequestQualityLevel, VNImageRequestHandler, VNRequest};
+use objc2_vision::{
+    VNGeneratePersonSegmentationRequest, VNGeneratePersonSegmentationRequestQualityLevel,
+    VNImageRequestHandler, VNRequest,
+};
 
 /// Cuts the people out of pictures of one size, one after the other.
 pub struct Segmenter {
@@ -37,14 +41,28 @@ impl Segmenter {
             request.setOutputPixelFormat(kCVPixelFormatType_OneComponent8);
         }
         let mut made: *mut CVPixelBuffer = std::ptr::null_mut();
-        let status = unsafe { CVPixelBufferCreate(None, width, height, kCVPixelFormatType_32BGRA, None, NonNull::from(&mut made)) };
+        let status = unsafe {
+            CVPixelBufferCreate(
+                None,
+                width,
+                height,
+                kCVPixelFormatType_32BGRA,
+                None,
+                NonNull::from(&mut made),
+            )
+        };
         let Some(made) = NonNull::new(made).filter(|_| status == kCVReturnSuccess) else {
             return Err(anyhow!("a picture for Vision could not be made ({status})"));
         };
         // SAFETY: `CVPixelBufferCreate` follows the Create rule: the buffer comes with one reference, which is this one's to give back.
-        Ok(Self { request, buffer: unsafe { CFRetained::from_raw(made) }, width, height, asked: Default::default() })
+        Ok(Self {
+            request,
+            buffer: unsafe { CFRetained::from_raw(made) },
+            width,
+            height,
+            asked: Default::default(),
+        })
     }
-
 }
 
 impl super::Segment for Segmenter {
@@ -69,12 +87,23 @@ impl super::Segment for Segmenter {
         }
         unsafe { CVPixelBufferUnlockBaseAddress(&self.buffer, flags) };
         autoreleasepool(|_| {
-            let handler = unsafe { VNImageRequestHandler::initWithCVPixelBuffer_options(VNImageRequestHandler::alloc(), &self.buffer, &NSDictionary::new()) };
-            let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(Retained::into_super(self.request.clone())));
+            let handler = unsafe {
+                VNImageRequestHandler::initWithCVPixelBuffer_options(
+                    VNImageRequestHandler::alloc(),
+                    &self.buffer,
+                    &NSDictionary::new(),
+                )
+            };
+            let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(
+                Retained::into_super(self.request.clone()),
+            ));
             let began = std::time::Instant::now();
-            handler.performRequests_error(&NSArray::from_retained_slice(&[request])).map_err(|error| anyhow!("Vision could not cut the person out: {error:?}"))?;
+            handler
+                .performRequests_error(&NSArray::from_retained_slice(&[request]))
+                .map_err(|error| anyhow!("Vision could not cut the person out: {error:?}"))?;
             self.asked.set(self.asked.get() + began.elapsed());
-            let Some(found) = (unsafe { self.request.results() }).and_then(|all| all.firstObject()) else {
+            let Some(found) = (unsafe { self.request.results() }).and_then(|all| all.firstObject())
+            else {
                 out.fill(0);
                 return Ok(());
             };
@@ -84,9 +113,18 @@ impl super::Segment for Segmenter {
             if unsafe { CVPixelBufferLockBaseAddress(&mask, read) } != kCVReturnSuccess {
                 return Err(anyhow!("Vision's cut-out could not be read"));
             }
-            let (wide, high, stride) = (CVPixelBufferGetWidth(&mask), CVPixelBufferGetHeight(&mask), CVPixelBufferGetBytesPerRow(&mask));
+            let (wide, high, stride) = (
+                CVPixelBufferGetWidth(&mask),
+                CVPixelBufferGetHeight(&mask),
+                CVPixelBufferGetBytesPerRow(&mask),
+            );
             // SAFETY: the mask is locked, one byte a pixel, `stride` bytes for each of `high` rows.
-            let pixels = unsafe { std::slice::from_raw_parts(CVPixelBufferGetBaseAddress(&mask).cast::<u8>(), stride * high) };
+            let pixels = unsafe {
+                std::slice::from_raw_parts(
+                    CVPixelBufferGetBaseAddress(&mask).cast::<u8>(),
+                    stride * high,
+                )
+            };
             shrink(pixels, (wide, high, stride), out, (self.width, self.height));
             unsafe { CVPixelBufferUnlockBaseAddress(&mask, read) };
             Ok(())
@@ -96,15 +134,28 @@ impl super::Segment for Segmenter {
 
 /// A grey picture (`wide` x `high`, `stride` bytes a row) brought to `width` x `height`: each pixel is the mean of the box of the bigger picture it covers,
 /// or the nearest pixel of a smaller one.
-pub(super) fn shrink(from: &[u8], (wide, high, stride): (usize, usize, usize), out: &mut [u8], (width, height): (usize, usize)) {
-    let columns: Vec<(usize, usize)> = (0..width).map(|x| { let a = x * wide / width; (a, ((x + 1) * wide / width).max(a + 1).min(wide)) }).collect();
+pub(super) fn shrink(
+    from: &[u8],
+    (wide, high, stride): (usize, usize, usize),
+    out: &mut [u8],
+    (width, height): (usize, usize),
+) {
+    let columns: Vec<(usize, usize)> = (0..width)
+        .map(|x| {
+            let a = x * wide / width;
+            (a, ((x + 1) * wide / width).max(a + 1).min(wide))
+        })
+        .collect();
     for y in 0..height {
         let top = y * high / height;
         let bottom = ((y + 1) * high / height).max(top + 1).min(high);
         for (x, &(left, right)) in columns.iter().enumerate() {
             let mut sum = 0u32;
             for row in top..bottom {
-                sum += from[row * stride + left..row * stride + right].iter().map(|&value| u32::from(value)).sum::<u32>();
+                sum += from[row * stride + left..row * stride + right]
+                    .iter()
+                    .map(|&value| u32::from(value))
+                    .sum::<u32>();
             }
             let count = ((bottom - top) * (right - left)) as u32;
             out[y * width + x] = ((sum + count / 2) / count) as u8;

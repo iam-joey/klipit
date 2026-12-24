@@ -186,10 +186,18 @@ impl Blender {
         if score < NO_FACE || points.len() < POINTS * 3 {
             return Ok(None);
         }
-        let at = |index: usize| (points[index * 3], points[index * 3 + 1], points[index * 3 + 2]);
+        let at = |index: usize| {
+            (
+                points[index * 3],
+                points[index * 3 + 1],
+                points[index * 3 + 2],
+            )
+        };
         let gap = |a: usize, b: usize| {
             let (a, b) = (at(a), at(b));
-            ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt().max(1e-3)
+            ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2))
+                .sqrt()
+                .max(1e-3)
         };
         let width = gap(234, 454);
         let shape = [
@@ -215,7 +223,10 @@ impl Blender {
     /// Every one of `faces`, read at the same time on as many threads as there are cores (up to a few: the networks take
     /// tens of milliseconds a face, and the work is the same for each). A face that fails to read is `None`.
     pub fn read_all(&self, faces: &[Prepared]) -> Vec<Option<Blend>> {
-        self.read_all_shaped(faces).into_iter().map(|read| read.map(|(blend, _)| blend)).collect()
+        self.read_all_shaped(faces)
+            .into_iter()
+            .map(|read| read.map(|(blend, _)| blend))
+            .collect()
     }
 
     /// [`Self::read_all`] with the shape of each face (see [`Self::read_shaped`]).

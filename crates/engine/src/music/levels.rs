@@ -58,13 +58,20 @@ mod tests {
                 assert_eq!(level_for(&home, language, mood), mood.level());
             }
         }
-        assert_eq!(Mood::ALL.map(Mood::level), [-6.0, -7.0, -10.0, -11.0, -9.0, -6.0]);
+        assert_eq!(
+            Mood::ALL.map(Mood::level),
+            [-6.0, -7.0, -10.0, -11.0, -9.0, -6.0]
+        );
     }
 
     #[test]
     fn a_levels_file_in_the_home_folder_replaces_the_built_in_one_and_a_bad_one_changes_nothing() {
         let home = scratch("levels-own");
-        std::fs::write(home.join(FILE), r#"{"hi": {"funny": -20.0, "hype": 30.0}, "de": {"chill": -12.0}}"#).unwrap();
+        std::fs::write(
+            home.join(FILE),
+            r#"{"hi": {"funny": -20.0, "hype": 30.0}, "de": {"chill": -12.0}}"#,
+        )
+        .unwrap();
         assert_eq!(level_for(&home, "hi", Mood::Funny), -20.0);
         // A level outside the range a bed may take, and a mood the file does not list: the usual level.
         assert_eq!(level_for(&home, "hi", Mood::Hype), Mood::Hype.level());

@@ -42,8 +42,8 @@ use serde_json::{json, Value};
 
 use super::blind::{self, Ask, Frames, Test};
 use super::gate;
-use super::shape::retarget;
 use super::limits::Limits;
+use super::shape::retarget;
 use super::title;
 use super::visual::Track;
 use super::windows::Signals;
@@ -75,7 +75,8 @@ const START_SAID: &str = "the start is unclear";
 const END_SAID: &str = "the end is";
 /// What the note of a cut starts with when the model chose an end on a question on purpose: no earlier end had the action landed (a car
 /// still in the air). The code check that takes a question off the end leaves such a cut alone ([`super::checks`]).
-pub const QUESTION_END: &str = "end on a question, chosen because the action had not landed before it:";
+pub const QUESTION_END: &str =
+    "end on a question, chosen because the action had not landed before it:";
 /// What the model begins its reasoning with to say that.
 const QUESTION_SAID: &str = "ENDS ON A QUESTION";
 /// A breath before the word a start is at, and after the word an end is at (never into a neighbouring word).
@@ -129,7 +130,11 @@ impl<'a> Job<'a> {
             duration: info.duration,
             transcript,
             signals: Some(signals),
-            hint: format!(" \"{}\" on channel \"{}\"", info.title, info.channel.clone().unwrap_or_default()),
+            hint: format!(
+                " \"{}\" on channel \"{}\"",
+                info.title,
+                info.channel.clone().unwrap_or_default()
+            ),
             hinglish: transcript.language == crate::speech::hindi::HINDI,
             frames: None,
             ask,
@@ -138,7 +143,8 @@ impl<'a> Job<'a> {
     }
 
     fn stopped(&self) -> bool {
-        self.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+        self.cancel
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
     }
 }
 
@@ -146,7 +152,16 @@ impl<'a> Job<'a> {
 /// pick with the context each side of it. A cut never reaches outside the stretch it started in.
 fn spans_round(picks: &[Pick], count: usize, duration: f64) -> Vec<(f64, f64)> {
     let context = Limits::built_in().context;
-    picks.iter().take(count * 2).map(|pick| ((pick.start - context).max(0.0), (pick.end + context).min(duration))).collect()
+    picks
+        .iter()
+        .take(count * 2)
+        .map(|pick| {
+            (
+                (pick.start - context).max(0.0),
+                (pick.end + context).min(duration),
+            )
+        })
+        .collect()
 }
 
 /// What the pass did, saved beside the video (`gaming-standalone-report.json`).
@@ -239,9 +254,17 @@ pub struct Menu {
 
 fn clip_text(words: &[Word], from: usize, count: usize, forward: bool) -> String {
     let slice: Vec<&str> = if forward {
-        words.iter().skip(from).take(count).map(|w| w.text.trim()).collect()
+        words
+            .iter()
+            .skip(from)
+            .take(count)
+            .map(|w| w.text.trim())
+            .collect()
     } else {
-        words[from.saturating_sub(count - 1).min(words.len())..(from + 1).min(words.len())].iter().map(|w| w.text.trim()).collect()
+        words[from.saturating_sub(count - 1).min(words.len())..(from + 1).min(words.len())]
+            .iter()
+            .map(|w| w.text.trim())
+            .collect()
     };
     slice.join(" ")
 }
@@ -250,18 +273,37 @@ fn clip_text(words: &[Word], from: usize, count: usize, forward: bool) -> String
 /// start and end are always on the menu, and nothing is offered outside `reach` (the stretch whose pictures are on disk): starts from
 /// `context` seconds before the pick's own (which is the setup the picker named, so the menu reaches a minute or more before the moment),
 /// ends to as long after its end. At most `menu_starts` and `menu_ends` of them, the most spread out.
-pub fn menu(pick: &Pick, pay: f64, transcript: &Transcript, track: Option<&Track>, limits: &Limits, reach: (f64, f64)) -> Menu {
+pub fn menu(
+    pick: &Pick,
+    pay: f64,
+    transcript: &Transcript,
+    track: Option<&Track>,
+    limits: &Limits,
+    reach: (f64, f64),
+) -> Menu {
     let words = &transcript.words;
-    let sentence_starts: HashSet<usize> = transcript.sentences.iter().map(|s| s.first_word).collect();
-    let sentence_ends: HashSet<usize> = transcript.sentences.iter().map(|s| (s.first_word + s.word_count).saturating_sub(1)).collect();
+    let sentence_starts: HashSet<usize> =
+        transcript.sentences.iter().map(|s| s.first_word).collect();
+    let sentence_ends: HashSet<usize> = transcript
+        .sentences
+        .iter()
+        .map(|s| (s.first_word + s.word_count).saturating_sub(1))
+        .collect();
     let dead = gate::dead_seconds(track);
     let mut starts: Vec<Cut> = Vec::new();
-    let (low, high) = ((pick.start - limits.context).max(0.0).max(reach.0), pay - 1.5);
+    let (low, high) = (
+        (pick.start - limits.context).max(0.0).max(reach.0),
+        pay - 1.5,
+    );
     for (index, word) in words.iter().enumerate() {
         if word.start < low || word.start > high {
             continue;
         }
-        let gap = if index == 0 { 9.0 } else { word.start - words[index - 1].end };
+        let gap = if index == 0 {
+            9.0
+        } else {
+            word.start - words[index - 1].end
+        };
         let sentence = sentence_starts.contains(&index);
         // A clause that runs on from the one before is in the middle of a sentence: only a real pause makes it a place to start.
         if !(sentence || gap >= START_PAUSE) {
@@ -271,28 +313,57 @@ pub fn menu(pick: &Pick, pay: f64, transcript: &Transcript, track: Option<&Track
         if dead(at) || dead(at + 1.0) {
             continue;
         }
-        let talking = words.iter().skip(index).take_while(|w| w.start < at + 2.0).count();
-        let place = if sentence { "starts a sentence".to_string() } else { format!("inside a sentence, after a pause of {gap:.1} s") };
+        let talking = words
+            .iter()
+            .skip(index)
+            .take_while(|w| w.start < at + 2.0)
+            .count();
+        let place = if sentence {
+            "starts a sentence".to_string()
+        } else {
+            format!("inside a sentence, after a pause of {gap:.1} s")
+        };
         starts.push(Cut {
             at,
-            say: format!("\"{}\" - {place}; {} words in its first 2 s", clip_text(words, index, 8, true), talking),
+            say: format!(
+                "\"{}\" - {place}; {} words in its first 2 s",
+                clip_text(words, index, 8, true),
+                talking
+            ),
             sentence,
             current: false,
         });
     }
-    starts.push(Cut { at: pick.start, say: format!("the current start: {}", words_after(words, pick.start)), sentence: false, current: true });
+    starts.push(Cut {
+        at: pick.start,
+        say: format!("the current start: {}", words_after(words, pick.start)),
+        sentence: false,
+        current: true,
+    });
     let mut ends: Vec<Cut> = Vec::new();
     // Ends reach as far as the longest a clip may be allows (from the pick's own start: a start moved earlier leaves less, and the
     // answer is brought inside the longest), so that no place is spent on an end nothing could use.
-    let high = (pick.end + limits.context).min(reach.1).min(pick.start + limits.longest);
+    let high = (pick.end + limits.context)
+        .min(reach.1)
+        .min(pick.start + limits.longest);
     // The reaction is still playing in the first seconds after the moment: an end is offered there only when nothing is said later.
-    let later = |from: f64| words.iter().any(|word| word.end >= from && word.end <= high);
-    let low = if later(pay + AFTERMATH) { pay + AFTERMATH } else { pay + SOONEST_END };
+    let later = |from: f64| {
+        words
+            .iter()
+            .any(|word| word.end >= from && word.end <= high)
+    };
+    let low = if later(pay + AFTERMATH) {
+        pay + AFTERMATH
+    } else {
+        pay + SOONEST_END
+    };
     for (index, word) in words.iter().enumerate() {
         if word.end < low || word.end > high {
             continue;
         }
-        let quiet = words.get(index + 1).map_or(9.0, |next| next.start - word.end);
+        let quiet = words
+            .get(index + 1)
+            .map_or(9.0, |next| next.start - word.end);
         let closes = word.text.trim_end().ends_with(['.', '?', '!', ',', ';']);
         let sentence = sentence_ends.contains(&index);
         if !(sentence || quiet >= PAUSE || closes) {
@@ -305,24 +376,66 @@ pub fn menu(pick: &Pick, pay: f64, transcript: &Transcript, track: Option<&Track
         }
         let complete = sentence && word.text.trim_end().ends_with(['.', '?', '!']);
         let question = complete && word.text.trim_end().ends_with('?');
-        let next = if quiet >= 9.0 { "nothing is transcribed after".to_string() } else { format!("next words: \"{}\" after {quiet:.1} s", clip_text(words, index + 1, 5, true)) };
+        let next = if quiet >= 9.0 {
+            "nothing is transcribed after".to_string()
+        } else {
+            format!(
+                "next words: \"{}\" after {quiet:.1} s",
+                clip_text(words, index + 1, 5, true)
+            )
+        };
         ends.push(Cut {
             at,
-            say: format!("ends \"{}\" - {}; {}", clip_text(words, index, 8, false), if question { "a QUESTION (the next answer or thing is still to come)" } else if complete { "a finished sentence" } else if closes { "a clause or phrase" } else { "after a pause" }, next),
+            say: format!(
+                "ends \"{}\" - {}; {}",
+                clip_text(words, index, 8, false),
+                if question {
+                    "a QUESTION (the next answer or thing is still to come)"
+                } else if complete {
+                    "a finished sentence"
+                } else if closes {
+                    "a clause or phrase"
+                } else {
+                    "after a pause"
+                },
+                next
+            ),
             sentence,
             current: false,
         });
     }
-    ends.push(Cut { at: pick.end, say: format!("the current end: ends \"{}\"", words_before(words, pick.end)), sentence: false, current: true });
-    Menu { starts: thin(starts, limits.menu_starts), ends: thin(ends, limits.menu_ends) }
+    ends.push(Cut {
+        at: pick.end,
+        say: format!(
+            "the current end: ends \"{}\"",
+            words_before(words, pick.end)
+        ),
+        sentence: false,
+        current: true,
+    });
+    Menu {
+        starts: thin(starts, limits.menu_starts),
+        ends: thin(ends, limits.menu_ends),
+    }
 }
 
 fn words_after(words: &[Word], at: f64) -> String {
-    let index = words.iter().position(|w| w.start >= at - 0.01).unwrap_or(words.len());
+    let index = words
+        .iter()
+        .position(|w| w.start >= at - 0.01)
+        .unwrap_or(words.len());
     if index >= words.len() {
         return "(nothing is said)".into();
     }
-    format!("\"{}\" - {} words in its first 2 s", clip_text(words, index, 8, true), words.iter().skip(index).take_while(|w| w.start < at + 2.0).count())
+    format!(
+        "\"{}\" - {} words in its first 2 s",
+        clip_text(words, index, 8, true),
+        words
+            .iter()
+            .skip(index)
+            .take_while(|w| w.start < at + 2.0)
+            .count()
+    )
 }
 
 fn words_before(words: &[Word], at: f64) -> String {
@@ -351,13 +464,26 @@ fn thin(mut cuts: Vec<Cut>, most: usize) -> Vec<Cut> {
     }
     while kept.len() > most.max(2) {
         let room = |i: usize| {
-            let before = if i == 0 { f64::MAX } else { kept[i].at - kept[i - 1].at };
-            let after = if i + 1 == kept.len() { f64::MAX } else { kept[i + 1].at - kept[i].at };
+            let before = if i == 0 {
+                f64::MAX
+            } else {
+                kept[i].at - kept[i - 1].at
+            };
+            let after = if i + 1 == kept.len() {
+                f64::MAX
+            } else {
+                kept[i + 1].at - kept[i].at
+            };
             before.min(after)
         };
         let worst = (0..kept.len())
             .filter(|i| !kept[*i].current)
-            .min_by(|a, b| kept[*a].sentence.cmp(&kept[*b].sentence).then(room(*a).total_cmp(&room(*b))));
+            .min_by(|a, b| {
+                kept[*a]
+                    .sentence
+                    .cmp(&kept[*b].sentence)
+                    .then(room(*a).total_cmp(&room(*b)))
+            });
         match worst {
             Some(i) => {
                 kept.remove(i);
@@ -398,7 +524,11 @@ fn end_pictures(menu: &Menu, frames: &[f64]) -> Vec<Option<f64>> {
         .iter()
         .map(|cut| {
             let want = cut.at - END_LOOK;
-            frames.iter().copied().filter(|at| (at - want).abs() <= SAME_PICTURE).min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
+            frames
+                .iter()
+                .copied()
+                .filter(|at| (at - want).abs() <= SAME_PICTURE)
+                .min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
         })
         .collect()
 }
@@ -456,7 +586,13 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
             );
         }
         if let Some(joke) = &pick.joke {
-            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("the picker's joke: \"{}\" because {}\n", joke.line, joke.why));
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
+                format_args!(
+                    "the picker's joke: \"{}\" because {}\n",
+                    joke.line, joke.why
+                ),
+            );
         }
         if let Some(complaint) = subject.complaint {
             let _ = std::fmt::Write::write_fmt(&mut text, format_args!("A VIEWER WHO SAW ONLY THE CURRENT CUT (your earlier choice) SAID: {complaint}\n"));
@@ -468,21 +604,53 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
             }
         }
         let seconds: Vec<String> = subject.frames.iter().map(|at| second_text(*at)).collect();
-        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{} pictures, at stream seconds: {}\nwords said:\n", subject.frames.len(), seconds.join(", ")));
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!(
+                "{} pictures, at stream seconds: {}\nwords said:\n",
+                subject.frames.len(),
+                seconds.join(", ")
+            ),
+        );
         for (from, to, line) in &subject.lines {
-            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  [{from:.1}-{to:.1}] {line}\n"));
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
+                format_args!("  [{from:.1}-{to:.1}] {line}\n"),
+            );
         }
         if subject.lines.is_empty() {
             text.push_str("  (nothing is said)\n");
         }
         text.push_str("allowed starts:\n");
         for (number, cut) in subject.menu.starts.iter().enumerate() {
-            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  S{} = {:.1} s: {}\n", number + 1, cut.at, cut.say));
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
+                format_args!("  S{} = {:.1} s: {}\n", number + 1, cut.at, cut.say),
+            );
         }
         text.push_str("allowed ends:\n");
         for (number, cut) in subject.menu.ends.iter().enumerate() {
-            let picture = subject.end_pictures.get(number).copied().flatten().map_or(String::new(), |at| format!(" [picture of its last moment: the one at {} s]", second_text(at)));
-            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  E{} = {:.1} s: {}{picture}\n", number + 1, cut.at, cut.say));
+            let picture =
+                subject
+                    .end_pictures
+                    .get(number)
+                    .copied()
+                    .flatten()
+                    .map_or(String::new(), |at| {
+                        format!(
+                            " [picture of its last moment: the one at {} s]",
+                            second_text(at)
+                        )
+                    });
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
+                format_args!(
+                    "  E{} = {:.1} s: {}{picture}\n",
+                    number + 1,
+                    cut.at,
+                    cut.say
+                ),
+            );
         }
     }
     text
@@ -533,7 +701,10 @@ struct Answered {
 /// What a model's answer comes to for a pick with `menu`: the times it chose, or `None` when the numbers are not on the menu.
 fn chosen_from(answer: &Answered, menu: &Menu) -> Option<Chosen> {
     let (start, end) = if answer.stand_alone {
-        (menu.starts.get(answer.start_id.checked_sub(1)?)?.at, menu.ends.get(answer.end_id.checked_sub(1)?)?.at)
+        (
+            menu.starts.get(answer.start_id.checked_sub(1)?)?.at,
+            menu.ends.get(answer.end_id.checked_sub(1)?)?.at,
+        )
     } else {
         (0.0, 0.0)
     };
@@ -556,7 +727,9 @@ fn key(pick: &Pick, transcript: &Transcript, limits: &Limits, complaint: Option<
             hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
     };
-    for word in transcript.words.iter().filter(|w| w.start >= pick.start - limits.context - 0.01 && w.start < pick.end + limits.context) {
+    for word in transcript.words.iter().filter(|w| {
+        w.start >= pick.start - limits.context - 0.01 && w.start < pick.end + limits.context
+    }) {
         feed(word.text.as_bytes());
     }
     feed(pick.title.as_bytes());
@@ -574,13 +747,28 @@ fn key(pick: &Pick, transcript: &Transcript, limits: &Limits, complaint: Option<
 /// when the clip is long), and for each end of `ends` the picture [`END_LOOK`] before it, so that the model sees where the action has
 /// landed. An end that a picture inside the cut is within [`SAME_PICTURE`] of needs no picture of its own; when the ends need more than the
 /// budget leaves, those nearest the cut's own end are kept.
-fn picture_times(pick: &Pick, limits: &Limits, duration: f64, reach: (f64, f64), ends: &[Cut]) -> Vec<f64> {
-    let (from, to) = ((pick.start - limits.context).max(0.0).max(reach.0), (pick.end + limits.context).min(duration).min(reach.1));
+fn picture_times(
+    pick: &Pick,
+    limits: &Limits,
+    duration: f64,
+    reach: (f64, f64),
+    ends: &[Cut],
+) -> Vec<f64> {
+    let (from, to) = (
+        (pick.start - limits.context).max(0.0).max(reach.0),
+        (pick.end + limits.context).min(duration).min(reach.1),
+    );
     let inside = blind::times(pick.start, pick.end);
     let mut ending: Vec<f64> = Vec::new();
     for cut in ends {
         let at = cut.at - END_LOOK;
-        if at < pick.start || at > to || inside.iter().chain(&ending).any(|t| (t - at).abs() <= SAME_PICTURE) {
+        if at < pick.start
+            || at > to
+            || inside
+                .iter()
+                .chain(&ending)
+                .any(|t| (t - at).abs() <= SAME_PICTURE)
+        {
             continue;
         }
         ending.push(at);
@@ -592,7 +780,10 @@ fn picture_times(pick: &Pick, limits: &Limits, duration: f64, reach: (f64, f64),
         ending.truncate(room);
     }
     ending.sort_by(f64::total_cmp);
-    let left = limits.pictures_per_clip.saturating_sub(inside.len() + ending.len()).max(2);
+    let left = limits
+        .pictures_per_clip
+        .saturating_sub(inside.len() + ending.len())
+        .max(2);
     let every = OUTSIDE_EVERY.max((pick.start - from).max(0.0) / left as f64);
     let mut at: Vec<f64> = Vec::new();
     let mut t = from;
@@ -611,26 +802,57 @@ fn picture_times(pick: &Pick, limits: &Limits, duration: f64, reach: (f64, f64),
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
     Drop(String),
-    Recut { start: f64, end: f64, moment_at: f64, note: String },
+    Recut {
+        start: f64,
+        end: f64,
+        moment_at: f64,
+        note: String,
+    },
     Keep(String),
 }
 
 /// A cut of `start` to `end` round `moment` that is longer than the longest, brought inside it with cuts from `menu`. The end is kept
 /// (a clip that stops before its outcome is the worse fault) and the start is the earliest on the menu that fits; when none does, the
 /// start is kept and the end is the latest that fits. `None` when the menu has neither.
-fn inside_the_longest(start: f64, end: f64, moment: f64, menu: &Menu, limits: &Limits) -> Option<(f64, f64)> {
+fn inside_the_longest(
+    start: f64,
+    end: f64,
+    moment: f64,
+    menu: &Menu,
+    limits: &Limits,
+) -> Option<(f64, f64)> {
     let fits = |start: f64, end: f64| end - start <= limits.longest + 0.05;
-    let later_start = menu.starts.iter().map(|cut| cut.at).filter(|at| *at > start && *at < moment - 0.5 && fits(*at, end)).min_by(f64::total_cmp);
-    let earlier_end = || menu.ends.iter().map(|cut| cut.at).filter(|at| *at < end && *at > moment + 0.5 && fits(start, *at)).max_by(f64::total_cmp);
-    later_start.map(|start| (start, end)).or_else(|| earlier_end().map(|end| (start, end)))
+    let later_start = menu
+        .starts
+        .iter()
+        .map(|cut| cut.at)
+        .filter(|at| *at > start && *at < moment - 0.5 && fits(*at, end))
+        .min_by(f64::total_cmp);
+    let earlier_end = || {
+        menu.ends
+            .iter()
+            .map(|cut| cut.at)
+            .filter(|at| *at < end && *at > moment + 0.5 && fits(start, *at))
+            .max_by(f64::total_cmp)
+    };
+    later_start
+        .map(|start| (start, end))
+        .or_else(|| earlier_end().map(|end| (start, end)))
 }
 
 pub fn decide(pick: &Pick, pay: f64, chosen: &Chosen, menu: &Menu, limits: &Limits) -> Decision {
     if !chosen.stand_alone {
-        return Decision::Drop(format!("the model says the clip cannot stand alone inside {:.0} s: {}", limits.longest, chosen.reasoning));
+        return Decision::Drop(format!(
+            "the model says the clip cannot stand alone inside {:.0} s: {}",
+            limits.longest, chosen.reasoning
+        ));
     }
     let (mut start, mut end) = (chosen.start, chosen.end);
-    let moment = if chosen.moment_at > start + 0.5 && chosen.moment_at < end - 0.5 { chosen.moment_at } else { pay };
+    let moment = if chosen.moment_at > start + 0.5 && chosen.moment_at < end - 0.5 {
+        chosen.moment_at
+    } else {
+        pay
+    };
     if !(start.is_finite() && end.is_finite()) || start >= moment - 0.5 || end <= moment + 0.5 {
         return Decision::Keep("the model's start and end did not put the moment between them; the rule-based cut stays".into());
     }
@@ -639,18 +861,44 @@ pub fn decide(pick: &Pick, pay: f64, chosen: &Chosen, menu: &Menu, limits: &Limi
         let Some(inside) = inside_the_longest(start, end, moment, menu, limits) else {
             return Decision::Keep(format!("the model's cut is {:.0} s, over {:.0} s, and no cut on the menu brings it inside; the rule-based cut stays", end - start, limits.longest));
         };
-        clamped = format!("; {CLAMPED} {:.0} s, brought inside {:.0} s (it chose {start:.1} to {end:.1} s)", end - start, limits.longest);
+        clamped = format!(
+            "; {CLAMPED} {:.0} s, brought inside {:.0} s (it chose {start:.1} to {end:.1} s)",
+            end - start,
+            limits.longest
+        );
         (start, end) = inside;
     }
     let length = end - start;
     if length < limits.shortest_kept - 0.05 {
-        return Decision::Keep(format!("the model's cut is {length:.0} s, under {:.0} s; the rule-based cut stays", limits.shortest_kept));
+        return Decision::Keep(format!(
+            "the model's cut is {length:.0} s, under {:.0} s; the rule-based cut stays",
+            limits.shortest_kept
+        ));
     }
-    let question = if chosen.reasoning.trim_start().starts_with(QUESTION_SAID) { format!("; {QUESTION_END} {}", chosen.reasoning.trim()) } else { String::new() };
+    let question = if chosen.reasoning.trim_start().starts_with(QUESTION_SAID) {
+        format!("; {QUESTION_END} {}", chosen.reasoning.trim())
+    } else {
+        String::new()
+    };
     if (start - pick.start).abs() < 0.05 && (end - pick.end).abs() < 0.05 {
-        return Decision::Keep(format!("the model kept the cut ({}){question} ", chosen.setup));
+        return Decision::Keep(format!(
+            "the model kept the cut ({}){question} ",
+            chosen.setup
+        ));
     }
-    let long = if length > limits.normal_longest + 0.05 { format!("; longer than {:.0} s because {}", limits.normal_longest, if chosen.why_long.is_empty() { "(no reason given)" } else { chosen.why_long.as_str() }) } else { String::new() };
+    let long = if length > limits.normal_longest + 0.05 {
+        format!(
+            "; longer than {:.0} s because {}",
+            limits.normal_longest,
+            if chosen.why_long.is_empty() {
+                "(no reason given)"
+            } else {
+                chosen.why_long.as_str()
+            }
+        )
+    } else {
+        String::new()
+    };
     Decision::Recut {
         start,
         end,
@@ -671,16 +919,24 @@ pub fn decide(pick: &Pick, pay: f64, chosen: &Chosen, menu: &Menu, limits: &Limi
 const CLAMPED: &str = "the model's cut was";
 
 fn note(pick: &mut Pick, mark: &str, text: String) {
-    pick.adjustments.push(Adjustment { points: 0.0, reason: format!("{mark} {text}") });
+    pick.adjustments.push(Adjustment {
+        points: 0.0,
+        reason: format!("{mark} {text}"),
+    });
 }
 
 /// How many times the pick was cut again after the viewer's complaint.
 fn looks(pick: &Pick) -> usize {
-    pick.adjustments.iter().filter(|adjustment| adjustment.reason.starts_with(ASKED_AGAIN)).count()
+    pick.adjustments
+        .iter()
+        .filter(|adjustment| adjustment.reason.starts_with(ASKED_AGAIN))
+        .count()
 }
 
 fn has(pick: &Pick, mark: &str) -> bool {
-    pick.adjustments.iter().any(|adjustment| adjustment.reason.starts_with(mark))
+    pick.adjustments
+        .iter()
+        .any(|adjustment| adjustment.reason.starts_with(mark))
 }
 
 /// The pictures cut for a pick: how, as a function of the stream seconds.
@@ -692,7 +948,12 @@ type Cutter<'a> = dyn Fn(&[f64], &Path, &str) -> Result<Vec<(f64, PathBuf)>> + S
 /// and the new cut is kept when it mends what the viewer said (see [`mended`]); the cuts are checked in code (see [`super::checks`]); then a
 /// clip with no clear moment is dropped and a title the clip does not deliver is rewritten. Fail-soft: it never fails; what could not be
 /// asked leaves the pick as it was. Saves its report. `on_step` is told each step in words for a person.
-pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn FnMut(&str)) -> Report {
+pub fn pass(
+    job: &Job,
+    picks: &mut Vec<Pick>,
+    count: usize,
+    on_step: &mut dyn FnMut(&str),
+) -> Report {
     let limits = Limits::built_in();
     let mut report = Report::default();
     let name = title::streamer_name(picks.iter().map(|pick| pick.title.as_str()));
@@ -712,24 +973,44 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
         },
         _ => None,
     };
-    let track: Option<&Track> = seen.as_ref().or(job.signals).and_then(|signals| signals.visual.as_ref());
+    let track: Option<&Track> = seen
+        .as_ref()
+        .or(job.signals)
+        .and_then(|signals| signals.visual.as_ref());
     // The candidates that may take the place of a pick that is dropped have had their picture read just now: a dim one is marked down like the picks before it (once), and the
     // picks that will be cut and shown to the viewer, and the ones that stand in for them, are put in order again.
     if let Some(signals) = seen.as_ref().or(job.signals) {
         let darkened = gate::darken(&mut picks[..wide], signals);
         if darkened > 0 {
             picks[..wide].sort_by(|a, b| b.total.total_cmp(&a.total));
-            tracing::info!(darkened, "gaming: candidates marked down for dark footage before the stand-alone pass");
+            tracing::info!(
+                darkened,
+                "gaming: candidates marked down for dark footage before the stand-alone pass"
+            );
         }
     }
     let manifest = if job.frames.is_none() {
-        let wanted: Vec<(f64, f64)> = picks[..wide].iter().map(|pick| (pick.start, pick.end)).collect();
-        match blind::fetch(job.folder, &wanted, limits.context + 1.0, job.duration, cancel) {
+        let wanted: Vec<(f64, f64)> = picks[..wide]
+            .iter()
+            .map(|pick| (pick.start, pick.end))
+            .collect();
+        match blind::fetch(
+            job.folder,
+            &wanted,
+            limits.context + 1.0,
+            job.duration,
+            cancel,
+        ) {
             Ok(manifest) => Some(manifest),
             Err(error) => {
-                tracing::warn!("the picture round the picked clips could not be downloaded: {error:#}");
+                tracing::warn!(
+                    "the picture round the picked clips could not be downloaded: {error:#}"
+                );
                 report.not_asked = count;
-                let _ = paths::write_atomic(&job.folder.join(REPORT_FILE), &serde_json::to_string(&report).unwrap_or_default());
+                let _ = paths::write_atomic(
+                    &job.folder.join(REPORT_FILE),
+                    &serde_json::to_string(&report).unwrap_or_default(),
+                );
                 return report;
             }
         }
@@ -749,16 +1030,35 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
     };
     let reach = |pick: &Pick| -> (f64, f64) {
         let overlap = |span: &&(f64, f64)| (pick.end.min(span.1) - pick.start.max(span.0)).max(0.0);
-        spans.iter().filter(|span| overlap(span) > 0.0).max_by(|a, b| overlap(a).total_cmp(&overlap(b))).copied().unwrap_or((0.0, job.duration))
+        spans
+            .iter()
+            .filter(|span| overlap(span) > 0.0)
+            .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+            .copied()
+            .unwrap_or((0.0, job.duration))
     };
     // The re-cuts the viewer found no better: the same one is not shown to it again.
     let mut refused: Vec<(f64, f64)> = Vec::new();
     for _ in 0..MOST_ROUNDS {
-        let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| !has(&picks[*i], MARK)).collect();
+        let todo: Vec<usize> = (0..picks.len().min(count))
+            .filter(|i| !has(&picks[*i], MARK))
+            .collect();
         if todo.is_empty() || job.stopped() {
             break;
         }
-        on_step(&format!("Cutting {} so that {} on its own", if todo.len() == 1 { "a clip".to_string() } else { format!("{} clips", todo.len()) }, if todo.len() == 1 { "it makes sense" } else { "each makes sense" }));
+        on_step(&format!(
+            "Cutting {} so that {} on its own",
+            if todo.len() == 1 {
+                "a clip".to_string()
+            } else {
+                format!("{} clips", todo.len())
+            },
+            if todo.len() == 1 {
+                "it makes sense"
+            } else {
+                "each makes sense"
+            }
+        ));
         report.candidates_looked_at += todo.len();
         let requests: Vec<(usize, Option<String>)> = todo.iter().map(|i| (*i, None)).collect();
         let mut drop: Vec<usize> = Vec::new();
@@ -769,7 +1069,12 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
                     report.dropped_cannot_stand_alone += 1;
                     drop.push(index);
                 }
-                Some(Decision::Recut { start, end, moment_at, note: text }) => {
+                Some(Decision::Recut {
+                    start,
+                    end,
+                    moment_at,
+                    note: text,
+                }) => {
                     let (was_start, was_end) = (picks[index].start, picks[index].end);
                     retarget(&mut picks[index], job.transcript, start, end, moment_at);
                     report.clamped += usize::from(text.contains(CLAMPED));
@@ -785,7 +1090,11 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
                     report.kept += 1;
                 }
                 None => {
-                    note(&mut picks[index], MARK, "the model could not be asked; the rule-based cut stays".into());
+                    note(
+                        &mut picks[index],
+                        MARK,
+                        "the model could not be asked; the rule-based cut stays".into(),
+                    );
                     report.not_asked += 1;
                 }
             }
@@ -800,14 +1109,37 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
         report.dropped_repeat += before - picks.len();
         on_step("Showing each clip to a viewer who has seen nothing else of the stream");
         for _ in 0..LOOKS {
-            second_look(job, limits, picks, count, track, &cut, &reach, &mut refused, &mut report);
+            second_look(
+                job,
+                limits,
+                picks,
+                count,
+                track,
+                &cut,
+                &reach,
+                &mut refused,
+                &mut report,
+            );
         }
         // What a program can see is checked last, on the cuts as they now are: the viewer then judges the clip that will be made.
-        check_cuts(job, picks, count, seen.as_ref().or(job.signals), &mut report);
+        check_cuts(
+            job,
+            picks,
+            count,
+            seen.as_ref().or(job.signals),
+            &mut report,
+        );
         blind_filter(job, picks, count, &cut, name.as_deref(), &mut report);
     }
-    report.longer_than_normal = picks.iter().take(count).filter(|pick| pick.end - pick.start > limits.normal_longest + 0.05).count();
-    let _ = paths::write_atomic(&job.folder.join(REPORT_FILE), &serde_json::to_string(&report).unwrap_or_default());
+    report.longer_than_normal = picks
+        .iter()
+        .take(count)
+        .filter(|pick| pick.end - pick.start > limits.normal_longest + 0.05)
+        .count();
+    let _ = paths::write_atomic(
+        &job.folder.join(REPORT_FILE),
+        &serde_json::to_string(&report).unwrap_or_default(),
+    );
     tracing::info!(
         recut = report.recut,
         kept = report.kept,
@@ -842,9 +1174,18 @@ fn complaint_of(verdict: &blind::Verdict) -> Option<String> {
     }
     // Only a cut-off or a set-up with no outcome is a fault of the end; that the stream goes on afterwards is not told at all.
     if verdict.end_fault() {
-        said.push(format!("{END_SAID} not finished, {}", verdict.end_problem()));
+        said.push(format!(
+            "{END_SAID} not finished, {}",
+            verdict.end_problem()
+        ));
     }
-    (!said.is_empty()).then(|| format!("{} (what the viewer understood: {})", said.join("; "), verdict.what_happens.trim()))
+    (!said.is_empty()).then(|| {
+        format!(
+            "{} (what the viewer understood: {})",
+            said.join("; "),
+            verdict.what_happens.trim()
+        )
+    })
 }
 
 /// Whether a re-cut mends what the viewer said of the START of the cut before it: the viewer still sees the moment in it, and the start
@@ -858,16 +1199,32 @@ fn mended(old: &blind::Verdict, new: &blind::Verdict) -> bool {
 /// A cut the viewer has already approved in every way (in the blind test's saved answers) that can take the place of `pick`'s, of which
 /// the viewer said `verdict`: it holds the pick's moment and the picker's punch line, is inside `reach` and the limits, and does not start
 /// later than a start the viewer found unclear nor end sooner than an end it found unfinished. The shortest such cut.
-fn approved_cut(pick: &Pick, verdict: &blind::Verdict, approved: &[(f64, f64)], reach: (f64, f64), limits: &Limits) -> Option<(f64, f64)> {
+fn approved_cut(
+    pick: &Pick,
+    verdict: &blind::Verdict,
+    approved: &[(f64, f64)],
+    reach: (f64, f64),
+    limits: &Limits,
+) -> Option<(f64, f64)> {
     let pay = pay_of(pick);
-    let line = pick.joke.as_ref().filter(|joke| joke.end > joke.start).map_or((pay, pay), |joke| (joke.start, joke.end));
+    let line = pick
+        .joke
+        .as_ref()
+        .filter(|joke| joke.end > joke.start)
+        .map_or((pay, pay), |joke| (joke.start, joke.end));
     approved
         .iter()
         .copied()
         .filter(|(start, end)| {
             let length = end - start;
-            *start >= reach.0 && *end <= reach.1 && length >= limits.shortest_kept && length <= limits.longest + 0.05
-                && *start < pay - 0.5 && *end > pay + 0.5 && *start <= line.0 && *end >= line.1
+            *start >= reach.0
+                && *end <= reach.1
+                && length >= limits.shortest_kept
+                && length <= limits.longest + 0.05
+                && *start < pay - 0.5
+                && *end > pay + 0.5
+                && *start <= line.0
+                && *end >= line.1
                 && ((start - pick.start).abs() > 0.05 || (end - pick.end).abs() > 0.05)
                 && (verdict.opening_clear || *start <= pick.start + 0.05)
                 && (verdict.ends_naturally() || *end >= pick.end - 0.05)
@@ -898,12 +1255,23 @@ fn second_look(
     refused: &mut Vec<(f64, f64)>,
     report: &mut Report,
 ) {
-    let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK) && looks(&picks[*i]) < LOOKS).collect();
+    let todo: Vec<usize> = (0..picks.len().min(count))
+        .filter(|i| {
+            has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK) && looks(&picks[*i]) < LOOKS
+        })
+        .collect();
     if todo.is_empty() {
         return;
     }
     let eval = blind_eval(job, cut);
-    let tests: Vec<Test> = todo.iter().map(|i| Test { start: picks[*i].start, end: picks[*i].end, title: picks[*i].title.clone() }).collect();
+    let tests: Vec<Test> = todo
+        .iter()
+        .map(|i| Test {
+            start: picks[*i].start,
+            end: picks[*i].end,
+            title: picks[*i].title.clone(),
+        })
+        .collect();
     let first = blind::run(&eval, &tests, false);
     let approved = blind::approved(&eval);
     let mut asks: Vec<(usize, Option<String>)> = Vec::new();
@@ -913,9 +1281,17 @@ fn second_look(
         if !outcome.verdict.moment_clear {
             continue;
         }
-        let Some(mut complaint) = complaint_of(&outcome.verdict) else { continue };
+        let Some(mut complaint) = complaint_of(&outcome.verdict) else {
+            continue;
+        };
         // A cut of this moment that the viewer has seen and found right in every way needs no new request.
-        if let Some((start, end)) = approved_cut(&picks[*index], &outcome.verdict, &approved, reach(&picks[*index]), limits) {
+        if let Some((start, end)) = approved_cut(
+            &picks[*index],
+            &outcome.verdict,
+            &approved,
+            reach(&picks[*index]),
+            limits,
+        ) {
             let pay = pay_of(&picks[*index]);
             let pick = &mut picks[*index];
             note(pick, RETRY_MARK, format!("the viewer said: {complaint}; a cut it has already approved is used: start {:.1} -> {start:.1} s, end {:.1} -> {end:.1} s, {:.0} s long", pick.start, pick.end, end - start));
@@ -928,25 +1304,64 @@ fn second_look(
             complaint.push_str(&format!(" [this is attempt {}: the earlier attempt did not mend it for the viewer, so change more]", tried + 1));
         }
         asks.push((*index, Some(complaint)));
-        before.insert(*index, (picks[*index].start, picks[*index].end, pay_of(&picks[*index]), outcome.verdict));
+        before.insert(
+            *index,
+            (
+                picks[*index].start,
+                picks[*index].end,
+                pay_of(&picks[*index]),
+                outcome.verdict,
+            ),
+        );
     }
     if asks.is_empty() {
         return;
     }
     let mut moved: Vec<usize> = Vec::new();
     for (index, decision) in recut(job, limits, picks, &asks, track, cut, reach) {
-        let said = asks.iter().find(|(i, _)| *i == index).and_then(|(_, said)| said.clone()).unwrap_or_default();
-        note(&mut picks[index], "second look:", format!("asked again after the viewer said: {said}"));
+        let said = asks
+            .iter()
+            .find(|(i, _)| *i == index)
+            .and_then(|(_, said)| said.clone())
+            .unwrap_or_default();
+        note(
+            &mut picks[index],
+            "second look:",
+            format!("asked again after the viewer said: {said}"),
+        );
         report.retried += 1;
-        let Some(Decision::Recut { start, end, moment_at, note: mut text }) = decision else { continue };
-        let Some((was_start, was_end, pay, spoken)) = before.get(&index).map(|(a, b, c, d)| (*a, *b, *c, d.clone())) else { continue };
+        let Some(Decision::Recut {
+            start,
+            end,
+            moment_at,
+            note: mut text,
+        }) = decision
+        else {
+            continue;
+        };
+        let Some((was_start, was_end, pay, spoken)) = before
+            .get(&index)
+            .map(|(a, b, c, d)| (*a, *b, *c, d.clone()))
+        else {
+            continue;
+        };
         // Only the side the viewer spoke of is cut again: an unfinished end is not mended by an earlier start, nor an unclear start by
         // a later end (unless the clip would then be longer than the longest).
-        let mut held = (if spoken.opening_clear { was_start } else { start }, if spoken.end_fault() { end } else { was_end });
+        let mut held = (
+            if spoken.opening_clear {
+                was_start
+            } else {
+                start
+            },
+            if spoken.end_fault() { end } else { was_end },
+        );
         if held != (start, end) && held.1 - held.0 > limits.longest + 0.05 {
             held = (start, end);
         } else if held != (start, end) {
-            text.push_str(&format!("; the side the viewer did not speak of stays, so the cut is {:.1} to {:.1} s", held.0, held.1));
+            text.push_str(&format!(
+                "; the side the viewer did not speak of stays, so the cut is {:.1} to {:.1} s",
+                held.0, held.1
+            ));
         }
         // An end the viewer complained of is never made earlier, whatever the model chose: it is the opposite of what was asked.
         if spoken.end_fault() && held.1 < was_end - 0.05 {
@@ -958,13 +1373,25 @@ fn second_look(
             held.1 = was_end;
         }
         let (start, end) = held;
-        let moment_at = if moment_at > start + 0.5 && moment_at < end - 0.5 { moment_at } else { pay };
+        let moment_at = if moment_at > start + 0.5 && moment_at < end - 0.5 {
+            moment_at
+        } else {
+            pay
+        };
         if (start - picks[index].start).abs() < 0.05 && (end - picks[index].end).abs() < 0.05 {
-            note(&mut picks[index], RETRY_MARK, "the model moved only the side the viewer did not speak of; the cut stays".into());
+            note(
+                &mut picks[index],
+                RETRY_MARK,
+                "the model moved only the side the viewer did not speak of; the cut stays".into(),
+            );
             continue;
         }
         let start_moved = (start - picks[index].start).abs() >= 0.05;
-        if start_moved && refused.iter().any(|(a, b)| (a - start).abs() < 0.05 && (b - end).abs() < 0.05) {
+        if start_moved
+            && refused
+                .iter()
+                .any(|(a, b)| (a - start).abs() < 0.05 && (b - end).abs() < 0.05)
+        {
             note(&mut picks[index], RETRY_MARK, format!("the model chose {start:.1} to {end:.1} s again, which the viewer found no better: not tested again, the cut stays"));
             report.same_again += 1;
             continue;
@@ -984,21 +1411,48 @@ fn second_look(
     if moved.is_empty() {
         return;
     }
-    let tests: Vec<Test> = moved.iter().map(|i| Test { start: picks[*i].start, end: picks[*i].end, title: picks[*i].title.clone() }).collect();
+    let tests: Vec<Test> = moved
+        .iter()
+        .map(|i| Test {
+            start: picks[*i].start,
+            end: picks[*i].end,
+            title: picks[*i].title.clone(),
+        })
+        .collect();
     let second = blind::run(&eval, &tests, false);
     for (index, outcome) in moved.iter().zip(second) {
         let (was_start, was_end, pay, old) = before.remove(index).expect("it was asked again");
-        if outcome.as_ref().is_some_and(|outcome| mended(&old, &outcome.verdict)) {
+        if outcome
+            .as_ref()
+            .is_some_and(|outcome| mended(&old, &outcome.verdict))
+        {
             report.retry_better += 1;
-            note(&mut picks[*index], RETRY_MARK, "the new start mends what the viewer said; it stays".into());
+            note(
+                &mut picks[*index],
+                RETRY_MARK,
+                "the new start mends what the viewer said; it stays".into(),
+            );
         } else {
             refused.push((picks[*index].start, picks[*index].end));
             // The start goes back. The end stays when it is the later one the viewer asked for and the old start still leaves it inside
             // the longest; else the earlier cut as a whole is back.
-            let later = picks[*index].end > was_end + 0.05 && old.end_fault() && picks[*index].end - was_start <= limits.longest + 0.05;
+            let later = picks[*index].end > was_end + 0.05
+                && old.end_fault()
+                && picks[*index].end - was_start <= limits.longest + 0.05;
             let end = if later { picks[*index].end } else { was_end };
             retarget(&mut picks[*index], job.transcript, was_start, end, pay);
-            note(&mut picks[*index], RETRY_MARK, format!("the new start does not mend what the viewer said; the earlier start is back{}", if later { " and the later end stays" } else { "" }));
+            note(
+                &mut picks[*index],
+                RETRY_MARK,
+                format!(
+                    "the new start does not mend what the viewer said; the earlier start is back{}",
+                    if later {
+                        " and the later end stays"
+                    } else {
+                        ""
+                    }
+                ),
+            );
         }
     }
 }
@@ -1006,12 +1460,26 @@ fn second_look(
 /// The checks a program can make on the cuts of the first `count` picks the viewer has not passed yet (see [`super::checks`]): the punch
 /// line inside the cut, no end just before a shout or a laugh, and a short clip only when it ends on its punch. One that fails the last
 /// and cannot be grown is dropped, for the next candidate.
-fn check_cuts(job: &Job, picks: &mut Vec<Pick>, count: usize, signals: Option<&Signals>, report: &mut Report) {
+fn check_cuts(
+    job: &Job,
+    picks: &mut Vec<Pick>,
+    count: usize,
+    signals: Option<&Signals>,
+    report: &mut Report,
+) {
     let dead = gate::dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
     let mut drop: Vec<usize> = Vec::new();
-    let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK)).collect();
+    let todo: Vec<usize> = (0..picks.len().min(count))
+        .filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK))
+        .collect();
     for index in todo {
-        match super::checks::check(&mut picks[index], job.transcript, signals, &dead, job.duration) {
+        match super::checks::check(
+            &mut picks[index],
+            job.transcript,
+            signals,
+            &dead,
+            job.duration,
+        ) {
             super::checks::Checked::Fine => {}
             super::checks::Checked::Moved => report.checked_moved += 1,
             super::checks::Checked::Drop => {
@@ -1037,23 +1505,41 @@ fn recut(
     reach: &(dyn Fn(&Pick) -> (f64, f64) + Sync),
 ) -> Vec<(usize, Option<Decision>)> {
     let cache = job.folder.join(CACHE_FILE);
-    let saved: Saved = paths::read_json(&cache).filter(|saved: &Saved| saved.version == VERSION).unwrap_or_default();
+    let saved: Saved = paths::read_json(&cache)
+        .filter(|saved: &Saved| saved.version == VERSION)
+        .unwrap_or_default();
     let saved = Mutex::new(saved);
     let results: Mutex<Vec<(usize, Option<Decision>)>> = Mutex::new(Vec::new());
     let mut asked: Vec<&(usize, Option<String>)> = Vec::new();
     for request in requests {
         let (index, complaint) = request;
         let pick = &picks[*index];
-        let known = saved.lock().unwrap().chosen.get(&key(pick, job.transcript, limits, complaint.as_deref())).cloned();
+        let known = saved
+            .lock()
+            .unwrap()
+            .chosen
+            .get(&key(pick, job.transcript, limits, complaint.as_deref()))
+            .cloned();
         match known {
             Some(chosen) => {
-                let menu = menu(pick, pay_of(pick), job.transcript, track, limits, reach(pick));
-                results.lock().unwrap().push((*index, Some(decide(pick, pay_of(pick), &chosen, &menu, limits))));
+                let menu = menu(
+                    pick,
+                    pay_of(pick),
+                    job.transcript,
+                    track,
+                    limits,
+                    reach(pick),
+                );
+                results.lock().unwrap().push((
+                    *index,
+                    Some(decide(pick, pay_of(pick), &chosen, &menu, limits)),
+                ));
             }
             None => asked.push(request),
         }
     }
-    let batches: Vec<&[&(usize, Option<String>)]> = asked.chunks(limits.clips_per_request.max(1)).collect();
+    let batches: Vec<&[&(usize, Option<String>)]> =
+        asked.chunks(limits.clips_per_request.max(1)).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..3.min(batches.len()) {
@@ -1112,13 +1598,30 @@ fn ask_batch(
         let pick = &picks[*index];
         // A pick whose pictures are not there (a late candidate whose stretch was not fetched) is left out, and is then not asked about;
         // the others of the batch still are.
-        let menu = menu(pick, pay_of(pick), job.transcript, track, limits, reach(pick));
-        let Ok(found) = cut(&picture_times(pick, limits, job.duration, reach(pick), &menu.ends), out, &format!("p{index}")) else { continue };
+        let menu = menu(
+            pick,
+            pay_of(pick),
+            job.transcript,
+            track,
+            limits,
+            reach(pick),
+        );
+        let Ok(found) = cut(
+            &picture_times(pick, limits, job.duration, reach(pick), &menu.ends),
+            out,
+            &format!("p{index}"),
+        ) else {
+            continue;
+        };
         if found.is_empty() {
             continue;
         }
         menus.push(menu);
-        shown.push((*index, found.iter().map(|(at, _)| *at).collect(), complaint.as_deref()));
+        shown.push((
+            *index,
+            found.iter().map(|(at, _)| *at).collect(),
+            complaint.as_deref(),
+        ));
         images.extend(found.into_iter().map(|(_, file)| file));
     }
     if shown.is_empty() {
@@ -1136,7 +1639,11 @@ fn ask_batch(
                 pick,
                 pay: pay_of(pick),
                 menu,
-                lines: blind::chunks(&job.transcript.words, (pick.start - limits.context).max(low), (pick.end + limits.context).min(high)),
+                lines: blind::chunks(
+                    &job.transcript.words,
+                    (pick.start - limits.context).max(low),
+                    (pick.end + limits.context).min(high),
+                ),
                 frames: frames.clone(),
                 end_pictures: end_pictures(menu, frames),
                 complaint: *complaint,
@@ -1151,10 +1658,13 @@ fn ask_batch(
         ..AskOptions::default()
     };
     let reply = (job.ask)("standalone", &text, &schema(), &options)?;
-    let answers: Vec<Answered> = serde_json::from_value(reply.get("clips").cloned().unwrap_or(Value::Null))?;
+    let answers: Vec<Answered> =
+        serde_json::from_value(reply.get("clips").cloned().unwrap_or(Value::Null))?;
     let mut chosen = BTreeMap::new();
     for answer in answers {
-        let Some(number) = answer.id.checked_sub(1).filter(|n| *n < shown.len()) else { continue };
+        let Some(number) = answer.id.checked_sub(1).filter(|n| *n < shown.len()) else {
+            continue;
+        };
         if let Some(found) = chosen_from(&answer, &menus[number]) {
             chosen.insert(shown[number].0, found);
         }
@@ -1172,27 +1682,47 @@ fn blind_filter(
     name: Option<&str>,
     report: &mut Report,
 ) {
-    let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK)).collect();
+    let todo: Vec<usize> = (0..picks.len().min(count))
+        .filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK))
+        .collect();
     if todo.is_empty() {
         return;
     }
     let eval = blind_eval(job, cut);
-    let tests: Vec<Test> = todo.iter().map(|i| Test { start: picks[*i].start, end: picks[*i].end, title: picks[*i].title.clone() }).collect();
+    let tests: Vec<Test> = todo
+        .iter()
+        .map(|i| Test {
+            start: picks[*i].start,
+            end: picks[*i].end,
+            title: picks[*i].title.clone(),
+        })
+        .collect();
     let outcomes = blind::run(&eval, &tests, true);
     let mut drop: Vec<usize> = Vec::new();
     for (index, outcome) in todo.iter().zip(outcomes) {
         let pick = &mut picks[*index];
         let Some(outcome) = outcome else {
-            note(pick, BLIND_MARK, "the viewer could not be asked; the clip stays".into());
+            note(
+                pick,
+                BLIND_MARK,
+                "the viewer could not be asked; the clip stays".into(),
+            );
             continue;
         };
         if !outcome.verdict.moment_clear {
-            note(pick, BLIND_MARK, format!("no clear moment: {}", outcome.verdict.what_happens));
+            note(
+                pick,
+                BLIND_MARK,
+                format!("no clear moment: {}", outcome.verdict.what_happens),
+            );
             report.dropped_no_moment += 1;
             drop.push(*index);
             continue;
         }
-        let mut said = format!("a clear moment ({} at {:.0} s)", outcome.verdict.moment, outcome.verdict.moment_at);
+        let mut said = format!(
+            "a clear moment ({} at {:.0} s)",
+            outcome.verdict.moment, outcome.verdict.moment_at
+        );
         if let Some(delivery) = &outcome.delivery {
             if !delivery.delivers {
                 match title::replacement(&pick.title, &delivery.better_title, name) {
@@ -1228,11 +1758,31 @@ mod tests {
             for w in 0..10 {
                 let start = s as f64 * 5.0 + w as f64 * 0.44 + if w == 0 { 0.0 } else { 0.0 };
                 let last = w == 9;
-                words.push(Word { text: if last { format!("w{s}.") } else { format!("w{s}x{w}") }, start, end: start + 0.38, confidence: 0.9 });
+                words.push(Word {
+                    text: if last {
+                        format!("w{s}.")
+                    } else {
+                        format!("w{s}x{w}")
+                    },
+                    start,
+                    end: start + 0.38,
+                    confidence: 0.9,
+                });
             }
-            sentences.push(Sentence { text: "x".into(), start: s as f64 * 5.0, end: s as f64 * 5.0 + 4.0, first_word: first, word_count: 10 });
+            sentences.push(Sentence {
+                text: "x".into(),
+                start: s as f64 * 5.0,
+                end: s as f64 * 5.0 + 4.0,
+                first_word: first,
+                word_count: 10,
+            });
         }
-        Transcript { language: "en".into(), model: "x".into(), words, sentences }
+        Transcript {
+            language: "en".into(),
+            model: "x".into(),
+            words,
+            sentences,
+        }
     }
 
     fn pick(start: f64, end: f64, share: f32) -> Pick {
@@ -1265,111 +1815,257 @@ mod tests {
         let transcript = talk();
         let pick = pick(40.0, 62.0, 0.5);
         let menu = menu(&pick, 51.0, &transcript, None, limits(), NO_REACH);
-        assert!(menu.starts.len() >= 4 && menu.starts.len() <= limits().menu_starts, "{:?}", menu.starts.len());
+        assert!(
+            menu.starts.len() >= 4 && menu.starts.len() <= limits().menu_starts,
+            "{:?}",
+            menu.starts.len()
+        );
         assert!(menu.ends.len() >= 2 && menu.ends.len() <= limits().menu_ends);
         // Starts reach back 45 s before the pick (here to the start of the stream) and stop 1.5 s short of the moment; the pick's own cut is on the menu.
         assert_eq!(limits().context, 45.0);
-        assert!(menu.starts.iter().all(|cut| cut.at >= 0.0 && cut.at <= 49.5));
-        assert!(menu.starts.iter().any(|cut| cut.at < 5.0), "a start 35 s before the pick's own is offered");
-        assert!(menu.starts.iter().filter(|c| !c.current).all(|c| c.say.contains("starts a sentence")));
-        assert!(menu.starts.iter().any(|cut| cut.current && (cut.at - 40.0).abs() < 1e-9));
-        assert!(menu.ends.iter().any(|cut| cut.current && (cut.at - 62.0).abs() < 1e-9));
-        assert!(menu.starts.iter().filter(|c| !c.current).any(|c| c.say.contains("w")), "{:?}", menu.starts[0]);
+        assert!(menu
+            .starts
+            .iter()
+            .all(|cut| cut.at >= 0.0 && cut.at <= 49.5));
+        assert!(
+            menu.starts.iter().any(|cut| cut.at < 5.0),
+            "a start 35 s before the pick's own is offered"
+        );
+        assert!(menu
+            .starts
+            .iter()
+            .filter(|c| !c.current)
+            .all(|c| c.say.contains("starts a sentence")));
+        assert!(menu
+            .starts
+            .iter()
+            .any(|cut| cut.current && (cut.at - 40.0).abs() < 1e-9));
+        assert!(menu
+            .ends
+            .iter()
+            .any(|cut| cut.current && (cut.at - 62.0).abs() < 1e-9));
+        assert!(
+            menu.starts
+                .iter()
+                .filter(|c| !c.current)
+                .any(|c| c.say.contains("w")),
+            "{:?}",
+            menu.starts[0]
+        );
         // No cut is inside a word.
         for cut in menu.starts.iter().chain(&menu.ends).filter(|c| !c.current) {
-            assert!(!transcript.words.iter().any(|w| w.start < cut.at - 0.01 && w.end > cut.at + 0.01), "{} is inside a word", cut.at);
+            assert!(
+                !transcript
+                    .words
+                    .iter()
+                    .any(|w| w.start < cut.at - 0.01 && w.end > cut.at + 0.01),
+                "{} is inside a word",
+                cut.at
+            );
         }
         // An end is 4 s or more after the moment (the reaction is still playing before that), and none is nearer than a second to another.
-        assert!(menu.ends.iter().filter(|c| !c.current).all(|c| c.at >= 51.0 + AFTERMATH));
+        assert!(menu
+            .ends
+            .iter()
+            .filter(|c| !c.current)
+            .all(|c| c.at >= 51.0 + AFTERMATH));
         // Ends reach as far as the longest a clip may be allows from the pick's own start (40 + 60 s), and no further.
-        assert!(menu.ends.iter().any(|c| c.at > 90.0) && menu.ends.iter().all(|c| c.at <= 100.0), "{:?}", menu.ends.iter().map(|c| c.at).collect::<Vec<_>>());
-        assert!(menu.ends.windows(2).all(|pair| pair[1].at - pair[0].at >= NEAR - 1e-9));
+        assert!(
+            menu.ends.iter().any(|c| c.at > 90.0) && menu.ends.iter().all(|c| c.at <= 100.0),
+            "{:?}",
+            menu.ends.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
+        assert!(menu
+            .ends
+            .windows(2)
+            .all(|pair| pair[1].at - pair[0].at >= NEAR - 1e-9));
     }
 
     #[test]
-    fn a_clause_is_a_place_to_start_only_after_a_real_pause_and_an_end_soon_after_the_moment_only_when_nothing_follows() {
+    fn a_clause_is_a_place_to_start_only_after_a_real_pause_and_an_end_soon_after_the_moment_only_when_nothing_follows(
+    ) {
         // One long sentence (as Hindi speech is written down): a comma after every fifth word, and a pause of 0.5 s only after the tenth.
         let mut words = Vec::new();
         let mut at = 0.0;
         for index in 0..120 {
             let text = if index % 5 == 4 { "w," } else { "w" };
-            words.push(Word { text: text.into(), start: at, end: at + 0.4, confidence: 0.9 });
+            words.push(Word {
+                text: text.into(),
+                start: at,
+                end: at + 0.4,
+                confidence: 0.9,
+            });
             at += if index % 10 == 9 { 0.9 } else { 0.42 };
         }
         let end = words.last().unwrap().end;
-        let transcript = Transcript { language: "hi".into(), model: "x".into(), sentences: vec![Sentence { text: "x".into(), start: 0.0, end, first_word: 0, word_count: 120 }], words };
+        let transcript = Transcript {
+            language: "hi".into(),
+            model: "x".into(),
+            sentences: vec![Sentence {
+                text: "x".into(),
+                start: 0.0,
+                end,
+                first_word: 0,
+                word_count: 120,
+            }],
+            words,
+        };
         let pick = pick(20.0, 40.0, 0.5);
         let menu = menu(&pick, 30.0, &transcript, None, limits(), NO_REACH);
         let offered: Vec<&Cut> = menu.starts.iter().filter(|cut| !cut.current).collect();
         assert!(offered.len() >= 4);
         for cut in offered {
             // Every start is the sentence's own or follows the pause after a tenth word: none is at a comma with no pause.
-            let index = transcript.words.iter().position(|word| word.start >= cut.at && word.start - cut.at < 0.3).unwrap();
-            assert!(index % 10 == 0, "a start at word {index}, in the middle of a sentence with no pause before it");
-            assert!(index == 0 || cut.say.contains("inside a sentence, after a pause of 0.5 s"), "{}", cut.say);
+            let index = transcript
+                .words
+                .iter()
+                .position(|word| word.start >= cut.at && word.start - cut.at < 0.3)
+                .unwrap();
+            assert!(
+                index % 10 == 0,
+                "a start at word {index}, in the middle of a sentence with no pause before it"
+            );
+            assert!(
+                index == 0
+                    || cut
+                        .say
+                        .contains("inside a sentence, after a pause of 0.5 s"),
+                "{}",
+                cut.say
+            );
         }
         // The words stop 2 s after the moment: the reaction has nothing after it, so an end soon after the moment is offered.
         let mut short = transcript.clone();
         short.words.retain(|word| word.end < 32.5);
         let ends = self::menu(&pick, 30.0, &short, None, limits(), NO_REACH).ends;
-        assert!(ends.iter().any(|cut| !cut.current && cut.at < 30.0 + AFTERMATH && cut.at >= 30.0 + SOONEST_END), "{:?}", ends.iter().map(|c| c.at).collect::<Vec<_>>());
+        assert!(
+            ends.iter().any(|cut| !cut.current
+                && cut.at < 30.0 + AFTERMATH
+                && cut.at >= 30.0 + SOONEST_END),
+            "{:?}",
+            ends.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
     }
 
     #[test]
-    fn a_request_never_holds_more_pictures_of_a_clip_than_the_limit_and_a_long_clip_is_pictured_to_its_end() {
+    fn a_request_never_holds_more_pictures_of_a_clip_than_the_limit_and_a_long_clip_is_pictured_to_its_end(
+    ) {
         let transcript = talk();
         // A clip of a minute in the middle of the stream: every two seconds inside it, and what is left spread over the 45 s before it.
         let long = pick(100.0, 160.0, 0.5);
         let menu = menu(&long, 130.0, &transcript, None, limits(), NO_REACH);
         let at = picture_times(&long, limits(), 400.0, NO_REACH, &menu.ends);
         assert!(at.len() <= limits().pictures_per_clip + 1, "{}", at.len());
-        assert!(at.iter().filter(|t| **t >= 100.0 && **t <= 160.0).count() >= 30 && at.iter().any(|t| *t > 159.0 && *t < 160.0));
-        assert!(at[0] <= 56.0 && at.windows(2).all(|pair| pair[1] > pair[0]), "{at:?}");
+        assert!(
+            at.iter().filter(|t| **t >= 100.0 && **t <= 160.0).count() >= 30
+                && at.iter().any(|t| *t > 159.0 && *t < 160.0)
+        );
+        assert!(
+            at[0] <= 56.0 && at.windows(2).all(|pair| pair[1] > pair[0]),
+            "{at:?}"
+        );
         // A short clip has a picture every three seconds before it.
         let short = picture_times(&pick(100.0, 120.0, 0.5), limits(), 400.0, NO_REACH, &[]);
-        assert!(short.len() <= limits().pictures_per_clip + 1 && (short[1] - short[0] - OUTSIDE_EVERY).abs() < 1e-9, "{short:?}");
+        assert!(
+            short.len() <= limits().pictures_per_clip + 1
+                && (short[1] - short[0] - OUTSIDE_EVERY).abs() < 1e-9,
+            "{short:?}"
+        );
     }
 
     #[test]
-    fn each_end_of_the_menu_has_a_picture_of_its_last_moment_and_the_pictures_stay_inside_the_budget() {
+    fn each_end_of_the_menu_has_a_picture_of_its_last_moment_and_the_pictures_stay_inside_the_budget(
+    ) {
         let transcript = talk();
         let one = pick(100.0, 125.0, 0.5);
         let menu = menu(&one, 112.5, &transcript, None, limits(), NO_REACH);
         let at = picture_times(&one, limits(), 400.0, NO_REACH, &menu.ends);
         let near = |want: f64| at.iter().any(|t| (t - want).abs() <= SAME_PICTURE);
-        assert!(menu.ends.len() >= 6 && menu.ends.iter().all(|cut| near(cut.at - END_LOOK)), "{:?} {at:?}", menu.ends.iter().map(|c| c.at).collect::<Vec<_>>());
+        assert!(
+            menu.ends.len() >= 6 && menu.ends.iter().all(|cut| near(cut.at - END_LOOK)),
+            "{:?} {at:?}",
+            menu.ends.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
         // Ends after the cut's own end are pictured too (the cut's own last picture is 0.3 s before its end).
         assert!(menu.ends.iter().any(|cut| cut.at > 135.0) && at.iter().any(|t| *t > 135.0));
-        assert!(at.len() <= limits().pictures_per_clip && at.windows(2).all(|pair| pair[1] > pair[0]));
+        assert!(
+            at.len() <= limits().pictures_per_clip && at.windows(2).all(|pair| pair[1] > pair[0])
+        );
         // The request labels them: each end says which picture is its last moment, and the second is written with its decimal.
         let frames: Vec<f64> = at.clone();
         let labelled = end_pictures(&menu, &frames);
         assert!(labelled.iter().all(Option::is_some));
-        let subject = Subject { id: 1, pick: &one, pay: 112.5, menu: &menu, lines: vec![], frames, end_pictures: labelled, complaint: None };
-        let ask = |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
-        let job = Job { folder: Path::new("/nonexistent"), home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: None, ask: &ask, cancel: None };
+        let subject = Subject {
+            id: 1,
+            pick: &one,
+            pay: 112.5,
+            menu: &menu,
+            lines: vec![],
+            frames,
+            end_pictures: labelled,
+            complaint: None,
+        };
+        let ask =
+            |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
+        let job = Job {
+            folder: Path::new("/nonexistent"),
+            home: None,
+            duration: 400.0,
+            transcript: &transcript,
+            signals: None,
+            hint: String::new(),
+            hinglish: false,
+            frames: None,
+            ask: &ask,
+            cancel: None,
+        };
         let text = prompt(&job, limits(), &[subject]);
-        assert!(text.contains("[picture of its last moment: the one at ") && text.contains("1 = "), "{text}");
+        assert!(
+            text.contains("[picture of its last moment: the one at ") && text.contains("1 = "),
+            "{text}"
+        );
         // Too many ends for the budget: the nearest to the cut's own end keep their pictures, and no clip has more than the limit.
-        let crowded: Vec<Cut> = (0..40).map(|i| Cut { at: 126.0 + i as f64 * 1.5, say: String::new(), sentence: true, current: false }).collect();
+        let crowded: Vec<Cut> = (0..40)
+            .map(|i| Cut {
+                at: 126.0 + i as f64 * 1.5,
+                say: String::new(),
+                sentence: true,
+                current: false,
+            })
+            .collect();
         let at = picture_times(&one, limits(), 400.0, NO_REACH, &crowded);
         assert!(at.len() <= limits().pictures_per_clip, "{}", at.len());
         // (The end at 126 needs no picture of its own: the cut's last picture, 124.7, is within a second of it.)
-        assert!(at.iter().any(|t| *t > 125.0 && *t <= 130.0) && !at.iter().any(|t| *t > 175.0), "{at:?}");
+        assert!(
+            at.iter().any(|t| *t > 125.0 && *t <= 130.0) && !at.iter().any(|t| *t > 175.0),
+            "{at:?}"
+        );
     }
 
     #[test]
     fn an_end_that_is_a_question_says_so_in_the_menu() {
         // Every tenth word ends a sentence; the one at 70 to 74 s is a question.
         let mut transcript = talk();
-        for word in transcript.words.iter_mut().filter(|word| word.text == "w14.") {
+        for word in transcript
+            .words
+            .iter_mut()
+            .filter(|word| word.text == "w14.")
+        {
             word.text = "w14?".into();
         }
         let one = pick(40.0, 50.0, 0.5);
         let menu = menu(&one, 45.0, &transcript, None, limits(), NO_REACH);
-        let question = menu.ends.iter().find(|cut| cut.say.contains("w14?")).expect("an end on the question");
+        let question = menu
+            .ends
+            .iter()
+            .find(|cut| cut.say.contains("w14?"))
+            .expect("an end on the question");
         assert!(question.say.contains("QUESTION"), "{}", question.say);
-        assert!(menu.ends.iter().filter(|cut| !cut.current && !cut.say.contains("w14?")).all(|cut| cut.say.contains("a finished sentence")));
+        assert!(menu
+            .ends
+            .iter()
+            .filter(|cut| !cut.current && !cut.say.contains("w14?"))
+            .all(|cut| cut.say.contains("a finished sentence")));
     }
 
     #[test]
@@ -1393,14 +2089,39 @@ mod tests {
             track.still[second] = 0.0;
         }
         let menu = menu(&pick, 51.0, &transcript, Some(&track), limits(), NO_REACH);
-        assert!(menu.starts.iter().filter(|c| !c.current).all(|c| !(19.5..30.0).contains(&c.at)), "{:?}", menu.starts.iter().map(|c| c.at).collect::<Vec<_>>());
-        let long = Pick { end: 80.0, ..pick.clone() };
+        assert!(
+            menu.starts
+                .iter()
+                .filter(|c| !c.current)
+                .all(|c| !(19.5..30.0).contains(&c.at)),
+            "{:?}",
+            menu.starts.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
+        let long = Pick {
+            end: 80.0,
+            ..pick.clone()
+        };
         let ends = self::menu(&long, 51.0, &transcript, Some(&track), limits(), NO_REACH).ends;
-        assert!(ends.iter().filter(|c| !c.current).all(|c| !(68.0..=72.0).contains(&c.at)), "{:?}", ends.iter().map(|c| c.at).collect::<Vec<_>>());
+        assert!(
+            ends.iter()
+                .filter(|c| !c.current)
+                .all(|c| !(68.0..=72.0).contains(&c.at)),
+            "{:?}",
+            ends.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
     }
 
     fn a_chosen(start: f64, end: f64) -> Chosen {
-        Chosen { stand_alone: true, start, end, moment_at: 51.0, reasoning: "r".into(), setup: "he asks the car out".into(), why_long: String::new(), end_picture: String::new() }
+        Chosen {
+            stand_alone: true,
+            start,
+            end,
+            moment_at: 51.0,
+            reasoning: "r".into(),
+            setup: "he asks the car out".into(),
+            why_long: String::new(),
+            end_picture: String::new(),
+        }
     }
 
     #[test]
@@ -1408,62 +2129,166 @@ mod tests {
         let transcript = talk();
         let mut one = pick(40.0, 62.0, 0.5);
         let none = Menu::default();
-        let Decision::Recut { start, end, moment_at, note } = decide(&one, 51.0, &a_chosen(35.0, 66.0), &none, limits()) else { panic!("a recut") };
+        let Decision::Recut {
+            start,
+            end,
+            moment_at,
+            note,
+        } = decide(&one, 51.0, &a_chosen(35.0, 66.0), &none, limits())
+        else {
+            panic!("a recut")
+        };
         assert_eq!((start, end, moment_at), (35.0, 66.0, 51.0));
-        assert!(note.contains("-5.0") && note.contains("+4.0") && !note.contains("longer than"), "{note}");
+        assert!(
+            note.contains("-5.0") && note.contains("+4.0") && !note.contains("longer than"),
+            "{note}"
+        );
         retarget(&mut one, &transcript, start, end, moment_at);
         assert_eq!((one.start, one.end), (35.0, 66.0));
         assert_eq!((one.first, one.last), (8, 14));
         assert!((f64::from(one.peak_at.unwrap()) - 16.0 / 31.0).abs() < 1e-6);
         // A later start and an earlier end are as good.
-        assert!(matches!(decide(&one, 51.0, &a_chosen(45.0, 58.0), &none, limits()), Decision::Keep(_)), "13 s is under the least a clip may be");
-        assert!(matches!(decide(&pick(40.0, 62.0, 0.5), 51.0, &a_chosen(44.0, 61.0), &none, limits()), Decision::Recut { .. }));
+        assert!(
+            matches!(
+                decide(&one, 51.0, &a_chosen(45.0, 58.0), &none, limits()),
+                Decision::Keep(_)
+            ),
+            "13 s is under the least a clip may be"
+        );
+        assert!(matches!(
+            decide(
+                &pick(40.0, 62.0, 0.5),
+                51.0,
+                &a_chosen(44.0, 61.0),
+                &none,
+                limits()
+            ),
+            Decision::Recut { .. }
+        ));
     }
 
     #[test]
-    fn a_clip_may_run_to_sixty_seconds_and_a_longer_answer_is_brought_inside_that_not_thrown_away() {
+    fn a_clip_may_run_to_sixty_seconds_and_a_longer_answer_is_brought_inside_that_not_thrown_away()
+    {
         let transcript = talk();
         let one = pick(40.0, 62.0, 0.5);
         let menu = menu(&one, 51.0, &transcript, None, limits(), NO_REACH);
         assert_eq!(limits().longest, 60.0);
-        assert!(matches!(decide(&one, 51.0, &a_chosen(5.0, 64.9), &menu, limits()), Decision::Recut { .. }), "59.9 s");
+        assert!(
+            matches!(
+                decide(&one, 51.0, &a_chosen(5.0, 64.9), &menu, limits()),
+                Decision::Recut { .. }
+            ),
+            "59.9 s"
+        );
         // 62 s: the end the model chose is kept and the start is the earliest on the menu that leaves 60 s (the sentence at 5 s).
-        let Decision::Recut { start, end, note, .. } = decide(&one, 51.0, &a_chosen(0.0, 62.0), &menu, limits()) else { panic!("a recut") };
+        let Decision::Recut {
+            start, end, note, ..
+        } = decide(&one, 51.0, &a_chosen(0.0, 62.0), &menu, limits())
+        else {
+            panic!("a recut")
+        };
         assert!(start > 4.0 && start <= 5.0 && end == 62.0, "{start} {end}");
-        assert!(note.contains("brought inside 60 s") && note.contains("62 s"), "{note}");
+        assert!(
+            note.contains("brought inside 60 s") && note.contains("62 s"),
+            "{note}"
+        );
         // With no start that fits, the start is kept and the end is the latest that does.
-        let ends_only = Menu { starts: Vec::new(), ends: menu.ends.clone() };
-        let Decision::Recut { start, end, .. } = decide(&one, 51.0, &a_chosen(0.0, 62.0), &ends_only, limits()) else { panic!("a recut") };
+        let ends_only = Menu {
+            starts: Vec::new(),
+            ends: menu.ends.clone(),
+        };
+        let Decision::Recut { start, end, .. } =
+            decide(&one, 51.0, &a_chosen(0.0, 62.0), &ends_only, limits())
+        else {
+            panic!("a recut")
+        };
         assert!(start == 0.0 && end > 55.0 && end <= 60.05, "{start} {end}");
         // With nothing on the menu to bring it inside, the rule-based cut stays.
-        let Decision::Keep(why) = decide(&one, 51.0, &a_chosen(0.0, 62.0), &Menu::default(), limits()) else { panic!("kept") };
+        let Decision::Keep(why) =
+            decide(&one, 51.0, &a_chosen(0.0, 62.0), &Menu::default(), limits())
+        else {
+            panic!("kept")
+        };
         assert!(why.contains("62 s") && why.contains("stays"), "{why}");
         // A cut that does not put the moment between its start and end is not used either.
-        assert!(matches!(decide(&one, 51.0, &a_chosen(52.0, 75.0), &menu, limits()), Decision::Keep(_)));
+        assert!(matches!(
+            decide(&one, 51.0, &a_chosen(52.0, 75.0), &menu, limits()),
+            Decision::Keep(_)
+        ));
         // A clip of up to 45 s needs no reason; a longer one carries the reason in its note.
-        let Decision::Recut { note, .. } = decide(&one, 51.0, &a_chosen(20.0, 64.9), &menu, limits()) else { panic!("recut") };
+        let Decision::Recut { note, .. } =
+            decide(&one, 51.0, &a_chosen(20.0, 64.9), &menu, limits())
+        else {
+            panic!("recut")
+        };
         assert!(!note.contains("longer than"), "{note}");
-        let long = Chosen { why_long: "the question was asked 40 s earlier".into(), ..a_chosen(10.0, 66.0) };
-        let Decision::Recut { note, .. } = decide(&one, 51.0, &long, &menu, limits()) else { panic!("recut") };
-        assert!(note.contains("longer than 45 s because the question was asked 40 s earlier"), "{note}");
+        let long = Chosen {
+            why_long: "the question was asked 40 s earlier".into(),
+            ..a_chosen(10.0, 66.0)
+        };
+        let Decision::Recut { note, .. } = decide(&one, 51.0, &long, &menu, limits()) else {
+            panic!("recut")
+        };
+        assert!(
+            note.contains("longer than 45 s because the question was asked 40 s earlier"),
+            "{note}"
+        );
     }
 
     #[test]
-    fn an_end_on_a_question_chosen_on_purpose_is_told_in_the_note_so_that_the_code_check_leaves_it() {
+    fn an_end_on_a_question_chosen_on_purpose_is_told_in_the_note_so_that_the_code_check_leaves_it()
+    {
         let one = pick(40.0, 62.0, 0.5);
-        let on_purpose = Chosen { reasoning: "ENDS ON A QUESTION: the car lands during the question".into(), ..a_chosen(40.0, 70.0) };
-        let Decision::Recut { note, .. } = decide(&one, 51.0, &on_purpose, &Menu::default(), limits()) else { panic!("a recut") };
-        assert!(note.contains(QUESTION_END) && note.contains("the car lands during the question"), "{note}");
-        let Decision::Keep(note) = decide(&one, 51.0, &Chosen { start: 40.0, end: 62.0, ..on_purpose }, &Menu::default(), limits()) else { panic!("kept") };
+        let on_purpose = Chosen {
+            reasoning: "ENDS ON A QUESTION: the car lands during the question".into(),
+            ..a_chosen(40.0, 70.0)
+        };
+        let Decision::Recut { note, .. } =
+            decide(&one, 51.0, &on_purpose, &Menu::default(), limits())
+        else {
+            panic!("a recut")
+        };
+        assert!(
+            note.contains(QUESTION_END) && note.contains("the car lands during the question"),
+            "{note}"
+        );
+        let Decision::Keep(note) = decide(
+            &one,
+            51.0,
+            &Chosen {
+                start: 40.0,
+                end: 62.0,
+                ..on_purpose
+            },
+            &Menu::default(),
+            limits(),
+        ) else {
+            panic!("kept")
+        };
         assert!(note.contains(QUESTION_END), "{note}");
-        let Decision::Recut { note, .. } = decide(&one, 51.0, &a_chosen(40.0, 70.0), &Menu::default(), limits()) else { panic!("a recut") };
+        let Decision::Recut { note, .. } = decide(
+            &one,
+            51.0,
+            &a_chosen(40.0, 70.0),
+            &Menu::default(),
+            limits(),
+        ) else {
+            panic!("a recut")
+        };
         assert!(!note.contains(QUESTION_END));
     }
 
     #[test]
     fn a_clip_that_cannot_stand_alone_is_dropped() {
-        let chosen = Chosen { stand_alone: false, reasoning: "the question was asked a minute earlier".into(), ..a_chosen(0.0, 0.0) };
-        assert!(matches!(decide(&pick(40.0, 62.0, 0.5), 51.0, &chosen, &Menu::default(), limits()), Decision::Drop(why) if why.contains("a minute earlier")));
+        let chosen = Chosen {
+            stand_alone: false,
+            reasoning: "the question was asked a minute earlier".into(),
+            ..a_chosen(0.0, 0.0)
+        };
+        assert!(
+            matches!(decide(&pick(40.0, 62.0, 0.5), 51.0, &chosen, &Menu::default(), limits()), Decision::Drop(why) if why.contains("a minute earlier"))
+        );
     }
 
     /// A model that answers each request of the pass the way the test says. `moment` is what the blind viewer says about every clip.
@@ -1493,7 +2318,21 @@ mod tests {
 
     impl Model {
         fn new() -> Self {
-            Self { calls: AtomicUsize::new(0), fail: false, stand_alone: vec![true], moment: true, delivers: true, better: "Speed hits a pole 😭", clear_from: 1000, always_unclear: false, eager: true, unfinished: false, later_end: false, earlier_end: false, stream_goes_on: false }
+            Self {
+                calls: AtomicUsize::new(0),
+                fail: false,
+                stand_alone: vec![true],
+                moment: true,
+                delivers: true,
+                better: "Speed hits a pole 😭",
+                clear_from: 1000,
+                always_unclear: false,
+                eager: true,
+                unfinished: false,
+                later_end: false,
+                earlier_end: false,
+                stream_goes_on: false,
+            }
         }
 
         fn answer(&self, step: &str, prompt: &str) -> Result<Value> {
@@ -1557,12 +2396,24 @@ mod tests {
         let transcript = talk();
         let ask = |step: &str, prompt: &str, _: &Value, _: &AskOptions| model.answer(step, prompt);
         // The menu's first start and first end are what the "model" picks: the earliest start and the earliest end.
-        let job = Job { folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&fake_frames), ask: &ask, cancel: None };
+        let job = Job {
+            folder,
+            home: None,
+            duration: 400.0,
+            transcript: &transcript,
+            signals: None,
+            hint: String::new(),
+            hinglish: false,
+            frames: Some(&fake_frames),
+            ask: &ask,
+            cancel: None,
+        };
         pass(&job, picks, count, &mut |_| {})
     }
 
     #[test]
-    fn the_pass_says_each_step_in_plain_words_and_one_that_was_stopped_asks_nothing_and_leaves_the_picks_alone() {
+    fn the_pass_says_each_step_in_plain_words_and_one_that_was_stopped_asks_nothing_and_leaves_the_picks_alone(
+    ) {
         let folder = crate::process::scratch("standalone-steps");
         let transcript = talk();
         let model = Model::new();
@@ -1572,12 +2423,33 @@ mod tests {
             model.answer(step, prompt)
         };
         let stop = AtomicBool::new(false);
-        let job = Job { folder: &folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&fake_frames), ask: &ask, cancel: Some(&stop) };
+        let job = Job {
+            folder: &folder,
+            home: None,
+            duration: 400.0,
+            transcript: &transcript,
+            signals: None,
+            hint: String::new(),
+            hinglish: false,
+            frames: Some(&fake_frames),
+            ask: &ask,
+            cancel: Some(&stop),
+        };
         let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
         let mut steps: Vec<String> = Vec::new();
-        pass(&job, &mut picks, 2, &mut |step| steps.push(step.to_string()));
-        assert_eq!(steps[0], "Cutting 2 clips so that each makes sense on its own");
-        assert!(steps.iter().any(|step| step.starts_with("Showing each clip to a viewer")), "{steps:?}");
+        pass(&job, &mut picks, 2, &mut |step| {
+            steps.push(step.to_string())
+        });
+        assert_eq!(
+            steps[0],
+            "Cutting 2 clips so that each makes sense on its own"
+        );
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.starts_with("Showing each clip to a viewer")),
+            "{steps:?}"
+        );
         assert!(asked.load(Ordering::SeqCst) > 0);
         // Stopped before it begins: no step, no request, the picks as they were.
         stop.store(true, Ordering::Relaxed);
@@ -1585,11 +2457,19 @@ mod tests {
         let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
         let before = picks.clone();
         let mut steps: Vec<String> = Vec::new();
-        pass(&job, &mut picks, 2, &mut |step| steps.push(step.to_string()));
-        assert!(steps.is_empty() && asked.load(Ordering::SeqCst) == 0, "{steps:?}");
+        pass(&job, &mut picks, 2, &mut |step| {
+            steps.push(step.to_string())
+        });
+        assert!(
+            steps.is_empty() && asked.load(Ordering::SeqCst) == 0,
+            "{steps:?}"
+        );
         assert_eq!(picks, before);
         // The stretches read round the picks are each pick with the context each side, for twice the clips asked for, inside the video.
-        assert_eq!(spans_round(&before, 1, 400.0), [(0.0, 107.0), (105.0, 217.0)]);
+        assert_eq!(
+            spans_round(&before, 1, 400.0),
+            [(0.0, 107.0), (105.0, 217.0)]
+        );
         assert_eq!(spans_round(&before, 1, 180.0)[1], (105.0, 180.0));
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -1600,16 +2480,36 @@ mod tests {
         let mut model = Model::new();
         // The second pick cannot stand alone: it goes, and the third takes its place.
         model.stand_alone = vec![true, false, true];
-        let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5), pick(260.0, 282.0, 0.5)];
+        let mut picks = vec![
+            pick(40.0, 62.0, 0.5),
+            pick(150.0, 172.0, 0.5),
+            pick(260.0, 282.0, 0.5),
+        ];
         let report = run(&model, &mut picks, 2, &folder);
         assert_eq!(report.dropped_cannot_stand_alone, 1, "{report:?}");
         assert_eq!(picks.len(), 2);
-        assert!(picks.iter().all(|p| has(p, MARK) && has(p, BLIND_MARK)), "{:?}", picks.iter().map(|p| p.adjustments.len()).collect::<Vec<_>>());
+        assert!(
+            picks.iter().all(|p| has(p, MARK) && has(p, BLIND_MARK)),
+            "{:?}",
+            picks
+                .iter()
+                .map(|p| p.adjustments.len())
+                .collect::<Vec<_>>()
+        );
         // The third took the place of the second.
-        assert!(picks[1].start > 200.0 && picks[1].end < 300.0, "{} {}", picks[1].start, picks[1].end);
+        assert!(
+            picks[1].start > 200.0 && picks[1].end < 300.0,
+            "{} {}",
+            picks[1].start,
+            picks[1].end
+        );
         assert_eq!(report.candidates_looked_at, 3);
         // The first start on the menu is the earliest: the pick starts earlier than it did.
-        assert!(picks[0].start < 40.0 - 0.5 && report.earlier_start >= 1, "{} {report:?}", picks[0].start);
+        assert!(
+            picks[0].start < 40.0 - 0.5 && report.earlier_start >= 1,
+            "{} {report:?}",
+            picks[0].start
+        );
         let saved: Report = paths::read_json(&folder.join(REPORT_FILE)).unwrap();
         assert_eq!(saved, report);
         let _ = std::fs::remove_dir_all(&folder);
@@ -1620,7 +2520,11 @@ mod tests {
         let folder = crate::process::scratch("standalone-moment");
         let mut model = Model::new();
         model.moment = false;
-        let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5), pick(260.0, 282.0, 0.5)];
+        let mut picks = vec![
+            pick(40.0, 62.0, 0.5),
+            pick(150.0, 172.0, 0.5),
+            pick(260.0, 282.0, 0.5),
+        ];
         let report = run(&model, &mut picks, 2, &folder);
         // Every candidate is found to have no moment: all three are dropped over the rounds, and none of them stays.
         assert_eq!(report.dropped_no_moment, 3, "{report:?}");
@@ -1629,7 +2533,8 @@ mod tests {
     }
 
     #[test]
-    fn a_title_the_clip_does_not_deliver_is_rewritten_from_what_the_viewer_saw_and_a_longer_one_or_one_in_devanagari_is_not_used() {
+    fn a_title_the_clip_does_not_deliver_is_rewritten_from_what_the_viewer_saw_and_a_longer_one_or_one_in_devanagari_is_not_used(
+    ) {
         let folder = crate::process::scratch("standalone-title");
         let mut model = Model::new();
         model.delivers = false;
@@ -1637,18 +2542,33 @@ mod tests {
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!(report.titles_rewritten, 1);
         assert_eq!(picks[0].title, "Speed hits a pole 😭");
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("rewritten as")));
+        assert!(picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("rewritten as")));
         let _ = std::fs::remove_dir_all(&folder);
         // The viewer's own title is longer than the one it would replace, or over the length a title may have: the clip's title stays.
-        for (tag, longer) in [("longer", "Speed hits a pole at full speed 😭"), ("long", "Speed hits a pole at full speed, then flirts with the car that hit him 😭")] {
+        for (tag, longer) in [
+            ("longer", "Speed hits a pole at full speed 😭"),
+            (
+                "long",
+                "Speed hits a pole at full speed, then flirts with the car that hit him 😭",
+            ),
+        ] {
             let folder = crate::process::scratch(&format!("standalone-title-{tag}"));
             let mut model = Model::new();
             model.delivers = false;
             model.better = longer;
             let mut picks = vec![pick(40.0, 62.0, 0.5)];
             let report = run(&model, &mut picks, 1, &folder);
-            assert_eq!((report.titles_rewritten, picks[0].title.as_str()), (0, "Speed flirts with a car 😂"));
-            assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("is longer, so it stays")));
+            assert_eq!(
+                (report.titles_rewritten, picks[0].title.as_str()),
+                (0, "Speed flirts with a car 😂")
+            );
+            assert!(picks[0]
+                .adjustments
+                .iter()
+                .any(|a| a.reason.contains("is longer, so it stays")));
             let _ = std::fs::remove_dir_all(&folder);
         }
         let folder = crate::process::scratch("standalone-title-hindi");
@@ -1668,10 +2588,26 @@ mod tests {
         let mut model = Model::new();
         model.fail = true;
         let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
-        let before: Vec<(f64, f64, String)> = picks.iter().map(|p| (p.start, p.end, p.title.clone())).collect();
+        let before: Vec<(f64, f64, String)> = picks
+            .iter()
+            .map(|p| (p.start, p.end, p.title.clone()))
+            .collect();
         let report = run(&model, &mut picks, 2, &folder);
-        assert_eq!(picks.iter().map(|p| (p.start, p.end, p.title.clone())).collect::<Vec<_>>(), before);
-        assert_eq!((report.not_asked, report.recut, report.dropped_cannot_stand_alone), (2, 0, 0));
+        assert_eq!(
+            picks
+                .iter()
+                .map(|p| (p.start, p.end, p.title.clone()))
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert_eq!(
+            (
+                report.not_asked,
+                report.recut,
+                report.dropped_cannot_stand_alone
+            ),
+            (2, 0, 0)
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1686,9 +2622,16 @@ mod tests {
         // The same picks again (the picks were saved before the pass, as a new run of the picker would find them).
         let mut again = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
         let second = run(&model, &mut again, 2, &folder);
-        assert_eq!(model.calls.load(Ordering::SeqCst), calls, "the second run paid again");
+        assert_eq!(
+            model.calls.load(Ordering::SeqCst),
+            calls,
+            "the second run paid again"
+        );
         assert_eq!(second.recut, report.recut);
-        assert_eq!(again.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), first.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>());
+        assert_eq!(
+            again.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(),
+            first.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>()
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1698,30 +2641,98 @@ mod tests {
         let one = pick(40.0, 62.0, 0.5);
         let menu = menu(&one, 51.0, &transcript, None, limits(), NO_REACH);
         let mut one = one;
-        one.story = Some(crate::picks::Story { setup: "He wants to jump the river.".into(), payoff: 11, outcome: "He lands in it.".into(), from: 40.0, payoff_from: 50.0, payoff_to: 54.0, until: 62.0 });
-        let subject = Subject { id: 1, pick: &one, pay: 51.0, menu: &menu, lines: vec![(38.0, 40.0, "so I jump".into())], frames: vec![30.0, 33.0], end_pictures: vec![], complaint: None };
-        let ask = |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
+        one.story = Some(crate::picks::Story {
+            setup: "He wants to jump the river.".into(),
+            payoff: 11,
+            outcome: "He lands in it.".into(),
+            from: 40.0,
+            payoff_from: 50.0,
+            payoff_to: 54.0,
+            until: 62.0,
+        });
+        let subject = Subject {
+            id: 1,
+            pick: &one,
+            pay: 51.0,
+            menu: &menu,
+            lines: vec![(38.0, 40.0, "so I jump".into())],
+            frames: vec![30.0, 33.0],
+            end_pictures: vec![],
+            complaint: None,
+        };
+        let ask =
+            |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
         let folder = Path::new("/nonexistent");
-        let job = Job { folder, home: None, duration: 100.0, transcript: &transcript, signals: None, hint: " \"GTA\"".into(), hinglish: true, frames: None, ask: &ask, cancel: None };
+        let job = Job {
+            folder,
+            home: None,
+            duration: 100.0,
+            transcript: &transcript,
+            signals: None,
+            hint: " \"GTA\"".into(),
+            hinglish: true,
+            frames: None,
+            ask: &ask,
+            cancel: None,
+        };
         let text = prompt(&job, limits(), &[subject]);
-        assert!(text.contains("S1 = ") && text.contains("E1 = ") && text.contains("2 pictures, at stream seconds: 30, 33"));
+        assert!(
+            text.contains("S1 = ")
+                && text.contains("E1 = ")
+                && text.contains("2 pictures, at stream seconds: 30, 33")
+        );
         // The founder's rules, in the request's own words: both lengths, never over a minute, never padded, the setup however far back, the outcome shown.
-        assert!(text.contains("a quick moment of 20 to 30 seconds that ends on its punch") && text.contains("a longer one of up to 60 seconds") && text.contains("Never over 60 seconds") && text.contains("Never pad"));
+        assert!(
+            text.contains("a quick moment of 20 to 30 seconds that ends on its punch")
+                && text.contains("a longer one of up to 60 seconds")
+                && text.contains("Never over 60 seconds")
+                && text.contains("Never pad")
+        );
         // A game leans long: the clip runs on while things keep happening, and why_long past 45 s is only a note.
-        assert!(text.contains("in a game stream lean long") && text.contains("not at the first sentence end after the payoff"));
-        assert!(text.contains("Past 45 seconds, say in why_long what keeps happening") && text.contains("never a reason to stop sooner"));
+        assert!(
+            text.contains("in a game stream lean long")
+                && text.contains("not at the first sentence end after the payoff")
+        );
+        assert!(
+            text.contains("Past 45 seconds, say in why_long what keeps happening")
+                && text.contains("never a reason to stop sooner")
+        );
         // The end, in the founder's words: after the outcome or the reaction has played out, the later of two, never a question or the next thing.
-        assert!(text.contains("the end after the outcome or the reaction has played out") && text.contains("Of two ends that both work, take the LATER one"));
-        assert!(text.contains("never about a few more seconds of the reaction") && text.contains("Never end on a question, and never on a line that begins the next thing"));
-        assert!(text.contains("one picture AT EACH END of the end menu") && text.contains("Look at the picture given at each end"));
+        assert!(
+            text.contains("the end after the outcome or the reaction has played out")
+                && text.contains("Of two ends that both work, take the LATER one")
+        );
+        assert!(
+            text.contains("never about a few more seconds of the reaction")
+                && text.contains(
+                    "Never end on a question, and never on a line that begins the next thing"
+                )
+        );
+        assert!(
+            text.contains("one picture AT EACH END of the end menu")
+                && text.contains("Look at the picture given at each end")
+        );
         // The model is made to look at the picture of the end it is about to choose before it chooses, and says what is still under way in it.
-        assert!(text.contains("end_picture: look at the picture given at the end you are about to choose") && text.contains("a car in the air"));
-        assert!(text.contains("reasoning, setup, end_picture, start_id, end_id") && schema().to_string().contains("\"end_picture\""));
+        assert!(
+            text.contains(
+                "end_picture: look at the picture given at the end you are about to choose"
+            ) && text.contains("a car in the air")
+        );
+        assert!(
+            text.contains("reasoning, setup, end_picture, start_id, end_id")
+                && schema().to_string().contains("\"end_picture\"")
+        );
         assert!(text.find("end_picture:").unwrap() < text.find("Then choose:").unwrap());
-        assert!(text.contains("even when it is 30 to 50 seconds before the moment") && text.contains("Never cut setup to get to the moment sooner"));
+        assert!(
+            text.contains("even when it is 30 to 50 seconds before the moment")
+                && text.contains("Never cut setup to get to the moment sooner")
+        );
         assert!(text.contains("is unfinished: go on to the end where what was promised has happened") && text.contains("A clip under about 22 seconds is right only when it is one beat that ends on its punch"));
         assert!(!text.contains("LATEST start") && !text.contains("EARLIEST end"));
-        assert!(text.contains("from 45 s before the cut to 45 s after it") && text.contains("written in Roman letters"));
+        assert!(
+            text.contains("from 45 s before the cut to 45 s after it")
+                && text.contains("written in Roman letters")
+        );
         // No title is asked for: the pass never used the one it was given (the blind viewer checks the title of the cut).
         assert!(!text.contains("- title:") && !schema().to_string().contains("\"title\""));
         // What the picker said of the story is passed on.
@@ -1731,15 +2742,42 @@ mod tests {
 
     #[test]
     fn a_menu_number_that_is_not_on_the_menu_is_no_answer() {
-        let menu = Menu { starts: vec![Cut { at: 1.0, say: String::new(), sentence: true, current: true }], ends: vec![Cut { at: 9.0, say: String::new(), sentence: true, current: true }] };
-        let answer = |start_id: usize, end_id: usize| Answered { id: 1, reasoning: "r".into(), setup: "s".into(), end_picture: "a car in the air".into(), start_id, end_id, stand_alone: true, moment_at: 5.0, why_long: String::new() };
-        assert_eq!(chosen_from(&answer(1, 1), &menu).map(|chosen| chosen.end_picture), Some("a car in the air".to_string()));
+        let menu = Menu {
+            starts: vec![Cut {
+                at: 1.0,
+                say: String::new(),
+                sentence: true,
+                current: true,
+            }],
+            ends: vec![Cut {
+                at: 9.0,
+                say: String::new(),
+                sentence: true,
+                current: true,
+            }],
+        };
+        let answer = |start_id: usize, end_id: usize| Answered {
+            id: 1,
+            reasoning: "r".into(),
+            setup: "s".into(),
+            end_picture: "a car in the air".into(),
+            start_id,
+            end_id,
+            stand_alone: true,
+            moment_at: 5.0,
+            why_long: String::new(),
+        };
+        assert_eq!(
+            chosen_from(&answer(1, 1), &menu).map(|chosen| chosen.end_picture),
+            Some("a car in the air".to_string())
+        );
         assert!(chosen_from(&answer(2, 1), &menu).is_none());
         assert!(chosen_from(&answer(0, 1), &menu).is_none());
     }
 
     #[test]
-    fn a_clip_the_viewer_finds_unclear_is_cut_again_with_what_the_viewer_said_and_the_new_cut_stays_only_if_it_is_liked_better() {
+    fn a_clip_the_viewer_finds_unclear_is_cut_again_with_what_the_viewer_said_and_the_new_cut_stays_only_if_it_is_liked_better(
+    ) {
         let folder = crate::process::scratch("standalone-second");
         let mut model = Model::new();
         // A cut that starts in sentence 5 or earlier (25 s) is clear to the viewer; the model first keeps the current start (40 s).
@@ -1748,8 +2786,14 @@ mod tests {
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!((report.retried, report.retry_better), (1, 1), "{report:?}");
         assert!(picks[0].start < 26.0, "{}", picks[0].start);
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.starts_with(RETRY_MARK) && a.reason.contains("who is he?")));
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("mends what the viewer said; it stays")));
+        assert!(picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.starts_with(RETRY_MARK) && a.reason.contains("who is he?")));
+        assert!(picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("mends what the viewer said; it stays")));
         let _ = std::fs::remove_dir_all(&folder);
         // A viewer who is unhappy with every cut: the model is asked again, and the earlier cut is put back.
         let folder = crate::process::scratch("standalone-second-worse");
@@ -1758,11 +2802,21 @@ mod tests {
         let mut picks = vec![pick(40.0, 62.0, 0.5)];
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!((report.retried, report.retry_better), (2, 0), "{report:?}");
-        assert!(picks[0].start < 40.0 - 3.0 && picks[0].start > 30.0, "{}", picks[0].start);
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("earlier start is back")));
+        assert!(
+            picks[0].start < 40.0 - 3.0 && picks[0].start > 30.0,
+            "{}",
+            picks[0].start
+        );
+        assert!(picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("earlier start is back")));
         // The second time the model gave the same cut again: the viewer is not shown it twice.
         assert_eq!(report.same_again, 1);
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("not tested again")));
+        assert!(picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("not tested again")));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1777,13 +2831,19 @@ mod tests {
         let mut picks = vec![pick(40.0, 62.0, 0.5)];
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!((picks[0].start, picks[0].end), (40.0, 62.0));
-        assert!(report.retried >= 1 && report.retry_better == 0, "{report:?}");
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("moved only the side the viewer did not speak of")));
+        assert!(
+            report.retried >= 1 && report.retry_better == 0,
+            "{report:?}"
+        );
+        assert!(picks[0].adjustments.iter().any(|a| a
+            .reason
+            .contains("moved only the side the viewer did not speak of")));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn a_later_end_the_model_chose_for_a_cut_off_clip_stays_whatever_the_viewer_says_and_is_asked_for_once_more_at_most() {
+    fn a_later_end_the_model_chose_for_a_cut_off_clip_stays_whatever_the_viewer_says_and_is_asked_for_once_more_at_most(
+    ) {
         // The viewer says "the car is still in the air" of every cut, as it did of the car-on-fire and aunt clips. The model, told so,
         // takes the latest end on its menu (it now reaches as far as the longest allows). That end stays: the earlier end is never put back.
         let folder = crate::process::scratch("standalone-later-end");
@@ -1794,10 +2854,20 @@ mod tests {
         let mut picks = vec![pick(40.0, 62.0, 0.5)];
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!(picks[0].start, 40.0, "the start was not spoken of");
-        assert!(picks[0].end > 90.0 && picks[0].end - picks[0].start <= limits().longest + 0.05, "{}", picks[0].end);
+        assert!(
+            picks[0].end > 90.0 && picks[0].end - picks[0].start <= limits().longest + 0.05,
+            "{}",
+            picks[0].end
+        );
         assert!(report.later_end_kept >= 1, "{report:?}");
-        assert!(!picks[0].adjustments.iter().any(|a| a.reason.contains("earlier cut is back") || a.reason.contains("earlier start is back")));
-        assert!(picks[0].adjustments.iter().any(|a| a.reason.contains("stays: an end that goes on is not put back for the viewer's vote")));
+        assert!(!picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("earlier cut is back")
+                || a.reason.contains("earlier start is back")));
+        assert!(picks[0].adjustments.iter().any(|a| a
+            .reason
+            .contains("stays: an end that goes on is not put back for the viewer's vote")));
         // At most one more end-only look after the first: two second looks in all, the cut as long as the longest allows.
         assert!(report.retried <= LOOKS, "{report:?}");
         let _ = std::fs::remove_dir_all(&folder);
@@ -1810,7 +2880,10 @@ mod tests {
         let mut picks = vec![pick(40.0, 62.0, 0.5)];
         run(&model, &mut picks, 1, &folder);
         assert_eq!((picks[0].start, picks[0].end), (40.0, 62.0));
-        assert!(!picks[0].adjustments.iter().any(|a| a.reason.contains("stays: an end that goes on")));
+        assert!(!picks[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("stays: an end that goes on")));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1821,25 +2894,62 @@ mod tests {
         model.stream_goes_on = true;
         let mut picks = vec![pick(40.0, 62.0, 0.5)];
         let report = run(&model, &mut picks, 1, &folder);
-        assert_eq!((report.retried, report.later_end_kept), (0, 0), "{report:?}");
+        assert_eq!(
+            (report.retried, report.later_end_kept),
+            (0, 0),
+            "{report:?}"
+        );
         // The complaint the model is given names only what is wrong: nothing of the stream going on.
-        let verdict = blind::Verdict { stream_goes_on: true, ..a_verdict(true, true, true) };
+        let verdict = blind::Verdict {
+            stream_goes_on: true,
+            ..a_verdict(true, true, true)
+        };
         assert_eq!(complaint_of(&verdict), None);
-        let cut_off = blind::Verdict { stream_goes_on: true, ..a_verdict(true, true, false) };
+        let cut_off = blind::Verdict {
+            stream_goes_on: true,
+            ..a_verdict(true, true, false)
+        };
         let said = complaint_of(&cut_off).unwrap();
-        assert!(said.contains(END_SAID) && said.contains("the car is still in the air") && !said.contains("goes on"), "{said}");
+        assert!(
+            said.contains(END_SAID)
+                && said.contains("the car is still in the air")
+                && !said.contains("goes on"),
+            "{said}"
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn a_second_look_at_an_end_tells_the_model_the_viewers_words_and_the_rules_for_choosing_the_end() {
+    fn a_second_look_at_an_end_tells_the_model_the_viewers_words_and_the_rules_for_choosing_the_end(
+    ) {
         let transcript = talk();
         let one = pick(40.0, 62.0, 0.5);
         let menu = menu(&one, 51.0, &transcript, None, limits(), NO_REACH);
-        let ask = |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
-        let job = Job { folder: Path::new("/nonexistent"), home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: None, ask: &ask, cancel: None };
+        let ask =
+            |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
+        let job = Job {
+            folder: Path::new("/nonexistent"),
+            home: None,
+            duration: 400.0,
+            transcript: &transcript,
+            signals: None,
+            hint: String::new(),
+            hinglish: false,
+            frames: None,
+            ask: &ask,
+            cancel: None,
+        };
         let said = complaint_of(&a_verdict(true, true, false)).unwrap();
-        let subject = Subject { id: 1, pick: &one, pay: 51.0, menu: &menu, lines: vec![], frames: vec![], end_pictures: vec![], complaint: Some(&said) };
+        let subject = Subject {
+            id: 1,
+            pick: &one,
+            pay: 51.0,
+            menu: &menu,
+            lines: vec![],
+            frames: vec![],
+            end_pictures: vec![],
+            complaint: Some(&said),
+        };
         let text = prompt(&job, limits(), &[subject]);
         for told in [
             "the car is still in the air",
@@ -1853,9 +2963,21 @@ mod tests {
         }
         // A complaint about the start alone does not get the end's rules.
         let said = complaint_of(&a_verdict(false, true, true)).unwrap();
-        let subject = Subject { id: 1, pick: &one, pay: 51.0, menu: &menu, lines: vec![], frames: vec![], end_pictures: vec![], complaint: Some(&said) };
+        let subject = Subject {
+            id: 1,
+            pick: &one,
+            pay: 51.0,
+            menu: &menu,
+            lines: vec![],
+            frames: vec![],
+            end_pictures: vec![],
+            complaint: Some(&said),
+        };
         let text = prompt(&job, limits(), &[subject]);
-        assert!(!text.contains("Take the FIRST end") && text.contains("The current start did not work for a viewer"));
+        assert!(
+            !text.contains("Take the FIRST end")
+                && text.contains("The current start did not work for a viewer")
+        );
     }
 
     fn a_verdict(opening: bool, moment: bool, ending: bool) -> blind::Verdict {
@@ -1867,7 +2989,11 @@ mod tests {
             moment: "the crash".into(),
             moment_at: 8.0,
             cut_off: !ending,
-            cut_off_what: if ending { String::new() } else { "the car is still in the air".into() },
+            cut_off_what: if ending {
+                String::new()
+            } else {
+                "the car is still in the air".into()
+            },
             sets_up_and_stops: false,
             set_up_what: String::new(),
             stream_goes_on: false,
@@ -1875,15 +3001,31 @@ mod tests {
     }
 
     #[test]
-    fn a_new_start_that_mends_what_the_viewer_said_stays_even_with_a_new_complaint_unless_the_moment_is_lost() {
+    fn a_new_start_that_mends_what_the_viewer_said_stays_even_with_a_new_complaint_unless_the_moment_is_lost(
+    ) {
         // The start was unclear; now it is clear, and the viewer finds the end cut off instead: the start stays.
-        assert!(mended(&a_verdict(false, true, true), &a_verdict(true, true, false)));
+        assert!(mended(
+            &a_verdict(false, true, true),
+            &a_verdict(true, true, false)
+        ));
         // Nothing the viewer said of the start is mended: it does not. (An end is not weighed here: a later end stays by itself.)
-        assert!(!mended(&a_verdict(false, true, true), &a_verdict(false, true, true)));
-        assert!(!mended(&a_verdict(false, true, false), &a_verdict(false, true, false)));
-        assert!(!mended(&a_verdict(true, true, false), &a_verdict(true, true, true)));
+        assert!(!mended(
+            &a_verdict(false, true, true),
+            &a_verdict(false, true, true)
+        ));
+        assert!(!mended(
+            &a_verdict(false, true, false),
+            &a_verdict(false, true, false)
+        ));
+        assert!(!mended(
+            &a_verdict(true, true, false),
+            &a_verdict(true, true, true)
+        ));
         // The start is mended but the viewer no longer sees the moment: it does not.
-        assert!(!mended(&a_verdict(false, true, true), &a_verdict(true, false, true)));
+        assert!(!mended(
+            &a_verdict(false, true, true),
+            &a_verdict(true, false, true)
+        ));
     }
 
     #[test]
@@ -1892,13 +3034,43 @@ mod tests {
         let unclear = a_verdict(false, true, true);
         let reach = (0.0, 107.0);
         // Of the approved cuts that hold the moment (51 s) and do not start later than the unclear start, the shortest.
-        let approved = [(45.0, 62.0), (30.0, 62.0), (20.0, 66.0), (38.0, 50.0), (200.0, 230.0)];
-        assert_eq!(approved_cut(&one, &unclear, &approved, reach, limits()), Some((30.0, 62.0)));
+        let approved = [
+            (45.0, 62.0),
+            (30.0, 62.0),
+            (20.0, 66.0),
+            (38.0, 50.0),
+            (200.0, 230.0),
+        ];
+        assert_eq!(
+            approved_cut(&one, &unclear, &approved, reach, limits()),
+            Some((30.0, 62.0))
+        );
         // An unfinished end is not answered by a cut that ends sooner.
-        assert_eq!(approved_cut(&one, &a_verdict(true, true, false), &[(40.0, 58.0), (38.0, 70.0)], reach, limits()), Some((38.0, 70.0)));
+        assert_eq!(
+            approved_cut(
+                &one,
+                &a_verdict(true, true, false),
+                &[(40.0, 58.0), (38.0, 70.0)],
+                reach,
+                limits()
+            ),
+            Some((38.0, 70.0))
+        );
         // Not one outside the stretch whose pictures are there, nor one longer than the longest, nor the cut itself.
-        assert_eq!(approved_cut(&one, &unclear, &[(30.0, 62.0)], (35.0, 107.0), limits()), None);
-        assert_eq!(approved_cut(&one, &unclear, &[(0.0, 62.0), (40.0, 62.0)], reach, limits()), None);
+        assert_eq!(
+            approved_cut(&one, &unclear, &[(30.0, 62.0)], (35.0, 107.0), limits()),
+            None
+        );
+        assert_eq!(
+            approved_cut(
+                &one,
+                &unclear,
+                &[(0.0, 62.0), (40.0, 62.0)],
+                reach,
+                limits()
+            ),
+            None
+        );
         // In the pass: the viewer finds the first cut unclear, and has approved an earlier start in a run before (its answer is kept).
         let folder = crate::process::scratch("standalone-approved");
         let mut model = Model::new();
@@ -1912,11 +3084,27 @@ mod tests {
         let before = model.calls.load(Ordering::SeqCst);
         let mut again = vec![pick(40.0, 62.0, 0.5)];
         let report = run(&model, &mut again, 1, &folder);
-        assert_eq!((report.approved_reused, report.retried), (1, 0), "{report:?}");
-        assert!((again[0].start - start).abs() < 0.01 && (again[0].end - end).abs() < 0.01, "{} {}", again[0].start, again[0].end);
-        assert!(again[0].adjustments.iter().any(|a| a.reason.contains("a cut it has already approved is used")));
+        assert_eq!(
+            (report.approved_reused, report.retried),
+            (1, 0),
+            "{report:?}"
+        );
+        assert!(
+            (again[0].start - start).abs() < 0.01 && (again[0].end - end).abs() < 0.01,
+            "{} {}",
+            again[0].start,
+            again[0].end
+        );
+        assert!(again[0]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("a cut it has already approved is used")));
         // One request to cut it the first time, and none for a second look (the title check is asked once more, of the new clip).
-        assert!(model.calls.load(Ordering::SeqCst) - before <= 2, "{}", model.calls.load(Ordering::SeqCst) - before);
+        assert!(
+            model.calls.load(Ordering::SeqCst) - before <= 2,
+            "{}",
+            model.calls.load(Ordering::SeqCst) - before
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1926,17 +3114,34 @@ mod tests {
         let model = Model::new();
         // The picker's punch line is said just after the cut's end (62 s): the cut is moved to hold it.
         let mut held = pick(40.0, 62.0, 0.5);
-        held.joke = Some(crate::picks::Joke { kind: crate::picks::JokeKind::Fail, line: "w13x0 w13x1".into(), why: "he falls in".into(), laugh: 8, on_screen: String::new(), start: 65.0, end: 65.82 });
+        held.joke = Some(crate::picks::Joke {
+            kind: crate::picks::JokeKind::Fail,
+            line: "w13x0 w13x1".into(),
+            why: "he falls in".into(),
+            laugh: 8,
+            on_screen: String::new(),
+            start: 65.0,
+            end: 65.82,
+        });
         let mut picks = vec![held];
         let report = run(&model, &mut picks, 1, &folder);
         assert_eq!(report.checked_moved, 1, "{report:?}");
-        assert!(picks[0].end > 65.82 && picks[0].adjustments.iter().any(|a| a.reason.starts_with(crate::gaming::checks::MARK)), "{}", picks[0].end);
+        assert!(
+            picks[0].end > 65.82
+                && picks[0]
+                    .adjustments
+                    .iter()
+                    .any(|a| a.reason.starts_with(crate::gaming::checks::MARK)),
+            "{}",
+            picks[0].end
+        );
         assert!(has(&picks[0], BLIND_MARK));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn a_candidate_whose_pictures_are_not_there_is_left_as_it_is_and_the_other_clip_of_its_request_is_still_cut() {
+    fn a_candidate_whose_pictures_are_not_there_is_left_as_it_is_and_the_other_clip_of_its_request_is_still_cut(
+    ) {
         let folder = crate::process::scratch("standalone-no-pictures");
         let transcript = talk();
         let model = Model::new();
@@ -1946,12 +3151,26 @@ mod tests {
             anyhow::ensure!(at.iter().all(|t| *t < 300.0), "no picture there");
             fake_frames(at, out, tag)
         };
-        let job = Job { folder: &folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&frames), ask: &ask, cancel: None };
+        let job = Job {
+            folder: &folder,
+            home: None,
+            duration: 400.0,
+            transcript: &transcript,
+            signals: None,
+            hint: String::new(),
+            hinglish: false,
+            frames: Some(&frames),
+            ask: &ask,
+            cancel: None,
+        };
         let mut picks = vec![pick(40.0, 62.0, 0.5), pick(350.0, 372.0, 0.5)];
         let report = pass(&job, &mut picks, 2, &mut |_| {});
         assert_eq!((report.recut, report.not_asked), (1, 1), "{report:?}");
         assert!(picks[0].start < 40.0 && (picks[1].start, picks[1].end) == (350.0, 372.0));
-        assert!(picks[1].adjustments.iter().any(|a| a.reason.contains("could not be asked")));
+        assert!(picks[1]
+            .adjustments
+            .iter()
+            .any(|a| a.reason.contains("could not be asked")));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

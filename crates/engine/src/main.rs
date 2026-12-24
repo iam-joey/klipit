@@ -474,9 +474,7 @@ enum GamingAction {
         hours: f64,
     },
     /// For each clip made from the stream: where it is, why it was picked and which signals fire in it, as JSON.
-    Explain {
-        input: String,
-    },
+    Explain { input: String },
     /// Download the picture of the best windows and read it: where the streamer's camera is, how it moves, how the game cuts.
     Look {
         input: String,
@@ -690,7 +688,10 @@ fn report(note: &str, out: Option<PathBuf>) -> Result<()> {
         }
         None => {
             let sent = clipkit_engine::report::send(version, note)?;
-            println!("Report saved: {}\nSend this file to the Clipkit team.", sent.path.display());
+            println!(
+                "Report saved: {}\nSend this file to the Clipkit team.",
+                sent.path.display()
+            );
         }
     }
     Ok(())
@@ -724,14 +725,37 @@ fn run(command: Commands) -> Result<()> {
             quick,
         } => transcribe(&input, model, language.as_deref(), quick),
         Commands::Gaming { action } => match action {
-            GamingAction::Signals { input, chat, windows } => clipkit_engine::gaming::cli::signals(&input, chat, windows),
-            GamingAction::Windows { input, windows } => clipkit_engine::gaming::cli::windows_of(&input, windows),
-            GamingAction::Transcribe { input, model, language, windows, hours } => {
-                clipkit_engine::gaming::cli::transcribe(&input, model, language.as_deref(), windows, hours)
+            GamingAction::Signals {
+                input,
+                chat,
+                windows,
+            } => clipkit_engine::gaming::cli::signals(&input, chat, windows),
+            GamingAction::Windows { input, windows } => {
+                clipkit_engine::gaming::cli::windows_of(&input, windows)
             }
-            GamingAction::Blind { input, top, fresh, out } => clipkit_engine::gaming::cli::blind(&input, top, fresh, out),
+            GamingAction::Transcribe {
+                input,
+                model,
+                language,
+                windows,
+                hours,
+            } => clipkit_engine::gaming::cli::transcribe(
+                &input,
+                model,
+                language.as_deref(),
+                windows,
+                hours,
+            ),
+            GamingAction::Blind {
+                input,
+                top,
+                fresh,
+                out,
+            } => clipkit_engine::gaming::cli::blind(&input, top, fresh, out),
             GamingAction::Explain { input } => clipkit_engine::gaming::cli::explain(&input),
-            GamingAction::Look { input, windows } => clipkit_engine::gaming::cli::look_at(&input, windows),
+            GamingAction::Look { input, windows } => {
+                clipkit_engine::gaming::cli::look_at(&input, windows)
+            }
         },
         Commands::Moments {
             input,
@@ -839,7 +863,9 @@ fn run(command: Commands) -> Result<()> {
             size,
             json,
         } => quick_look(&input, &clip, &size, json),
-        Commands::Cover { input, clip, out } => make_covers(&input, clip.as_deref(), out.as_deref()),
+        Commands::Cover { input, clip, out } => {
+            make_covers(&input, clip.as_deref(), out.as_deref())
+        }
         Commands::Post { input, clip, force } => write_posts(&input, clip.as_deref(), force),
         Commands::Effects {
             input,
@@ -1770,13 +1796,21 @@ fn make_covers(input: &str, clip: Option<&str>, out: Option<&std::path::Path>) -
         let made = cover::ensure(&home, &folder, &manifest, &clip)?;
         let shown = match out {
             Some(out) => {
-                let target = out.join(format!("{} - cover.jpg", export::batch::file_stem(&clip.hook.lines.join(" "), &clip.id)));
+                let target = out.join(format!(
+                    "{} - cover.jpg",
+                    export::batch::file_stem(&clip.hook.lines.join(" "), &clip.id)
+                ));
                 std::fs::copy(&made, &target)?;
                 target
             }
             None => made,
         };
-        println!("{:48} {} ({:.1} s)", clip.id, shown.display(), began.elapsed().as_secs_f64());
+        println!(
+            "{:48} {} ({:.1} s)",
+            clip.id,
+            shown.display(),
+            began.elapsed().as_secs_f64()
+        );
     }
     Ok(())
 }
@@ -1867,7 +1901,9 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             if let Some(bpm) = done.bpm {
                 println!("    {bpm} BPM, {} beats in the clip", done.beats.len());
                 match done.drop {
-                    Some(drop) => println!("    the strongest section starts {drop:.1} s into the track"),
+                    Some(drop) => {
+                        println!("    the strongest section starts {drop:.1} s into the track")
+                    }
                     None => println!("    the track stays level: no drop"),
                 }
                 println!(
@@ -1901,7 +1937,12 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
                 track.family,
                 track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
                 track.title,
-                track.moods.iter().map(|mood| mood.name()).collect::<Vec<_>>().join("/"),
+                track
+                    .moods
+                    .iter()
+                    .map(|mood| mood.name())
+                    .collect::<Vec<_>>()
+                    .join("/"),
                 track.licence,
                 track.source
             );
@@ -2014,7 +2055,11 @@ fn edit_effects(
                 done.seconds,
                 done.effects.len(),
                 if done.effects.len() == 1 { "" } else { "s" },
-                if done.redrawn { ", captions drawn again" } else { "" }
+                if done.redrawn {
+                    ", captions drawn again"
+                } else {
+                    ""
+                }
             );
             for listed in &done.effects {
                 let effect = &listed.effect;
@@ -2082,7 +2127,10 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                 mark_text: None,
                 soft_landing: *soft_landing,
             };
-            recipes::Action::Apply { preset, custom: &custom }
+            recipes::Action::Apply {
+                preset,
+                custom: &custom,
+            }
         }
     };
     recipes::run(
@@ -2509,7 +2557,12 @@ fn videos(action: Option<VideoAction>, json: bool) -> Result<()> {
             let mut freed = storage::Freed::default();
             for video in &old {
                 if !yes {
-                    println!("{:>9}  {:40}  {}", size_text(video.bytes), video.key, video.title);
+                    println!(
+                        "{:>9}  {:40}  {}",
+                        size_text(video.bytes),
+                        video.key,
+                        video.title
+                    );
                 } else if storage::library_says_working(&video.key)? {
                     freed.skipped += 1;
                 } else {
@@ -2612,9 +2665,24 @@ mod tests {
 
     #[test]
     fn the_videos_command_lists_by_itself_and_deletes_only_what_it_is_told_to() {
-        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("clipkit").chain(args.iter().copied())).map(|cli| cli.command);
-        assert!(matches!(parse(&["videos"]), Ok(Commands::Videos { action: None, json: false })));
-        assert!(matches!(parse(&["videos", "--json"]), Ok(Commands::Videos { action: None, json: true })));
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("clipkit").chain(args.iter().copied()))
+                .map(|cli| cli.command)
+        };
+        assert!(matches!(
+            parse(&["videos"]),
+            Ok(Commands::Videos {
+                action: None,
+                json: false
+            })
+        ));
+        assert!(matches!(
+            parse(&["videos", "--json"]),
+            Ok(Commands::Videos {
+                action: None,
+                json: true
+            })
+        ));
         assert!(matches!(
             parse(&["videos", "delete", "youtube-a"]),
             Ok(Commands::Videos { action: Some(VideoAction::Delete { key }), .. }) if key == "youtube-a"
@@ -2626,16 +2694,34 @@ mod tests {
         // Pruning is a list until it is told --yes, and a month unless told otherwise.
         assert!(matches!(
             parse(&["videos", "prune"]),
-            Ok(Commands::Videos { action: Some(VideoAction::Prune { older_than: 30, yes: false }), .. })
+            Ok(Commands::Videos {
+                action: Some(VideoAction::Prune {
+                    older_than: 30,
+                    yes: false
+                }),
+                ..
+            })
         ));
         assert!(matches!(
             parse(&["videos", "prune", "--older-than", "60", "--yes"]),
-            Ok(Commands::Videos { action: Some(VideoAction::Prune { older_than: 60, yes: true }), .. })
+            Ok(Commands::Videos {
+                action: Some(VideoAction::Prune {
+                    older_than: 60,
+                    yes: true
+                }),
+                ..
+            })
         ));
-        assert!(parse(&["videos", "delete"]).is_err(), "a video has to be named");
+        assert!(
+            parse(&["videos", "delete"]).is_err(),
+            "a video has to be named"
+        );
         assert_eq!(size_text(1_500_000_000), "1.5 GB");
         assert_eq!(size_text(42_000_000), "42 MB");
-        assert_eq!(days_ago(1_000_000, 1_000_000 - 3 * 86_400 - 5), "3 days ago");
+        assert_eq!(
+            days_ago(1_000_000, 1_000_000 - 3 * 86_400 - 5),
+            "3 days ago"
+        );
         assert_eq!(days_ago(1_000_000, 999_999), "today");
     }
 

@@ -82,7 +82,10 @@ const LOOKS_WEIGHT: f32 = 0.3;
 /// How different two prints are, from 0 (the same) up: where the face sits counts most (a friend sits elsewhere, closer or farther),
 /// what it looks like less (the stream's coloured lights change colours, a head turns). Parts that either lacks are left out of the looks.
 pub fn distance(a: &Print, b: &Print) -> f32 {
-    const WEIGHT: [f32; 12] = [WEIGHTS.0, WEIGHTS.0, WEIGHTS.1, WEIGHTS.2, WEIGHTS.2, WEIGHTS.3, WEIGHTS.4, WEIGHTS.4, WEIGHTS.4, WEIGHTS.4, WEIGHTS.4, WEIGHTS.4];
+    const WEIGHT: [f32; 12] = [
+        WEIGHTS.0, WEIGHTS.0, WEIGHTS.1, WEIGHTS.2, WEIGHTS.2, WEIGHTS.3, WEIGHTS.4, WEIGHTS.4,
+        WEIGHTS.4, WEIGHTS.4, WEIGHTS.4, WEIGHTS.4,
+    ];
     let (mut sum, mut weight) = (0.0f32, 0.0f32);
     for at in 0..12 {
         if a[at] < 0.0 || b[at] < 0.0 {
@@ -123,22 +126,44 @@ fn patch(picture: &Rgb, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 3] {
         }
     }
     let total = (r + g + b).max(1) as f32;
-    [r as f32 / total, g as f32 / total, total / (3.0 * n as f32 * 255.0)]
+    [
+        r as f32 / total,
+        g as f32 / total,
+        total / (3.0 * n as f32 * 255.0),
+    ]
 }
 
 /// The print of the face `found` in `picture`: the colours; the shape is put in when the expression networks have read the face.
 pub fn print_of(picture: &Rgb, found: &Detection) -> Print {
     let (x, y, w, h) = (found.x, found.y, found.width, found.height);
     // Both cheeks, beside the nose and above the mouth.
-    let left = patch(picture, x + 0.12 * w, y + 0.45 * h, x + 0.30 * w, y + 0.70 * h);
-    let right = patch(picture, x + 0.70 * w, y + 0.45 * h, x + 0.88 * w, y + 0.70 * h);
+    let left = patch(
+        picture,
+        x + 0.12 * w,
+        y + 0.45 * h,
+        x + 0.30 * w,
+        y + 0.70 * h,
+    );
+    let right = patch(
+        picture,
+        x + 0.70 * w,
+        y + 0.45 * h,
+        x + 0.88 * w,
+        y + 0.70 * h,
+    );
     let cheek: [f32; 3] = std::array::from_fn(|i| match (left[i] >= 0.0, right[i] >= 0.0) {
         (true, true) => (left[i] + right[i]) / 2.0,
         (true, false) => left[i],
         (false, true) => right[i],
         _ => -1.0,
     });
-    let hair = patch(picture, x + 0.2 * w, y - 0.30 * h, x + 0.8 * w, y - 0.05 * h);
+    let hair = patch(
+        picture,
+        x + 0.2 * w,
+        y - 0.30 * h,
+        x + 0.8 * w,
+        y - 0.05 * h,
+    );
     let mut print = [-1.0; PRINT];
     print[..3].copy_from_slice(&cheek);
     print[3..6].copy_from_slice(&hair);
@@ -202,17 +227,18 @@ pub fn read(
     let mut seen: Vec<Option<Seen>> = Vec::new();
     // The faces still to be read by the expression networks: the look they are of, the crop, the face.
     let mut asked: Vec<(usize, Prepared)> = Vec::new();
-    let flush = |seen: &mut Vec<Option<Seen>>, asked: &mut Vec<(usize, Prepared)>, faces: &Faces| {
-        let (places, crops): (Vec<usize>, Vec<Prepared>) = asked.drain(..).unzip();
-        let Some(blender) = faces.blender().filter(|_| !crops.is_empty()) else {
-            return;
-        };
-        for (at, read) in places.into_iter().zip(blender.read_all_shaped(&crops)) {
-            if let (Some(face), Some((blend, shape))) = (seen[at].as_mut(), read) {
-                apply(face, &blend, &shape);
+    let flush =
+        |seen: &mut Vec<Option<Seen>>, asked: &mut Vec<(usize, Prepared)>, faces: &Faces| {
+            let (places, crops): (Vec<usize>, Vec<Prepared>) = asked.drain(..).unzip();
+            let Some(blender) = faces.blender().filter(|_| !crops.is_empty()) else {
+                return;
+            };
+            for (at, read) in places.into_iter().zip(blender.read_all_shaped(&crops)) {
+                if let (Some(face), Some((blend, shape))) = (seen[at].as_mut(), read) {
+                    apply(face, &blend, &shape);
+                }
             }
-        }
-    };
+        };
     let out = stream_chunks(
         &mut command,
         out_w * out_h * 3,
@@ -241,14 +267,21 @@ pub fn read(
                         lean: 0.0,
                         print: print_of(&picture, &face),
                     };
-                    own.lean = seen.last().copied().flatten().map_or(0.0, |before| lean_of(&before, &own));
+                    own.lean = seen
+                        .last()
+                        .copied()
+                        .flatten()
+                        .map_or(0.0, |before| lean_of(&before, &own));
                     // Without the networks the outline's own numbers stand in for the blendshapes (the networks' replace them below).
                     if let Some(outline) = face.look {
                         own.jaw = (outline.open * 2.0).clamp(0.0, 1.0);
                         own.eyes = ((outline.eyes - 0.2) * 3.0).clamp(0.0, 1.0);
                         own.brows = (outline.brow * 0.5).clamp(0.0, 1.0);
                         if faces.blender().is_some() {
-                            asked.push((seen.len(), Blender::prepare(&picture, &face, face.look.as_ref())));
+                            asked.push((
+                                seen.len(),
+                                Blender::prepare(&picture, &face, face.look.as_ref()),
+                            ));
                         }
                     }
                     seen.push(Some(own));
@@ -323,12 +356,21 @@ mod tests {
     }
 
     #[test]
-    fn two_people_of_different_colouring_have_prints_far_apart_and_one_person_twice_has_prints_close() {
+    fn two_people_of_different_colouring_have_prints_far_apart_and_one_person_twice_has_prints_close(
+    ) {
         let (w, h) = (200, 200);
         let tan = flat(w, h, [200, 150, 120]);
         let pale = flat(w, h, [235, 200, 190]);
-        let a = Rgb { width: w, height: h, data: &tan };
-        let b = Rgb { width: w, height: h, data: &pale };
+        let a = Rgb {
+            width: w,
+            height: h,
+            data: &tan,
+        };
+        let b = Rgb {
+            width: w,
+            height: h,
+            data: &pale,
+        };
         let face = face_at(60.0, 60.0, 60.0, 60.0);
         let (pa, pb) = (print_of(&a, &face), print_of(&b, &face));
         assert!(distance(&pa, &print_of(&a, &face_at(62.0, 61.0, 58.0, 60.0))) < 0.01);
@@ -339,7 +381,11 @@ mod tests {
     fn a_part_of_the_picture_that_is_cut_off_is_left_out_of_the_comparison() {
         let (w, h) = (100, 100);
         let data = flat(w, h, [180, 140, 110]);
-        let picture = Rgb { width: w, height: h, data: &data };
+        let picture = Rgb {
+            width: w,
+            height: h,
+            data: &data,
+        };
         // The head touches the top of the frame: no hair patch.
         let top = print_of(&picture, &face_at(20.0, 2.0, 40.0, 40.0));
         assert!(top[3] < 0.0 && top[0] >= 0.0);
@@ -348,11 +394,30 @@ mod tests {
         full[12..15].copy_from_slice(&top[12..15]);
         assert!(distance(&top, &full) < 0.05);
         // Prints with too little in common say nothing.
-        assert_eq!(distance(&{ let mut p = [-1.0; PRINT]; p[12] = 0.5; p }, &full), f32::MAX);
+        assert_eq!(
+            distance(
+                &{
+                    let mut p = [-1.0; PRINT];
+                    p[12] = 0.5;
+                    p
+                },
+                &full
+            ),
+            f32::MAX
+        );
     }
 
     fn seen(x: f32, y: f32, h: f32) -> Seen {
-        Seen { x, y, h, jaw: 0.0, eyes: 0.0, brows: 0.0, lean: 0.0, print: [0.3; PRINT] }
+        Seen {
+            x,
+            y,
+            h,
+            jaw: 0.0,
+            eyes: 0.0,
+            brows: 0.0,
+            lean: 0.0,
+            print: [0.3; PRINT],
+        }
     }
 
     #[test]
@@ -364,7 +429,15 @@ mod tests {
 
     #[test]
     fn the_looks_of_a_part_are_grouped_by_the_second() {
-        let looks: Vec<Option<Seen>> = vec![None, Some(seen(0.5, 0.5, 0.4)), None, None, None, Some(seen(0.5, 0.5, 0.3)), None];
+        let looks: Vec<Option<Seen>> = vec![
+            None,
+            Some(seen(0.5, 0.5, 0.4)),
+            None,
+            None,
+            None,
+            Some(seen(0.5, 0.5, 0.3)),
+            None,
+        ];
         let seconds = by_second(&looks);
         assert_eq!(seconds.len(), 3);
         assert!(seconds[0].seen[1].is_some() && seconds[1].seen[2].is_some());
@@ -374,7 +447,12 @@ mod tests {
     #[test]
     fn the_camera_part_is_cut_inside_the_picture_with_even_sizes() {
         let (x, y, w, h) = crop_of(
-            &Camera { x: 0.0, y: 0.424, width: 0.201, height: 0.224 },
+            &Camera {
+                x: 0.0,
+                y: 0.424,
+                width: 0.201,
+                height: 0.224,
+            },
             1280,
             720,
         );

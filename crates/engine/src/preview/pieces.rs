@@ -115,9 +115,15 @@ pub fn hold_cuts(mut pieces: Vec<Window>, cuts: &[i64], reach: i64) -> Vec<Windo
     }
     for n in 1..pieces.len() {
         let edge = pieces[n].from;
-        let Some(cut) = cuts.iter().find(|cut| (**cut - edge).abs() < reach) else { continue };
+        let Some(cut) = cuts.iter().find(|cut| (**cut - edge).abs() < reach) else {
+            continue;
+        };
         let moved = cut + reach;
-        let to = if pieces[n].to - moved < reach { pieces[n].to } else { moved };
+        let to = if pieces[n].to - moved < reach {
+            pieces[n].to
+        } else {
+            moved
+        };
         (pieces[n - 1].to, pieces[n].from) = (to, to);
     }
     pieces.retain(|piece| piece.to > piece.from);
@@ -182,23 +188,41 @@ impl PictureHashes {
         }
         // The news ticker's strip is a picture of the clip too.
         if let Some(strip) = &list.ticker {
-            hashes.insert(strip.file.clone(), fnv1a(&std::fs::read(folder.join(&strip.file))?));
+            hashes.insert(
+                strip.file.clone(),
+                fnv1a(&std::fs::read(folder.join(&strip.file))?),
+            );
         }
         Ok(Self(hashes))
     }
 
     /// The pictures of a window's list and how many frames each is on screen: all a piece takes from them.
     pub fn runs(&self, list: &CaptionList, fps: f64) -> String {
-        let ticker = list.ticker.as_ref().map_or_else(String::new, |strip| format!(";ticker{:016x}", self.0.get(&strip.file).copied().unwrap_or_default()));
+        let ticker = list.ticker.as_ref().map_or_else(String::new, |strip| {
+            format!(
+                ";ticker{:016x}",
+                self.0.get(&strip.file).copied().unwrap_or_default()
+            )
+        });
         let run = |frames: &[CaptionFrame]| {
             frames
                 .iter()
-                .map(|frame| format!("{:016x}x{}", self.0.get(&frame.file).copied().unwrap_or_default(), ((frame.end - frame.start) * fps).round() as i64))
+                .map(|frame| {
+                    format!(
+                        "{:016x}x{}",
+                        self.0.get(&frame.file).copied().unwrap_or_default(),
+                        ((frame.end - frame.start) * fps).round() as i64
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(",")
         };
         // The pictures that go behind the speaker are a second list; a clip with none is named as it always was.
-        let behind = if list.behind.is_empty() { String::new() } else { format!(";behind{}", run(&list.behind)) };
+        let behind = if list.behind.is_empty() {
+            String::new()
+        } else {
+            format!(";behind{}", run(&list.behind))
+        };
         run(&list.frames) + &ticker + &behind
     }
 }
@@ -233,22 +257,53 @@ mod tests {
     }
 
     #[test]
-    fn pieces_that_meet_at_a_cut_with_a_move_over_it_meet_after_the_move_instead_and_the_others_stay() {
-        let pieces = vec![Window { from: 0, to: 90 }, Window { from: 90, to: 180 }, Window { from: 180, to: 270 }, Window { from: 270, to: 360 }];
+    fn pieces_that_meet_at_a_cut_with_a_move_over_it_meet_after_the_move_instead_and_the_others_stay(
+    ) {
+        let pieces = vec![
+            Window { from: 0, to: 90 },
+            Window { from: 90, to: 180 },
+            Window { from: 180, to: 270 },
+            Window { from: 270, to: 360 },
+        ];
         // A cut at 90 (where two pieces meet) and one at 268 (two frames before where two meet); the dissolve needs four frames either side. The pieces are
         // as many as they were, and each cut is four frames or more from both ends of the piece that holds it.
         let held = hold_cuts(pieces.clone(), &[90, 268], 4);
-        assert_eq!(held, [Window { from: 0, to: 94 }, Window { from: 94, to: 180 }, Window { from: 180, to: 272 }, Window { from: 272, to: 360 }]);
+        assert_eq!(
+            held,
+            [
+                Window { from: 0, to: 94 },
+                Window { from: 94, to: 180 },
+                Window { from: 180, to: 272 },
+                Window { from: 272, to: 360 }
+            ]
+        );
         for cut in [90, 268] {
-            let piece = held.iter().find(|piece| piece.from <= cut && cut < piece.to).unwrap();
-            assert!(cut - piece.from >= 4 && piece.to - cut >= 4, "{cut} in {piece:?}");
+            let piece = held
+                .iter()
+                .find(|piece| piece.from <= cut && cut < piece.to)
+                .unwrap();
+            assert!(
+                cut - piece.from >= 4 && piece.to - cut >= 4,
+                "{cut} in {piece:?}"
+            );
         }
         // A cut in the middle of a piece, or four frames from its edge, is held already; and with no move nothing changes.
         assert_eq!(hold_cuts(pieces.clone(), &[45, 176, 274], 4), pieces);
         assert_eq!(hold_cuts(pieces.clone(), &[90], 0), pieces);
         assert_eq!(hold_cuts(pieces.clone(), &[], 4), pieces);
         // A piece the move would leave almost nothing of goes to the one before it.
-        assert_eq!(hold_cuts(vec![Window { from: 0, to: 90 }, Window { from: 90, to: 96 }, Window { from: 96, to: 200 }], &[90], 4), [Window { from: 0, to: 96 }, Window { from: 96, to: 200 }]);
+        assert_eq!(
+            hold_cuts(
+                vec![
+                    Window { from: 0, to: 90 },
+                    Window { from: 90, to: 96 },
+                    Window { from: 96, to: 200 }
+                ],
+                &[90],
+                4
+            ),
+            [Window { from: 0, to: 96 }, Window { from: 96, to: 200 }]
+        );
     }
 
     #[test]
@@ -373,8 +428,8 @@ mod tests {
             width: None,
             endcard: None,
             ticker: None,
-        ..Default::default()
-    };
+            ..Default::default()
+        };
         let (a, b, c) = (
             list(&["0000.png"]),
             list(&["0007.png"]),

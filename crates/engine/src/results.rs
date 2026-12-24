@@ -197,9 +197,12 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
             card.and_then(|card| card.category).map(Category::name),
             card.is_some_and(|card| crate::picks::score_look(&home, card.total).0 >= TICK_FROM),
         )?;
-        if let Some(preview) =
-            batch::exported_file(folder, &clip.id, (Mode::Preview, Songs::With), Size::default())
-        {
+        if let Some(preview) = batch::exported_file(
+            folder,
+            &clip.id,
+            (Mode::Preview, Songs::With),
+            Size::default(),
+        ) {
             let poster = poster_path(folder, &clip.id);
             library.set_preview(
                 key,
@@ -213,9 +216,9 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
             .map_or_else(Vec::new, |manifest| size::available(&manifest.info))
         {
             // The file the person's own choice (see the settings) makes, else the other one if that is the one there is.
-            let done = [songs, songs.other()]
-                .into_iter()
-                .find_map(|songs| batch::exported_file(folder, &clip.id, (Mode::Final, songs), size));
+            let done = [songs, songs.other()].into_iter().find_map(|songs| {
+                batch::exported_file(folder, &clip.id, (Mode::Final, songs), size)
+            });
             if let Some(done) = done {
                 library.set_exported(key, &clip.id, size.label(), &done)?;
             }
@@ -239,7 +242,12 @@ fn poster_path(folder: &Path, id: &str) -> PathBuf {
 ///
 /// For a gaming clip (`clip`) the picture is the frame of the reel at its striking second, and the clip's full-size cover (1080 x 1920, the same frame) is made
 /// from the preview too, where the cover is kept ([`cover`]); a cover that cannot be made is not an error of the poster.
-pub fn make_poster(folder: &Path, id: &str, preview: &Path, clip: Option<&ClipFile>) -> Result<PathBuf> {
+pub fn make_poster(
+    folder: &Path,
+    id: &str,
+    preview: &Path,
+    clip: Option<&ClipFile>,
+) -> Result<PathBuf> {
     let poster = poster_path(folder, id);
     if let Some(parent) = poster.parent() {
         std::fs::create_dir_all(parent)?;
@@ -248,7 +256,9 @@ pub fn make_poster(folder: &Path, id: &str, preview: &Path, clip: Option<&ClipFi
         let made = crate::gaming::cover::poster_from_reel(preview, clip, &poster);
         if made.is_ok() {
             if let Err(error) = make_reel_cover(folder, clip, preview) {
-                tracing::warn!("the cover of a gaming clip could not be made from its preview: {error:#}");
+                tracing::warn!(
+                    "the cover of a gaming clip could not be made from its preview: {error:#}"
+                );
             }
             return Ok(poster);
         }
@@ -288,7 +298,11 @@ fn clip_of(key: &str, id: &str) -> Result<ClipFile> {
     if !crate::clips::is_plain_name(id) {
         return Err(Problem::new(Code::BadInput, "That is not the name of a clip.").into());
     }
-    clips::load(&folder_of(key).join(clips::CLIPS_FOLDER).join(format!("{id}.json")))
+    clips::load(
+        &folder_of(key)
+            .join(clips::CLIPS_FOLDER)
+            .join(format!("{id}.json")),
+    )
 }
 
 /// Makes the Instagram cover of a clip when it is not made yet or the clip changed since (see [`cover`]). Returns where it is.
@@ -302,7 +316,11 @@ pub fn make_cover(key: &str, id: &str) -> Result<PathBuf> {
         if let Some(file) = cover::current(&folder, &clip) {
             return Ok(file);
         }
-        let preview = Library::open().ok().and_then(|library| library.clip(key, id).ok().flatten()).and_then(|row| row.preview).filter(|file| file.is_file());
+        let preview = Library::open()
+            .ok()
+            .and_then(|library| library.clip(key, id).ok().flatten())
+            .and_then(|row| row.preview)
+            .filter(|file| file.is_file());
         if let Some(preview) = preview {
             return make_reel_cover(&folder, &clip, &preview);
         }
@@ -317,7 +335,11 @@ pub fn save_cover(key: &str, id: &str, dest: &Path) -> Result<()> {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg"));
     if !is_picture || dest.is_dir() {
-        return Err(Problem::new(Code::BadInput, "A cover is saved as a .jpg file.").fix("Choose a file name that ends in .jpg.").into());
+        return Err(
+            Problem::new(Code::BadInput, "A cover is saved as a .jpg file.")
+                .fix("Choose a file name that ends in .jpg.")
+                .into(),
+        );
     }
     let made = make_cover(key, id)?;
     std::fs::copy(made, dest)?;
@@ -378,7 +400,9 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
             .map(|card| card.reason.clone())
             .unwrap_or_default(),
         scores: scorecard.and_then(|card| card.scores),
-        adjustments: scorecard.map(|card| card.adjustments.clone()).unwrap_or_default(),
+        adjustments: scorecard
+            .map(|card| card.adjustments.clone())
+            .unwrap_or_default(),
         seconds: clip.seconds(),
         risky: scorecard.is_some_and(|card| card.risky),
         doubtful_words: doubtful_words(clip),
@@ -584,14 +608,27 @@ pub fn post_files(key: &str, id: &str) -> Result<PostFiles> {
     let size = size::choose(&manifest.info, None)?;
     let songs = crate::settings::load().export_songs;
     let file = batch::exported_file(&folder, id, (Mode::Final, songs), size).ok_or_else(|| {
-        Problem::new(Code::Unexpected, "The clip was exported, but its file cannot be found.").fix("Export the clip again.")
+        Problem::new(
+            Code::Unexpected,
+            "The clip was exported, but its file cannot be found.",
+        )
+        .fix("Export the clip again.")
     })?;
     let clip = clip_of(key, id)?;
     // A gaming reel's cover is a frame of the reel, at its striking second. The other covers are made from the source picture, so no second of
     // the reel is the cover: the first second shows the speaker with the hook title over them.
-    let seconds = if crate::gaming::is_gaming_clip(&clip) { crate::gaming::cover::cover_second(&clip) } else { 1.0 };
-    let seconds = seconds.min((clip.kept.iter().map(|span| span.seconds()).sum::<f64>() / 2.0).max(0.0));
-    Ok(PostFiles { cover: Some(cover::file_path(&file)).filter(|cover| cover.is_file()), file, cover_second: seconds.max(0.0) })
+    let seconds = if crate::gaming::is_gaming_clip(&clip) {
+        crate::gaming::cover::cover_second(&clip)
+    } else {
+        1.0
+    };
+    let seconds =
+        seconds.min((clip.kept.iter().map(|span| span.seconds()).sum::<f64>() / 2.0).max(0.0));
+    Ok(PostFiles {
+        cover: Some(cover::file_path(&file)).filter(|cover| cover.is_file()),
+        file,
+        cover_second: seconds.max(0.0),
+    })
 }
 
 /// What a clip was like when it went out, in the few facts that can explain how a Reel did: kept with the post, so that it is still known once the clip
@@ -619,7 +656,10 @@ pub fn clip_facts(key: &str, id: &str) -> Result<ClipFacts> {
     let kind = if crate::gaming::is_gaming_clip(&clip) {
         Some("gaming".to_string())
     } else {
-        Library::open().ok().and_then(|library| library.video(key).ok().flatten()).and_then(|video| video.content_type)
+        Library::open()
+            .ok()
+            .and_then(|library| library.video(key).ok().flatten())
+            .and_then(|video| video.content_type)
     };
     Ok(facts_of(&clip, kind, crate::settings::load().export_songs))
 }
@@ -686,13 +726,26 @@ mod tests {
     use crate::process::{scratch, with_home};
 
     #[test]
-    fn a_gaming_clips_poster_is_small_and_its_cover_is_full_size_both_of_the_striking_second_and_other_clips_keep_the_plain_poster() {
-        let Ok(ffmpeg) = media::tool("ffmpeg") else { return };
+    fn a_gaming_clips_poster_is_small_and_its_cover_is_full_size_both_of_the_striking_second_and_other_clips_keep_the_plain_poster(
+    ) {
+        let Ok(ffmpeg) = media::tool("ffmpeg") else {
+            return;
+        };
         let folder = scratch("results-cover");
         // A 12 second reel of 1080 x 1920, as the preview of a clip is.
         let reel = folder.join("reel.mp4");
         let made_reel = Command::new(ffmpeg)
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=5:duration=12", "-pix_fmt", "yuv420p"])
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=1080x1920:rate=5:duration=12",
+                "-pix_fmt",
+                "yuv420p",
+            ])
             .arg(&reel)
             .status()
             .unwrap();
@@ -775,12 +828,19 @@ mod tests {
         // The hook is on for a clip whose style opens with its best moment, and off for one that plays from its beginning.
         assert!(!card.hook_on);
         let mut hooked = clip.clone();
-        hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        hooked.recipe = Some(
+            serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap(),
+        );
         assert!(super::card(&hooked, &row, Path::new("/nowhere")).hook_on);
         // A clip with no 18+ part has none and no blur; one with parts says them and whether they are blurred.
         assert!(card.mature.is_empty() && !card.blur_mature);
         let mut adult = clip.clone();
-        adult.mature = vec![crate::clips::Mature { start: 10.0, end: 11.0, kind: "nudity".into(), reason: "bare".into() }];
+        adult.mature = vec![crate::clips::Mature {
+            start: 10.0,
+            end: 11.0,
+            kind: "nudity".into(),
+            reason: "bare".into(),
+        }];
         let shown = super::card(&adult, &row, Path::new("/nowhere"));
         assert!(shown.mature.len() == 1 && shown.blur_mature);
         adult.blur_mature = Some(false);
@@ -788,7 +848,11 @@ mod tests {
         assert!(shown.mature.len() == 1 && !shown.blur_mature);
         #[cfg(feature = "private-music")]
         with_home("results-card-song", || {
-            crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
+            crate::music::testing::own_songs(
+                &paths::home(),
+                "results-card-songs",
+                &[("one", "Love Me Not", Some("Ann"), "hype")],
+            );
             clip.music = Some(crate::clips::Music::new("one"));
             let with_song = super::card(&clip, &row, Path::new("/nowhere"));
             assert!(with_song.music_on);
@@ -811,11 +875,19 @@ mod tests {
         assert_eq!(plain.caption_look, clip.captions.style);
         assert!((plain.seconds - clip.seconds()).abs() < 1e-9);
         let mut hooked = clip.clone();
-        hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "podcast_punch", "best_first": true})).unwrap());
+        hooked.recipe = Some(
+            serde_json::from_value(
+                serde_json::json!({"name": "podcast_punch", "best_first": true}),
+            )
+            .unwrap(),
+        );
         hooked.music = Some(crate::clips::Music::new("one"));
         let facts = super::facts_of(&hooked, None, Songs::With);
         assert!(facts.hook_on && facts.music_on);
-        assert!(!super::facts_of(&hooked, None, Songs::Clean).music_on, "a clean export has no song, whatever the clip has chosen");
+        assert!(
+            !super::facts_of(&hooked, None, Songs::Clean).music_on,
+            "a clean export has no song, whatever the clip has chosen"
+        );
         assert_eq!(facts.template.as_deref(), Some("podcast_punch"));
     }
 

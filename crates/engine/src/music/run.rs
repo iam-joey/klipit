@@ -112,7 +112,8 @@ pub fn run(
             }
             Action::Auto(wanted) => {
                 let mood = wanted.unwrap_or_else(|| select::mood_of(&clip));
-                let music = select::bed_for(home, &library, &clip, mood, &used).ok_or_else(select::no_song)?;
+                let music = select::bed_for(home, &library, &clip, mood, &used)
+                    .ok_or_else(select::no_song)?;
                 used.extend(music.used());
                 clip.set_music(music)?;
             }

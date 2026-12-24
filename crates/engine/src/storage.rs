@@ -246,7 +246,9 @@ fn freeable(folder: &Path) -> Vec<PathBuf> {
         // What a gaming find that was stopped left behind: the pictures cut for the model, the chat replay, the joined sound of its windows.
         folder.join(crate::gaming::FRAMES_FOLDER),
         folder.join(crate::gaming::CHAT_FILE),
-        folder.join(crate::gaming::regions::FOLDER).join(intake::SPEECH_FILE),
+        folder
+            .join(crate::gaming::regions::FOLDER)
+            .join(intake::SPEECH_FILE),
     ];
     // What the chat editor made to show its edits: a look is made again when it is asked for.
     if let Ok(chats) = std::fs::read_dir(folder.join(crate::chat::session::CHATS_FOLDER)) {

@@ -27,7 +27,13 @@ pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
         None => None,
     };
     let started = std::time::Instant::now();
-    let signals = analyse(&folder, manifest.info.duration, &manifest.info.chapters, chat.as_deref(), &AtomicBool::new(false))?;
+    let signals = analyse(
+        &folder,
+        manifest.info.duration,
+        &manifest.info.chapters,
+        chat.as_deref(),
+        &AtomicBool::new(false),
+    )?;
     eprintln!(
         "{} s of stream measured in {:.0} s; chat: {}",
         signals.seconds,
@@ -133,7 +139,14 @@ pub fn look_at(input: &str, count: usize) -> Result<()> {
     let windows = signals.balanced(count, 0.0, signals.seconds as f64);
     let settings = Settings::load(&paths::home())?;
     let cancel = AtomicBool::new(false);
-    look(&folder, &mut signals, &windows, &settings, &cancel, &mut |_| {})?;
+    look(
+        &folder,
+        &mut signals,
+        &windows,
+        &settings,
+        &cancel,
+        &mut |_| {},
+    )?;
     if let Some(found) = super::camera::saved(&folder) {
         if found.none {
             eprintln!(
@@ -190,7 +203,9 @@ pub fn explain(input: &str) -> Result<()> {
             .or_else(|| first.map(|at| super::shape::peak(&live, at) as f64));
         let gate = signals.gate(start as usize, end as usize + 1);
         let expr = signals.visual.as_ref().map_or(0.0, |v| {
-            (start as usize..(end as usize + 1).min(v.expr.len())).map(|s| v.expr[s]).fold(0.0f32, f32::max)
+            (start as usize..(end as usize + 1).min(v.expr.len()))
+                .map(|s| v.expr[s])
+                .fold(0.0f32, f32::max)
         });
         let from = (start as usize).min(rates.len());
         let burst = rates[from..(end as usize).clamp(from, rates.len())]
@@ -242,13 +257,34 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
             eprintln!("{} has no kept part and is left out", clip.id);
             continue;
         };
-        loaded.push((clip.id.clone(), Test { start, end, title: clip.hook.lines.join(" ") }));
+        loaded.push((
+            clip.id.clone(),
+            Test {
+                start,
+                end,
+                title: clip.hook.lines.join(" "),
+            },
+        ));
     }
-    let spans: Vec<(f64, f64)> = loaded.iter().map(|(_, test)| (test.start, test.end)).collect();
-    let fetched = blind::fetch(&folder, &spans, 1.0, manifest.info.duration, &AtomicBool::new(false))?;
+    let spans: Vec<(f64, f64)> = loaded
+        .iter()
+        .map(|(_, test)| (test.start, test.end))
+        .collect();
+    let fetched = blind::fetch(
+        &folder,
+        &spans,
+        1.0,
+        manifest.info.duration,
+        &AtomicBool::new(false),
+    )?;
     let provider = crate::model::default_provider()?;
-    let ask = |_: &str, prompt: &str, schema: &serde_json::Value, options: &crate::model::AskOptions| crate::model::ask_json(provider.as_ref(), prompt, schema, options);
-    let cut = |at: &[f64], out: &std::path::Path, tag: &str| blind::frames_at(&folder, &fetched, at, out, tag);
+    let ask =
+        |_: &str, prompt: &str, schema: &serde_json::Value, options: &crate::model::AskOptions| {
+            crate::model::ask_json(provider.as_ref(), prompt, schema, options)
+        };
+    let cut = |at: &[f64], out: &std::path::Path, tag: &str| {
+        blind::frames_at(&folder, &fetched, at, out, tag)
+    };
     const CACHE: &str = "gaming-blind-eval.json";
     if fresh {
         let _ = std::fs::remove_file(folder.join(CACHE));
@@ -259,7 +295,11 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
         frames: &cut,
         words: &transcript.words,
         hinglish,
-        hint: format!(" \"{}\" on channel \"{}\"", manifest.info.title, manifest.info.channel.clone().unwrap_or_default()),
+        hint: format!(
+            " \"{}\" on channel \"{}\"",
+            manifest.info.title,
+            manifest.info.channel.clone().unwrap_or_default()
+        ),
         cache: CACHE,
         step: "blind",
         ask: &ask,
@@ -275,8 +315,14 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
         })
         .collect();
     let file = out.unwrap_or_else(|| folder.join("gaming-blind-eval-result.json"));
-    paths::write_atomic(&file, &serde_json::to_string_pretty(&serde_json::json!({"counts": counts, "clips": rows}))?)?;
-    let long = tests.iter().filter(|test| test.end - test.start > super::limits::normal_longest() + 0.05).count();
+    paths::write_atomic(
+        &file,
+        &serde_json::to_string_pretty(&serde_json::json!({"counts": counts, "clips": rows}))?,
+    )?;
+    let long = tests
+        .iter()
+        .filter(|test| test.end - test.start > super::limits::normal_longest() + 0.05)
+        .count();
     eprintln!(
         "{} clips, {} judged: unclear start {}, unfinished end {}, no clear moment {}, title not delivered {}; {} longer than {:.0} s",
         tests.len(),

@@ -24,8 +24,16 @@ pub fn encoders() -> Result<Encoders> {
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-hide_banner", "-encoders"]);
     let out = run(&mut command, None, Duration::from_secs(30))?;
-    let has = |name: &str| out.stdout.lines().any(|line| line.split_whitespace().nth(1) == Some(name));
-    let found = Encoders { x264: has("libx264"), videotoolbox: has("h264_videotoolbox"), hevc_videotoolbox: has("hevc_videotoolbox") };
+    let has = |name: &str| {
+        out.stdout
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name))
+    };
+    let found = Encoders {
+        x264: has("libx264"),
+        videotoolbox: has("h264_videotoolbox"),
+        hevc_videotoolbox: has("hevc_videotoolbox"),
+    };
     Ok(*FOUND.get_or_init(|| found))
 }
 
@@ -43,10 +51,12 @@ pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> 
     })?;
     if !out.success {
         // The disk running out is the one cause worth its own words (see `Problem::of`).
-        return Err(Problem::new(Code::Unexpected, "The video could not be made.")
-            .fix("Try again. If it keeps happening, send a report from Settings.")
-            .detail(format!("ffmpeg: {}", out.last_error_line()))
-            .into());
+        return Err(
+            Problem::new(Code::Unexpected, "The video could not be made.")
+                .fix("Try again. If it keeps happening, send a report from Settings.")
+                .detail(format!("ffmpeg: {}", out.last_error_line()))
+                .into(),
+        );
     }
     Ok(())
 }

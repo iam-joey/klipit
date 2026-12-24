@@ -24,8 +24,8 @@ pub mod audio;
 pub mod blank;
 pub mod blind;
 pub mod camera;
-pub mod checks;
 pub mod chat;
+pub mod checks;
 pub mod cli;
 pub mod cover;
 pub mod face;
@@ -128,7 +128,10 @@ fn check(cancel: &AtomicBool) -> Result<()> {
 /// Whether a clip is a gaming clip: it was made with a gaming style, or styled since with the captions and title of one (every caption look of a
 /// gaming video is a style whose name says so, also when the captions are off).
 pub fn is_gaming_clip(clip: &crate::clips::ClipFile) -> bool {
-    clip.recipe.as_ref().is_some_and(|recipe| recipe.name.starts_with("gaming")) || clip.captions.style.starts_with("gaming")
+    clip.recipe
+        .as_ref()
+        .is_some_and(|recipe| recipe.name.starts_with("gaming"))
+        || clip.captions.style.starts_with("gaming")
 }
 
 /// The signals saved for the video in `folder`.
@@ -146,19 +149,35 @@ pub fn save(folder: &Path, signals: &Signals) -> Result<()> {
 /// the replay is gone, for it is big and not kept; signals made with none are made again when a replay is there), and for the sound as long as it
 /// is now. The sound is the length of the speech file when it is still there (the video's stated length can differ from it by a few seconds), else
 /// the video's stated `duration`.
-fn keep_saved(done: &Signals, chat_there: bool, duration: f64, speech_seconds: Option<f64>) -> bool {
-    (done.chat.is_some() || !chat_there) && (done.seconds as f64 - speech_seconds.unwrap_or(duration)).abs() < 3.0
+fn keep_saved(
+    done: &Signals,
+    chat_there: bool,
+    duration: f64,
+    speech_seconds: Option<f64>,
+) -> bool {
+    (done.chat.is_some() || !chat_there)
+        && (done.seconds as f64 - speech_seconds.unwrap_or(duration)).abs() < 3.0
 }
 
 /// Measures the sound of the video in `folder` and reads its chat replay (`chat`, or the one saved with the video), and saves what
 /// they say. A saved result is kept while it is good (see [`keep_saved`]). `cancel` stops it between the pieces of sound and of chat.
-pub fn analyse(folder: &Path, duration: f64, chapters: &[intake::Chapter], chat_file: Option<&Path>, cancel: &AtomicBool) -> Result<Signals> {
+pub fn analyse(
+    folder: &Path,
+    duration: f64,
+    chapters: &[intake::Chapter],
+    chat_file: Option<&Path>,
+    cancel: &AtomicBool,
+) -> Result<Signals> {
     let chat_file = chat_file
         .map(Path::to_path_buf)
         .or_else(|| Some(folder.join(CHAT_FILE)).filter(|file| file.is_file()));
     let speech = intake::speech_file(folder);
     if let Some(mut done) = saved(folder) {
-        let speech_seconds = speech.as_ref().ok().and_then(|file| media::probe(file).ok()).map(|info| info.duration);
+        let speech_seconds = speech
+            .as_ref()
+            .ok()
+            .and_then(|file| media::probe(file).ok())
+            .map(|info| info.duration);
         if keep_saved(&done, chat_file.is_some(), duration, speech_seconds) {
             // Signals made before the stretches of a stream were found get them from the sound they have (the chat's burst is kept as it was).
             if done.segments.is_empty() {
@@ -176,8 +195,16 @@ pub fn analyse(folder: &Path, duration: f64, chapters: &[intake::Chapter], chat_
     // What the stream is made of is known before the signs are made rare, so that breaks do not set the scale.
     let stretches = segments::find(duration.max(raw.seconds() as f64), chapters, &raw.level);
     let play = segments::play_mask(&stretches, raw.seconds());
-    for stretch in stretches.iter().filter(|stretch| stretch.kind != segments::Kind::Play) {
-        tracing::info!(from = stretch.start.round(), to = stretch.end.round(), "gaming: not play: {}", segments::describe(stretch));
+    for stretch in stretches
+        .iter()
+        .filter(|stretch| stretch.kind != segments::Kind::Play)
+    {
+        tracing::info!(
+            from = stretch.start.round(),
+            to = stretch.end.round(),
+            "gaming: not play: {}",
+            segments::describe(stretch)
+        );
     }
     let audio = audio::calibrate(raw, Some(&play));
     let length = audio.seconds();
@@ -237,7 +264,9 @@ pub fn look(
         parts = ranges.len(),
         "gaming: downloading the picture of the windows"
     );
-    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |progress| on_step(Looking::Download(progress)))?;
+    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |progress| {
+        on_step(Looking::Download(progress))
+    })?;
     check(cancel)?;
     on_step(Looking::Camera);
     let probes = camera_probes(windows, duration);
@@ -250,29 +279,57 @@ pub fn look(
     );
     // A stream with several stretches of play (a chat chapter or a break between them) is looked at for a camera in each: the streamer moves or hides
     // the camera between chapters, and a clip is laid out with the camera of the stretch it is in.
-    let stretches: Vec<(f64, f64)> = segments::plays(&signals.segments).into_iter().filter(|(from, to)| to - from >= SEGMENT_CAMERA_LEAST).collect();
+    let stretches: Vec<(f64, f64)> = segments::plays(&signals.segments)
+        .into_iter()
+        .filter(|(from, to)| to - from >= SEGMENT_CAMERA_LEAST)
+        .collect();
     let mut own = Vec::new();
     if stretches.len() >= 2 {
         for (from, to) in stretches {
-            let inside: Vec<Window> = windows.iter().filter(|window| window.peak >= from && window.peak < to).cloned().collect();
-            let probes: Vec<(f64, f64)> = camera_probes(&inside, duration).into_iter().filter(|(a, b)| *a >= from && *b <= to).collect();
+            let inside: Vec<Window> = windows
+                .iter()
+                .filter(|window| window.peak >= from && window.peak < to)
+                .cloned()
+                .collect();
+            let probes: Vec<(f64, f64)> = camera_probes(&inside, duration)
+                .into_iter()
+                .filter(|(a, b)| *a >= from && *b <= to)
+                .collect();
             if probes.len() < 2 {
                 continue;
             }
             check(cancel)?;
             match camera_of(folder, &manifest, &probes, settings, false, cancel) {
                 Ok(found) => {
-                    tracing::info!(from = from.round(), to = to.round(), none = found.none, votes = found.votes, probes = found.probes, "gaming: the camera of a stretch of play");
-                    own.push(camera::SegmentCamera { start: from, end: to, camera: found });
+                    tracing::info!(
+                        from = from.round(),
+                        to = to.round(),
+                        none = found.none,
+                        votes = found.votes,
+                        probes = found.probes,
+                        "gaming: the camera of a stretch of play"
+                    );
+                    own.push(camera::SegmentCamera {
+                        start: from,
+                        end: to,
+                        camera: found,
+                    });
                 }
                 Err(error) if Problem::is_cancelled(&error) => return Err(error),
-                Err(error) => tracing::warn!("the camera of {from:.0} to {to:.0} s was not looked for: {error:#}"),
+                Err(error) => tracing::warn!(
+                    "the camera of {from:.0} to {to:.0} s was not looked for: {error:#}"
+                ),
             }
         }
     }
-    paths::write_atomic(&folder.join(camera::SEGMENTS_FILE), &serde_json::to_string(&own)?)?;
+    paths::write_atomic(
+        &folder.join(camera::SEGMENTS_FILE),
+        &serde_json::to_string(&own)?,
+    )?;
     let camera = (!stream_camera.none).then_some(stream_camera.camera);
-    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)?;
+    read_windows(
+        folder, &manifest, signals, windows, camera, settings, cancel, on_step,
+    )?;
     // The picture as the picking will find it: the picks are made from this, whatever is read of the picture later (see `Signals::looked`).
     signals.looked = signals.picture_stamp();
     save(folder, signals)
@@ -283,7 +340,14 @@ const SEGMENT_CAMERA_LEAST: f64 = 20.0 * 60.0;
 
 /// The camera found in `probes`, with a bordered one moved onto its picture: the finder's rectangle can hold a strip of the overlay (see
 /// [`camera::refine`]). With `keep` it is saved as the stream's.
-fn camera_of(folder: &Path, manifest: &intake::Manifest, probes: &[(f64, f64)], settings: &Settings, keep: bool, cancel: &AtomicBool) -> Result<camera::StreamCamera> {
+fn camera_of(
+    folder: &Path,
+    manifest: &intake::Manifest,
+    probes: &[(f64, f64)],
+    settings: &Settings,
+    keep: bool,
+    cancel: &AtomicBool,
+) -> Result<camera::StreamCamera> {
     let mut found = camera::find_in(folder, manifest, probes, settings, cancel, keep)?;
     if !found.none && !found.cutout {
         let parts: Vec<(PathBuf, f64)> = probes
@@ -343,7 +407,10 @@ fn read_windows(
     for (done, window) in windows.iter().enumerate() {
         // A stop keeps nothing of a look that is half made: the windows read so far are read again (their picture is on disk).
         check(cancel)?;
-        on_step(Looking::Window { done, of: windows.len() });
+        on_step(Looking::Window {
+            done,
+            of: windows.len(),
+        });
         let (from, to) = (
             (window.peak - LOOK_BEFORE).max(0.0),
             (window.peak + LOOK_AFTER).min(duration),
@@ -352,9 +419,18 @@ fn read_windows(
             Ok(part) => {
                 // Measuring marks the seconds of the look as read, so what is new in this look is told first.
                 let text = has_unread(&track, from, to);
-                visual::measure(&part.file, part.file_from, to - from, from, camera, &mut track)?;
+                visual::measure(
+                    &part.file,
+                    part.file_from,
+                    to - from,
+                    from,
+                    camera,
+                    &mut track,
+                )?;
                 check(cancel)?;
-                read_more(&part, from, to, camera, &mut faces, settings, &mut track, text, cancel);
+                read_more(
+                    &part, from, to, camera, &mut faces, settings, &mut track, text, cancel,
+                );
             }
             Err(error) => {
                 tracing::warn!("the picture of {from:.0} to {to:.0} s is not there: {error:#}")
@@ -370,30 +446,70 @@ fn read_windows(
 /// The stretches `spans` (picked clips) whose picture was not read yet are downloaded and read, so that the gate can say what they show;
 /// the signals with that picture in. Spans that are read already cost nothing. The stream's camera is the one that was found by
 /// [`look`]; without one, only the game panel is read.
-pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool) -> Result<Option<Signals>> {
+pub fn see(
+    home: &Path,
+    folder: &Path,
+    spans: &[(f64, f64)],
+    cancel: &AtomicBool,
+) -> Result<Option<Signals>> {
     let Some(mut signals) = saved(folder) else {
         return Ok(None);
     };
     let seen = |track: &visual::Track, from: f64, to: f64| {
         let (a, b) = (from as usize, (to as usize).min(track.covered.len()));
         // (A span read before brightness was measured is read again for it.)
-        b > a && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a && track.bright[a..b.min(track.bright.len())].iter().filter(|v| **v >= 0.0).count() * 2 >= b - a
+        b > a
+            && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a
+            && track.bright[a..b.min(track.bright.len())]
+                .iter()
+                .filter(|v| **v >= 0.0)
+                .count()
+                * 2
+                >= b - a
     };
     let missing: Vec<&(f64, f64)> = spans
         .iter()
-        .filter(|(from, to)| signals.visual.as_ref().is_none_or(|track| !seen(track, *from, *to)))
+        .filter(|(from, to)| {
+            signals
+                .visual
+                .as_ref()
+                .is_none_or(|track| !seen(track, *from, *to))
+        })
         .collect();
     if missing.is_empty() {
         return Ok(Some(signals));
     }
-    let windows: Vec<Window> = missing.iter().flat_map(|(from, to)| look_peaks(*from, *to)).map(|peak| signals.window_at(peak, 0.0)).collect();
+    let windows: Vec<Window> = missing
+        .iter()
+        .flat_map(|(from, to)| look_peaks(*from, *to))
+        .map(|peak| signals.window_at(peak, 0.0))
+        .collect();
     let settings = Settings::load(home)?;
     let duration = signals.seconds as f64;
-    let ranges = windows::merged(&windows, LOOK_BEFORE - windows::SETUP, LOOK_AFTER - windows::AFTER, duration);
-    tracing::info!(parts = ranges.len(), "gaming: reading the picture of picked clips that were not looked at");
+    let ranges = windows::merged(
+        &windows,
+        LOOK_BEFORE - windows::SETUP,
+        LOOK_AFTER - windows::AFTER,
+        duration,
+    );
+    tracing::info!(
+        parts = ranges.len(),
+        "gaming: reading the picture of picked clips that were not looked at"
+    );
     let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |_| {})?;
-    let camera = camera::saved(folder).filter(|found| !found.none).map(|found| found.camera);
-    read_windows(folder, &manifest, &mut signals, &windows, camera, &settings, cancel, &mut |_| {})?;
+    let camera = camera::saved(folder)
+        .filter(|found| !found.none)
+        .map(|found| found.camera);
+    read_windows(
+        folder,
+        &manifest,
+        &mut signals,
+        &windows,
+        camera,
+        &settings,
+        cancel,
+        &mut |_| {},
+    )?;
     Ok(saved(folder))
 }
 
@@ -417,7 +533,10 @@ fn look_peaks(from: f64, to: f64) -> Vec<usize> {
 /// Whether any second from `from` to `to` was not read by an earlier look. (A second with no lines of text in it and one that was never read both have
 /// 0 lines, so the picture's own mark of what was read is the one to ask.)
 fn has_unread(track: &visual::Track, from: f64, to: f64) -> bool {
-    let (first, last) = (from.round() as usize, (to.round() as usize).min(track.covered.len()));
+    let (first, last) = (
+        from.round() as usize,
+        (to.round() as usize).min(track.covered.len()),
+    );
     (first..last).any(|second| !track.covered[second])
 }
 
@@ -436,13 +555,23 @@ fn read_more(
     text: bool,
     cancel: &AtomicBool,
 ) {
-    let (first, last) = (from.round() as usize, (to.round() as usize).min(track.covered.len()));
+    let (first, last) = (
+        from.round() as usize,
+        (to.round() as usize).min(track.covered.len()),
+    );
     if first >= last {
         return;
     }
     if let Some(camera) = camera.as_ref() {
         if (first..last).any(|s| track.faced[s] < 0.0) {
-            match face::read(&part.file, part.file_from, to - from, camera, faces, &settings.scan) {
+            match face::read(
+                &part.file,
+                part.file_from,
+                to - from,
+                camera,
+                faces,
+                &settings.scan,
+            ) {
                 Ok(seen) => {
                     for (at, looks) in face::by_second(&seen).into_iter().enumerate() {
                         if first + at < last {
@@ -451,7 +580,9 @@ fn read_more(
                         }
                     }
                 }
-                Err(error) => tracing::warn!("the camera of {from:.0} to {to:.0} s was not read: {error:#}"),
+                Err(error) => {
+                    tracing::warn!("the camera of {from:.0} to {to:.0} s was not read: {error:#}")
+                }
             }
         }
     }
@@ -468,7 +599,9 @@ fn read_more(
                     }
                 }
             }
-            Err(error) => tracing::warn!("the writing of {from:.0} to {to:.0} s was not read: {error:#}"),
+            Err(error) => {
+                tracing::warn!("the writing of {from:.0} to {to:.0} s was not read: {error:#}")
+            }
         }
     }
 }
@@ -523,7 +656,13 @@ pub fn looked(folder: &Path, signals: &Signals) -> bool {
 /// moves, how the game cuts). Each step keeps what it made, so a video that was measured is not measured again. `tell` is given a line
 /// for a person as each step begins and as it goes; `cancel` stops it, which is the only failure: a step that cannot be done is left out,
 /// and the signals there are come back (`None` when the sound itself could not be measured; the clips are then picked from the words).
-pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &AtomicBool, tell: &mut dyn FnMut(String)) -> Result<Option<Signals>> {
+pub fn measure(
+    home: &Path,
+    folder: &Path,
+    info: &intake::VideoInfo,
+    cancel: &AtomicBool,
+    tell: &mut dyn FnMut(String),
+) -> Result<Option<Signals>> {
     let stopped = |error: anyhow::Error, what: &str| {
         if Problem::is_cancelled(&error) {
             return Err(error);
@@ -547,7 +686,13 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
     }
     check(cancel)?;
     tell("Listening for the shouts, laughs and chat bursts of the stream".into());
-    let mut signals = match analyse(folder, info.duration, &info.chapters, chat.as_deref(), cancel) {
+    let mut signals = match analyse(
+        folder,
+        info.duration,
+        &info.chapters,
+        chat.as_deref(),
+        cancel,
+    ) {
         Ok(signals) => signals,
         Err(error) => {
             stopped(error, "the stream's sound and chat could not be measured")?;
@@ -564,17 +709,29 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
         let windows = signals.balanced(LOOK_WINDOWS, 0.0, signals.seconds as f64);
         let settings = Settings::load(home)?;
         let mut said = String::new();
-        let result = look(folder, &mut signals, &windows, &settings, cancel, &mut |step| {
-            let note = match step {
-                Looking::Download(progress) => progress.parts_note().map(|note| note.replace("the video", "the best moments of the stream")),
-                Looking::Camera => Some("Finding where the streamer's camera is".into()),
-                Looking::Window { done, of } => Some(format!("Looking at the stream's best moments: {} of {of}", done + 1)),
-            };
-            if let Some(note) = note.filter(|note| *note != said) {
-                said.clone_from(&note);
-                tell(note);
-            }
-        });
+        let result = look(
+            folder,
+            &mut signals,
+            &windows,
+            &settings,
+            cancel,
+            &mut |step| {
+                let note = match step {
+                    Looking::Download(progress) => progress
+                        .parts_note()
+                        .map(|note| note.replace("the video", "the best moments of the stream")),
+                    Looking::Camera => Some("Finding where the streamer's camera is".into()),
+                    Looking::Window { done, of } => Some(format!(
+                        "Looking at the stream's best moments: {} of {of}",
+                        done + 1
+                    )),
+                };
+                if let Some(note) = note.filter(|note| *note != said) {
+                    said.clone_from(&note);
+                    tell(note);
+                }
+            },
+        );
         if let Err(error) = result {
             stopped(error, "the picture of the stream was not looked at")?;
             // What a look that failed part of the way left in the signals is not kept: the saved ones are as they were.
@@ -589,7 +746,8 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
 /// written down whole.
 pub fn regions_to_hear(signals: &Signals) -> Option<Vec<(f64, f64)>> {
     let (_, regions) = regions_for(signals, HEARD_WINDOWS, HEARD_HOURS * 3600.0);
-    (!regions.is_empty() && regions::total_seconds(&regions) < WHOLE_SHARE * signals.seconds as f64).then_some(regions)
+    (!regions.is_empty() && regions::total_seconds(&regions) < WHOLE_SHARE * signals.seconds as f64)
+        .then_some(regions)
 }
 
 /// The signals of a gaming video's picks, with the windows listed to the model: `None` for a podcast, or when the signals were not made.
@@ -612,10 +770,16 @@ mod tests {
             let peaks = look_peaks(from, to);
             let mut reached = from;
             for peak in &peaks {
-                assert!(*peak as f64 - LOOK_BEFORE <= reached + 0.5, "a gap before the look at {peak}");
+                assert!(
+                    *peak as f64 - LOOK_BEFORE <= reached + 0.5,
+                    "a gap before the look at {peak}"
+                );
                 reached = reached.max(*peak as f64 + LOOK_AFTER);
             }
-            assert!(reached >= to - 0.5, "{from} to {to} is read only to {reached}");
+            assert!(
+                reached >= to - 0.5,
+                "{from} to {to} is read only to {reached}"
+            );
             peaks
         };
         // A clip of 20 s is one look, which ends where the clip does.
@@ -641,12 +805,23 @@ mod tests {
         track.lines[80] = 0.0;
         assert!(!has_unread(&track, 70.0, 112.0));
         // A look past the end of the stream's track is judged by the seconds there are.
-        assert!(!has_unread(&visual::Track { covered: vec![true; 10], ..visual::Track::new(10) }, 5.0, 40.0));
+        assert!(!has_unread(
+            &visual::Track {
+                covered: vec![true; 10],
+                ..visual::Track::new(10)
+            },
+            5.0,
+            40.0
+        ));
     }
 
     #[test]
     fn saved_signals_are_kept_for_the_same_sound_and_chat_and_made_again_when_a_chat_has_come() {
-        let made = |seconds, chat: bool| Signals { seconds, chat: chat.then(chat::Track::default), ..Signals::default() };
+        let made = |seconds, chat: bool| Signals {
+            seconds,
+            chat: chat.then(chat::Track::default),
+            ..Signals::default()
+        };
         // The same length, no chat before and none now; with a chat before and none now (the replay is not kept).
         assert!(keep_saved(&made(3600, false), false, 3601.0, None));
         assert!(keep_saved(&made(3600, true), false, 3601.0, None));
@@ -655,13 +830,17 @@ mod tests {
         assert!(keep_saved(&made(3600, true), true, 3600.0, None));
         // A stated length 4 s off the sound's own is no reason to measure again every time: the speech file's length is the one that counts.
         assert!(keep_saved(&made(3600, false), false, 3604.0, Some(3599.5)));
-        assert!(!keep_saved(&made(3600, false), false, 3600.0, Some(3000.0)), "the sound is another one");
+        assert!(
+            !keep_saved(&made(3600, false), false, 3600.0, Some(3000.0)),
+            "the sound is another one"
+        );
         // With no speech file left, the stated length is all there is.
         assert!(!keep_saved(&made(3600, false), false, 3700.0, None));
     }
 
     #[test]
-    fn the_words_round_a_window_reach_a_setup_a_minute_before_the_peak_and_an_outcome_half_a_minute_after() {
+    fn the_words_round_a_window_reach_a_setup_a_minute_before_the_peak_and_an_outcome_half_a_minute_after(
+    ) {
         assert!(windows::SETUP + REGION_BEFORE >= 60.0 && windows::AFTER + REGION_AFTER >= 30.0);
     }
 }

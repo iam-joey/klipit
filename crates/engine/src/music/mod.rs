@@ -15,11 +15,11 @@
 
 mod beats;
 mod bed;
+pub mod card;
 mod dsp;
 mod levels;
 mod library;
 mod mood;
-pub mod card;
 pub mod run;
 pub mod select;
 #[cfg(feature = "private-music")]
@@ -57,7 +57,15 @@ pub fn folder_status(home: &Path) -> anyhow::Result<FolderStatus> {
         songs: library.mine().count(),
         by_mood: Mood::ALL
             .iter()
-            .map(|mood| (mood.name().to_string(), library.mine().filter(|listed| listed.track.moods.contains(mood)).count()))
+            .map(|mood| {
+                (
+                    mood.name().to_string(),
+                    library
+                        .mine()
+                        .filter(|listed| listed.track.moods.contains(mood))
+                        .count(),
+                )
+            })
             .collect(),
         folder,
     })
@@ -85,16 +93,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_folder_status_counts_the_songs_and_each_moods(
-    ) {
+    fn the_folder_status_counts_the_songs_and_each_moods() {
         let home = crate::process::scratch("music-status");
         let none = folder_status(&home).unwrap();
-        assert_eq!((none.folder.clone(), none.found, none.songs), (None, false, 0));
-        testing::own_songs(&home, "music-status-songs", &[("a", "A", None, "hype"), ("b", "B", None, "hype"), ("c", "C", None, "chill")]);
+        assert_eq!(
+            (none.folder.clone(), none.found, none.songs),
+            (None, false, 0)
+        );
+        testing::own_songs(
+            &home,
+            "music-status-songs",
+            &[
+                ("a", "A", None, "hype"),
+                ("b", "B", None, "hype"),
+                ("c", "C", None, "chill"),
+            ],
+        );
         let status = folder_status(&home).unwrap();
         assert!(status.found && status.songs == 3);
         assert_eq!(status.by_mood.len(), 6);
-        assert!(status.by_mood.contains(&("hype".to_string(), 2)) && status.by_mood.contains(&("serious".to_string(), 0)));
+        assert!(
+            status.by_mood.contains(&("hype".to_string(), 2))
+                && status.by_mood.contains(&("serious".to_string(), 0))
+        );
     }
 
     #[test]
@@ -122,7 +143,11 @@ pub(crate) mod testing {
     use crate::process::scratch;
 
     /// [`own_songs`] for songs with any number of moods: (id, title, artist, moods).
-    pub fn own_library(home: &Path, label: &str, songs: &[(&str, &str, Option<&str>, &[&str])]) -> PathBuf {
+    pub fn own_library(
+        home: &Path,
+        label: &str,
+        songs: &[(&str, &str, Option<&str>, &[&str])],
+    ) -> PathBuf {
         let folder = scratch(label);
         let tracks: Vec<_> = songs
             .iter()
@@ -132,14 +157,26 @@ pub(crate) mod testing {
                     "bpm": null, "licence": "own", "source": "test", "file": format!("{id}.m4a")})
             })
             .collect();
-        std::fs::write(folder.join("tracks.json"), serde_json::json!({ "tracks": tracks }).to_string()).unwrap();
-        std::fs::write(home.join("settings.json"), serde_json::json!({ "music_folder": folder }).to_string()).unwrap();
+        std::fs::write(
+            folder.join("tracks.json"),
+            serde_json::json!({ "tracks": tracks }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("settings.json"),
+            serde_json::json!({ "music_folder": folder }).to_string(),
+        )
+        .unwrap();
         folder
     }
 
     /// Makes a music folder of `songs` (id, title, artist, mood; the file is `<id>.m4a`, not real sound) and sets it as the music folder in the
     /// settings of `home`. Returns the folder.
-    pub fn own_songs(home: &Path, label: &str, songs: &[(&str, &str, Option<&str>, &str)]) -> PathBuf {
+    pub fn own_songs(
+        home: &Path,
+        label: &str,
+        songs: &[(&str, &str, Option<&str>, &str)],
+    ) -> PathBuf {
         let folder = scratch(label);
         let tracks: Vec<_> = songs
             .iter()
@@ -149,8 +186,16 @@ pub(crate) mod testing {
                     "bpm": null, "licence": "own", "source": "test", "file": format!("{id}.m4a")})
             })
             .collect();
-        std::fs::write(folder.join("tracks.json"), serde_json::json!({ "tracks": tracks }).to_string()).unwrap();
-        std::fs::write(home.join("settings.json"), serde_json::json!({ "music_folder": folder }).to_string()).unwrap();
+        std::fs::write(
+            folder.join("tracks.json"),
+            serde_json::json!({ "tracks": tracks }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("settings.json"),
+            serde_json::json!({ "music_folder": folder }).to_string(),
+        )
+        .unwrap();
         folder
     }
 }

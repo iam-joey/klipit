@@ -234,7 +234,8 @@ pub fn tidy(text: &str) -> String {
         "" | "/" => redact(text),
         home => redact(text).replace(home, "~"),
     };
-    let users = USERS.get_or_init(|| regex::Regex::new(r#"/Users/[^/\s"'<>]+"#).expect("users rule"));
+    let users =
+        USERS.get_or_init(|| regex::Regex::new(r#"/Users/[^/\s"'<>]+"#).expect("users rule"));
     users.replace_all(&text, "~").into_owned()
 }
 
@@ -266,7 +267,10 @@ pub fn recent_days(days: usize, most: usize) -> Vec<(String, String)> {
         }
         let text = tidy(&read_end(file, left.min(READ_AT_MOST as usize) as u64));
         left = left.saturating_sub(text.len());
-        let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         kept.push((name, text));
     }
     kept.reverse();

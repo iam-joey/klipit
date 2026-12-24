@@ -114,16 +114,35 @@ pub struct Seen {
 pub fn times(length: f64) -> Vec<f64> {
     let count = ((length / EVERY).floor() as usize + 1).clamp(1, MOST_FRAMES);
     // (Spread over the whole clip, up to the longest a clip may be: 15 frames of a minute are 4.3 s apart.)
-    let step = if count > 1 { ((length - 0.3).max(0.0) / (count - 1) as f64).min(EVERY * 2.2) } else { 0.0 };
-    (0..count).map(|i| (i as f64 * step).min((length - 0.3).max(0.0))).collect()
+    let step = if count > 1 {
+        ((length - 0.3).max(0.0) / (count - 1) as f64).min(EVERY * 2.2)
+    } else {
+        0.0
+    };
+    (0..count)
+        .map(|i| (i as f64 * step).min((length - 0.3).max(0.0)))
+        .collect()
 }
 
 /// Cuts the frames of `start`..`end` of the stream out of the downloaded parts, into `out`, and returns each with the second of the clip it is at
 /// (the cutting is [`super::blind::frames_at`]'s, which the blind viewer's pictures are made by too).
-pub fn frames(folder: &Path, manifest: &Manifest, start: f64, end: f64, out: &Path, tag: &str) -> Result<Vec<(f64, PathBuf)>> {
-    let at: Vec<f64> = times(end - start).into_iter().map(|second| start + second).collect();
+pub fn frames(
+    folder: &Path,
+    manifest: &Manifest,
+    start: f64,
+    end: f64,
+    out: &Path,
+    tag: &str,
+) -> Result<Vec<(f64, PathBuf)>> {
+    let at: Vec<f64> = times(end - start)
+        .into_iter()
+        .map(|second| start + second)
+        .collect();
     let found = super::blind::frames_at(folder, manifest, &at, out, tag)?;
-    Ok(found.into_iter().map(|(second, file)| (second - start, file)).collect())
+    Ok(found
+        .into_iter()
+        .map(|(second, file)| (second - start, file))
+        .collect())
 }
 
 /// What the model is told about one clip.
@@ -157,11 +176,32 @@ pub fn prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -> Stri
         if hinglish { title::HINGLISH } else { "" }
     );
     for subject in subjects {
-        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\nclip id {}\ncurrent title: {}\n", subject.id, subject.title));
-        let seconds: Vec<String> = subject.frames.iter().enumerate().map(|(number, at)| format!("picture {} at {at:.0} s", number + 1)).collect();
-        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{} pictures, numbered from 1 in this order, at: {}\n", subject.frames.len(), seconds.join(", ")));
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!(
+                "\nclip id {}\ncurrent title: {}\n",
+                subject.id, subject.title
+            ),
+        );
+        let seconds: Vec<String> = subject
+            .frames
+            .iter()
+            .enumerate()
+            .map(|(number, at)| format!("picture {} at {at:.0} s", number + 1))
+            .collect();
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!(
+                "{} pictures, numbered from 1 in this order, at: {}\n",
+                subject.frames.len(),
+                seconds.join(", ")
+            ),
+        );
         if let Some((line, why)) = subject.joke {
-            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("the picker's joke: \"{line}\" because {why}\n"));
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
+                format_args!("the picker's joke: \"{line}\" because {why}\n"),
+            );
         }
         text.push_str("lines said:\n");
         for (at, line) in &subject.lines {
@@ -170,7 +210,17 @@ pub fn prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -> Stri
         if subject.lines.is_empty() {
             text.push_str("  (nothing is said)\n");
         }
-        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("signals: {}\n", if subject.seen.is_empty() { "none".to_string() } else { subject.seen.join("; ") }));
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!(
+                "signals: {}\n",
+                if subject.seen.is_empty() {
+                    "none".to_string()
+                } else {
+                    subject.seen.join("; ")
+                }
+            ),
+        );
     }
     text
 }
@@ -215,7 +265,15 @@ pub fn unsafe_drop_of(seen: &Seen, drops: &[String]) -> Option<String> {
         return None;
     }
     let reason = seen.unsafe_reason.trim();
-    Some(format!("{}: {}", kind.word(), if reason.is_empty() { "no reason given" } else { reason }))
+    Some(format!(
+        "{}: {}",
+        kind.word(),
+        if reason.is_empty() {
+            "no reason given"
+        } else {
+            reason
+        }
+    ))
 }
 
 /// What a clip loses for the stream's alerts over its game: the share of its pictures that show one (the pictures named by the answer that are among the ones shown, once each)
@@ -225,7 +283,12 @@ fn alert_loss(seen: &Seen) -> Option<(f32, f32)> {
     if shown == 0 {
         return None;
     }
-    let mut named: Vec<u32> = seen.alert_pictures.iter().copied().filter(|number| *number >= 1 && (*number as usize) <= shown).collect();
+    let mut named: Vec<u32> = seen
+        .alert_pictures
+        .iter()
+        .copied()
+        .filter(|number| *number >= 1 && (*number as usize) <= shown)
+        .collect();
     named.sort_unstable();
     named.dedup();
     if named.is_empty() {
@@ -241,8 +304,19 @@ fn mature_of(pick: &Pick, seen: &Seen) -> Vec<crate::clips::Mature> {
         return Vec::new();
     }
     let kind = seen.unsafe_for_instagram.word();
-    let reason = if seen.unsafe_reason.trim().is_empty() { "no reason given" } else { seen.unsafe_reason.as_str() };
-    crate::clips::mature_ranges(kind, reason, &seen.unsafe_pictures, &seen.shown_at, pick.start, pick.end)
+    let reason = if seen.unsafe_reason.trim().is_empty() {
+        "no reason given"
+    } else {
+        seen.unsafe_reason.as_str()
+    };
+    crate::clips::mature_ranges(
+        kind,
+        reason,
+        &seen.unsafe_pictures,
+        &seen.shown_at,
+        pick.start,
+        pick.end,
+    )
 }
 
 /// Puts what the model saw on `pick`: what is on the screen and the title (when it may take the place of the pick's own: see
@@ -256,7 +330,10 @@ pub fn apply(pick: &mut Pick, seen: &Seen, name: Option<&str>) -> bool {
     if seen.dead_screen {
         let verbal_and_strong = pick.joke.as_ref().is_some_and(|joke| {
             use crate::picks::JokeKind;
-            matches!(joke.kind, JokeKind::Joke | JokeKind::Roast | JokeKind::Wordplay | JokeKind::Sarcasm) && joke.laugh >= DEAD_SCREEN_LAUGH
+            matches!(
+                joke.kind,
+                JokeKind::Joke | JokeKind::Roast | JokeKind::Wordplay | JokeKind::Sarcasm
+            ) && joke.laugh >= DEAD_SCREEN_LAUGH
         });
         if !verbal_and_strong {
             return false;
@@ -266,14 +343,20 @@ pub fn apply(pick: &mut Pick, seen: &Seen, name: Option<&str>) -> bool {
         joke.on_screen = seen.on_screen.trim().to_string();
     }
     // The most striking second, as a second of the stream (a re-cut later moves the clip's ends, not this): only one the clip really has, not at its very edge.
-    pick.striking_at = (seen.striking_at >= 0.5 && seen.striking_at <= pick.end - pick.start - 0.5).then_some(pick.start + seen.striking_at);
+    pick.striking_at = (seen.striking_at >= 0.5 && seen.striking_at <= pick.end - pick.start - 0.5)
+        .then_some(pick.start + seen.striking_at);
     let points = (f32::from(seen.screen_funny) - 5.0) * 0.12;
     pick.total = (pick.total + points).clamp(0.0, 10.0);
     pick.nudge += points;
     let mut reason = format!("on screen: {}", seen.on_screen.trim());
     // (A title of a thing, not the streamer, is allowed: "THESE NPC'S ARE BUILT DIFFERENT" stands.)
-    if let Some(new) = title::replacement(&pick.title, &seen.title, name).filter(|new| *new != pick.title) {
-        reason.push_str(&format!("; title from the frames: \"{new}\" (was \"{}\")", pick.title));
+    if let Some(new) =
+        title::replacement(&pick.title, &seen.title, name).filter(|new| *new != pick.title)
+    {
+        reason.push_str(&format!(
+            "; title from the frames: \"{new}\" (was \"{}\")",
+            pick.title
+        ));
         pick.title = new;
     }
     pick.adjustments.push(Adjustment { points, reason });
@@ -286,12 +369,24 @@ pub fn apply(pick: &mut Pick, seen: &Seen, name: Option<&str>) -> bool {
     // Nudity and sexual content are kept (unless `limits.json` drops them: see `unsafe_drop`) with the stretches that show it: the render blurs them.
     pick.mature = mature_of(pick, seen);
     if let Some(first) = pick.mature.first() {
-        let reason = format!("{UNSAFE_MARK} {} (kept, blurred in the reel): {}", first.kind, first.reason);
-        pick.adjustments.push(Adjustment { points: 0.0, reason });
+        let reason = format!(
+            "{UNSAFE_MARK} {} (kept, blurred in the reel): {}",
+            first.kind, first.reason
+        );
+        pick.adjustments.push(Adjustment {
+            points: 0.0,
+            reason,
+        });
     }
     // Extreme gore is kept, and marked: Instagram may take the reel down.
     if seen.unsafe_for_instagram == Safety::Gore {
-        pick.adjustments.push(Adjustment { points: 0.0, reason: format!("{UNSAFE_MARK} gore (Instagram may remove it): {}", seen.unsafe_reason.trim()) });
+        pick.adjustments.push(Adjustment {
+            points: 0.0,
+            reason: format!(
+                "{UNSAFE_MARK} gore (Instagram may remove it): {}",
+                seen.unsafe_reason.trim()
+            ),
+        });
     }
     true
 }
@@ -329,7 +424,10 @@ mod tests {
         assert_eq!(times(1.0).len(), 1);
         // A clip of a minute, the longest there is, is seen to its end.
         let long = times(60.0);
-        assert!(long.len() == MOST_FRAMES && *long.last().unwrap() > 59.0, "{long:?}");
+        assert!(
+            long.len() == MOST_FRAMES && *long.last().unwrap() > 59.0,
+            "{long:?}"
+        );
     }
 
     #[test]
@@ -345,42 +443,97 @@ mod tests {
             end: 21.0,
         });
         pick.title = "Speed screams at something on the road 😱".into();
-        assert!(apply(&mut pick, &seen(true, "Speed watches an NPC flip a car 😂"), Some("Speed")));
+        assert!(apply(
+            &mut pick,
+            &seen(true, "Speed watches an NPC flip a car 😂"),
+            Some("Speed")
+        ));
         assert_eq!(pick.title, "Speed watches an NPC flip a car 😂");
-        assert_eq!(pick.joke.as_ref().unwrap().on_screen, "An NPC flips a car and Speed jumps back, laughing.");
+        assert_eq!(
+            pick.joke.as_ref().unwrap().on_screen,
+            "An NPC flips a car and Speed jumps back, laughing."
+        );
         // A title that is over the length, or longer than the one the pick has, is not taken, and is not chopped to fit.
-        assert!(apply(&mut pick, &seen(true, "Speed watches an NPC flip a car over his head and jumps back 😂"), Some("Speed")));
-        assert!(apply(&mut pick, &seen(true, "Speed watches an NPC flip a big car 😂"), Some("Speed")));
+        assert!(apply(
+            &mut pick,
+            &seen(
+                true,
+                "Speed watches an NPC flip a car over his head and jumps back 😂"
+            ),
+            Some("Speed")
+        ));
+        assert!(apply(
+            &mut pick,
+            &seen(true, "Speed watches an NPC flip a big car 😂"),
+            Some("Speed")
+        ));
         assert_eq!(pick.title, "Speed watches an NPC flip a car 😂");
-        assert!(pick.total > 6.0 && pick.adjustments.last().unwrap().reason.contains("on screen:"));
+        assert!(
+            pick.total > 6.0
+                && pick
+                    .adjustments
+                    .last()
+                    .unwrap()
+                    .reason
+                    .contains("on screen:")
+        );
         // A title in Devanagari cannot be drawn: the one the pick has stays.
         let mut other = a_pick_scored(10.0, 34.0, 6.0);
         assert!(apply(&mut other, &seen(true, "कैरी भागा"), Some("Speed")));
         assert_eq!(other.title, "Speed screams");
         assert!(!apply(&mut other, &seen(false, "Speed x"), None));
         // A map for most of the clip drops a clip whose joke is not a spoken one that really lands, and keeps one that is.
-        let mut map = Seen { dead_screen: true, ..seen(true, "Speed reads the map out loud 😂") };
+        let mut map = Seen {
+            dead_screen: true,
+            ..seen(true, "Speed reads the map out loud 😂")
+        };
         let mut weak = a_pick_scored(10.0, 34.0, 6.0);
         weak.joke = pick.joke.clone();
         assert!(!apply(&mut weak, &map, Some("Speed")));
         let mut roast = a_pick_scored(10.0, 34.0, 6.0);
-        roast.joke = Some(crate::picks::Joke { kind: crate::picks::JokeKind::Roast, laugh: 9, ..pick.joke.clone().unwrap() });
+        roast.joke = Some(crate::picks::Joke {
+            kind: crate::picks::JokeKind::Roast,
+            laugh: 9,
+            ..pick.joke.clone().unwrap()
+        });
         assert!(apply(&mut roast, &map, Some("Speed")));
         map.dead_screen = false;
         // The creator's own cut into an unrelated scene drops the clip, whatever the joke.
-        let cut = Seen { unrelated_cut: true, ..seen(true, "Speed laughs at the van 😂") };
-        assert!(!apply(&mut a_pick_scored(10.0, 34.0, 6.0), &cut, Some("Speed")));
+        let cut = Seen {
+            unrelated_cut: true,
+            ..seen(true, "Speed laughs at the van 😂")
+        };
+        assert!(!apply(
+            &mut a_pick_scored(10.0, 34.0, 6.0),
+            &cut,
+            Some("Speed")
+        ));
     }
 
     #[test]
-    fn the_most_striking_second_is_a_second_of_the_stream_inside_the_clip_and_none_when_the_model_says_nothing_is_striking() {
+    fn the_most_striking_second_is_a_second_of_the_stream_inside_the_clip_and_none_when_the_model_says_nothing_is_striking(
+    ) {
         let mut pick = a_pick_scored(100.0, 140.0, 6.0);
         // 12.4 s into a clip that starts at 100 s of the stream.
-        assert!(apply(&mut pick, &Seen { striking_at: 12.4, ..seen(true, "Speed x") }, None));
+        assert!(apply(
+            &mut pick,
+            &Seen {
+                striking_at: 12.4,
+                ..seen(true, "Speed x")
+            },
+            None
+        ));
         assert!((pick.striking_at.unwrap() - 112.4).abs() < 1e-9);
         // 0 is "nothing is striking", and a second outside the clip or at its very edge is not one it has.
         for at in [0.0, 0.2, 39.9, 55.0] {
-            assert!(apply(&mut pick, &Seen { striking_at: at, ..seen(true, "Speed x") }, None));
+            assert!(apply(
+                &mut pick,
+                &Seen {
+                    striking_at: at,
+                    ..seen(true, "Speed x")
+                },
+                None
+            ));
             assert_eq!(pick.striking_at, None, "{at}");
         }
         // A clip that is dropped is not touched further, and the request asks for the second and says what it is.
@@ -390,24 +543,40 @@ mod tests {
         // The request asks for the numbers of the pictures that show nudity or sexual content, in the same single request, and the schema requires them.
         assert!(text.contains("unsafe_pictures the numbers of EVERY picture"));
         assert!(schema().to_string().contains("\"unsafe_pictures\""));
-        assert!(schema()["properties"]["clips"]["items"]["required"].as_array().unwrap().iter().any(|name| name == "unsafe_pictures"));
+        assert!(schema()["properties"]["clips"]["items"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == "unsafe_pictures"));
     }
 
     #[test]
-    fn a_stream_alert_over_the_game_costs_points_by_how_many_of_the_pictures_it_is_in_and_a_clip_without_one_loses_nothing() {
+    fn a_stream_alert_over_the_game_costs_points_by_how_many_of_the_pictures_it_is_in_and_a_clip_without_one_loses_nothing(
+    ) {
         let shown: Vec<f64> = (0..10).map(|i| f64::from(i) * 3.0).collect();
-        let with = |pictures: &[u32]| Seen { alert_pictures: pictures.to_vec(), shown_at: shown.clone(), ..seen(true, "t") };
+        let with = |pictures: &[u32]| Seen {
+            alert_pictures: pictures.to_vec(),
+            shown_at: shown.clone(),
+            ..seen(true, "t")
+        };
         let loss = |pictures: &[u32]| {
             let mut pick = a_pick_scored(10.0, 40.0, 7.0);
             assert!(apply(&mut pick, &with(pictures), None));
-            let (points, note) = pick.adjustments.iter().find(|a| a.reason.starts_with(ALERT_MARK)).map_or((0.0, String::new()), |a| (a.points, a.reason.clone()));
+            let (points, note) = pick
+                .adjustments
+                .iter()
+                .find(|a| a.reason.starts_with(ALERT_MARK))
+                .map_or((0.0, String::new()), |a| (a.points, a.reason.clone()));
             (points, note, pick.total)
         };
         // None: nothing, and no note.
         assert_eq!(loss(&[]).0, 0.0);
         // 2 of 10 pictures: a share of the most; 5 of 10 (the half it takes) or more: the most; a number out of range or twice counts once or not at all.
         let (two, note, _) = loss(&[1, 2]);
-        assert!((two + ALERT_MOST * 0.4).abs() < 1e-5 && note.contains("20%"), "{two} {note}");
+        assert!(
+            (two + ALERT_MOST * 0.4).abs() < 1e-5 && note.contains("20%"),
+            "{two} {note}"
+        );
         assert!((loss(&[1, 2, 3, 4, 5]).0 + ALERT_MOST).abs() < 1e-5);
         assert!((loss(&[1, 2, 3, 4, 5, 6, 7, 8, 9]).0 + ALERT_MOST).abs() < 1e-5);
         assert!((loss(&[1, 1, 1, 11, 0]).0 + ALERT_MOST * 0.2).abs() < 1e-5);
@@ -415,17 +584,36 @@ mod tests {
         let (_, _, total) = loss(&[1, 2, 3, 4, 5]);
         assert!((total - (7.0 + 0.48 - ALERT_MOST)).abs() < 0.01, "{total}");
         let mut alone = a_pick_scored(10.0, 40.0, 7.0);
-        assert!(apply(&mut alone, &Seen { alert_pictures: vec![1, 2], ..seen(true, "t") }, None));
-        assert!(alone.adjustments.iter().all(|a| !a.reason.starts_with(ALERT_MARK)));
+        assert!(apply(
+            &mut alone,
+            &Seen {
+                alert_pictures: vec![1, 2],
+                ..seen(true, "t")
+            },
+            None
+        ));
+        assert!(alone
+            .adjustments
+            .iter()
+            .all(|a| !a.reason.starts_with(ALERT_MARK)));
         // The request asks for it, in the same request, and the schema requires it.
         let text = prompt("", false, &[]);
-        assert!(text.contains("alert_pictures: the numbers of the pictures") && text.contains("donation, subscription or follow banner") && text.contains("a goal bar, a top-donor line"));
+        assert!(
+            text.contains("alert_pictures: the numbers of the pictures")
+                && text.contains("donation, subscription or follow banner")
+                && text.contains("a goal bar, a top-donor line")
+        );
         assert!(text.contains("unsafe_pictures, alert_pictures and title."));
-        assert!(schema()["properties"]["clips"]["items"]["required"].as_array().unwrap().iter().any(|name| name == "alert_pictures"));
+        assert!(schema()["properties"]["clips"]["items"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == "alert_pictures"));
     }
 
     #[test]
-    fn the_request_lists_each_clips_pictures_lines_and_joke_and_tells_hinglish_to_stay_in_roman_letters() {
+    fn the_request_lists_each_clips_pictures_lines_and_joke_and_tells_hinglish_to_stay_in_roman_letters(
+    ) {
         let subject = Subject {
             id: 1,
             title: "Speed loses it",
@@ -435,32 +623,61 @@ mod tests {
             frames: vec![0.0, 2.0],
         };
         let text = prompt(" \"GTA\"", true, &[subject]);
-        assert!(text.contains("2 pictures, numbered from 1 in this order, at: picture 1 at 0 s, picture 2 at 2 s") && text.contains("the picker's joke: \"no way\"") && text.contains("Never Devanagari"));
-        assert!(text.contains(title::RULE) && text.contains("Speed finally met Lucia") && !text.contains("pop"));
+        assert!(
+            text.contains(
+                "2 pictures, numbered from 1 in this order, at: picture 1 at 0 s, picture 2 at 2 s"
+            ) && text.contains("the picker's joke: \"no way\"")
+                && text.contains("Never Devanagari")
+        );
+        assert!(
+            text.contains(title::RULE)
+                && text.contains("Speed finally met Lucia")
+                && !text.contains("pop")
+        );
     }
 
     #[test]
-    fn only_nudity_and_sexual_content_have_18_plus_stretches_made_from_the_pictures_named_and_the_default_drops_nothing() {
+    fn only_nudity_and_sexual_content_have_18_plus_stretches_made_from_the_pictures_named_and_the_default_drops_nothing(
+    ) {
         let mut pick = a_pick_scored(1000.0, 1040.0, 8.0);
         let shown: Vec<f64> = (0..11).map(|i| f64::from(i) * 3.5).collect();
-        let with = |kind: Safety, pictures: &[u32]| Seen { unsafe_for_instagram: kind, unsafe_reason: "bare".into(), unsafe_pictures: pictures.to_vec(), shown_at: shown.clone(), ..seen(true, "t") };
+        let with = |kind: Safety, pictures: &[u32]| Seen {
+            unsafe_for_instagram: kind,
+            unsafe_reason: "bare".into(),
+            unsafe_pictures: pictures.to_vec(),
+            shown_at: shown.clone(),
+            ..seen(true, "t")
+        };
         // Picture 11 is at 35 s: half way to the one before (33.25 s) and as far after it (36.75 s), with 0.5 s of padding.
         assert!(apply(&mut pick, &with(Safety::Nudity, &[11]), None));
         assert_eq!(pick.mature.len(), 1);
-        assert!((pick.mature[0].start - 1032.75).abs() < 1e-9 && (pick.mature[0].end - 1037.25).abs() < 1e-9, "{:?}", pick.mature);
-        assert!(pick.adjustments.iter().any(|a| a.reason.starts_with(UNSAFE_MARK) && a.reason.contains("blurred")));
+        assert!(
+            (pick.mature[0].start - 1032.75).abs() < 1e-9
+                && (pick.mature[0].end - 1037.25).abs() < 1e-9,
+            "{:?}",
+            pick.mature
+        );
+        assert!(pick
+            .adjustments
+            .iter()
+            .any(|a| a.reason.starts_with(UNSAFE_MARK) && a.reason.contains("blurred")));
         // Gore and nothing have none; a second look at the same pick replaces what the first said.
         assert!(apply(&mut pick, &with(Safety::Gore, &[3]), None));
         assert!(pick.mature.is_empty());
         assert!(apply(&mut pick, &with(Safety::Sexual, &[2, 9]), None));
         assert_eq!(pick.mature.len(), 2);
-        assert!(pick.mature.iter().all(|range| range.kind == "sexual" && range.start >= 1000.0 && range.end <= 1040.0));
+        assert!(pick
+            .mature
+            .iter()
+            .all(|range| range.kind == "sexual" && range.start >= 1000.0 && range.end <= 1040.0));
         assert!(apply(&mut pick, &with(Safety::None, &[2]), None));
         assert!(pick.mature.is_empty());
         // Nothing is dropped by default; a kind in the list is dropped, and the others are not.
         let nude = with(Safety::Nudity, &[2]);
         assert!(unsafe_drop(&nude).is_none());
-        assert!(unsafe_drop_of(&nude, &["nudity".to_string()]).unwrap().starts_with("nudity: bare"));
+        assert!(unsafe_drop_of(&nude, &["nudity".to_string()])
+            .unwrap()
+            .starts_with("nudity: bare"));
         assert!(unsafe_drop_of(&nude, &["gore".to_string()]).is_none());
         assert!(unsafe_drop_of(&with(Safety::None, &[]), &["nudity".to_string()]).is_none());
     }

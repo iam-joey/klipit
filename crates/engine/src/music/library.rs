@@ -21,9 +21,9 @@ use super::mood::Mood;
 #[cfg(feature = "private-music")]
 use super::songs;
 use crate::clips::ClipFile;
-use crate::{paths, settings};
 use crate::problem::{Code, Problem};
 use crate::tools;
+use crate::{paths, settings};
 
 pub const FOLDER: &str = "music";
 pub const TRACKS_FILE: &str = "tracks.json";
@@ -172,7 +172,12 @@ impl Library {
             return Ok(Self::default());
         }
         let folder = Self::music_folder(home);
-        Self::open_with(home, folder.as_ref().map(|(folder, test)| (folder.as_path(), *test)))
+        Self::open_with(
+            home,
+            folder
+                .as_ref()
+                .map(|(folder, test)| (folder.as_path(), *test)),
+        )
     }
 
     fn open_with(home: &Path, mine: Option<(&Path, bool)>) -> Result<Self> {
@@ -202,10 +207,15 @@ impl Library {
     /// clips named by the file's own tags or its name. In the development test library, only the songs the founder approved.
     fn songs_in(home: &Path, folder: &Path, test: bool) -> Result<Vec<Listed>> {
         let mut songs = Self::load(folder)?.tracks;
-        let listed: Vec<String> = songs.iter().map(|listed| listed.track.file.clone()).collect();
+        let listed: Vec<String> = songs
+            .iter()
+            .map(|listed| listed.track.file.clone())
+            .collect();
         #[cfg(feature = "private-music")]
         if test {
-            songs.retain(|listed| !listed.track.is_private() || songs::find(&listed.track.id).is_some());
+            songs.retain(|listed| {
+                !listed.track.is_private() || songs::find(&listed.track.id).is_some()
+            });
         }
         #[cfg(not(feature = "private-music"))]
         let _ = test;
@@ -222,11 +232,15 @@ impl Library {
             .collect();
         files.sort();
         for path in files {
-            let name = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             if name.starts_with('.') || listed.contains(&name) {
                 continue;
             }
-            let stem = path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+            let stem = path
+                .file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
             let mut id = slug(&stem);
             while songs.iter().any(|have| have.track.id == id) {
                 id.push_str("-2");
@@ -305,7 +319,11 @@ impl Library {
     /// it is made with no music instead of not at all.
     pub fn heard(&self, clip: &ClipFile) -> ClipFile {
         let mut heard = clip.clone();
-        if heard.music.as_ref().is_some_and(|music| self.file(&music.track).is_err()) {
+        if heard
+            .music
+            .as_ref()
+            .is_some_and(|music| self.file(&music.track).is_err())
+        {
             heard.music = None;
         }
         heard
@@ -325,7 +343,11 @@ fn slug(name: &str) -> String {
         .filter(|word| !word.is_empty())
         .map(String::from)
         .collect();
-    if words.is_empty() { "song".into() } else { words.join("-") }
+    if words.is_empty() {
+        "song".into()
+    } else {
+        words.join("-")
+    }
 }
 
 /// What a sound file says about itself.
@@ -338,12 +360,18 @@ struct Tags {
 /// The title and artist in a sound file's tags, read once and kept in `home` by where the file is and when it was last changed.
 fn tags_of(home: &Path, file: &Path) -> Tags {
     use sha2::{Digest, Sha256};
-    let Ok(meta) = std::fs::metadata(file) else { return Tags::default() };
-    let changed = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    let Ok(meta) = std::fs::metadata(file) else {
+        return Tags::default();
+    };
+    let changed = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
     let key = format!("{}|{}|{:?}", file.display(), meta.len(), changed);
-    let kept = home
-        .join("music-cache")
-        .join(format!("{}-tags.json", hex(&Sha256::digest(key.as_bytes())[..8])));
+    let kept = home.join("music-cache").join(format!(
+        "{}-tags.json",
+        hex(&Sha256::digest(key.as_bytes())[..8])
+    ));
     if let Some(known) = paths::read_json::<Tags>(&kept) {
         return known;
     }
@@ -357,9 +385,17 @@ fn tags_of(home: &Path, file: &Path) -> Tags {
 fn read_tags(file: &Path) -> Option<Tags> {
     let mut command = std::process::Command::new(crate::intake::media::tool("ffprobe").ok()?);
     command
-        .args(["-v", "error", "-show_entries", "format_tags=title,artist", "-of", "json"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format_tags=title,artist",
+            "-of",
+            "json",
+        ])
         .arg(file);
-    let output = crate::process::run(&mut command, None, std::time::Duration::from_secs(30)).ok()?;
+    let output =
+        crate::process::run(&mut command, None, std::time::Duration::from_secs(30)).ok()?;
     let json: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
     let tags = json.pointer("/format/tags")?.as_object()?;
     let tag = |name: &str| {
@@ -369,7 +405,10 @@ fn read_tags(file: &Path) -> Option<Tags> {
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty())
     };
-    Some(Tags { title: tag("title"), artist: tag("artist") })
+    Some(Tags {
+        title: tag("title"),
+        artist: tag("artist"),
+    })
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -450,24 +489,49 @@ mod tests {
     }
 
     #[test]
-    fn a_music_folder_gives_the_songs_it_lists_and_the_other_sound_files_as_hype_and_inspiring_songs() {
+    fn a_music_folder_gives_the_songs_it_lists_and_the_other_sound_files_as_hype_and_inspiring_songs(
+    ) {
         let (home, folder) = (scratch("music-own-home"), scratch("music-own"));
         for file in ["a.wav", "Mixed Case_Song.MP3", ".hidden.m4a", "notes.txt"] {
             std::fs::write(folder.join(file), b"x").unwrap();
         }
-        let listed = entry("a", "a.wav").replace("\"chill\"", "\"chill\",\"funny\"").replace("\"title\":\"T\"", "\"title\":\"Real Title\",\"artist\":\"Ann\"");
-        std::fs::write(folder.join(TRACKS_FILE), format!(r#"{{"tracks":[{listed}]}}"#)).unwrap();
+        let listed = entry("a", "a.wav")
+            .replace("\"chill\"", "\"chill\",\"funny\"")
+            .replace(
+                "\"title\":\"T\"",
+                "\"title\":\"Real Title\",\"artist\":\"Ann\"",
+            );
+        std::fs::write(
+            folder.join(TRACKS_FILE),
+            format!(r#"{{"tracks":[{listed}]}}"#),
+        )
+        .unwrap();
         let library = Library::open_with(&home, Some((&folder, false))).unwrap();
-        let mine: Vec<&str> = library.mine().map(|listed| listed.track.id.as_str()).collect();
+        let mine: Vec<&str> = library
+            .mine()
+            .map(|listed| listed.track.id.as_str())
+            .collect();
         assert_eq!(mine, ["a", "mixed-case-song"]);
         let a = &library.find("a").unwrap().track;
-        assert_eq!((a.title.as_str(), a.artist.as_deref(), a.moods.clone()), ("Real Title", Some("Ann"), vec![Mood::Chill, Mood::Funny]));
+        assert_eq!(
+            (a.title.as_str(), a.artist.as_deref(), a.moods.clone()),
+            ("Real Title", Some("Ann"), vec![Mood::Chill, Mood::Funny])
+        );
         let other = &library.find("mixed-case-song").unwrap().track;
-        assert_eq!((other.title.as_str(), other.artist.as_deref(), other.family.as_str()), ("Mixed Case Song", None, "unknown"));
+        assert_eq!(
+            (
+                other.title.as_str(),
+                other.artist.as_deref(),
+                other.family.as_str()
+            ),
+            ("Mixed Case Song", None, "unknown")
+        );
         assert_eq!(other.moods, [Mood::Hype, Mood::Inspiring]);
         // The beds that ship are known by id but are not the person's songs.
         assert!(library.tracks.iter().any(|listed| !listed.mine));
-        assert!(library.find("dance-floor").is_some_and(|listed| !listed.mine));
+        assert!(library
+            .find("dance-floor")
+            .is_some_and(|listed| !listed.mine));
         // Without a folder there are no songs of the person's.
         assert_eq!(Library::open_with(&home, None).unwrap().mine().count(), 0);
     }
@@ -475,7 +539,11 @@ mod tests {
     #[test]
     fn a_clip_whose_song_is_gone_is_heard_without_music() {
         let home = scratch("music-heard");
-        let folder = crate::music::testing::own_songs(&home, "music-heard-songs", &[("a", "A", None, "hype")]);
+        let folder = crate::music::testing::own_songs(
+            &home,
+            "music-heard-songs",
+            &[("a", "A", None, "hype")],
+        );
         let mut clip = crate::clips::tests::made();
         clip.set_music(crate::clips::Music::new("a")).unwrap();
         let library = Library::open(&home).unwrap();
@@ -485,33 +553,66 @@ mod tests {
         assert!(library.heard(&clip).music.is_none());
         assert!(clip.music.is_some(), "the clip itself is not changed");
         // A sound file of the person's own is a track too.
-        clip.set_music(crate::clips::Music::new(home.join("settings.json").to_str().unwrap())).unwrap();
+        clip.set_music(crate::clips::Music::new(
+            home.join("settings.json").to_str().unwrap(),
+        ))
+        .unwrap();
         assert!(library.heard(&clip).music.is_some());
     }
 
     #[test]
     fn a_song_without_a_list_entry_is_named_by_the_tags_in_its_file_and_they_are_read_once() {
-        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else {
+            return;
+        };
         let (home, folder) = (scratch("music-tags-home"), scratch("music-tags"));
         let made = std::process::Command::new(ffmpeg)
-            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Tagged Title", "-metadata", "artist=Tagged Artist"])
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-metadata",
+                "title=Tagged Title",
+                "-metadata",
+                "artist=Tagged Artist",
+            ])
             .arg(folder.join("some-file.m4a"))
             .status()
             .unwrap();
         assert!(made.success());
         let library = Library::open_with(&home, Some((&folder, false))).unwrap();
         let song = &library.find("some-file").unwrap().track;
-        assert_eq!((song.title.as_str(), song.artist.as_deref()), ("Tagged Title", Some("Tagged Artist")));
+        assert_eq!(
+            (song.title.as_str(), song.artist.as_deref()),
+            ("Tagged Title", Some("Tagged Artist"))
+        );
         // The tags are kept: read again, the file is not asked.
-        assert_eq!(std::fs::read_dir(home.join("music-cache")).unwrap().count(), 1);
-        assert_eq!(Library::open_with(&home, Some((&folder, false))).unwrap().find("some-file").unwrap().track, *song);
+        assert_eq!(
+            std::fs::read_dir(home.join("music-cache")).unwrap().count(),
+            1
+        );
+        assert_eq!(
+            Library::open_with(&home, Some((&folder, false)))
+                .unwrap()
+                .find("some-file")
+                .unwrap()
+                .track,
+            *song
+        );
     }
 
     #[test]
     fn the_folder_is_the_one_the_settings_name_and_a_folder_that_is_gone_has_no_songs() {
         let home = scratch("music-setting");
         assert_eq!(Library::open(&home).unwrap().mine().count(), 0);
-        let folder = crate::music::testing::own_songs(&home, "music-setting-songs", &[("a", "A", None, "hype")]);
+        let folder = crate::music::testing::own_songs(
+            &home,
+            "music-setting-songs",
+            &[("a", "A", None, "hype")],
+        );
         assert_eq!(Library::music_folder(&home), Some((folder.clone(), false)));
         assert_eq!(Library::open(&home).unwrap().mine().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
@@ -525,7 +626,11 @@ mod tests {
         let private = |id: &str| entry(id, "s.m4a").replace("CC0 1.0", PRIVATE_TEST);
         std::fs::write(
             test.join(TRACKS_FILE),
-            format!(r#"{{"tracks":[{},{}]}}"#, private("go-style-knoa"), private("experience-einaudi")),
+            format!(
+                r#"{{"tracks":[{},{}]}}"#,
+                private("go-style-knoa"),
+                private("experience-einaudi")
+            ),
         )
         .unwrap();
         let without = Library::open_with(&home, None).unwrap();
@@ -535,7 +640,9 @@ mod tests {
         assert!(with.find("go-style-knoa").is_some_and(|listed| listed.mine));
         assert!(with.find("experience-einaudi").is_none());
         // The shipped tracks stay shippable; the private one is not among them.
-        assert!(with.shippable().all(|listed| listed.track.id != "go-style-knoa"));
+        assert!(with
+            .shippable()
+            .all(|listed| listed.track.id != "go-style-knoa"));
         assert_eq!(with.shippable().count(), without.tracks.len());
         // A folder the person chose is theirs: nothing is left out.
         let own = Library::open_with(&home, Some((&test, false))).unwrap();

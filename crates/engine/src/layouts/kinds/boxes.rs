@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{
+    made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
+};
 use super::facecam_above_gameplay::{game_crop_and_panel, trimmed};
 use crate::clips::Shape;
 
@@ -49,7 +51,12 @@ fn zones_round(top: f64, bottom: f64, settings: &Layouts) -> Zones {
     let title_top = (title_bottom - TITLE_TALLEST).max(f64::from(zones.top));
     Zones {
         title: Area::new(side, title_top, wide, title_bottom - title_top),
-        captions: Area::new(side, bottom + f64::from(zones.gap), wide, f64::from(settings.facecam_above_gameplay.captions_height)),
+        captions: Area::new(
+            side,
+            bottom + f64::from(zones.gap),
+            wide,
+            f64::from(settings.facecam_above_gameplay.captions_height),
+        ),
     }
 }
 
@@ -73,22 +80,51 @@ impl Layout for GameBoxWithCamera {
         let camera = camera_of(view)?;
         let border = camera.border;
         // With the padding of a card the pictures are as much narrower.
-        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
-        let (game_crop, game) = game_crop_and_panel(&camera, view, Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP));
+        let (left, wide) = (
+            f64::from(view.settings.zones.inset),
+            picture_width(&view.settings.zones),
+        );
+        let (game_crop, game) = game_crop_and_panel(
+            &camera,
+            view,
+            Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP),
+        );
         // The camera at its own shape, cut to a band across it when it is taller than its box may be.
-        let height = (CAMERA_WIDTH * border.height / border.width).min(CAMERA_TALLEST).round();
+        let height = (CAMERA_WIDTH * border.height / border.width)
+            .min(CAMERA_TALLEST)
+            .round();
         let crop = trimmed(&camera, height * border.width / CAMERA_WIDTH);
         // On the side of the frame the camera is on in the video.
         let at_left = border.centre().0 < view.width / 2.0;
         // The game's own subtitles are at the bottom of its picture: a camera over that corner would cover them, so with a line to keep it starts under the game.
-        let over = if camera.subtitles.is_some() { 0.0 } else { CAMERA_OVER_GAME };
-        let place = Area::new(if at_left { game.x } else { game.right() - CAMERA_WIDTH }, game.bottom() - over, CAMERA_WIDTH, height);
+        let over = if camera.subtitles.is_some() {
+            0.0
+        } else {
+            CAMERA_OVER_GAME
+        };
+        let place = Area::new(
+            if at_left {
+                game.x
+            } else {
+                game.right() - CAMERA_WIDTH
+            },
+            game.bottom() - over,
+            CAMERA_WIDTH,
+            height,
+        );
         let enlargement = (CAMERA_WIDTH / crop.width).max(wide / game_crop.width);
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
-            return Err(Reason::TooBig { needed: enlargement, most });
+            return Err(Reason::TooBig {
+                needed: enlargement,
+                most,
+            });
         }
-        let clear = camera.face.map(|face| face.mapped(&crop, &place)).into_iter().collect();
+        let clear = camera
+            .face
+            .map(|face| face.mapped(&crop, &place))
+            .into_iter()
+            .collect();
         // (The camera is the second piece by its name too, so that whatever draws the pieces in the order they are written draws it over the game.)
         Ok(Fit {
             crops: BTreeMap::from([("game", game_crop), ("inset", crop)]),
@@ -101,7 +137,11 @@ impl Layout for GameBoxWithCamera {
 
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
         let fit = fits.first()?;
-        Some(zones_round(fit.placement["game"].y, fit.placement["inset"].bottom(), settings))
+        Some(zones_round(
+            fit.placement["game"].y,
+            fit.placement["inset"].bottom(),
+            settings,
+        ))
     }
 }
 
@@ -122,20 +162,32 @@ impl Layout for CameraBand {
         made_for(self, &view.settings.zones)?;
         let camera = camera_of(view)?;
         let border = camera.border;
-        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
-        let height = (wide * border.height / border.width).min(BAND_TALLEST).round();
+        let (left, wide) = (
+            f64::from(view.settings.zones.inset),
+            picture_width(&view.settings.zones),
+        );
+        let height = (wide * border.height / border.width)
+            .min(BAND_TALLEST)
+            .round();
         let crop = trimmed(&camera, height * border.width / wide);
         let place = Area::new(left, BAND_TOP, wide, height);
         let enlargement = wide / crop.width;
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
-            return Err(Reason::TooBig { needed: enlargement, most });
+            return Err(Reason::TooBig {
+                needed: enlargement,
+                most,
+            });
         }
         Ok(Fit {
             crops: BTreeMap::from([("picture", crop)]),
             placement: BTreeMap::from([("picture", place)]),
             enlargement,
-            clear: camera.face.map(|face| face.mapped(&crop, &place)).into_iter().collect(),
+            clear: camera
+                .face
+                .map(|face| face.mapped(&crop, &place))
+                .into_iter()
+                .collect(),
             zoom: 1.0,
         })
     }
@@ -152,22 +204,42 @@ mod tests {
     use super::*;
 
     fn settings() -> Layouts {
-        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap().layouts
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
+            .unwrap()
+            .layouts
     }
 
     fn view(settings: &Layouts, camera: Option<Camera>) -> View<'_> {
-        View { width: 1920.0, height: 1080.0, focus: None, partner: None, third: None, fourth: None, camera, allow_zoom: false, settings }
+        View {
+            width: 1920.0,
+            height: 1080.0,
+            focus: None,
+            partner: None,
+            third: None,
+            fourth: None,
+            camera,
+            allow_zoom: false,
+            settings,
+        }
     }
 
     /// A camera box at the left of a 1920 x 1080 stream, with a face in it.
     fn boxed() -> Camera {
-        Camera { border: Area::new(0.0, 460.0, 480.0, 270.0), face: Some(Area::new(180.0, 520.0, 100.0, 120.0)), subtitles: None, cutout: false }
+        Camera {
+            border: Area::new(0.0, 460.0, 480.0, 270.0),
+            face: Some(Area::new(180.0, 520.0, 100.0, 120.0)),
+            subtitles: None,
+            cutout: false,
+        }
     }
 
     #[test]
-    fn the_game_is_a_box_across_the_frame_and_the_camera_a_box_over_its_bottom_corner_on_the_cameras_side() {
+    fn the_game_is_a_box_across_the_frame_and_the_camera_a_box_over_its_bottom_corner_on_the_cameras_side(
+    ) {
         let settings = settings();
-        let fit = GameBoxWithCamera.fit(&view(&settings, Some(boxed()))).unwrap();
+        let fit = GameBoxWithCamera
+            .fit(&view(&settings, Some(boxed())))
+            .unwrap();
         let (game, inset) = (fit.placement["game"], fit.placement["inset"]);
         assert_eq!(game, Area::new(0.0, 510.0, 1080.0, 900.0));
         // The camera keeps its own shape (16:9 here), starts over the game and reaches past its bottom edge.
@@ -176,12 +248,28 @@ mod tests {
         assert_eq!(fit.crops["inset"], Area::new(0.0, 460.0, 480.0, 270.0));
         // The game is cut from the picture beside the camera, at the box's shape.
         let crop = fit.crops["game"];
-        assert!(crop.x >= 480.0 && (crop.width / crop.height - 1.2).abs() < 0.01, "{crop:?}");
+        assert!(
+            crop.x >= 480.0 && (crop.width / crop.height - 1.2).abs() < 0.01,
+            "{crop:?}"
+        );
         // The pieces are named so that the camera is the later one.
-        assert_eq!(fit.placement.keys().copied().collect::<Vec<_>>(), ["game", "inset"]);
+        assert_eq!(
+            fit.placement.keys().copied().collect::<Vec<_>>(),
+            ["game", "inset"]
+        );
         // A camera on the right goes to the right corner.
-        let right = Camera { border: Area::new(1440.0, 460.0, 480.0, 270.0), ..boxed() };
-        assert_eq!(GameBoxWithCamera.fit(&view(&settings, Some(right))).unwrap().placement["inset"].right(), 1080.0);
+        let right = Camera {
+            border: Area::new(1440.0, 460.0, 480.0, 270.0),
+            ..boxed()
+        };
+        assert_eq!(
+            GameBoxWithCamera
+                .fit(&view(&settings, Some(right)))
+                .unwrap()
+                .placement["inset"]
+                .right(),
+            1080.0
+        );
         // The title is on the black above the game, and the captions under the camera.
         let zones = GameBoxWithCamera.zones(&[&fit], &settings).unwrap();
         assert_eq!(zones.title.bottom(), 490.0);
@@ -191,16 +279,30 @@ mod tests {
     #[test]
     fn the_camera_box_starts_under_the_game_when_the_game_has_a_subtitle_line_to_keep() {
         let settings = settings();
-        let with_line = Camera { subtitles: Some((384.0, 1536.0)), ..boxed() };
-        let fit = GameBoxWithCamera.fit(&view(&settings, Some(with_line))).unwrap();
+        let with_line = Camera {
+            subtitles: Some((384.0, 1536.0)),
+            ..boxed()
+        };
+        let fit = GameBoxWithCamera
+            .fit(&view(&settings, Some(with_line)))
+            .unwrap();
         let (game, inset) = (fit.placement["game"], fit.placement["inset"]);
-        assert!(inset.y >= game.bottom(), "the camera covers the game's bottom, where the subtitles are: {game:?} {inset:?}");
-        let without = GameBoxWithCamera.fit(&view(&settings, Some(boxed()))).unwrap();
-        assert!(without.placement["inset"].y < without.placement["game"].bottom(), "no line to keep: the camera still reaches over the game");
+        assert!(
+            inset.y >= game.bottom(),
+            "the camera covers the game's bottom, where the subtitles are: {game:?} {inset:?}"
+        );
+        let without = GameBoxWithCamera
+            .fit(&view(&settings, Some(boxed())))
+            .unwrap();
+        assert!(
+            without.placement["inset"].y < without.placement["game"].bottom(),
+            "no line to keep: the camera still reaches over the game"
+        );
     }
 
     #[test]
-    fn the_camera_alone_is_a_band_across_the_frame_at_its_own_shape_with_the_title_right_above_it() {
+    fn the_camera_alone_is_a_band_across_the_frame_at_its_own_shape_with_the_title_right_above_it()
+    {
         let settings = settings();
         let fit = CameraBand.fit(&view(&settings, Some(boxed()))).unwrap();
         let band = fit.placement["picture"];
@@ -208,7 +310,10 @@ mod tests {
         assert_eq!(fit.crops["picture"], Area::new(0.0, 460.0, 480.0, 270.0));
         assert!(band.holds(&fit.clear[0]) > 0.99);
         // A tall camera is cut to a band with the face in it.
-        let tall = Camera { border: Area::new(0.0, 100.0, 480.0, 800.0), ..boxed() };
+        let tall = Camera {
+            border: Area::new(0.0, 100.0, 480.0, 800.0),
+            ..boxed()
+        };
         let cut = CameraBand.fit(&view(&settings, Some(tall))).unwrap();
         assert_eq!(cut.placement["picture"].height, 760.0);
         assert!(cut.crops["picture"].holds(&tall.face.unwrap()) > 0.99);
@@ -220,11 +325,33 @@ mod tests {
     fn both_need_a_camera_that_is_not_blown_up_too_far_and_the_tall_frame() {
         let settings = settings();
         for layout in [&GameBoxWithCamera as &dyn Layout, &CameraBand] {
-            assert_eq!(layout.fit(&view(&settings, None)).unwrap_err(), Reason::NoCamera, "{}", layout.name());
-            let tiny = Camera { border: Area::new(0.0, 0.0, 120.0, 68.0), face: None, subtitles: None, cutout: false };
-            assert!(matches!(layout.fit(&view(&settings, Some(tiny))).unwrap_err(), Reason::TooBig { .. }), "{}", layout.name());
+            assert_eq!(
+                layout.fit(&view(&settings, None)).unwrap_err(),
+                Reason::NoCamera,
+                "{}",
+                layout.name()
+            );
+            let tiny = Camera {
+                border: Area::new(0.0, 0.0, 120.0, 68.0),
+                face: None,
+                subtitles: None,
+                cutout: false,
+            };
+            assert!(
+                matches!(
+                    layout.fit(&view(&settings, Some(tiny))).unwrap_err(),
+                    Reason::TooBig { .. }
+                ),
+                "{}",
+                layout.name()
+            );
             let square = settings.for_look(Tuning::of(Shape::Square));
-            assert_eq!(layout.fit(&view(&square, Some(boxed()))).unwrap_err(), Reason::OtherShape, "{}", layout.name());
+            assert_eq!(
+                layout.fit(&view(&square, Some(boxed()))).unwrap_err(),
+                Reason::OtherShape,
+                "{}",
+                layout.name()
+            );
             assert!(!layout.listed());
         }
     }

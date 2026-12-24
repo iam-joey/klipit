@@ -42,7 +42,12 @@ pub fn all() -> &'static [Song] {
     static SONGS: OnceLock<Vec<Song>> = OnceLock::new();
     SONGS.get_or_init(|| {
         serde_json::from_str::<List>(LIST)
-            .map(|list| list.songs.into_iter().filter(|song| song.approved).collect())
+            .map(|list| {
+                list.songs
+                    .into_iter()
+                    .filter(|song| song.approved)
+                    .collect()
+            })
             .unwrap_or_default()
     })
 }
@@ -62,7 +67,11 @@ mod tests {
         assert!(find("experience-einaudi").is_none());
         assert!(find("september-wallerstedt").is_none());
         assert!(find("nope").is_none());
-        for liked in ["love-me-not-ravyn-lenae", "interstellar-main-theme-gacabe", "go-style-knoa"] {
+        for liked in [
+            "love-me-not-ravyn-lenae",
+            "interstellar-main-theme-gacabe",
+            "go-style-knoa",
+        ] {
             assert!(find(liked).is_some(), "{liked}");
         }
     }

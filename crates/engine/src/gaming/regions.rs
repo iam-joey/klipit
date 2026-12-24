@@ -84,7 +84,10 @@ fn wav_header(bytes: u32) -> Vec<u8> {
 
 /// The samples as 16-bit little-endian bytes.
 fn pcm(samples: &[f32]) -> Vec<u8> {
-    samples.iter().flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect()
+    samples
+        .iter()
+        .flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect()
 }
 
 /// Puts a transcript of the joined sound back on the stream's clock: each word and sentence where it was said.
@@ -94,8 +97,12 @@ pub fn restore(joined: &Transcript, layout: &[Joined]) -> Transcript {
     for word in &joined.words {
         // A word is where it starts. One that ends a little past its region (a region is cut at a whole second, often in the middle of a word, and the
         // service may hear its end in the silence after it) ends where the region does.
-        let region = layout.iter().rev().find(|region| region.at <= word.start + 1e-6);
-        let end = source_time(layout, word.end.max(word.start)).or_else(|| region.map(|region| region.end));
+        let region = layout
+            .iter()
+            .rev()
+            .find(|region| region.at <= word.start + 1e-6);
+        let end = source_time(layout, word.end.max(word.start))
+            .or_else(|| region.map(|region| region.end));
         match (source_time(layout, word.start), end) {
             (Some(start), Some(end)) if end >= start => {
                 kept.push(Some(words.len()));
@@ -138,7 +145,10 @@ pub fn restore(joined: &Transcript, layout: &[Joined]) -> Transcript {
 pub fn missing(wanted: &[(f64, f64)], have: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for &(start, end) in wanted {
-        if have.iter().any(|(s, e)| *s <= start + 1e-6 && *e >= end - 1e-6) {
+        if have
+            .iter()
+            .any(|(s, e)| *s <= start + 1e-6 && *e >= end - 1e-6)
+        {
             continue;
         }
         let (mut from, mut to) = (start, end);
@@ -178,16 +188,22 @@ pub fn united(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// `saved` with `fresh` written into it: every sentence of `saved` that starts inside one of `spans` (what `fresh` was made for) is
 /// replaced by `fresh`'s, and the words are kept in order with the sentences' word numbers made again.
 pub fn merge(saved: &Transcript, fresh: &Transcript, spans: &[(f64, f64)]) -> Transcript {
-    let inside = |time: f64| spans.iter().any(|(from, to)| time >= *from - 1e-6 && time < *to + 1e-6);
+    let inside = |time: f64| {
+        spans
+            .iter()
+            .any(|(from, to)| time >= *from - 1e-6 && time < *to + 1e-6)
+    };
     let mut sentences: Vec<(Sentence, Vec<Word>)> = Vec::new();
     for sentence in &saved.sentences {
         if !inside(sentence.start) {
-            let words = saved.words[sentence.first_word..sentence.first_word + sentence.word_count].to_vec();
+            let words = saved.words[sentence.first_word..sentence.first_word + sentence.word_count]
+                .to_vec();
             sentences.push((sentence.clone(), words));
         }
     }
     for sentence in &fresh.sentences {
-        let words = fresh.words[sentence.first_word..sentence.first_word + sentence.word_count].to_vec();
+        let words =
+            fresh.words[sentence.first_word..sentence.first_word + sentence.word_count].to_vec();
         sentences.push((sentence.clone(), words));
     }
     sentences.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
@@ -249,14 +265,20 @@ pub fn transcribe(
             if more.iter().map(|(a, b)| b - a).sum::<f64>() < total_seconds(&have) {
                 let fresh = transcribe_all(folder, model, language, &more, cancel, on_progress)?;
                 let merged = merge(&done, &fresh, &more);
-                paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&merged)?)?;
+                paths::write_atomic(
+                    &folder.join(speech::TRANSCRIPT_FILE),
+                    &serde_json::to_string(&merged)?,
+                )?;
                 paths::write_atomic(&listed, &serde_json::to_string(&united(&have, &more))?)?;
                 return Ok(merged);
             }
         }
     }
     let written = transcribe_all(folder, model, language, regions, cancel, on_progress)?;
-    paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&written)?)?;
+    paths::write_atomic(
+        &folder.join(speech::TRANSCRIPT_FILE),
+        &serde_json::to_string(&written)?,
+    )?;
     paths::write_atomic(&listed, &serde_json::to_string(&regions)?)?;
     Ok(written)
 }
@@ -294,8 +316,9 @@ fn join_sound(source: &Path, regions: &[(f64, f64)], to: &Path, cancel: &AtomicB
         if cancel.load(Ordering::Relaxed) {
             return Err(Problem::cancelled().into());
         }
-        let samples = media::decode_mono(source, *start, end - start, RATE)
-            .with_context(|| format!("could not read {start:.0} to {end:.0} s of the stream's sound"))?;
+        let samples = media::decode_mono(source, *start, end - start, RATE).with_context(|| {
+            format!("could not read {start:.0} to {end:.0} s of the stream's sound")
+        })?;
         let sound = pcm(&samples);
         file.write_all(&sound)?;
         file.write_all(&gap)?;
@@ -304,7 +327,9 @@ fn join_sound(source: &Path, regions: &[(f64, f64)], to: &Path, cancel: &AtomicB
     // The size of the sound is known only now.
     let mut file = file.into_inner().map_err(|error| error.into_error())?;
     file.seek(SeekFrom::Start(0))?;
-    file.write_all(&wav_header(u32::try_from(bytes).context("the joined sound is too long for a WAV")?))?;
+    file.write_all(&wav_header(
+        u32::try_from(bytes).context("the joined sound is too long for a WAV")?,
+    ))?;
     Ok(())
 }
 
@@ -414,16 +439,33 @@ mod tests {
         assert_eq!(missing(&[(600.0, 650.0)], &have), [(600.0, 650.0)]);
         assert_eq!(missing(&[(130.0, 180.0)], &have), [(100.0, 180.0)]);
         assert_eq!(missing(&[(140.0, 420.0)], &have), [(100.0, 450.0)]);
-        assert_eq!(united(&have, &[(130.0, 180.0), (600.0, 650.0)]), [(100.0, 180.0), (400.0, 450.0), (600.0, 650.0)]);
+        assert_eq!(
+            united(&have, &[(130.0, 180.0), (600.0, 650.0)]),
+            [(100.0, 180.0), (400.0, 450.0), (600.0, 650.0)]
+        );
         // Two new regions that overlap are one.
-        assert_eq!(missing(&[(600.0, 650.0), (640.0, 700.0)], &have), [(600.0, 700.0)]);
+        assert_eq!(
+            missing(&[(600.0, 650.0), (640.0, 700.0)], &have),
+            [(600.0, 700.0)]
+        );
     }
 
     #[test]
-    fn written_down_again_sentences_replace_the_saved_ones_in_their_span_and_the_word_numbers_follow() {
+    fn written_down_again_sentences_replace_the_saved_ones_in_their_span_and_the_word_numbers_follow(
+    ) {
         let say = |text: &str, from: f64| -> (Vec<Word>, Sentence) {
-            let words: Vec<Word> = text.split(' ').enumerate().map(|(i, w)| word(w, from + i as f64, from + i as f64 + 0.5)).collect();
-            let sentence = Sentence { text: text.into(), start: from, end: from + words.len() as f64 - 0.5, first_word: 0, word_count: words.len() };
+            let words: Vec<Word> = text
+                .split(' ')
+                .enumerate()
+                .map(|(i, w)| word(w, from + i as f64, from + i as f64 + 0.5))
+                .collect();
+            let sentence = Sentence {
+                text: text.into(),
+                start: from,
+                end: from + words.len() as f64 - 0.5,
+                first_word: 0,
+                word_count: words.len(),
+            };
             (words, sentence)
         };
         let build = |parts: &[(&str, f64)]| {
@@ -435,7 +477,12 @@ mod tests {
                 words.extend(w);
                 sentences.push(s);
             }
-            Transcript { language: "en".into(), model: "deepgram".into(), words, sentences }
+            Transcript {
+                language: "en".into(),
+                model: "deepgram".into(),
+                words,
+                sentences,
+            }
         };
         let saved = build(&[("a b", 100.0), ("old one two", 200.0), ("c d e", 400.0)]);
         let fresh = build(&[("new one", 200.0), ("and two", 205.0)]);
@@ -468,29 +515,70 @@ mod tests {
         let joined = Transcript {
             language: "en".into(),
             model: "deepgram".into(),
-            words: vec![word("wait", 29.2, 29.7), word("what", 29.80, 30.04), word("hmm", 30.5, 31.0)],
-            sentences: vec![Sentence { text: "wait what hmm".into(), start: 29.2, end: 31.0, first_word: 0, word_count: 3 }],
+            words: vec![
+                word("wait", 29.2, 29.7),
+                word("what", 29.80, 30.04),
+                word("hmm", 30.5, 31.0),
+            ],
+            sentences: vec![Sentence {
+                text: "wait what hmm".into(),
+                start: 29.2,
+                end: 31.0,
+                first_word: 0,
+                word_count: 3,
+            }],
         };
         let back = restore(&joined, &layout);
-        assert_eq!(back.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["wait", "what"], "the one in the gap goes, the one that starts inside stays");
+        assert_eq!(
+            back.words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["wait", "what"],
+            "the one in the gap goes, the one that starts inside stays"
+        );
         assert_eq!((back.words[1].start, back.words[1].end), (129.8, 130.0));
-        assert_eq!((back.sentences[0].word_count, back.sentences[0].end), (2, 130.0));
+        assert_eq!(
+            (back.sentences[0].word_count, back.sentences[0].end),
+            (2, 130.0)
+        );
     }
 
     #[test]
-    fn the_joined_sound_is_written_region_by_region_with_its_size_in_the_header_and_a_stop_ends_it() {
-        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+    fn the_joined_sound_is_written_region_by_region_with_its_size_in_the_header_and_a_stop_ends_it()
+    {
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else {
+            return;
+        };
         let folder = crate::process::scratch("regions-join");
         let source = folder.join("speech.wav");
         let made = std::process::Command::new(ffmpeg)
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=20", "-ar", "16000", "-ac", "1"])
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=300:duration=20",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+            ])
             .arg(&source)
             .status();
         if !made.is_ok_and(|status| status.success()) {
             return;
         }
         let joined = folder.join("joined.wav");
-        join_sound(&source, &[(1.0, 3.0), (10.0, 12.0)], &joined, &AtomicBool::new(false)).unwrap();
+        join_sound(
+            &source,
+            &[(1.0, 3.0), (10.0, 12.0)],
+            &joined,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let bytes = std::fs::read(&joined).unwrap();
         let sound = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
         assert_eq!(bytes.len(), 44 + sound);

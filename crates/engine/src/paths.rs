@@ -36,10 +36,18 @@ impl Os {
 
 /// Where `os` keeps an app's data folder named `folder`: `~/Library/Application Support/<folder>` on a Mac (so that what the Mac app has kept is found),
 /// `%APPDATA%\<folder>` on Windows, and on Linux (and the like) `$XDG_DATA_HOME/<folder in lower case>` or `~/.local/share/<...>`.
-pub fn default_home(os: Os, home: &Path, xdg_data_home: Option<&Path>, app_data: Option<&Path>, folder: &str) -> PathBuf {
+pub fn default_home(
+    os: Os,
+    home: &Path,
+    xdg_data_home: Option<&Path>,
+    app_data: Option<&Path>,
+    folder: &str,
+) -> PathBuf {
     match os {
         Os::Mac => home.join("Library/Application Support").join(folder),
-        Os::Windows => app_data.map_or_else(|| home.join("AppData/Roaming"), Path::to_path_buf).join(folder),
+        Os::Windows => app_data
+            .map_or_else(|| home.join("AppData/Roaming"), Path::to_path_buf)
+            .join(folder),
         Os::Other => xdg_data_home
             .filter(|dir| dir.is_absolute())
             .map_or_else(|| home.join(".local/share"), Path::to_path_buf)
@@ -48,14 +56,22 @@ pub fn default_home(os: Os, home: &Path, xdg_data_home: Option<&Path>, app_data:
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Where everything is kept: `CLIPKIT_HOME` when set (tests and trial runs), otherwise `CLIPKIT_DATA_DIR` when set (a Docker volume, a server's data
 /// folder), otherwise the system's own place for an app's data ([`default_home`], with the product's folder name: see [`crate::brand`]).
 pub fn home() -> PathBuf {
     chosen_home().unwrap_or_else(|| {
-        default_home(Os::THIS, &user_home(), env_dir("XDG_DATA_HOME").as_deref(), env_dir("APPDATA").as_deref(), crate::brand::folder())
+        default_home(
+            Os::THIS,
+            &user_home(),
+            env_dir("XDG_DATA_HOME").as_deref(),
+            env_dir("APPDATA").as_deref(),
+            crate::brand::folder(),
+        )
     })
 }
 
@@ -70,7 +86,9 @@ pub fn logs_dir() -> PathBuf {
     if chosen_home().is_some() || Os::THIS != Os::Mac {
         return home().join("logs");
     }
-    user_home().join("Library/Logs").join(crate::brand::folder())
+    user_home()
+        .join("Library/Logs")
+        .join(crate::brand::folder())
 }
 
 /// Helper programs Clipkit manages itself, such as its copy of yt-dlp.
@@ -123,7 +141,10 @@ fn make_private(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(path)
@@ -227,19 +248,54 @@ mod tests {
     #[test]
     fn each_system_keeps_its_data_where_it_keeps_the_data_of_an_app() {
         let home = Path::new("/home/me");
-        assert_eq!(default_home(Os::Mac, home, None, None, "Clipkit"), Path::new("/home/me/Library/Application Support/Clipkit"));
-        assert_eq!(default_home(Os::Other, home, None, None, "Clipkit"), Path::new("/home/me/.local/share/clipkit"));
-        assert_eq!(default_home(Os::Other, home, Some(Path::new("/xdg")), None, "Clipkit Pro"), Path::new("/xdg/clipkit-pro"));
+        assert_eq!(
+            default_home(Os::Mac, home, None, None, "Clipkit"),
+            Path::new("/home/me/Library/Application Support/Clipkit")
+        );
+        assert_eq!(
+            default_home(Os::Other, home, None, None, "Clipkit"),
+            Path::new("/home/me/.local/share/clipkit")
+        );
+        assert_eq!(
+            default_home(
+                Os::Other,
+                home,
+                Some(Path::new("/xdg")),
+                None,
+                "Clipkit Pro"
+            ),
+            Path::new("/xdg/clipkit-pro")
+        );
         // A relative XDG_DATA_HOME is not a place (the XDG rules say to ignore it).
-        assert_eq!(default_home(Os::Other, home, Some(Path::new("rel")), None, "Clipkit"), Path::new("/home/me/.local/share/clipkit"));
-        assert_eq!(default_home(Os::Windows, Path::new("C:/Users/me"), None, Some(Path::new("C:/Users/me/AppData/Roaming")), "Clipkit"), Path::new("C:/Users/me/AppData/Roaming/Clipkit"));
-        assert_eq!(default_home(Os::Windows, Path::new("C:/Users/me"), None, None, "Clipkit"), Path::new("C:/Users/me/AppData/Roaming/Clipkit"));
+        assert_eq!(
+            default_home(Os::Other, home, Some(Path::new("rel")), None, "Clipkit"),
+            Path::new("/home/me/.local/share/clipkit")
+        );
+        assert_eq!(
+            default_home(
+                Os::Windows,
+                Path::new("C:/Users/me"),
+                None,
+                Some(Path::new("C:/Users/me/AppData/Roaming")),
+                "Clipkit"
+            ),
+            Path::new("C:/Users/me/AppData/Roaming/Clipkit")
+        );
+        assert_eq!(
+            default_home(Os::Windows, Path::new("C:/Users/me"), None, None, "Clipkit"),
+            Path::new("C:/Users/me/AppData/Roaming/Clipkit")
+        );
     }
 
     #[test]
     fn the_data_folder_can_be_chosen_and_the_home_variable_wins() {
-        let _lock = crate::process::HOME_TURN.lock().unwrap_or_else(|e| e.into_inner());
-        let (home, data) = (std::env::var_os("CLIPKIT_HOME"), std::env::var_os("CLIPKIT_DATA_DIR"));
+        let _lock = crate::process::HOME_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (home, data) = (
+            std::env::var_os("CLIPKIT_HOME"),
+            std::env::var_os("CLIPKIT_DATA_DIR"),
+        );
         std::env::set_var("CLIPKIT_HOME", "/tmp/ck-home");
         std::env::set_var("CLIPKIT_DATA_DIR", "/tmp/ck-data");
         assert_eq!(super::home(), Path::new("/tmp/ck-home"));
@@ -249,7 +305,10 @@ mod tests {
         assert_eq!(speech_models_dir(), Path::new("/tmp/ck-data/models/speech"));
         assert_eq!(vision_models_dir(), Path::new("/tmp/ck-data/models/vision"));
         std::env::set_var("CLIPKIT_DATA_DIR", "");
-        assert!(!super::home().starts_with("/tmp/ck-data"), "an empty value is not a folder");
+        assert!(
+            !super::home().starts_with("/tmp/ck-data"),
+            "an empty value is not a folder"
+        );
         for (name, value) in [("CLIPKIT_HOME", home), ("CLIPKIT_DATA_DIR", data)] {
             match value {
                 Some(value) => std::env::set_var(name, value),

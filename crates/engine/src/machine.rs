@@ -83,8 +83,8 @@ impl Mac {
 
 #[cfg(target_os = "macos")]
 fn sysctl(key: &str) -> Option<String> {
-    use std::time::Duration;
     use crate::process;
+    use std::time::Duration;
     let mut command = std::process::Command::new("/usr/sbin/sysctl");
     command.args(["-n", key]);
     let out = process::run(&mut command, None, Duration::from_secs(5)).ok()?;
@@ -94,8 +94,8 @@ fn sysctl(key: &str) -> Option<String> {
 /// The name of the model ("MacBook Air") as System Information gives it: the identifier alone does not say it for newer Macs.
 #[cfg(target_os = "macos")]
 fn model_name() -> Option<String> {
-    use std::time::Duration;
     use crate::process;
+    use std::time::Duration;
     let mut command = std::process::Command::new("/usr/sbin/system_profiler");
     command.args(["SPHardwareDataType", "-json"]);
     let out = process::run(&mut command, None, Duration::from_secs(10)).ok()?;
@@ -139,10 +139,19 @@ fn detect() -> Mac {
         .unwrap_or(0);
     let chip = proc("/proc/cpuinfo")
         .lines()
-        .find_map(|line| line.strip_prefix("model name").and_then(|rest| rest.split_once(':')).map(|(_, name)| name.trim().to_string()))
+        .find_map(|line| {
+            line.strip_prefix("model name")
+                .and_then(|rest| rest.split_once(':'))
+                .map(|(_, name)| name.trim().to_string())
+        })
         .unwrap_or_default();
     Mac {
-        name: if cfg!(windows) { "Windows computer" } else { "Linux computer" }.into(),
+        name: if cfg!(windows) {
+            "Windows computer"
+        } else {
+            "Linux computer"
+        }
+        .into(),
         model: std::env::consts::OS.into(),
         chip,
         memory_gb: (memory_kb * 1024).div_ceil(1 << 30),
@@ -318,8 +327,17 @@ mod tests {
 
     #[test]
     fn the_setting_is_written_as_auto_1_or_2() {
-        assert_eq!(serde_json::to_string(&VideosAtOnce::Auto).unwrap(), "\"auto\"");
-        assert_eq!(serde_json::from_str::<VideosAtOnce>("\"2\"").unwrap(), VideosAtOnce::Two);
-        assert_eq!(serde_json::from_str::<VideosAtOnce>("\"1\"").unwrap(), VideosAtOnce::One);
+        assert_eq!(
+            serde_json::to_string(&VideosAtOnce::Auto).unwrap(),
+            "\"auto\""
+        );
+        assert_eq!(
+            serde_json::from_str::<VideosAtOnce>("\"2\"").unwrap(),
+            VideosAtOnce::Two
+        );
+        assert_eq!(
+            serde_json::from_str::<VideosAtOnce>("\"1\"").unwrap(),
+            VideosAtOnce::One
+        );
     }
 }

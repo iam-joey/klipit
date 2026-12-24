@@ -85,7 +85,16 @@ fn put(document: &mut Value, path: &str, value: Option<Value>) -> Result<Option<
 /// Where the file keeps the studio choice it was styled with.
 pub const STUDIO_CHOICE: &str = "/studio_choice";
 /// The parts of the file that say how a clip looks and sounds: an edit of one of them is not what the recorded studio choice was.
-const LOOK_PLACES: [&str; 8] = ["/recipe", "/captions", "/effects", "/music", "/parts", "/layout_settings", "/zooms", "/sounds"];
+const LOOK_PLACES: [&str; 8] = [
+    "/recipe",
+    "/captions",
+    "/effects",
+    "/music",
+    "/parts",
+    "/layout_settings",
+    "/zooms",
+    "/sounds",
+];
 
 impl ClipFile {
     /// Puts `text` as the Instagram post caption, as one edit that can be undone. Says whether it changed anything.
@@ -94,7 +103,10 @@ impl ClipFile {
         if self.post.as_deref() == Some(text) {
             return Ok(false);
         }
-        self.edit(vec![("/post".into(), Some(Value::String(text.to_string())))])?;
+        self.edit(vec![(
+            "/post".into(),
+            Some(Value::String(text.to_string())),
+        )])?;
         Ok(true)
     }
 
@@ -136,8 +148,18 @@ impl ClipFile {
     pub fn edit(&mut self, mut places: Vec<(String, Option<Value>)>) -> Result<()> {
         // An edit of how the clip looks makes the studio choice recorded on it stale, unless the edit is the studio putting a choice on; undoing the edit
         // brings the record back with the rest.
-        let restyles = places.iter().any(|(path, _)| LOOK_PLACES.iter().any(|place| path == place || path.strip_prefix(place).is_some_and(|rest| rest.starts_with('/'))));
-        if restyles && self.studio_choice.is_some() && places.iter().all(|(path, _)| path != STUDIO_CHOICE) {
+        let restyles = places.iter().any(|(path, _)| {
+            LOOK_PLACES.iter().any(|place| {
+                path == place
+                    || path
+                        .strip_prefix(place)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        });
+        if restyles
+            && self.studio_choice.is_some()
+            && places.iter().all(|(path, _)| path != STUDIO_CHOICE)
+        {
             places.push((STUDIO_CHOICE.into(), None));
         }
         let (mut edited, changes) = self.with(places.into_iter())?;

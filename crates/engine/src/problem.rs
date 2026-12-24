@@ -140,7 +140,8 @@ impl Problem {
 
     /// A failure that was not given a code, whose own words say the disk is full (a write failing, or ffmpeg saying so).
     fn or_disk_full(self) -> Self {
-        let says = |text: &str| text.contains("No space left on device") || text.contains("os error 28");
+        let says =
+            |text: &str| text.contains("No space left on device") || text.contains("os error 28");
         let full = self.code == Code::Unexpected
             && (says(&self.message) || self.detail.as_deref().is_some_and(says));
         if !full {
@@ -188,8 +189,12 @@ impl Problem {
     /// Claude Code's plan has run out of what it allows for now. `resets` is when it comes back, in the words Claude Code used.
     pub fn plan_limit(label: &str, id: &str, resets: Option<&str>) -> Self {
         let fix = match resets {
-            Some(when) => format!("The limit resets {when}. Try again then, or press Try again after that."),
-            None => "Wait a while (the limit usually resets within hours) and try again.".to_string(),
+            Some(when) => {
+                format!("The limit resets {when}. Try again then, or press Try again after that.")
+            }
+            None => {
+                "Wait a while (the limit usually resets within hours) and try again.".to_string()
+            }
         };
         Self::new(
             Code::Busy,
@@ -247,9 +252,12 @@ impl Problem {
 
     /// The service is up but has more work than it can take right now.
     pub fn overloaded(label: &str, id: &str) -> Self {
-        Self::new(Code::ServiceDown, format!("{label} is overloaded right now."))
-            .fix("This passes. Wait a few minutes and try again.")
-            .about(id)
+        Self::new(
+            Code::ServiceDown,
+            format!("{label} is overloaded right now."),
+        )
+        .fix("This passes. Wait a few minutes and try again.")
+        .about(id)
     }
 
     pub fn took_too_long(label: &str, id: &str) -> Self {
@@ -409,14 +417,19 @@ mod tests {
             assert!(problem.fix.is_some() && problem.detail.is_some());
         }
         // A problem that has a code of its own is left as it is.
-        let other = anyhow::Error::new(Problem::new(Code::Busy, "Busy.").detail("No space left on device"));
+        let other =
+            anyhow::Error::new(Problem::new(Code::Busy, "Busy.").detail("No space left on device"));
         assert_eq!(Problem::of(&other).code, Code::Busy);
     }
 
     #[test]
     fn a_program_missing_from_the_app_says_to_reinstall_it() {
         let ffmpeg = Problem::not_installed("ffmpeg", "ffmpeg");
-        assert!(ffmpeg.fix.as_deref().unwrap().contains("Download the app again"));
+        assert!(ffmpeg
+            .fix
+            .as_deref()
+            .unwrap()
+            .contains("Download the app again"));
     }
 
     #[test]

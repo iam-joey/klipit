@@ -32,7 +32,11 @@ impl Layout for PictureInPicture {
         let diameter = f64::from(window.diameter);
         // The part of the picture the window shows: square, the face filling `face_share` of it, as near as the picture allows.
         // A person cut out of a wide shot is shown no closer than a cut-out is enlarged at most (smaller in the window instead).
-        let least = if view.settings.cutout { diameter / view.settings.several.max_enlargement + 2.0 } else { 0.0 };
+        let least = if view.settings.cutout {
+            diameter / view.settings.several.max_enlargement + 2.0
+        } else {
+            0.0
+        };
         let side = (partner.height / window.face_share)
             .max(least)
             .min(view.width)
@@ -42,7 +46,9 @@ impl Layout for PictureInPicture {
         let (cx, cy) = partner.centre();
         let crop = Area::new(
             (cx - side / 2.0).clamp(0.0, view.width - side).floor(),
-            (cy - FACE_MIDDLE * side).clamp(0.0, view.height - side).floor(),
+            (cy - FACE_MIDDLE * side)
+                .clamp(0.0, view.height - side)
+                .floor(),
             side,
             side,
         );
@@ -79,13 +85,22 @@ impl Layout for PictureInPicture {
             return None;
         }
         // Over a picture that fills the frame the captions are low in it, where the window is: they go just above the window.
-        let window_top = fits.iter().filter_map(|fit| fit.placement.get("window")).map(|window| window.y).fold(f64::MAX, f64::min);
+        let window_top = fits
+            .iter()
+            .filter_map(|fit| fit.placement.get("window"))
+            .map(|window| window.y)
+            .fold(f64::MAX, f64::min);
         let mut captions = below.captions;
         if zones.whole_frame && captions.bottom() > window_top {
             captions.y = window_top - f64::from(zones.gap) - captions.height;
         }
         Some(Zones {
-            title: Area::new(f64::from(zones.side), title_y, CANVAS_WIDTH - 2.0 * f64::from(zones.side), f64::from(zones.title_height)),
+            title: Area::new(
+                f64::from(zones.side),
+                title_y,
+                CANVAS_WIDTH - 2.0 * f64::from(zones.side),
+                f64::from(zones.title_height),
+            ),
             captions,
         })
     }
@@ -117,22 +132,40 @@ mod tests {
     }
 
     #[test]
-    fn the_talker_fills_the_frame_and_the_other_person_sits_in_a_round_window_clear_of_the_title_and_the_captions() {
+    fn the_talker_fills_the_frame_and_the_other_person_sits_in_a_round_window_clear_of_the_title_and_the_captions(
+    ) {
         let settings = settings();
-        let (talker, other) = (Area::new(500.0, 300.0, 250.0, 330.0), Area::new(1400.0, 320.0, 240.0, 320.0));
-        let fit = PictureInPicture.fit(&view(&settings, talker, Some(other))).unwrap();
+        let (talker, other) = (
+            Area::new(500.0, 300.0, 250.0, 330.0),
+            Area::new(1400.0, 320.0, 240.0, 320.0),
+        );
+        let fit = PictureInPicture
+            .fit(&view(&settings, talker, Some(other)))
+            .unwrap();
         let (picture, window) = (fit.placement["picture"], fit.placement["window"]);
         assert_eq!((window.width, window.height), (340.0, 340.0));
         // The window is inside the picture, in its lower right corner, and the other person's face is inside what it shows.
-        assert!(picture.holds(&window) == 1.0 && window.x > picture.width / 2.0 && window.bottom() < picture.bottom());
+        assert!(
+            picture.holds(&window) == 1.0
+                && window.x > picture.width / 2.0
+                && window.bottom() < picture.bottom()
+        );
         assert_eq!(fit.crops["window"].holds(&other), 1.0);
-        assert_eq!((fit.crops["window"].width, fit.crops["window"].height), (fit.crops["window"].width, fit.crops["window"].width));
+        assert_eq!(
+            (fit.crops["window"].width, fit.crops["window"].height),
+            (fit.crops["window"].width, fit.crops["window"].width)
+        );
         assert_eq!(fit.zoom, 1.0);
         let zones = PictureInPicture.zones(&[&fit], &settings).unwrap();
         // The title is on top and over nobody's face; the captions are under the picture; the window is in neither.
         assert!(zones.title.y < fit.clear[0].y && zones.title.bottom() < fit.clear[0].y);
         assert!(zones.captions.y >= picture.bottom() && zones.title.holds(&window) == 0.0);
         // Without another person there is no window.
-        assert_eq!(PictureInPicture.fit(&view(&settings, talker, None)).unwrap_err(), Reason::NoFace);
+        assert_eq!(
+            PictureInPicture
+                .fit(&view(&settings, talker, None))
+                .unwrap_err(),
+            Reason::NoFace
+        );
     }
 }

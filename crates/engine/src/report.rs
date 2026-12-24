@@ -25,7 +25,7 @@ use serde::Serialize;
 
 use crate::library::{now, Library};
 use crate::logging::{self, tidy};
-use crate::{health, machine, music, paths, setup, settings, speech, stats};
+use crate::{health, machine, music, paths, settings, setup, speech, stats};
 
 /// How many days of logs go in.
 const LOG_DAYS: usize = 3;
@@ -58,14 +58,28 @@ pub fn send(app_version: &str, note: &str) -> Result<Sent> {
 /// The one place that decides where a finished report goes. Today: the Desktop, shown in Finder. Later: an upload.
 fn deliver(zip: &Path) -> Result<Sent> {
     let desktop = paths::user_home().join("Desktop");
-    let folder = if desktop.is_dir() { desktop } else { paths::user_home() };
+    let folder = if desktop.is_dir() {
+        desktop
+    } else {
+        paths::user_home()
+    };
     let to = free_name(&folder.join(zip.file_name().unwrap_or_default()));
-    std::fs::copy(zip, &to).with_context(|| format!("could not save the report in {}", folder.display()))?;
+    std::fs::copy(zip, &to)
+        .with_context(|| format!("could not save the report in {}", folder.display()))?;
     // Shown, never opened: `open -R` only selects the file in Finder (there is no Finder to show it in elsewhere).
     #[cfg(target_os = "macos")]
-    let _ = crate::process::run(std::process::Command::new("/usr/bin/open").arg("-R").arg(&to), None, std::time::Duration::from_secs(10));
+    let _ = crate::process::run(
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(&to),
+        None,
+        std::time::Duration::from_secs(10),
+    );
     tracing::info!("report saved on the Desktop");
-    Ok(Sent { path: to, how: "saved" })
+    Ok(Sent {
+        path: to,
+        how: "saved",
+    })
 }
 
 /// `Clipkit report 2026-11-26.zip`.
@@ -76,8 +90,13 @@ fn file_name() -> String {
 /// `path`, or `path` with ` 2`, ` 3`… before its extension when a file of that name is already there.
 fn free_name(path: &Path) -> PathBuf {
     let (stem, ext) = (
-        path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-        path.extension().map(|ext| ext.to_string_lossy().into_owned()).unwrap_or_default(),
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        path.extension()
+            .map(|ext| ext.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     );
     (1..)
         .map(|n| match n {
@@ -93,19 +112,31 @@ pub fn build(app_version: &str, note: &str, dest: &Path) -> Result<()> {
     let mut files = vec![
         ("README.txt".to_string(), readme(app_version)),
         ("about.txt".to_string(), about(app_version)),
-        ("settings.json".to_string(), tidy(&serde_json::to_string_pretty(&settings::load())?)),
+        (
+            "settings.json".to_string(),
+            tidy(&serde_json::to_string_pretty(&settings::load())?),
+        ),
         ("jobs.txt".to_string(), jobs()),
         ("stats.txt".to_string(), tidy(&stats::report(app_version))),
-        ("note.txt".to_string(), tidy(&note.chars().take(NOTE_AT_MOST).collect::<String>())),
+        (
+            "note.txt".to_string(),
+            tidy(&note.chars().take(NOTE_AT_MOST).collect::<String>()),
+        ),
     ];
-    files.extend(logging::recent_days(LOG_DAYS, LOGS_AT_MOST).into_iter().map(|(name, text)| (format!("logs/{name}"), text)));
+    files.extend(
+        logging::recent_days(LOG_DAYS, LOGS_AT_MOST)
+            .into_iter()
+            .map(|(name, text)| (format!("logs/{name}"), text)),
+    );
     write_zip(dest, &files)
 }
 
 fn write_zip(dest: &Path, files: &[(String, String)]) -> Result<()> {
-    let out = std::fs::File::create(dest).with_context(|| format!("could not write {}", dest.display()))?;
+    let out = std::fs::File::create(dest)
+        .with_context(|| format!("could not write {}", dest.display()))?;
     let mut zip = zip::ZipWriter::new(out);
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
     for (name, text) in files {
         zip.start_file(name, options)?;
         zip.write_all(text.as_bytes())?;
@@ -129,46 +160,98 @@ fn about(app_version: &str) -> String {
     let health = health::check();
     let thinking = setup::check_thinking(false);
     let speech = speech::sources::list();
-    let mut text = format!("{} {app_version}\nMac: {mac}\nSystem: {}\nChip: {}\n", crate::brand::name(), stats::machine(), std::env::consts::ARCH);
+    let mut text = format!(
+        "{} {app_version}\nMac: {mac}\nSystem: {}\nChip: {}\n",
+        crate::brand::name(),
+        stats::machine(),
+        std::env::consts::ARCH
+    );
     text += &match health.disk.free_gb {
-        Some(free) => format!("Free disk room: {free:.1} GB{}\n", if health.disk.low { " (low)" } else { "" }),
+        Some(free) => format!(
+            "Free disk room: {free:.1} GB{}\n",
+            if health.disk.low { " (low)" } else { "" }
+        ),
         None => "Free disk room: unknown\n".into(),
     };
     text += "\nPrograms inside the app:\n";
     for tool in &health.tools {
-        text += &format!("  {:12} {} {}\n", tool.name, if tool.ok { "starts" } else { "DOES NOT START" }, tool.version);
+        text += &format!(
+            "  {:12} {} {}\n",
+            tool.name,
+            if tool.ok { "starts" } else { "DOES NOT START" },
+            tool.version
+        );
     }
     text += "\nThinking models:\n";
     for option in &thinking.options {
-        text += &format!("  {:12} {:?}{}\n", option.label, option.state, option.plan.as_deref().map(|plan| format!(" ({plan} plan)")).unwrap_or_default());
+        text += &format!(
+            "  {:12} {:?}{}\n",
+            option.label,
+            option.state,
+            option
+                .plan
+                .as_deref()
+                .map(|plan| format!(" ({plan} plan)"))
+                .unwrap_or_default()
+        );
     }
-    text += &format!("  in use: {}\n", thinking.using.as_deref().unwrap_or("none"));
+    text += &format!(
+        "  in use: {}\n",
+        thinking.using.as_deref().unwrap_or("none")
+    );
     text += "\nSpeech sources:\n";
     for source in &speech {
-        text += &format!("  {:12} {}\n", source.label, if source.ready { "ready" } else { "not set up" });
+        text += &format!(
+            "  {:12} {}\n",
+            source.label,
+            if source.ready { "ready" } else { "not set up" }
+        );
     }
     if let Ok(status) = music::folder_status(&paths::home()) {
-        text += &format!("\nMusic folder: {}; {} songs found\n", match (&status.folder, status.found) {
-            (None, _) => "none chosen",
-            (Some(_), true) => "there",
-            (Some(_), false) => "NOT THERE",
-        }, status.songs);
+        text += &format!(
+            "\nMusic folder: {}; {} songs found\n",
+            match (&status.folder, status.found) {
+                (None, _) => "none chosen",
+                (Some(_), true) => "there",
+                (Some(_), false) => "NOT THERE",
+            },
+            status.songs
+        );
     }
     tidy(&text)
 }
 
 fn jobs() -> String {
-    let rows = Library::open().and_then(|library| library.recent_jobs(JOBS)).unwrap_or_default();
+    let rows = Library::open()
+        .and_then(|library| library.recent_jobs(JOBS))
+        .unwrap_or_default();
     if rows.is_empty() {
         return "No jobs yet.\n".into();
     }
     let mut text = String::from("Newest first. Times are UTC.\n");
     for job in rows {
-        let took = job.finished_at.map(|end| format!(", {} s", end - job.started_at)).unwrap_or_default();
-        text += &format!("#{} {} {} at {}{took}", job.id, job.kind, job.state.name(), stamp(job.started_at));
+        let took = job
+            .finished_at
+            .map(|end| format!(", {} s", end - job.started_at))
+            .unwrap_or_default();
+        text += &format!(
+            "#{} {} {} at {}{took}",
+            job.id,
+            job.kind,
+            job.state.name(),
+            stamp(job.started_at)
+        );
         if let Some(problem) = &job.problem {
             let message: String = problem.message.chars().take(200).collect();
-            text += &format!(" · {:?}{}: {message}", problem.code, problem.subject.as_deref().map(|subject| format!(" ({subject})")).unwrap_or_default());
+            text += &format!(
+                " · {:?}{}: {message}",
+                problem.code,
+                problem
+                    .subject
+                    .as_deref()
+                    .map(|subject| format!(" ({subject})"))
+                    .unwrap_or_default()
+            );
         }
         text.push('\n');
     }
@@ -228,7 +311,10 @@ mod tests {
         let first = folder.join("Clipkit report 2026-11-26.zip");
         assert_eq!(free_name(&first), first);
         std::fs::write(&first, "x").unwrap();
-        assert_eq!(free_name(&first), folder.join("Clipkit report 2026-11-26 2.zip"));
+        assert_eq!(
+            free_name(&first),
+            folder.join("Clipkit report 2026-11-26 2.zip")
+        );
     }
 
     #[test]
@@ -251,9 +337,26 @@ mod tests {
             )
             .unwrap();
             let library = Library::open().unwrap();
-            let id = library.add_job("find", Some("v1"), r#"{"input":"https://example.com/watch?v=SECRETVIDEO"}"#).unwrap();
+            let id = library
+                .add_job(
+                    "find",
+                    Some("v1"),
+                    r#"{"input":"https://example.com/watch?v=SECRETVIDEO"}"#,
+                )
+                .unwrap();
             library
-                .set_job(id, crate::library::JobState::Failed, Some("v1"), Some(&crate::problem::Problem::new(crate::problem::Code::Busy, "Claude Code is busy.").about("claude")))
+                .set_job(
+                    id,
+                    crate::library::JobState::Failed,
+                    Some("v1"),
+                    Some(
+                        &crate::problem::Problem::new(
+                            crate::problem::Code::Busy,
+                            "Claude Code is busy.",
+                        )
+                        .about("claude"),
+                    ),
+                )
                 .unwrap();
             build("1.2.3", &format!("it broke, my key is {secret}"), &zip).unwrap();
             std::env::remove_var("CLIPKIT_SIMULATE_CLAUDE");
@@ -261,18 +364,36 @@ mod tests {
         });
         let files = read_zip(&zip);
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-        for wanted in ["README.txt", "about.txt", "settings.json", "jobs.txt", "stats.txt", "note.txt"] {
+        for wanted in [
+            "README.txt",
+            "about.txt",
+            "settings.json",
+            "jobs.txt",
+            "stats.txt",
+            "note.txt",
+        ] {
             assert!(names.contains(&wanted), "{names:?}");
         }
-        assert!(names.iter().any(|name| name.starts_with("logs/")), "{names:?}");
+        assert!(
+            names.iter().any(|name| name.starts_with("logs/")),
+            "{names:?}"
+        );
         let all: String = files.iter().map(|(_, text)| text.as_str()).collect();
-        for private in [secret, "abcdefghijklmnop", "SECRETVIDEO", "example.com/watch"] {
+        for private in [
+            secret,
+            "abcdefghijklmnop",
+            "SECRETVIDEO",
+            "example.com/watch",
+        ] {
             assert!(!all.contains(private), "{private} is in the report");
         }
         if !user.is_empty() {
             assert!(!all.contains(&user), "the home folder is in the report");
         }
         let jobs = &files.iter().find(|(name, _)| name == "jobs.txt").unwrap().1;
-        assert!(jobs.contains("find failed") && jobs.contains("Busy (claude)"), "{jobs}");
+        assert!(
+            jobs.contains("find failed") && jobs.contains("Busy (claude)"),
+            "{jobs}"
+        );
     }
 }

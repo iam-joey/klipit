@@ -139,7 +139,18 @@ pub enum Framing {
 }
 
 impl Framing {
-    pub const ALL: [Framing; 10] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square, Framing::Close, Framing::Head];
+    pub const ALL: [Framing; 10] = [
+        Framing::Solo,
+        Framing::Centered,
+        Framing::Wide,
+        Framing::Split,
+        Framing::Pip,
+        Framing::Trio,
+        Framing::Tall,
+        Framing::Square,
+        Framing::Close,
+        Framing::Head,
+    ];
 
     /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
     pub fn name(self) -> &'static str {
@@ -240,7 +251,13 @@ impl Several {
             2 => self.two,
             3 => self.three,
             4 => self.four,
-            _ => self.four.map(|group| if group == Group::Grid { Group::Whole } else { group }),
+            _ => self.four.map(|group| {
+                if group == Group::Grid {
+                    Group::Whole
+                } else {
+                    group
+                }
+            }),
         }
     }
 
@@ -310,11 +327,18 @@ pub enum Background {
     /// A blurred copy of the video.
     Blur,
     /// One colour, such as `#1f3a5f`.
-    Colour { colour: String },
+    Colour {
+        colour: String,
+    },
     /// Two colours, from the top left to the bottom right.
-    Gradient { from: String, to: String },
+    Gradient {
+        from: String,
+        to: String,
+    },
     /// A picture of the person's own (the full path of a PNG, JPEG or WebP file), scaled to cover the frame.
-    Image { file: String },
+    Image {
+        file: String,
+    },
 }
 
 /// The card the picture sits on when it does not run to the edges.
@@ -392,13 +416,21 @@ pub struct CaptionPlan {
 pub enum Template {
     /// A social post: a round avatar with the initials of `name`, the name and the handle, the title as the post, the picture in a rounded
     /// window and a quiet row of icons under it. Light, or dark.
-    Post { dark: bool, name: String, handle: String },
+    Post {
+        dark: bool,
+        name: String,
+        handle: String,
+    },
     /// Breaking news: a red banner, the title as a headline block, the picture, a moving ticker with the title along the bottom.
     News,
     /// A big white rounded box with the title on top of the full-frame picture.
     Hook,
     /// A poll sticker: a question and two answers (no numbers).
-    Poll { question: String, a: String, b: String },
+    Poll {
+        question: String,
+        a: String,
+        b: String,
+    },
     /// A "reply to a comment" bubble with the person's comment.
     Comment { text: String },
 }
@@ -420,11 +452,20 @@ impl Template {
 
     /// What is wrong with the words on it, as the end of "the style settings are not right: ...".
     pub fn fault(&self) -> Option<String> {
-        let words = |text: &str, most: usize| !text.trim().is_empty() && one_line_within(text, most);
+        let words =
+            |text: &str, most: usize| !text.trim().is_empty() && one_line_within(text, most);
         let (ok, what) = match self {
-            Template::Post { name, handle, .. } => (words(name, NAME_LONGEST) && words(handle, HANDLE_LONGEST), "the name or the handle of the post card"),
+            Template::Post { name, handle, .. } => (
+                words(name, NAME_LONGEST) && words(handle, HANDLE_LONGEST),
+                "the name or the handle of the post card",
+            ),
             Template::News | Template::Hook => (true, ""),
-            Template::Poll { question, a, b } => (words(question, QUESTION_LONGEST) && words(a, ANSWER_LONGEST) && words(b, ANSWER_LONGEST), "the question or an answer of the poll"),
+            Template::Poll { question, a, b } => (
+                words(question, QUESTION_LONGEST)
+                    && words(a, ANSWER_LONGEST)
+                    && words(b, ANSWER_LONGEST),
+                "the question or an answer of the poll",
+            ),
             Template::Comment { text } => (words(text, COMMENT_LONGEST), "the comment"),
         };
         (!ok).then(|| format!("{what} is empty or too long"))
@@ -688,7 +729,11 @@ pub struct Watermark {
 impl Watermark {
     /// The person's logo where it always was.
     pub fn logo(image: impl Into<String>) -> Self {
-        Self { image: Some(image.into()), text: None, place: None }
+        Self {
+            image: Some(image.into()),
+            text: None,
+            place: None,
+        }
     }
 }
 
@@ -779,7 +824,11 @@ pub struct Recipe {
 }
 
 fn plain_ending(ending: &Ending) -> bool {
-    ending.fade_out.is_none() && ending.card.is_none() && ending.audio_fade.is_none() && ending.follow.is_none() && ending.logo.is_none()
+    ending.fade_out.is_none()
+        && ending.card.is_none()
+        && ending.audio_fade.is_none()
+        && ending.follow.is_none()
+        && ending.logo.is_none()
 }
 
 /// The picture files an end card or a logo may be.
@@ -801,7 +850,10 @@ pub const FOLLOW_SECONDS: std::ops::RangeInclusive<f64> = 0.8..=6.0;
 impl ClipFile {
     /// How long the end card the clip's style gives it runs, in seconds; 0 for a clip with no card.
     pub fn end_card_seconds(&self) -> f64 {
-        self.recipe.as_ref().and_then(|recipe| recipe.ending.card.as_ref()).map_or(0.0, |card| card.seconds)
+        self.recipe
+            .as_ref()
+            .and_then(|recipe| recipe.ending.card.as_ref())
+            .map_or(0.0, |card| card.seconds)
     }
 }
 
@@ -818,7 +870,11 @@ impl Recipe {
         if self.name.trim().is_empty() {
             return Some("a recipe has no name".into());
         }
-        if self.captions.words.is_some_and(|words| !(1..=8).contains(&words)) {
+        if self
+            .captions
+            .words
+            .is_some_and(|words| !(1..=8).contains(&words))
+        {
             return Some("the number of caption words is not from 1 to 8".into());
         }
         if let Some(cutout) = &self.cutout {
@@ -858,7 +914,9 @@ impl Recipe {
                 || !share(opening.start_width)
                 || !(0.0..=1.0).contains(&opening.lead)
             {
-                return Some("the opening has a length or a start size that cannot be drawn".into());
+                return Some(
+                    "the opening has a length or a start size that cannot be drawn".into(),
+                );
             }
         }
         if self
@@ -868,40 +926,84 @@ impl Recipe {
         {
             return Some("the fade out is not from 0.05 to 3 seconds".into());
         }
-        if self.ending.audio_fade.is_some_and(|seconds| !(0.05..=0.6).contains(&seconds)) {
+        if self
+            .ending
+            .audio_fade
+            .is_some_and(|seconds| !(0.05..=0.6).contains(&seconds))
+        {
             return Some("the sound's fade out is not from 0.05 to 0.6 seconds".into());
         }
         if let Some(card) = &self.ending.card {
             if !(0.1..=6.0).contains(&card.seconds) || !(0.0..=1.5).contains(&card.fade_in) {
-                return Some("the end card is not from 0.1 to 6 seconds long, or fades in for too long".into());
+                return Some(
+                    "the end card is not from 0.1 to 6 seconds long, or fades in for too long"
+                        .into(),
+                );
             }
-            if !(0.0..=1.5).contains(&card.fade_out) || card.fade_in + card.fade_out > card.seconds {
+            if !(0.0..=1.5).contains(&card.fade_out) || card.fade_in + card.fade_out > card.seconds
+            {
                 return Some("the end card fades away for too long".into());
             }
-            if card.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > 80) {
-                return Some("the text of the end card is empty or longer than 80 characters".into());
+            if card
+                .text
+                .as_ref()
+                .is_some_and(|text| text.trim().is_empty() || text.chars().count() > 80)
+            {
+                return Some(
+                    "the text of the end card is empty or longer than 80 characters".into(),
+                );
             }
-            if card.colour.as_ref().is_some_and(|colour| !is_colour(colour)) {
+            if card
+                .colour
+                .as_ref()
+                .is_some_and(|colour| !is_colour(colour))
+            {
                 return Some("the colour of the end card is not a colour such as #ffffff".into());
             }
-            if card.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
-                return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
+            if card
+                .image
+                .as_ref()
+                .is_some_and(|image| !is_picture_path(image))
+            {
+                return Some(
+                    "the logo of the end card is not the full path of a PNG, JPEG or WebP file"
+                        .into(),
+                );
             }
         }
         if let Some(badge) = &self.ending.follow {
-            if badge.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, FOLLOW_LONGEST)) {
+            if badge.text.as_ref().is_some_and(|text| {
+                text.trim().is_empty() || !one_line_within(text, FOLLOW_LONGEST)
+            }) {
                 return Some(format!("the text of the follow badge is empty or longer than {FOLLOW_LONGEST} characters"));
             }
-            if badge.seconds.is_some_and(|seconds| !FOLLOW_SECONDS.contains(&seconds)) {
-                return Some(format!("the follow badge is not on screen for {} to {} seconds", FOLLOW_SECONDS.start(), FOLLOW_SECONDS.end()));
+            if badge
+                .seconds
+                .is_some_and(|seconds| !FOLLOW_SECONDS.contains(&seconds))
+            {
+                return Some(format!(
+                    "the follow badge is not on screen for {} to {} seconds",
+                    FOLLOW_SECONDS.start(),
+                    FOLLOW_SECONDS.end()
+                ));
             }
         }
         if let Some(mark) = &self.ending.logo {
-            if mark.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
-                return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+            if mark
+                .image
+                .as_ref()
+                .is_some_and(|image| !is_picture_path(image))
+            {
+                return Some(
+                    "the logo watermark is not the full path of a PNG, JPEG or WebP file".into(),
+                );
             }
-            if mark.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, HANDLE_LONGEST)) {
-                return Some(format!("the text of the watermark is empty or longer than {HANDLE_LONGEST} characters"));
+            if mark.text.as_ref().is_some_and(|text| {
+                text.trim().is_empty() || !one_line_within(text, HANDLE_LONGEST)
+            }) {
+                return Some(format!(
+                    "the text of the watermark is empty or longer than {HANDLE_LONGEST} characters"
+                ));
             }
             if mark.image.is_some() == mark.text.is_some() {
                 return Some("the watermark is not either a picture or a line of text".into());
@@ -912,10 +1014,15 @@ impl Recipe {
                 return Some("the background colour is not a colour such as #1f3a5f".into());
             }
             Some(Background::Gradient { from, to }) if !is_colour(from) || !is_colour(to) => {
-                return Some("a colour of the background gradient is not a colour such as #1f3a5f".into());
+                return Some(
+                    "a colour of the background gradient is not a colour such as #1f3a5f".into(),
+                );
             }
             Some(Background::Image { file }) if !is_picture_path(file) => {
-                return Some("the background picture is not the full path of a PNG, JPEG or WebP file".into());
+                return Some(
+                    "the background picture is not the full path of a PNG, JPEG or WebP file"
+                        .into(),
+                );
             }
             _ => {}
         }
@@ -935,14 +1042,19 @@ impl Recipe {
     /// Whether the captions are not on the empty canvas under the picture: there are none, or they are drawn over the picture (any place but `Below`).
     /// The solo picture then fills the whole frame, as there is nothing to keep room for.
     pub fn captions_on_picture(&self) -> bool {
-        self.captions.off || self.captions.place.is_some_and(|place| place != CaptionPlace::Below)
+        self.captions.off
+            || self
+                .captions
+                .place
+                .is_some_and(|place| place != CaptionPlace::Below)
     }
 
     /// Whether the look is drawn with the clip's matte (`crate::matte`: which pixels are the speaker): the speaker has a line round them, or the captions
     /// are on and go behind the speaker. The one place that says so: a look that needs the matte is added here (and to `drawsWithMatte` in
     /// `apps/desktop/src/lib/studio.ts`, which the guard file holds to this).
     pub fn draws_with_matte(&self) -> bool {
-        self.cutout.is_some() || (!self.captions.off && self.captions.place == Some(CaptionPlace::Behind))
+        self.cutout.is_some()
+            || (!self.captions.off && self.captions.place == Some(CaptionPlace::Behind))
     }
 
     /// Whether the one-person picture fills the whole frame: the full-screen frame always does (its captions are on the picture, under the face), and a
@@ -952,11 +1064,12 @@ impl Recipe {
     }
 }
 
-
 impl ClipFile {
     /// How tall the video is: 9:16 unless the clip's style says another shape.
     pub fn shape(&self) -> Shape {
-        self.recipe.as_ref().map_or_else(Shape::default, Recipe::shape)
+        self.recipe
+            .as_ref()
+            .map_or_else(Shape::default, Recipe::shape)
     }
 }
 
@@ -993,7 +1106,10 @@ mod tests {
         assert_eq!(one.captions.mode, Some(CaptionMode::Word));
         assert_eq!(one.opening.as_ref().unwrap().lead, 0.033);
         assert_eq!(one.ending.card.as_ref().unwrap().fade_in, 0.333);
-        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&one).unwrap()).unwrap(), one);
+        assert_eq!(
+            serde_json::from_str::<Recipe>(&serde_json::to_string(&one).unwrap()).unwrap(),
+            one
+        );
         assert_eq!(one.fault(), None);
         // The options of the studio: how the words come, where they sit, a title with a second line.
         let studio = recipe(json!({
@@ -1003,10 +1119,22 @@ mod tests {
         }));
         assert_eq!(studio.captions.anim, Some(CaptionAnim::Popline));
         assert_eq!(studio.captions.place, Some(CaptionPlace::Middle));
-        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into(), place: None }));
+        assert_eq!(
+            studio.title,
+            Some(Title::Sub {
+                text: "From the full episode".into(),
+                place: None
+            })
+        );
         assert_eq!(studio.fault(), None);
-        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
+        assert_eq!(
+            serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(),
+            studio
+        );
+        assert!(serde_json::from_value::<Recipe>(
+            json!({"name": "x", "captions": {"anim": "wobble"}})
+        )
+        .is_err());
         // The frame, shape, background and padding of the studio, and a clip's own shape.
         let framed = recipe(json!({
             "name": "studio",
@@ -1015,15 +1143,40 @@ mod tests {
             "bg": {"kind": "gradient", "from": "#2b1055", "to": "#7597de"},
             "pad": "rounded"
         }));
-        assert_eq!((framed.frame, framed.size, framed.pad), (Some(Framing::Pip), Some(Shape::Portrait), Some(Pad::Rounded)));
+        assert_eq!(
+            (framed.frame, framed.size, framed.pad),
+            (
+                Some(Framing::Pip),
+                Some(Shape::Portrait),
+                Some(Pad::Rounded)
+            )
+        );
         assert_eq!(framed.fault(), None);
-        assert_eq!((framed.shape().height(), framed.padding()), (1350, Pad::Rounded));
-        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&framed).unwrap()).unwrap(), framed);
-        assert_eq!((recipe(json!({"name": "x"})).shape(), recipe(json!({"name": "x"})).padding()), (Shape::Tall, Pad::None));
-        assert_eq!(recipe(json!({"name": "x", "size": "1:1"})).shape().label(), "1:1");
+        assert_eq!(
+            (framed.shape().height(), framed.padding()),
+            (1350, Pad::Rounded)
+        );
+        assert_eq!(
+            serde_json::from_str::<Recipe>(&serde_json::to_string(&framed).unwrap()).unwrap(),
+            framed
+        );
+        assert_eq!(
+            (
+                recipe(json!({"name": "x"})).shape(),
+                recipe(json!({"name": "x"})).padding()
+            ),
+            (Shape::Tall, Pad::None)
+        );
+        assert_eq!(
+            recipe(json!({"name": "x", "size": "1:1"})).shape().label(),
+            "1:1"
+        );
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "size": "16:9"})).is_err());
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "frame": "wobble"})).is_err());
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "bg": {"kind": "video"}})).is_err());
+        assert!(
+            serde_json::from_value::<Recipe>(json!({"name": "x", "bg": {"kind": "video"}}))
+                .is_err()
+        );
         // What is not given is not written.
         assert_eq!(
             serde_json::to_value(recipe(json!({"name": "x"}))).unwrap(),
@@ -1042,50 +1195,167 @@ mod tests {
         }));
         assert_eq!(moves.emph, Some(Emph::Zoom));
         assert_eq!(moves.ending.follow.as_ref().unwrap().seconds, Some(2.0));
-        assert_eq!(moves.ending.logo.as_ref().unwrap().image.as_deref(), Some("/Users/me/logo.png"));
+        assert_eq!(
+            moves.ending.logo.as_ref().unwrap().image.as_deref(),
+            Some("/Users/me/logo.png")
+        );
         assert_eq!(moves.fault(), None);
-        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
+        assert_eq!(
+            serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(),
+            moves
+        );
         // The badge may be left as it is (text and length are the usual), and a recipe that has none of it writes none of it.
         let usual = recipe(json!({"name": "x", "ending": {"follow": {}}}));
-        assert_eq!(serde_json::to_value(&usual).unwrap(), json!({"name": "x", "captions": {}, "ending": {"follow": {}}}));
-        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"], "none");
+        assert_eq!(
+            serde_json::to_value(&usual).unwrap(),
+            json!({"name": "x", "captions": {}, "ending": {"follow": {}}})
+        );
+        assert_eq!(
+            serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"],
+            "none"
+        );
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "emph": "wobble"})).is_err());
         // A watermark is a picture or a line of text, one of them: with neither, or both, the recipe is refused when it is checked.
-        assert!(recipe(json!({"name": "x", "ending": {"logo": {}}})).fault().is_some_and(|fault| fault.contains("watermark")));
-        assert!(recipe(json!({"name": "x", "ending": {"logo": {"image": "/Users/me/logo.png", "text": "@me"}}})).fault().is_some());
-        assert_eq!(recipe(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "bottom_centre"}}})).fault(), None);
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "middle"}}})).is_err());
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "title": {"mode": "bar", "place": "left"}})).is_err());
-        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "title": {"mode": "bar", "place": "middle"}}))).unwrap()["title"], json!({"mode": "bar", "place": "middle"}));
+        assert!(recipe(json!({"name": "x", "ending": {"logo": {}}}))
+            .fault()
+            .is_some_and(|fault| fault.contains("watermark")));
+        assert!(recipe(
+            json!({"name": "x", "ending": {"logo": {"image": "/Users/me/logo.png", "text": "@me"}}})
+        )
+        .fault()
+        .is_some());
+        assert_eq!(
+            recipe(
+                json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "bottom_centre"}}})
+            )
+            .fault(),
+            None
+        );
+        assert!(serde_json::from_value::<Recipe>(
+            json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "middle"}}})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<Recipe>(
+            json!({"name": "x", "title": {"mode": "bar", "place": "left"}})
+        )
+        .is_err());
+        assert_eq!(
+            serde_json::to_value(recipe(
+                json!({"name": "x", "title": {"mode": "bar", "place": "middle"}})
+            ))
+            .unwrap()["title"],
+            json!({"mode": "bar", "place": "middle"})
+        );
         let empty = recipe(json!({"name": "x", "ending": {}}));
-        assert_eq!(serde_json::to_value(&empty).unwrap(), json!({"name": "x", "captions": {}}));
+        assert_eq!(
+            serde_json::to_value(&empty).unwrap(),
+            json!({"name": "x", "captions": {}})
+        );
     }
 
     #[test]
     fn a_recipe_that_cannot_be_drawn_is_named() {
-        let fault = |value: Value| recipe(json!({"name": "x"}).as_object().unwrap().iter().chain(value.as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()).fault();
-        assert!(fault(json!({"captions": {"words": 20}})).unwrap().contains("caption words"));
-        assert!(fault(json!({"title": {"mode": "sub", "text": " "}})).unwrap().contains("second line"));
-        assert!(fault(json!({"opening": {"kind": "scale_up", "seconds": 0.0}})).unwrap().contains("opening"));
-        assert!(fault(json!({"ending": {"fade_out": 9.0}})).unwrap().contains("fade out"));
-        assert!(fault(json!({"ending": {"card": {"seconds": 99.0}}})).unwrap().contains("end card"));
-        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "relative.png"}}})).unwrap().contains("logo"));
-        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.exe"}}})).unwrap().contains("logo"));
-        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}})).unwrap().contains("colour"));
-        assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}})).unwrap().contains("sticker"));
-        assert_eq!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})), None);
-        assert!(fault(json!({"ending": {"follow": {"text": " "}}})).unwrap().contains("follow badge"));
-        assert!(fault(json!({"ending": {"follow": {"text": "x".repeat(41)}}})).unwrap().contains("follow badge"));
-        assert!(fault(json!({"ending": {"follow": {"seconds": 0.1}}})).unwrap().contains("on screen"));
-        assert!(fault(json!({"ending": {"follow": {"seconds": 9.0}}})).unwrap().contains("on screen"));
-        assert!(fault(json!({"ending": {"logo": {"image": "logo.png"}}})).unwrap().contains("watermark"));
-        assert!(fault(json!({"ending": {"logo": {"image": "/a/b.gif"}}})).unwrap().contains("watermark"));
-        assert_eq!(fault(json!({"ending": {"follow": {"text": "Folge uns", "seconds": 3.0}, "logo": {"image": "/a/b.png"}}})), None);
-        assert!(fault(json!({"bg": {"kind": "colour", "colour": "navy"}})).unwrap().contains("background colour"));
-        assert!(fault(json!({"bg": {"kind": "gradient", "from": "#fff", "to": "blue"}})).unwrap().contains("gradient"));
-        assert!(fault(json!({"bg": {"kind": "image", "file": "pic.jpg"}})).unwrap().contains("background picture"));
-        assert!(fault(json!({"bg": {"kind": "image", "file": "/a/b.gif"}})).unwrap().contains("background picture"));
-        assert_eq!(fault(json!({"bg": {"kind": "image", "file": "/a/b.webp"}})), None);
-        assert_eq!(fault(json!({"bg": {"kind": "colour", "colour": "#1f3a5f"}, "size": "1:1", "pad": "padded", "frame": "trio"})), None);
+        let fault = |value: Value| {
+            recipe(
+                json!({"name": "x"})
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .chain(value.as_object().unwrap())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into(),
+            )
+            .fault()
+        };
+        assert!(fault(json!({"captions": {"words": 20}}))
+            .unwrap()
+            .contains("caption words"));
+        assert!(fault(json!({"title": {"mode": "sub", "text": " "}}))
+            .unwrap()
+            .contains("second line"));
+        assert!(
+            fault(json!({"opening": {"kind": "scale_up", "seconds": 0.0}}))
+                .unwrap()
+                .contains("opening")
+        );
+        assert!(fault(json!({"ending": {"fade_out": 9.0}}))
+            .unwrap()
+            .contains("fade out"));
+        assert!(fault(json!({"ending": {"card": {"seconds": 99.0}}}))
+            .unwrap()
+            .contains("end card"));
+        assert!(
+            fault(json!({"ending": {"card": {"seconds": 1.0, "image": "relative.png"}}}))
+                .unwrap()
+                .contains("logo")
+        );
+        assert!(
+            fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.exe"}}}))
+                .unwrap()
+                .contains("logo")
+        );
+        assert!(
+            fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}}))
+                .unwrap()
+                .contains("colour")
+        );
+        assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}}))
+            .unwrap()
+            .contains("sticker"));
+        assert_eq!(
+            fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})),
+            None
+        );
+        assert!(fault(json!({"ending": {"follow": {"text": " "}}}))
+            .unwrap()
+            .contains("follow badge"));
+        assert!(
+            fault(json!({"ending": {"follow": {"text": "x".repeat(41)}}}))
+                .unwrap()
+                .contains("follow badge")
+        );
+        assert!(fault(json!({"ending": {"follow": {"seconds": 0.1}}}))
+            .unwrap()
+            .contains("on screen"));
+        assert!(fault(json!({"ending": {"follow": {"seconds": 9.0}}}))
+            .unwrap()
+            .contains("on screen"));
+        assert!(fault(json!({"ending": {"logo": {"image": "logo.png"}}}))
+            .unwrap()
+            .contains("watermark"));
+        assert!(fault(json!({"ending": {"logo": {"image": "/a/b.gif"}}}))
+            .unwrap()
+            .contains("watermark"));
+        assert_eq!(
+            fault(
+                json!({"ending": {"follow": {"text": "Folge uns", "seconds": 3.0}, "logo": {"image": "/a/b.png"}}})
+            ),
+            None
+        );
+        assert!(fault(json!({"bg": {"kind": "colour", "colour": "navy"}}))
+            .unwrap()
+            .contains("background colour"));
+        assert!(
+            fault(json!({"bg": {"kind": "gradient", "from": "#fff", "to": "blue"}}))
+                .unwrap()
+                .contains("gradient")
+        );
+        assert!(fault(json!({"bg": {"kind": "image", "file": "pic.jpg"}}))
+            .unwrap()
+            .contains("background picture"));
+        assert!(fault(json!({"bg": {"kind": "image", "file": "/a/b.gif"}}))
+            .unwrap()
+            .contains("background picture"));
+        assert_eq!(
+            fault(json!({"bg": {"kind": "image", "file": "/a/b.webp"}})),
+            None
+        );
+        assert_eq!(
+            fault(
+                json!({"bg": {"kind": "colour", "colour": "#1f3a5f"}, "size": "1:1", "pad": "padded", "frame": "trio"})
+            ),
+            None
+        );
     }
 }

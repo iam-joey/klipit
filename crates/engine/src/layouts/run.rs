@@ -109,7 +109,11 @@ pub fn one_clip(folder: &Path, prefix: &str) -> Result<PathBuf> {
     let mut files = select_clips(clip_files(folder)?, Some(prefix))?;
     match (files.pop(), files.is_empty()) {
         (Some(file), true) => Ok(file),
-        _ => Err(Problem::new(Code::BadInput, "That is more than one clip: say which with more of its name.").into()),
+        _ => Err(Problem::new(
+            Code::BadInput,
+            "That is more than one clip: say which with more of its name.",
+        )
+        .into()),
     }
 }
 
@@ -270,9 +274,14 @@ pub fn run_files(
     );
     // The parts fetched at 720p to look at the clips' stretches are not needed once the clips have their own 1080p parts.
     match crate::intake::drop_superseded(folder) {
-        Ok(freed) if freed > 0 => tracing::info!(megabytes = freed / 1_000_000, "the smaller parts that a taller one holds were given back"),
+        Ok(freed) if freed > 0 => tracing::info!(
+            megabytes = freed / 1_000_000,
+            "the smaller parts that a taller one holds were given back"
+        ),
         Ok(_) => {}
-        Err(error) => tracing::warn!("the smaller parts of the picture were not given back: {error:#}"),
+        Err(error) => {
+            tracing::warn!("the smaller parts of the picture were not given back: {error:#}")
+        }
     }
     Ok(done.into_iter().flatten().collect())
 }
@@ -375,7 +384,14 @@ fn plan_clip(
 
 /// The plan of the clip with `layout` for all of it, as a person's pick: made from the clip's saved scan (and scanned now when it has none),
 /// and not written anywhere, so that the caller can record it as one edit that can be undone.
-pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
+pub fn replan(
+    home: &Path,
+    folder: &Path,
+    manifest: &intake::Manifest,
+    clip: &ClipFile,
+    recipe: &clips::Recipe,
+    layout: &str,
+) -> Result<plan::Plan> {
     Replanner::new(home, folder, manifest, clip)?.plan(recipe, layout)
 }
 
@@ -400,15 +416,35 @@ pub struct Job {
 }
 
 impl<'a> Replanner<'a> {
-    pub fn new(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &'a ClipFile) -> Result<Self> {
+    pub fn new(
+        home: &Path,
+        folder: &Path,
+        manifest: &intake::Manifest,
+        clip: &'a ClipFile,
+    ) -> Result<Self> {
         let settings = Settings::load(home)?;
         let mut faces = Faces::new(settings.scan.face_finder);
-        let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+        let scan = scan::scan(
+            folder,
+            manifest,
+            &clip.id,
+            window(clip),
+            1080,
+            &settings,
+            &mut faces,
+        )?;
         let voices = speakers::read(folder);
         let shared = plan::Shared::of(clip, &scan, &settings, &voices);
         // A layout that shows the camera is given the one the clip would be planned with, as far as that is known without looking at the picture again.
         let camera = known_camera(folder, clip, &scan).unwrap_or_else(|| camera_of(clip));
-        Ok(Self { clip, settings, scan, voices, shared, camera })
+        Ok(Self {
+            clip,
+            settings,
+            scan,
+            voices,
+            shared,
+            camera,
+        })
     }
 
     /// Whether the clip has a streamer's camera to show: what the layouts that show it are given.
@@ -434,8 +470,14 @@ impl<'a> Replanner<'a> {
     /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
     pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
         // Not every core: the window and the preview copy's encoder are working at the same time.
-        let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4));
-        parallel::map_parallel_with(jobs, workers, || self.blank(), |picked, job| self.plan_on(picked, &job.recipe, &job.layout, job.lean))
+        let workers = thread::available_parallelism()
+            .map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4));
+        parallel::map_parallel_with(
+            jobs,
+            workers,
+            || self.blank(),
+            |picked, job| self.plan_on(picked, &job.recipe, &job.layout, job.lean),
+        )
     }
 
     /// The clip with one part that is a person's pick, for [`Self::plan_on`] to put a style on.
@@ -456,7 +498,13 @@ impl<'a> Replanner<'a> {
 
     /// The plan of a job (the style `recipe`, the frame `layout`, `lean`) asked of `picked` (a clip from [`Self::blank`], which is changed to the job's style and layout and
     /// can be used again).
-    fn plan_on(&self, picked: &mut ClipFile, recipe: &clips::Recipe, layout: &str, lean: bool) -> Result<plan::Plan> {
+    fn plan_on(
+        &self,
+        picked: &mut ClipFile,
+        recipe: &clips::Recipe,
+        layout: &str,
+        lean: bool,
+    ) -> Result<plan::Plan> {
         check_layout(&Options {
             content_type: "podcast",
             layout: Some(layout),
@@ -494,7 +542,14 @@ pub fn window(clip: &ClipFile) -> (f64, f64) {
 }
 
 /// The layouts that show the streamer's camera and the game together.
-pub const CAMERA_LAYOUTS: [&str; 6] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset", "game_with_window", "game_box_with_camera", "camera_band"];
+pub const CAMERA_LAYOUTS: [&str; 6] = [
+    FACECAM_LAYOUT,
+    "gameplay_above_facecam",
+    "game_with_inset",
+    "game_with_window",
+    "game_box_with_camera",
+    "camera_band",
+];
 
 /// The layouts that are shown the camera when there is one and do as well without it: the game's own picture, which keeps the camera out of its crop.
 const CAMERA_KEPT_OUT: [&str; 1] = ["game_only"];
@@ -515,14 +570,19 @@ fn wants_camera(options: &Options) -> bool {
 
 /// Whether a camera is looked for at all: the layouts that need one, and those that keep it out of the game's picture.
 fn looks_for_camera(options: &Options) -> bool {
-    options.layout.map_or(options.content_type == "gaming", uses_camera)
+    options
+        .layout
+        .map_or(options.content_type == "gaming", uses_camera)
 }
 
 /// The camera of a clip that is known without looking at its picture again: the one a person confirmed, else the one found for the whole stream (a
 /// stream with no camera has none). `None` when neither is there.
 fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Option<CameraBox>> {
     // The camera found for the stretch of the stream the clip is from (a stream whose camera moves between chapters has one for each).
-    let at = clip.kept.first().map_or(0.0, |span| (span.start + span.end) / 2.0);
+    let at = clip
+        .kept
+        .first()
+        .map_or(0.0, |span| (span.start + span.end) / 2.0);
     if let Some(confirmed) = confirmed_camera(clip) {
         return Some(Some(CameraBox {
             rect: confirmed,
@@ -544,10 +604,18 @@ fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Opt
             shares = clear;
         }
     }
-    Some((!stream.none).then(|| CameraBox {
-        rect: Area::new(shares.x * width, shares.y * height, shares.width * width, shares.height * height).to_rect(width, height),
-        confirmed: false,
-        cutout: stream.cutout,
+    Some((!stream.none).then(|| {
+        CameraBox {
+            rect: Area::new(
+                shares.x * width,
+                shares.y * height,
+                shares.width * width,
+                shares.height * height,
+            )
+            .to_rect(width, height),
+            confirmed: false,
+            cutout: stream.cutout,
+        }
     }))
 }
 
@@ -606,7 +674,14 @@ fn text_in(scan: &scan::Scan) -> Vec<crate::gaming::camera::Words> {
 fn camera_of(clip: &ClipFile) -> Option<CameraBox> {
     let settings = clip.layout_settings.get(FACECAM_LAYOUT)?;
     let rect: Rect = serde_json::from_value(settings.get("facecam")?.clone()).ok()?;
-    Some(CameraBox { rect, confirmed: settings.get("confirmed").and_then(|c| c.as_bool()).unwrap_or(false), cutout: false })
+    Some(CameraBox {
+        rect,
+        confirmed: settings
+            .get("confirmed")
+            .and_then(|c| c.as_bool())
+            .unwrap_or(false),
+        cutout: false,
+    })
 }
 
 /// The camera a person has said is right, in the clip file.
@@ -675,7 +750,13 @@ mod tests {
 
     fn an_empty_scan() -> scan::Scan {
         scan::Scan {
-            key: scan::Key { version: 1, file: "video.mp4".into(), from: 0.0, to: 1.0, settings: 0 },
+            key: scan::Key {
+                version: 1,
+                file: "video.mp4".into(),
+                from: 0.0,
+                to: 1.0,
+                settings: 0,
+            },
             from: 0.0,
             to: 1.0,
             width: 1920,
@@ -688,7 +769,12 @@ mod tests {
 
     fn a_stream_camera(none: bool, cutout: bool) -> crate::gaming::camera::StreamCamera {
         crate::gaming::camera::StreamCamera {
-            camera: crate::gaming::visual::Camera { x: 0.0, y: 0.5, width: 0.25, height: 0.25 },
+            camera: crate::gaming::visual::Camera {
+                x: 0.0,
+                y: 0.5,
+                width: 0.25,
+                height: 0.25,
+            },
             votes: 4,
             probes: 5,
             none,
@@ -710,27 +796,75 @@ mod tests {
         // The stream's camera, in pixels of the video; the flag for a cut-out comes from the stream.
         crate::gaming::camera::save(&folder, &a_stream_camera(false, true)).unwrap();
         let known = known_camera(&folder, &clip, &scan).unwrap().unwrap();
-        assert_eq!((known.rect, known.confirmed, known.cutout), (Rect { x: 0, y: 540, width: 480, height: 270 }, false, true));
+        assert_eq!(
+            (known.rect, known.confirmed, known.cutout),
+            (
+                Rect {
+                    x: 0,
+                    y: 540,
+                    width: 480,
+                    height: 270
+                },
+                false,
+                true
+            )
+        );
         // A stream with no camera: known to have none, with no search of the clip.
         crate::gaming::camera::save(&folder, &a_stream_camera(true, false)).unwrap();
         assert_eq!(known_camera(&folder, &clip, &scan), Some(None));
         // A camera a person confirmed wins over the stream's answer, even over "none".
         let facecam = json!({"x": 10, "y": 20, "width": 300, "height": 200});
-        clip.layout_settings.entry(FACECAM_LAYOUT.into()).or_default().extend([("facecam".to_string(), facecam), ("confirmed".to_string(), json!(true))]);
+        clip.layout_settings
+            .entry(FACECAM_LAYOUT.into())
+            .or_default()
+            .extend([
+                ("facecam".to_string(), facecam),
+                ("confirmed".to_string(), json!(true)),
+            ]);
         let known = known_camera(&folder, &clip, &scan).unwrap().unwrap();
-        assert_eq!((known.rect, known.confirmed), (Rect { x: 10, y: 20, width: 300, height: 200 }, true));
+        assert_eq!(
+            (known.rect, known.confirmed),
+            (
+                Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200
+                },
+                true
+            )
+        );
     }
 
     #[test]
-    fn a_camera_is_looked_for_by_the_layouts_that_use_one_and_asked_for_only_by_those_that_need_it() {
-        let options = |content_type, layout| Options { content_type, layout, quality: 1080 };
+    fn a_camera_is_looked_for_by_the_layouts_that_use_one_and_asked_for_only_by_those_that_need_it()
+    {
+        let options = |content_type, layout| Options {
+            content_type,
+            layout,
+            quality: 1080,
+        };
         // A gaming video with no layout chosen looks for a camera and asks for one; a podcast does neither.
-        assert!(looks_for_camera(&options("gaming", None)) && wants_camera(&options("gaming", None)));
-        assert!(!looks_for_camera(&options("podcast", None)) && !wants_camera(&options("podcast", None)));
+        assert!(
+            looks_for_camera(&options("gaming", None)) && wants_camera(&options("gaming", None))
+        );
+        assert!(
+            !looks_for_camera(&options("podcast", None))
+                && !wants_camera(&options("podcast", None))
+        );
         // The game alone looks for the camera, to keep it out of the game's picture, and does as well without one.
-        assert!(looks_for_camera(&options("podcast", Some("game_only"))) && !wants_camera(&options("podcast", Some("game_only"))));
-        assert!(looks_for_camera(&options("gaming", Some("camera_band"))) && wants_camera(&options("gaming", Some("camera_band"))));
-        assert!(!looks_for_camera(&options("gaming", Some("speaker_focus"))) && !wants_camera(&options("gaming", Some("speaker_focus"))));
+        assert!(
+            looks_for_camera(&options("podcast", Some("game_only")))
+                && !wants_camera(&options("podcast", Some("game_only")))
+        );
+        assert!(
+            looks_for_camera(&options("gaming", Some("camera_band")))
+                && wants_camera(&options("gaming", Some("camera_band")))
+        );
+        assert!(
+            !looks_for_camera(&options("gaming", Some("speaker_focus")))
+                && !wants_camera(&options("gaming", Some("speaker_focus")))
+        );
     }
 
     #[test]

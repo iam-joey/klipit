@@ -71,7 +71,10 @@ pub struct Rise {
 
 impl Default for Rise {
     fn default() -> Self {
-        Self { peak: RISE_PEAK, seconds: RISE_SECONDS }
+        Self {
+            peak: RISE_PEAK,
+            seconds: RISE_SECONDS,
+        }
     }
 }
 
@@ -171,12 +174,21 @@ impl Rise {
     /// What is wrong with the rise, if anything: `level` is where the bed sits under the voice, which it must rise above.
     pub fn fault(&self, level: f64) -> Option<String> {
         if !self.peak.is_finite() || !RISE_PEAKS.contains(&self.peak) {
-            return Some(format!("the music must rise to between {} and {} dB against the voice", RISE_PEAKS.start(), RISE_PEAKS.end()));
+            return Some(format!(
+                "the music must rise to between {} and {} dB against the voice",
+                RISE_PEAKS.start(),
+                RISE_PEAKS.end()
+            ));
         }
         if !self.seconds.is_finite() || !RISE_LENGTHS.contains(&self.seconds) {
-            return Some(format!("the music rise must last from {} to {} seconds", RISE_LENGTHS.start(), RISE_LENGTHS.end()));
+            return Some(format!(
+                "the music rise must last from {} to {} seconds",
+                RISE_LENGTHS.start(),
+                RISE_LENGTHS.end()
+            ));
         }
-        (self.peak <= level).then(|| "the music must rise to louder than it sits under the voice".to_string())
+        (self.peak <= level)
+            .then(|| "the music must rise to louder than it sits under the voice".to_string())
     }
 }
 
@@ -226,13 +238,24 @@ mod tests {
         // A rise says where it ends and how long it takes; the length has a usual.
         let mut rising = Music::new("slow-bed");
         rising.level = -13.0;
-        rising.rise = Some(Rise { peak: -2.0, seconds: 5.0 });
+        rising.rise = Some(Rise {
+            peak: -2.0,
+            seconds: 5.0,
+        });
         assert_eq!(rising.fault(), None);
-        let written: Music = serde_json::from_str(&serde_json::to_string(&rising).unwrap()).unwrap();
+        let written: Music =
+            serde_json::from_str(&serde_json::to_string(&rising).unwrap()).unwrap();
         assert_eq!(written, rising);
-        let short: Music = serde_json::from_str(r#"{"track": "x", "rise": {"peak": -3.0}}"#).unwrap();
+        let short: Music =
+            serde_json::from_str(r#"{"track": "x", "rise": {"peak": -3.0}}"#).unwrap();
         assert_eq!(short.rise.unwrap().seconds, RISE_SECONDS);
-        assert_eq!(Rise::default(), Rise { peak: RISE_PEAK, seconds: RISE_SECONDS });
+        assert_eq!(
+            Rise::default(),
+            Rise {
+                peak: RISE_PEAK,
+                seconds: RISE_SECONDS
+            }
+        );
         // Out of range, or not louder than the bed sits under the voice: refused in words.
         let fault = |peak: f64, seconds: f64, level: f64| {
             let mut music = Music::new("x");
@@ -240,10 +263,16 @@ mod tests {
             music.rise = Some(Rise { peak, seconds });
             music.fault()
         };
-        assert!(fault(-2.0, 1.0, -13.0).unwrap().contains("from 2 to 10 seconds"));
+        assert!(fault(-2.0, 1.0, -13.0)
+            .unwrap()
+            .contains("from 2 to 10 seconds"));
         assert!(fault(-2.0, 11.0, -13.0).unwrap().contains("rise must last"));
-        assert!(fault(3.0, 5.0, -13.0).unwrap().contains("must rise to between"));
-        assert!(fault(-13.0, 5.0, -13.0).unwrap().contains("louder than it sits"));
+        assert!(fault(3.0, 5.0, -13.0)
+            .unwrap()
+            .contains("must rise to between"));
+        assert!(fault(-13.0, 5.0, -13.0)
+            .unwrap()
+            .contains("louder than it sits"));
         assert!(fault(f64::NAN, 5.0, -13.0).is_some());
         assert_eq!(fault(-2.0, 10.0, -13.0), None);
     }

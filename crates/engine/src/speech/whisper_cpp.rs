@@ -72,9 +72,12 @@ impl WhisperCpp {
         match (hindi::pick_language(&votes), failure) {
             (Some(code), _) => Ok(code),
             (None, Some(error)) => Err(error),
-            (None, None) => Err(Problem::new(Code::Unexpected, "Whisper could not tell which language is spoken.")
-                .fix("Choose the language yourself and try again.")
-                .into()),
+            (None, None) => Err(Problem::new(
+                Code::Unexpected,
+                "Whisper could not tell which language is spoken.",
+            )
+            .fix("Choose the language yourself and try again.")
+            .into()),
         }
     }
 
@@ -369,7 +372,15 @@ mod tests {
     fn half_a_hindi_letter_at_the_end_of_a_stretch_is_dropped_and_the_rest_is_read() {
         // "\u{92e}\u{947}\u{902}" is मेंं; the next piece is the first two bytes of a letter, cut off.
         let mut json = output(&[
-            segment(" \u{92e}\u{947}\u{902}", 1000, &[(" \u{92e}", 0.9, 90), ("\u{947}", 0.9, 95), ("\u{902}", 0.9, 100)]),
+            segment(
+                " \u{92e}\u{947}\u{902}",
+                1000,
+                &[
+                    (" \u{92e}", 0.9, 90),
+                    ("\u{947}", 0.9, 95),
+                    ("\u{902}", 0.9, 100),
+                ],
+            ),
             segment(" X", 1000, &[(" X", 0.9, 101)]),
             segment(" visit", 1500, &[(" visit", 0.9, 150)]),
         ])
@@ -379,7 +390,10 @@ mod tests {
         assert!(String::from_utf8(json.clone()).is_err());
         let words = parse_words(&readable(&json)).unwrap();
         assert_eq!(
-            words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
             ["\u{92e}\u{947}\u{902}", "visit"]
         );
     }

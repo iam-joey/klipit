@@ -28,15 +28,25 @@ impl ModelProvider for FakePicker {
     }
 
     fn status(&self) -> ProviderStatus {
-        ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+        ProviderStatus {
+            installed: true,
+            signed_in: true,
+            ..ProviderStatus::missing(self)
+        }
     }
 
     fn ask_json(&self, prompt: &str, schema: &Value, _options: &AskOptions) -> Result<Value> {
         // A slow model, for a test that looks at a job while it is running.
-        if let Some(ms) = std::env::var("CLIPKIT_FAKE_SLOW_MS").ok().and_then(|ms| ms.parse::<u64>().ok()) {
+        if let Some(ms) = std::env::var("CLIPKIT_FAKE_SLOW_MS")
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok())
+        {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
-        tracing::debug!(asked = prompt.chars().take(60).collect::<String>(), "test model asked");
+        tracing::debug!(
+            asked = prompt.chars().take(60).collect::<String>(),
+            "test model asked"
+        );
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }
@@ -66,14 +76,23 @@ impl ModelProvider for FakePicker {
                 let mut parts = line.split_whitespace();
                 let number = parts.next()?.parse::<usize>().ok()?;
                 let clock = parts.next()?.strip_prefix('[')?.strip_suffix(']')?;
-                let seconds = clock.split(':').try_fold(0.0, |total, part| part.parse::<f64>().ok().map(|part| total * 60.0 + part))?;
+                let seconds = clock.split(':').try_fold(0.0, |total, part| {
+                    part.parse::<f64>().ok().map(|part| total * 60.0 + part)
+                })?;
                 Some((number, seconds))
             })
             .collect();
-        let (Some(&(first, begins)), Some(item)) = (lines.get(1).or(lines.first()), schema.pointer("/properties/clips/items")) else {
+        let (Some(&(first, begins)), Some(item)) = (
+            lines.get(1).or(lines.first()),
+            schema.pointer("/properties/clips/items"),
+        ) else {
             return Err(Problem::busy("The test model", "fake").into());
         };
-        let last = lines.iter().rev().find(|(_, at)| *at <= begins + 36.0).map_or(first, |(number, _)| *number);
+        let last = lines
+            .iter()
+            .rev()
+            .find(|(_, at)| *at <= begins + 36.0)
+            .map_or(first, |(number, _)| *number);
         let mut clip = filled(item);
         clip["first"] = json!(first);
         clip["last"] = json!(last);
@@ -114,7 +133,11 @@ fn filled(schema: &Value) -> Value {
         }
         Some("array") => {
             let wanted = schema.get("minItems").and_then(Value::as_u64).unwrap_or(0) as usize;
-            Value::Array((0..wanted).map(|_| schema.get("items").map_or(Value::Null, filled)).collect())
+            Value::Array(
+                (0..wanted)
+                    .map(|_| schema.get("items").map_or(Value::Null, filled))
+                    .collect(),
+            )
         }
         Some("integer") | Some("number") => {
             let low = schema.get("minimum").and_then(Value::as_i64).unwrap_or(0);
@@ -133,20 +156,39 @@ mod tests {
     #[test]
     fn a_clip_is_built_from_what_the_schema_requires_and_unknown_questions_are_refused() {
         let schema = json!({"type": "object", "required": ["clips"], "properties": {"clips": {"type": "array", "items": {
-            "type": "object", "required": ["first", "last", "title", "reason", "share_reason", "keywords", "scores", "mood"],
-            "properties": {
-                "first": {"type": "integer", "minimum": 1}, "last": {"type": "integer", "minimum": 1},
-                "title": {"type": "string"}, "reason": {"type": "string"}, "share_reason": {"type": "string"},
-                "keywords": {"type": "array", "items": {}}, "mood": {"enum": ["hype", "calm"]},
-                "scores": {"type": "object", "required": ["hook"], "properties": {"hook": {"type": "integer", "minimum": 0, "maximum": 10}}}
-            }}}}});
+        "type": "object", "required": ["first", "last", "title", "reason", "share_reason", "keywords", "scores", "mood"],
+        "properties": {
+            "first": {"type": "integer", "minimum": 1}, "last": {"type": "integer", "minimum": 1},
+            "title": {"type": "string"}, "reason": {"type": "string"}, "share_reason": {"type": "string"},
+            "keywords": {"type": "array", "items": {}}, "mood": {"enum": ["hype", "calm"]},
+            "scores": {"type": "object", "required": ["hook"], "properties": {"hook": {"type": "integer", "minimum": 0, "maximum": 10}}}
+        }}}}});
         let prompt = "You read this.\n\nTranscript:\n1 [0:00:01]    Hello.\n2 [0:00:05]    Second.\n3 [0:00:30]    Third.\n4 [0:00:44]    Fourth.\n5 [0:00:50]    Fifth.\n";
-        let reply = FakePicker.ask_json(prompt, &schema, &AskOptions::default()).unwrap();
+        let reply = FakePicker
+            .ask_json(prompt, &schema, &AskOptions::default())
+            .unwrap();
         let clip = &reply["clips"][0];
         // From the second line, to the last one that starts within 36 seconds of it.
-        assert_eq!((clip["first"].as_u64(), clip["last"].as_u64()), (Some(2), Some(3)));
-        assert_eq!((clip["mood"].as_str(), clip["scores"]["hook"].as_u64()), (Some("hype"), Some(7)));
-        assert!(FakePicker.ask_json("Fix these names.", &json!({}), &AskOptions::default()).is_err());
-        assert_eq!(FakePicker.ask_json("What kind of video is this?", &json!({}), &AskOptions::default()).unwrap(), json!({"content_type": "podcast"}));
+        assert_eq!(
+            (clip["first"].as_u64(), clip["last"].as_u64()),
+            (Some(2), Some(3))
+        );
+        assert_eq!(
+            (clip["mood"].as_str(), clip["scores"]["hook"].as_u64()),
+            (Some("hype"), Some(7))
+        );
+        assert!(FakePicker
+            .ask_json("Fix these names.", &json!({}), &AskOptions::default())
+            .is_err());
+        assert_eq!(
+            FakePicker
+                .ask_json(
+                    "What kind of video is this?",
+                    &json!({}),
+                    &AskOptions::default()
+                )
+                .unwrap(),
+            json!({"content_type": "podcast"})
+        );
     }
 }

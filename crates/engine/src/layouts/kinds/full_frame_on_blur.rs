@@ -61,7 +61,11 @@ mod tests {
         assert!(zones.captions.bottom() <= 1920.0 - 140.0);
         // A picture as tall as the frame is made smaller so that the captions still have the canvas below it.
         let tall = FullFrameOnBlur
-            .fit(&View { width: 1080.0, height: 1920.0, ..view })
+            .fit(&View {
+                width: 1080.0,
+                height: 1920.0,
+                ..view
+            })
             .unwrap();
         let shown = tall.placement["picture"];
         let zones = FullFrameOnBlur.zones(&[&tall], &settings).unwrap();

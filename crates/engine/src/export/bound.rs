@@ -32,13 +32,19 @@ pub fn unbounded(args: &[String]) -> Vec<String> {
         return found;
     };
     for chain in args[at + 1].split(';') {
-        let starts = ["color=", "gradients=", "nullsrc=", "movie="].iter().any(|source| chain.starts_with(source));
+        let starts = ["color=", "gradients=", "nullsrc=", "movie="]
+            .iter()
+            .any(|source| chain.starts_with(source));
         if starts && !chain.contains("trim=end_frame=") {
             found.push(chain.to_string());
         }
     }
     for (n, arg) in args.iter().enumerate() {
-        if arg == "-loop" && !args[n..(n + 8).min(args.len())].iter().any(|next| next == "-t") {
+        if arg == "-loop"
+            && !args[n..(n + 8).min(args.len())]
+                .iter()
+                .any(|next| next == "-t")
+        {
             found.push(format!("-loop input at {n}"));
         }
     }

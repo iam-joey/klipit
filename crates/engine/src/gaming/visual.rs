@@ -266,9 +266,20 @@ pub fn measure(
 /// The camera's box as pixels of the grey frame: left, top, right and bottom (the right and bottom edges are not inside it).
 pub fn camera_box(camera: Option<Camera>) -> Option<(usize, usize, usize, usize)> {
     camera.map(|c| {
-        let (x0, y0) = ((c.x * WIDTH as f64) as usize, (c.y * HEIGHT as f64) as usize);
-        let (x1, y1) = (((c.x + c.width) * WIDTH as f64).ceil() as usize, ((c.y + c.height) * HEIGHT as f64).ceil() as usize);
-        (x0.min(WIDTH - 1), y0.min(HEIGHT - 1), x1.clamp(x0 + 1, WIDTH), y1.clamp(y0 + 1, HEIGHT))
+        let (x0, y0) = (
+            (c.x * WIDTH as f64) as usize,
+            (c.y * HEIGHT as f64) as usize,
+        );
+        let (x1, y1) = (
+            ((c.x + c.width) * WIDTH as f64).ceil() as usize,
+            ((c.y + c.height) * HEIGHT as f64).ceil() as usize,
+        );
+        (
+            x0.min(WIDTH - 1),
+            y0.min(HEIGHT - 1),
+            x1.clamp(x0 + 1, WIDTH),
+            y1.clamp(y0 + 1, HEIGHT),
+        )
     })
 }
 
@@ -334,7 +345,11 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
             let f = &frames[look * size..(look + 1) * size];
             let from = WIDTH * 45 / 100;
             let steps: Vec<f32> = (from..WIDTH - 1)
-                .map(|x| (0..HEIGHT).filter(|y| f[y * WIDTH + x].abs_diff(f[y * WIDTH + x + 1]) >= 10).count() as f32)
+                .map(|x| {
+                    (0..HEIGHT)
+                        .filter(|y| f[y * WIDTH + x].abs_diff(f[y * WIDTH + x + 1]) >= 10)
+                        .count() as f32
+                })
                 .collect();
             periodic(&steps)
         })
@@ -437,7 +452,14 @@ fn periodic(values: &[f32]) -> f32 {
         return 0.0;
     }
     (4..=24)
-        .map(|lag| centred.iter().zip(&centred[lag.min(centred.len())..]).map(|(a, b)| a * b).sum::<f32>() / zero)
+        .map(|lag| {
+            centred
+                .iter()
+                .zip(&centred[lag.min(centred.len())..])
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                / zero
+        })
         .fold(0.0, f32::max)
 }
 
@@ -498,7 +520,10 @@ mod tests {
         for look in 0..24 {
             flicker.extend(flat(if look % 2 == 0 { 40 } else { 180 }));
         }
-        assert_eq!(read(&flicker, None).iter().map(|s| s.cuts).sum::<f32>(), 0.0);
+        assert_eq!(
+            read(&flicker, None).iter().map(|s| s.cuts).sum::<f32>(),
+            0.0
+        );
     }
 
     #[test]
@@ -521,9 +546,13 @@ mod tests {
     fn a_picture_of_big_blocks_is_blocky_and_a_plain_one_is_not() {
         // 16-pixel blocks of changing brightness in the right of the picture, against smooth noise-free gradients with a few edges.
         let blocks: Vec<u8> = (0..HEIGHT)
-            .flat_map(|y| (0..WIDTH).map(move |x| (((x / 16) * 37 + (y / 16) * 91) % 200) as u8 + 30))
+            .flat_map(|y| {
+                (0..WIDTH).map(move |x| (((x / 16) * 37 + (y / 16) * 91) % 200) as u8 + 30)
+            })
             .collect();
-        let smooth: Vec<u8> = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x / 3 + y / 2) as u8)).collect();
+        let smooth: Vec<u8> = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).map(move |x| (x / 3 + y / 2) as u8))
+            .collect();
         let a = read(&[blocks.clone(), blocks.clone()].concat(), None);
         let b = read(&[smooth.clone(), smooth.clone()].concat(), None);
         assert!(a[0].blocky > 0.7, "{}", a[0].blocky);

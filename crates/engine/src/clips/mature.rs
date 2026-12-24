@@ -32,7 +32,10 @@ pub struct Mature {
 impl Mature {
     /// The stretch as a [`Span`].
     pub fn span(&self) -> Span {
-        Span { start: self.start, end: self.end }
+        Span {
+            start: self.start,
+            end: self.end,
+        }
     }
 }
 
@@ -41,18 +44,36 @@ impl Mature {
 /// neighbours (what is shown in one picture is on the screen round it), plus [`PAD`] on both sides, inside `start..end`; ranges that are close are one. A
 /// picture number that is not one of the pictures is ignored; with none that is, the whole clip is the range (a clip the model calls 18+ without saying where
 /// is blurred everywhere rather than shown).
-pub fn ranges(kind: &str, reason: &str, pictures: &[u32], shown_at: &[f64], start: f64, end: f64) -> Vec<Mature> {
+pub fn ranges(
+    kind: &str,
+    reason: &str,
+    pictures: &[u32],
+    shown_at: &[f64],
+    start: f64,
+    end: f64,
+) -> Vec<Mature> {
     let mut found: Vec<(f64, f64)> = Vec::new();
     for &number in pictures {
-        let Some(index) = (number as usize).checked_sub(1).filter(|index| *index < shown_at.len()) else {
+        let Some(index) = (number as usize)
+            .checked_sub(1)
+            .filter(|index| *index < shown_at.len())
+        else {
             continue;
         };
         let at = shown_at[index];
         // (The first and the last picture have a neighbour on one side only: the other side is as far.)
-        let before = index.checked_sub(1).map(|previous| (at - shown_at[previous]) / 2.0);
+        let before = index
+            .checked_sub(1)
+            .map(|previous| (at - shown_at[previous]) / 2.0);
         let after = shown_at.get(index + 1).map(|next| (next - at) / 2.0);
-        let (before, after) = (before.or(after).unwrap_or(0.0), after.or(before).unwrap_or(0.0));
-        found.push(((at - before - PAD).max(0.0), (at + after + PAD).min(end - start)));
+        let (before, after) = (
+            before.or(after).unwrap_or(0.0),
+            after.or(before).unwrap_or(0.0),
+        );
+        found.push((
+            (at - before - PAD).max(0.0),
+            (at + after + PAD).min(end - start),
+        ));
     }
     if found.is_empty() {
         found.push((0.0, end - start));
@@ -68,7 +89,12 @@ pub fn ranges(kind: &str, reason: &str, pictures: &[u32], shown_at: &[f64], star
     merged
         .into_iter()
         .filter(|(from, to)| to > from)
-        .map(|(from, to)| Mature { start: start + from, end: start + to, kind: kind.to_string(), reason: reason.trim().to_string() })
+        .map(|(from, to)| Mature {
+            start: start + from,
+            end: start + to,
+            kind: kind.to_string(),
+            reason: reason.trim().to_string(),
+        })
         .collect()
 }
 
@@ -89,7 +115,9 @@ impl ClipFile {
 
     /// Whether the source second `at` is blurred.
     pub fn is_blurred_at(&self, at: f64) -> bool {
-        self.blurred_spans().iter().any(|span| at >= span.start && at <= span.end)
+        self.blurred_spans()
+            .iter()
+            .any(|span| at >= span.start && at <= span.end)
     }
 
     /// Turns the blur of the 18+ parts on or off, as one edit that can be undone. A clip with no 18+ parts is not touched. Says whether anything changed.
@@ -112,18 +140,42 @@ mod tests {
         let at = [0.0, 3.0, 6.0, 9.0, 12.0];
         let one = ranges("nudity", " bare ", &[3], &at, 100.0, 113.0);
         // Picture 3 (6 s): halfway to 3 s and to 9 s is 4.5 to 7.5, with 0.5 either side.
-        assert_eq!(one, vec![Mature { start: 104.0, end: 108.0, kind: "nudity".into(), reason: "bare".into() }]);
+        assert_eq!(
+            one,
+            vec![Mature {
+                start: 104.0,
+                end: 108.0,
+                kind: "nudity".into(),
+                reason: "bare".into()
+            }]
+        );
         // The first picture cannot start before the clip, the last cannot end after it.
         let ends = ranges("sexual", "", &[1, 5], &at, 100.0, 112.5);
-        assert_eq!((ends[0].start, ends[0].end, ends[1].start, ends[1].end), (100.0, 102.0, 110.0, 112.5));
+        assert_eq!(
+            (ends[0].start, ends[0].end, ends[1].start, ends[1].end),
+            (100.0, 102.0, 110.0, 112.5)
+        );
         // Pictures next to each other join; ones far apart do not; the order they are named in does not matter.
         let joined = ranges("nudity", "x", &[4, 3], &at, 100.0, 113.0);
         assert_eq!(joined.len(), 1);
         assert_eq!((joined[0].start, joined[0].end), (104.0, 111.0));
-        let apart = ranges("nudity", "x", &[1, 5], &[0.0, 3.0, 6.0, 9.0, 30.0], 100.0, 140.0);
+        let apart = ranges(
+            "nudity",
+            "x",
+            &[1, 5],
+            &[0.0, 3.0, 6.0, 9.0, 30.0],
+            100.0,
+            140.0,
+        );
         assert_eq!(apart.len(), 2);
         // A number that is not a picture is ignored; with no picture left the whole clip is the range.
-        assert_eq!(ranges("nudity", "x", &[0, 9], &at, 100.0, 113.0).iter().map(|r| (r.start, r.end)).collect::<Vec<_>>(), vec![(100.0, 113.0)]);
+        assert_eq!(
+            ranges("nudity", "x", &[0, 9], &at, 100.0, 113.0)
+                .iter()
+                .map(|r| (r.start, r.end))
+                .collect::<Vec<_>>(),
+            vec![(100.0, 113.0)]
+        );
         assert_eq!(ranges("nudity", "x", &[], &at, 100.0, 113.0).len(), 1);
     }
 }

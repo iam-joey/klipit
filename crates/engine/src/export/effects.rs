@@ -485,7 +485,11 @@ pub fn build(
         .map(|effect| {
             let (start, end) = (clock.at(effect.start), clock.at(effect.end));
             let whole_clip = start <= 0.05 && end >= clock.seconds - 0.05;
-            let start = if lead > 0.0 && whole_clip && covers_lead(effect.kind) { -lead } else { start };
+            let start = if lead > 0.0 && whole_clip && covers_lead(effect.kind) {
+                -lead
+            } else {
+                start
+            };
             Placed {
                 effect,
                 start: start - shift,
@@ -592,26 +596,73 @@ mod tests {
     }
 
     #[test]
-    fn with_a_lead_the_bar_and_a_look_start_with_the_video_and_an_effect_of_the_clip_is_that_much_later() {
+    fn with_a_lead_the_bar_and_a_look_start_with_the_video_and_an_effect_of_the_clip_is_that_much_later(
+    ) {
         let mut clip = made();
         clip.effects = vec![
             Effect::new(EffectKind::ProgressBar, 9.88, 16.12),
             Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm")),
             Effect::new(EffectKind::Zoom, 11.0, 11.8),
         ];
-        let with = |window: Option<Window>, lead: f64| build(&clip, &clock(), frame(), &fx(), "bt709", window, lead);
+        let with = |window: Option<Window>, lead: f64| {
+            build(&clip, &clock(), frame(), &fx(), "bt709", window, lead)
+        };
         // The clip is 3.48 s; the bar runs over the lead (2.5 s) and the clip, 5.98 s, and the zoom, 0.64 s into the clip, is at 3.14 s of the video.
         let whole = with(None, 2.5);
-        assert!(whole.bar.as_ref().unwrap().overlay.contains("clip((t-0.00000)/5.98000,0,1)"), "{:?}", whole.bar);
-        assert!(whole.chain.contains("enable='between(t,3.1400,3.9400)'"), "{}", whole.chain);
+        assert!(
+            whole
+                .bar
+                .as_ref()
+                .unwrap()
+                .overlay
+                .contains("clip((t-0.00000)/5.98000,0,1)"),
+            "{:?}",
+            whole.bar
+        );
+        assert!(
+            whole.chain.contains("enable='between(t,3.1400,3.9400)'"),
+            "{}",
+            whole.chain
+        );
         // A stretch of the lead has the bar and no zoom; one of the clip, which starts 0.5 s into it, has the zoom 0.14 s in.
-        let lead = with(Some(Window { shift: -2.5, seconds: 2.5 }), 2.5);
+        let lead = with(
+            Some(Window {
+                shift: -2.5,
+                seconds: 2.5,
+            }),
+            2.5,
+        );
         assert!(lead.bar.is_some() && !lead.chain.contains("perspective"));
-        let later = with(Some(Window { shift: 0.5, seconds: 1.0 }), 2.5);
-        assert!(later.chain.contains("enable='between(t,0.1400,0.9400)'"), "{}", later.chain);
+        let later = with(
+            Some(Window {
+                shift: 0.5,
+                seconds: 1.0,
+            }),
+            2.5,
+        );
+        assert!(
+            later.chain.contains("enable='between(t,0.1400,0.9400)'"),
+            "{}",
+            later.chain
+        );
         // With no lead the same stretch is as it was.
-        assert_eq!(with(Some(Window { shift: 0.5, seconds: 1.0 }), 0.0).chain, later.chain);
-        assert!(with(None, 0.0).bar.as_ref().unwrap().overlay.contains("clip((t-0.00000)/3.48000,0,1)"));
+        assert_eq!(
+            with(
+                Some(Window {
+                    shift: 0.5,
+                    seconds: 1.0
+                }),
+                0.0
+            )
+            .chain,
+            later.chain
+        );
+        assert!(with(None, 0.0)
+            .bar
+            .as_ref()
+            .unwrap()
+            .overlay
+            .contains("clip((t-0.00000)/3.48000,0,1)"));
     }
 
     #[test]
@@ -774,11 +825,22 @@ mod tests {
 
     #[test]
     fn a_flash_that_is_a_cut_is_white_for_whole_frames_and_then_gone() {
-        let out = built(vec![Effect::new(EffectKind::Flash, 15.0, 15.3).with("mode", json!("cut"))]);
+        let out = built(vec![
+            Effect::new(EffectKind::Flash, 15.0, 15.3).with("mode", json!("cut"))
+        ]);
         // 15.0 is 2.36 seconds into the video: frame 59 at 25 a second, white from half a frame before it to half a frame after.
-        assert_eq!(out.chain, "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2.3400,2.3800)'");
-        let two = built(vec![Effect::new(EffectKind::Flash, 15.0, 15.3).with("mode", json!("cut")).with("frames", json!(2))]);
-        assert!(two.chain.contains("between(t,2.3400,2.4200)"), "{}", two.chain);
+        assert_eq!(
+            out.chain,
+            "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2.3400,2.3800)'"
+        );
+        let two = built(vec![Effect::new(EffectKind::Flash, 15.0, 15.3)
+            .with("mode", json!("cut"))
+            .with("frames", json!(2))]);
+        assert!(
+            two.chain.contains("between(t,2.3400,2.4200)"),
+            "{}",
+            two.chain
+        );
     }
 
     #[test]

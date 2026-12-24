@@ -80,8 +80,15 @@ mod tests {
 
     #[test]
     fn a_program_that_did_not_start_fails_the_check() {
-        let tool = |ok| Tool { name: "ffmpeg".into(), ok, version: String::new() };
-        let health = |tools| Health { disk: disk(Some(50.0)), tools };
+        let tool = |ok| Tool {
+            name: "ffmpeg".into(),
+            ok,
+            version: String::new(),
+        };
+        let health = |tools| Health {
+            disk: disk(Some(50.0)),
+            tools,
+        };
         assert!(health(vec![tool(true)]).tools_ok());
         assert!(!health(vec![tool(true), tool(false)]).tools_ok());
     }

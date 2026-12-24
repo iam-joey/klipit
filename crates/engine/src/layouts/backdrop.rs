@@ -85,7 +85,14 @@ impl Tones {
 /// The backdrop of `from` to `to` (seconds of the source video) for a picture that the part shows as `crop` (pixels of the scanned
 /// video) at `shown` on the frame. `None` when the scan holds no colours (a scan from before they were kept) or the picture
 /// covers none of the middle of the frame.
-pub fn backdrop(scan: &Scan, tones: &Tones, from: f64, to: f64, crop: &Area, shown: &Area) -> Option<Backdrop> {
+pub fn backdrop(
+    scan: &Scan,
+    tones: &Tones,
+    from: f64,
+    to: f64,
+    crop: &Area,
+    shown: &Area,
+) -> Option<Backdrop> {
     let looks = &tones.0;
     if looks.is_empty() || to <= from {
         return None;

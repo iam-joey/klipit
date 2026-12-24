@@ -1085,7 +1085,10 @@ pub fn keep_sections_of(folder: &Path, keep: &[(f64, f64)]) -> Result<u64> {
     }
     let (mut freed, before) = (0, manifest.sections.len());
     manifest.sections.retain(|section| {
-        if keep.iter().any(|(from, to)| section.start < *to && section.end > *from) {
+        if keep
+            .iter()
+            .any(|(from, to)| section.start < *to && section.end > *from)
+        {
             return true;
         }
         let file = folder.join(&section.file);
@@ -1314,7 +1317,12 @@ mod tests {
         assert_eq!((count, missing.len()), (3, 1));
         assert_eq!(missing[0], (130.0, 180.0));
         // A 4K frame of a video that is 1080p asks for no more than the video has, which the parts are: nothing is fetched again.
-        assert_eq!(stretches_to_fetch(&manifest, &folder, &ranges, 2160).1.len(), 0);
+        assert_eq!(
+            stretches_to_fetch(&manifest, &folder, &ranges, 2160)
+                .1
+                .len(),
+            0
+        );
         // A taller picture than the parts hold, of a video that has one, is fetched whole.
         let mut uhd = manifest.clone();
         (uhd.info.width, uhd.info.height) = (3840, 2160);
@@ -1560,7 +1568,12 @@ mod tests {
         assert_eq!(load(&folder), Some(manifest.clone()));
         // The parts that hold nothing of what is kept are given back, file and record; the one that holds some of it stays.
         let mut more = manifest.clone();
-        more.sections.push(Section { start: 100.0, end: 140.0, file: "sections/b.mp4".into(), ..manifest.sections[0].clone() });
+        more.sections.push(Section {
+            start: 100.0,
+            end: 140.0,
+            file: "sections/b.mp4".into(),
+            ..manifest.sections[0].clone()
+        });
         std::fs::create_dir_all(folder.join("sections")).unwrap();
         std::fs::write(folder.join("sections/a.mp4"), vec![0u8; 300]).unwrap();
         std::fs::write(folder.join("sections/b.mp4"), vec![0u8; 500]).unwrap();
@@ -1568,20 +1581,44 @@ mod tests {
         assert_eq!(keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(), 500);
         assert!(folder.join("sections/a.mp4").is_file() && !folder.join("sections/b.mp4").exists());
         assert_eq!(load(&folder), Some(manifest.clone()));
-        assert_eq!(keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(), 0, "nothing more to give back");
+        assert_eq!(
+            keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(),
+            0,
+            "nothing more to give back"
+        );
         // A part fetched at 720p to look at a stretch is given back once a 1080p part holds the whole of it; a part nothing taller holds stays.
         let mut tall = manifest.clone();
         tall.sections = vec![
-            Section { max_height: 720, file: "sections/small.mp4".into(), ..manifest.sections[0].clone() },
-            Section { max_height: 1080, start: -5.0, end: 35.0, file: "sections/big.mp4".into(), ..manifest.sections[0].clone() },
-            Section { max_height: 720, start: 200.0, end: 230.0, file: "sections/alone.mp4".into(), ..manifest.sections[0].clone() },
+            Section {
+                max_height: 720,
+                file: "sections/small.mp4".into(),
+                ..manifest.sections[0].clone()
+            },
+            Section {
+                max_height: 1080,
+                start: -5.0,
+                end: 35.0,
+                file: "sections/big.mp4".into(),
+                ..manifest.sections[0].clone()
+            },
+            Section {
+                max_height: 720,
+                start: 200.0,
+                end: 230.0,
+                file: "sections/alone.mp4".into(),
+                ..manifest.sections[0].clone()
+            },
         ];
         for (name, size) in [("small", 100), ("big", 400), ("alone", 50)] {
             std::fs::write(folder.join(format!("sections/{name}.mp4")), vec![0u8; size]).unwrap();
         }
         save(&folder, &tall).unwrap();
         assert_eq!(drop_superseded(&folder).unwrap(), 100);
-        assert!(!folder.join("sections/small.mp4").exists() && folder.join("sections/big.mp4").is_file() && folder.join("sections/alone.mp4").is_file());
+        assert!(
+            !folder.join("sections/small.mp4").exists()
+                && folder.join("sections/big.mp4").is_file()
+                && folder.join("sections/alone.mp4").is_file()
+        );
         assert_eq!(load(&folder).unwrap().sections.len(), 2);
         assert_eq!(drop_superseded(&folder).unwrap(), 0);
         save(&folder, &manifest).unwrap();

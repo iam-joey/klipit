@@ -100,20 +100,63 @@ fn ask_json(
             Some(system) => format!("{system}\n\n{prompt}"),
             None => prompt.to_string(),
         };
-        let mut command = command(&path, workdir, &schema_path, &answer_path, model.as_deref());
-
-        let out = run_stoppable(&mut command, Some(&prompt), options.timeout, options.stop.as_ref().map(crate::export::Cancel::flag)).context("Codex did not answer")?;
-        // Codex's own price is not known here, so only the tokens are kept, and only when it says them in JSON.
-        if let Some(usage) = parse_usage(&format!("{}\n{}", out.stdout, out.stderr)) {
-            prices::report_usage(usage);
+        // A reply that cannot be read is asked for once more before giving up: Codex now and then answers with nothing or with prose.
+        let mut problem = None;
+        for _ in 0..2 {
+            let _ = std::fs::remove_file(&answer_path);
+            let mut command = command(&path, workdir, &schema_path, &answer_path, model.as_deref());
+            let out = run_stoppable(
+                &mut command,
+                Some(&prompt),
+                options.timeout,
+                options.stop.as_ref().map(crate::export::Cancel::flag),
+            )
+            .context("Codex did not answer")?;
+            // Codex's own price is not known here, so only the tokens are kept, and only when it says them in JSON.
+            if let Some(usage) = parse_usage(&format!("{}\n{}", out.stdout, out.stderr)) {
+                prices::report_usage(usage);
+            }
+            let answer = std::fs::read_to_string(&answer_path).unwrap_or_default();
+            if let Some(value) = read_answer(&answer) {
+                return Ok(value);
+            }
+            let said = if answer.trim().is_empty() {
+                format!(
+                    "empty reply ({}): {}",
+                    if out.success { "finished" } else { "failed" },
+                    out.last_error_line()
+                )
+            } else {
+                preview(&answer)
+            };
+            tracing::warn!(said = %said, "Codex answered with something that could not be read");
+            problem = Some(Problem::bad_reply("Codex", ID).detail(said));
         }
-        let Ok(answer) = std::fs::read_to_string(&answer_path) else {
-            return Err(Problem::bad_reply("Codex", ID)
-                .detail(out.last_error_line())
-                .into());
-        };
-        serde_json::from_str(answer.trim()).map_err(|_| Problem::bad_reply("Codex", ID).into())
+        Err(problem.expect("asked at least once").into())
     })
+}
+
+/// The JSON in Codex's last message: the message itself, or the object inside a ```json fence or around other words.
+fn read_answer(answer: &str) -> Option<Value> {
+    let text = answer.trim();
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        return Some(value);
+    }
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    (start < end)
+        .then(|| serde_json::from_str::<Value>(&text[start..=end]).ok())
+        .flatten()
+        .filter(Value::is_object)
+}
+
+fn preview(text: &str) -> String {
+    let text = text.trim();
+    let cut: String = text.chars().take(300).collect();
+    if cut.len() < text.len() {
+        format!("{cut}…")
+    } else {
+        cut
+    }
 }
 
 /// The tokens a request used, when `codex` printed them as JSON (a line with a `usage` object, as its `--json` events have). The
@@ -179,6 +222,24 @@ mod tests {
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+    }
+
+    #[test]
+    fn an_answer_in_a_fence_or_with_words_around_it_is_still_read() {
+        assert_eq!(
+            read_answer("{\"clips\":[]}"),
+            Some(serde_json::json!({"clips": []}))
+        );
+        assert_eq!(
+            read_answer("```json\n{\"clips\":[]}\n```"),
+            Some(serde_json::json!({"clips": []}))
+        );
+        assert_eq!(
+            read_answer("Here you go: {\"clips\":[1]} done"),
+            Some(serde_json::json!({"clips": [1]}))
+        );
+        assert_eq!(read_answer(""), None);
+        assert_eq!(read_answer("I could not find any clips."), None);
     }
 
     #[test]

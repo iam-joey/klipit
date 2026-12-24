@@ -51,10 +51,14 @@ pub fn evidence(signals: &Signals, joke: &Joke) -> Evidence {
         }
     }
     let audio = &signals.audio;
-    let (from, to) = (((joke.end - 1.0).max(0.0)) as usize, ((joke.end + 4.0) as usize).min(audio.laugh.len()));
+    let (from, to) = (
+        ((joke.end - 1.0).max(0.0)) as usize,
+        ((joke.end + 4.0) as usize).min(audio.laugh.len()),
+    );
     if from < to {
         let weight = signals.lag.map_or(1.0, |lag| lag.signs[3]);
-        found.laughs = (audio.laugh[from..to].iter().copied().fold(0.0f32, f32::max) * weight).clamp(0.0, 1.0);
+        found.laughs =
+            (audio.laugh[from..to].iter().copied().fold(0.0f32, f32::max) * weight).clamp(0.0, 1.0);
     }
     found
 }
@@ -62,15 +66,31 @@ pub fn evidence(signals: &Signals, joke: &Joke) -> Evidence {
 /// The points the model's score and the evidence give a pick, with the reason in words.
 pub fn points(joke: &Joke, evidence: &Evidence) -> (f32, String) {
     let model = (f32::from(joke.laugh) - MIDDLE) * 0.3;
-    let crowd = if evidence.has_chat { 1.0 * evidence.chat } else { 0.0 };
+    let crowd = if evidence.has_chat {
+        1.0 * evidence.chat
+    } else {
+        0.0
+    };
     let laugh = 0.5 * evidence.laughs;
     // A joke of the words is worth more when the chat bears it out; a chat that is silent about a joke rated high takes a little off.
-    let silent = if evidence.has_chat && evidence.chat < 0.05 && joke.laugh >= 7 { -0.3 } else { 0.0 };
+    let silent = if evidence.has_chat && evidence.chat < 0.05 && joke.laugh >= 7 {
+        -0.3
+    } else {
+        0.0
+    };
     let total = (model + crowd + laugh + silent).clamp(-MOST_DOWN, MOST_UP);
-    let mut said = vec![format!("{} {}/10: \"{}\"", kind_word(joke.kind), joke.laugh, short(&joke.line))];
+    let mut said = vec![format!(
+        "{} {}/10: \"{}\"",
+        kind_word(joke.kind),
+        joke.laugh,
+        short(&joke.line)
+    )];
     if evidence.has_chat {
         if evidence.chat > 0.05 {
-            said.push(format!("chat laughs {:.0}% at the stream's delay after it", 100.0 * evidence.chat_share));
+            said.push(format!(
+                "chat laughs {:.0}% at the stream's delay after it",
+                100.0 * evidence.chat_share
+            ));
         } else {
             said.push("the chat does not laugh at it".to_string());
         }
@@ -149,7 +169,8 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
-            looked: None, ..Default::default()
+            looked: None,
+            ..Default::default()
         }
     }
 
@@ -177,14 +198,18 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_that_laughs_at_the_stream_delay_after_the_line_adds_points_and_a_silent_one_takes_a_little_off() {
+    fn a_chat_that_laughs_at_the_stream_delay_after_the_line_adds_points_and_a_silent_one_takes_a_little_off(
+    ) {
         let joke = joke(8, 60.0);
         let loud = with_chat(signals(Some(61)), true);
         let silent = with_chat(signals(None), false);
         let (up, reason) = points(&joke, &evidence(&loud, &joke));
         let (down, said) = points(&joke, &evidence(&silent, &joke));
         assert!(up > 1.5 && down < up - 1.0, "{up} {down}");
-        assert!(reason.contains("chat laughs") && reason.contains("streamer laughs"), "{reason}");
+        assert!(
+            reason.contains("chat laughs") && reason.contains("streamer laughs"),
+            "{reason}"
+        );
         assert!(said.contains("does not laugh"), "{said}");
     }
 
@@ -209,8 +234,23 @@ mod tests {
         let bare = a_pick_scored(100.0, 130.0, 6.0);
         let mut picks = vec![quiet, funny, bare];
         apply(&mut picks, &signals);
-        assert_eq!(picks[0].start, 50.0, "{:?}", picks.iter().map(|p| (p.start, p.total)).collect::<Vec<_>>());
-        assert!(picks[0].adjustments.last().unwrap().reason.starts_with("funny:"));
-        assert!(picks.iter().find(|p| p.start == 100.0).unwrap().adjustments.is_empty());
+        assert_eq!(
+            picks[0].start,
+            50.0,
+            "{:?}",
+            picks.iter().map(|p| (p.start, p.total)).collect::<Vec<_>>()
+        );
+        assert!(picks[0]
+            .adjustments
+            .last()
+            .unwrap()
+            .reason
+            .starts_with("funny:"));
+        assert!(picks
+            .iter()
+            .find(|p| p.start == 100.0)
+            .unwrap()
+            .adjustments
+            .is_empty());
     }
 }

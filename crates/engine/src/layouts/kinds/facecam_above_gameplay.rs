@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{
+    made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
+};
 use crate::clips::Shape;
 
 pub struct FacecamAboveGameplay;
@@ -37,12 +39,20 @@ impl Layout for FacecamAboveGameplay {
             return Err(Reason::TooSmall);
         }
         // With the padding of a card the pictures are as much narrower, and start that far down.
-        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+        let (left, wide) = (
+            f64::from(view.settings.zones.inset),
+            picture_width(&view.settings.zones),
+        );
         let panel_height = (wide * border.height / border.width)
             .min(f64::from(rules.face_tallest))
             .round();
         let face_crop = trimmed(&camera, panel_height * border.width / wide);
-        let face_panel = Area::new(left, f64::from(rules.face_top).max(left), wide, panel_height);
+        let face_panel = Area::new(
+            left,
+            f64::from(rules.face_top).max(left),
+            wide,
+            panel_height,
+        );
         let game_panel = Area::new(
             left,
             face_panel.bottom(),
@@ -89,7 +99,12 @@ impl Layout for FacecamAboveGameplay {
         Some(Zones {
             title: seam_title(&fit.placement["face"], zones, &fit.clear),
             // On the empty canvas under the game, so the game's own subtitles are never covered.
-            captions: Area::new(side, game.bottom() + gap, wide, f64::from(rules.captions_height)),
+            captions: Area::new(
+                side,
+                game.bottom() + gap,
+                wide,
+                f64::from(rules.captions_height),
+            ),
         })
     }
 }
@@ -99,7 +114,10 @@ impl Layout for FacecamAboveGameplay {
 pub fn seam_title(above: &Area, zones: &super::super::settings::Zones, faces: &[Area]) -> Area {
     let height = f64::from(zones.title_height) + 40.0;
     let centred = (above.bottom() - height / 2.0).max(0.0);
-    let clear_of_faces = faces.iter().map(|face| face.bottom() + FACE_GAP).fold(centred, f64::max);
+    let clear_of_faces = faces
+        .iter()
+        .map(|face| face.bottom() + FACE_GAP)
+        .fold(centred, f64::max);
     Area::new(
         f64::from(zones.side),
         clear_of_faces.min(above.bottom()),
@@ -125,7 +143,11 @@ pub(super) fn game_crop_for(camera: &Camera, view: &View, shape: f64) -> Area {
 /// made shorter, from its bottom edge up) when the line is wider than the crop is. With a cut-out the crop may take in the cut-out, so it has no side to keep to.
 pub(super) fn game_crop_and_panel(camera: &Camera, view: &View, panel: Area) -> (Area, Area) {
     let crop = game_crop_for(camera, view, panel.width / panel.height);
-    let limit = if camera.cutout { Area::new(0.0, 0.0, 0.0, 0.0) } else { camera.border };
+    let limit = if camera.cutout {
+        Area::new(0.0, 0.0, 0.0, 0.0)
+    } else {
+        camera.border
+    };
     match camera.subtitles {
         Some(span) => with_subtitles(crop, panel, &limit, span, view.width),
         None => (crop, panel),
@@ -207,7 +229,14 @@ const MIDDLE_IN: f64 = 0.22;
 /// at most a quarter of the cut-out's width is in it and the middle of the picture is still [`MIDDLE_IN`] of the crop's width from the edge.
 pub(super) fn game_centred(cutout: &Area, width: f64, height: f64, shape: f64) -> Area {
     let crop_width = ((height * shape).min(width) / 2.0).floor() * 2.0;
-    let (crop_height, middle) = (if crop_width >= width { (width / shape / 2.0).floor() * 2.0 } else { height }, width / 2.0);
+    let (crop_height, middle) = (
+        if crop_width >= width {
+            (width / shape / 2.0).floor() * 2.0
+        } else {
+            height
+        },
+        width / 2.0,
+    );
     let centred = middle - crop_width / 2.0;
     let left = if cutout.x + cutout.width / 2.0 <= middle {
         // The cut-out is at the left: the crop starts to its right, but never so far that the middle is nearer than MIDDLE_IN to the edge.
@@ -235,7 +264,13 @@ const SUBTITLE_MARGIN: f64 = 0.02;
 /// when it is narrow enough for it; a line that is wider than the crop widens it, so that the crop is wider than the panel is, and the
 /// panel is made as much shorter (it stays under the seam, and its sides do not move). Nothing is drawn over the line and nothing is blurred.
 /// A line that runs behind the camera (a cut-out streamer stands in front of it) is held as far as the limits allow.
-pub(super) fn with_subtitles(crop: Area, panel: Area, camera: &Area, span: (f64, f64), width: f64) -> (Area, Area) {
+pub(super) fn with_subtitles(
+    crop: Area,
+    panel: Area,
+    camera: &Area,
+    span: (f64, f64),
+    width: f64,
+) -> (Area, Area) {
     let margin = SUBTITLE_MARGIN * width;
     // How far left and right the crop may go: not into the camera where the crop and the camera share rows.
     let shares_rows = crop.y < camera.bottom() && crop.bottom() > camera.y;
@@ -248,7 +283,10 @@ pub(super) fn with_subtitles(crop: Area, panel: Area, camera: &Area, span: (f64,
     } else {
         (0.0, width)
     };
-    let (want_left, want_right) = ((span.0 - margin).max(lowest), (span.1 + margin).min(highest));
+    let (want_left, want_right) = (
+        (span.0 - margin).max(lowest),
+        (span.1 + margin).min(highest),
+    );
     if want_right - want_left <= 1.0 {
         return (crop, panel);
     }
@@ -259,13 +297,25 @@ pub(super) fn with_subtitles(crop: Area, panel: Area, camera: &Area, span: (f64,
     let needed = want_right - want_left;
     let (x, crop_width) = if needed <= crop.width {
         // Moved: as little as holds the line.
-        ((crop.x).clamp(want_right - crop.width, want_left).clamp(lowest, highest - crop.width), crop.width)
+        (
+            (crop.x)
+                .clamp(want_right - crop.width, want_left)
+                .clamp(lowest, highest - crop.width),
+            crop.width,
+        )
     } else {
         (want_left, needed.min(highest - lowest))
     };
-    let widened = Area::new(x.round(), crop.y, (crop_width / 2.0).floor() * 2.0, crop.height);
+    let widened = Area::new(
+        x.round(),
+        crop.y,
+        (crop_width / 2.0).floor() * 2.0,
+        crop.height,
+    );
     // The panel has the crop's shape: as wide as it was, as tall as the crop's shape makes it, under the seam.
-    let height = (panel.width * widened.height / widened.width).min(panel.height).round();
+    let height = (panel.width * widened.height / widened.width)
+        .min(panel.height)
+        .round();
     (widened, Area::new(panel.x, panel.y, panel.width, height))
 }
 
@@ -309,29 +359,46 @@ mod tests {
     }
 
     #[test]
-    fn a_cutout_streamer_leaves_the_games_middle_in_the_panel_with_a_quarter_of_the_cutout_at_most() {
+    fn a_cutout_streamer_leaves_the_games_middle_in_the_panel_with_a_quarter_of_the_cutout_at_most()
+    {
         let settings = settings();
         // Carry: the cut-out is at the lower left, 17% to 44% across; the game's character stands in the middle of the picture.
         let mut cam = camera(Area::new(318.0, 740.0, 516.0, 340.0));
         cam.cutout = true;
-        let fit = FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap();
+        let fit = FacecamAboveGameplay
+            .fit(&view(&settings, Some(cam)))
+            .unwrap();
         let game = fit.crops["game"];
         let cutout_right = 834.0;
         // The middle of the picture, and a character's width either side of it, are in the crop: not cut off at its edge.
-        assert!(game.x < 960.0 - 200.0 && game.right() > 960.0 + 200.0, "{game:?}");
+        assert!(
+            game.x < 960.0 - 200.0 && game.right() > 960.0 + 200.0,
+            "{game:?}"
+        );
         // No more than a quarter of the cut-out's width (129 px) is in the crop.
         assert!(cutout_right - game.x <= 0.25 * 516.0 + 2.0, "{game:?}");
         assert_eq!((game.y, game.height), (0.0, 1080.0));
         // The same camera not cut out: the game is taken from beside it, as before, and starts at its edge.
         let mut beside = camera(Area::new(318.0, 740.0, 516.0, 340.0));
         beside.cutout = false;
-        let old = FacecamAboveGameplay.fit(&view(&settings, Some(beside))).unwrap().crops["game"];
+        let old = FacecamAboveGameplay
+            .fit(&view(&settings, Some(beside)))
+            .unwrap()
+            .crops["game"];
         assert!(old.x >= 834.0 - 1.0, "{old:?}");
         // A cut-out at the right goes the other way.
         let mut right = camera(Area::new(1086.0, 740.0, 516.0, 340.0));
         right.cutout = true;
-        let mirrored = FacecamAboveGameplay.fit(&view(&settings, Some(right))).unwrap().crops["game"];
-        assert!(mirrored.x < 960.0 - 200.0 && mirrored.right() > 960.0 + 200.0 && mirrored.right() - 1086.0 <= 129.0 + 2.0, "{mirrored:?}");
+        let mirrored = FacecamAboveGameplay
+            .fit(&view(&settings, Some(right)))
+            .unwrap()
+            .crops["game"];
+        assert!(
+            mirrored.x < 960.0 - 200.0
+                && mirrored.right() > 960.0 + 200.0
+                && mirrored.right() - 1086.0 <= 129.0 + 2.0,
+            "{mirrored:?}"
+        );
     }
 
     #[test]
@@ -340,7 +407,10 @@ mod tests {
         let camera = Some(camera(Area::new(0.0, 472.0, 388.0, 218.0)));
         for shape in [crate::clips::Shape::Square, crate::clips::Shape::Portrait] {
             let tuned = settings.for_look(crate::layouts::settings::Tuning::of(shape));
-            assert_eq!(FacecamAboveGameplay.fit(&view(&tuned, camera)).unwrap_err(), Reason::OtherShape);
+            assert_eq!(
+                FacecamAboveGameplay.fit(&view(&tuned, camera)).unwrap_err(),
+                Reason::OtherShape
+            );
         }
         assert!(FacecamAboveGameplay.fit(&view(&settings, camera)).is_ok());
     }
@@ -365,13 +435,16 @@ mod tests {
     }
 
     #[test]
-    fn a_subtitle_wider_than_the_crop_widens_it_and_shortens_the_panel_and_a_narrow_one_only_moves_it() {
+    fn a_subtitle_wider_than_the_crop_widens_it_and_shortens_the_panel_and_a_narrow_one_only_moves_it(
+    ) {
         let settings = settings();
         let border = Area::new(0.0, 472.0, 388.0, 218.0);
         let with = |span: Option<(f64, f64)>| {
             let mut cam = camera(border);
             cam.subtitles = span;
-            FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap()
+            FacecamAboveGameplay
+                .fit(&view(&settings, Some(cam)))
+                .unwrap()
         };
         let plain = with(None);
         // The crop of the plain fit is 1166 pixels of the 1920 wide picture (as much as the panel's shape takes), from x 388.
@@ -380,16 +453,27 @@ mod tests {
         let wide = with(Some((335.0, 1585.0)));
         let crop = wide.crops["game"];
         assert!(crop.x <= 335.0 + 1e-9 || crop.x == 388.0, "{crop:?}");
-        assert!(crop.x >= 388.0 - 1e-9, "the crop never takes in the camera: {crop:?}");
+        assert!(
+            crop.x >= 388.0 - 1e-9,
+            "the crop never takes in the camera: {crop:?}"
+        );
         assert!(crop.right() >= 1585.0 + 0.01 * 1920.0 - 1.0, "{crop:?}");
-        assert!(crop.width > base.width && wide.placement["game"].height < plain.placement["game"].height);
+        assert!(
+            crop.width > base.width
+                && wide.placement["game"].height < plain.placement["game"].height
+        );
         assert_eq!((crop.y, crop.height), (base.y, base.height));
         assert_eq!(wide.placement["game"].y, plain.placement["game"].y);
         // A narrow line that is already inside the crop changes nothing; one inside the picture but outside the crop moves it.
         assert_eq!(with(Some((700.0, 1200.0))).crops["game"], base);
         let moved = with(Some((1100.0, 1500.0)));
         assert_eq!(moved.crops["game"].width, base.width);
-        assert!(moved.crops["game"].right() >= 1500.0 + 0.01 * 1920.0 - 1.0 || moved.crops["game"].right() == 1920.0, "{:?}", moved.crops["game"]);
+        assert!(
+            moved.crops["game"].right() >= 1500.0 + 0.01 * 1920.0 - 1.0
+                || moved.crops["game"].right() == 1920.0,
+            "{:?}",
+            moved.crops["game"]
+        );
         // A line that begins behind the camera: held from the camera's edge on, not shown twice.
         let behind = with(Some((100.0, 1500.0)));
         assert!(behind.crops["game"].x >= 388.0 - 1e-9);
@@ -435,13 +519,31 @@ mod tests {
     }
 
     #[test]
-    fn a_small_box_of_a_camera_345_pixels_wide_is_shown_enlarged_3_1_times_and_one_under_270_is_refused() {
+    fn a_small_box_of_a_camera_345_pixels_wide_is_shown_enlarged_3_1_times_and_one_under_270_is_refused(
+    ) {
         let settings = settings();
         // The Kai Cenat stream: a camera 0.18 of a 1920 picture wide, at the left edge. Its pixels are the video's own, so the enlargement is real: 1080 / 345.
-        let small = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 345.0, 191.0))))).unwrap();
-        assert!((small.enlargement - 1080.0 / 345.0).abs() < 1e-9, "{}", small.enlargement);
-        let smaller = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 269.0, 150.0))))).unwrap_err();
-        assert!(matches!(smaller, Reason::TooBig { most, .. } if most == 4.0), "{smaller:?}");
+        let small = FacecamAboveGameplay
+            .fit(&view(
+                &settings,
+                Some(camera(Area::new(0.0, 428.0, 345.0, 191.0))),
+            ))
+            .unwrap();
+        assert!(
+            (small.enlargement - 1080.0 / 345.0).abs() < 1e-9,
+            "{}",
+            small.enlargement
+        );
+        let smaller = FacecamAboveGameplay
+            .fit(&view(
+                &settings,
+                Some(camera(Area::new(0.0, 428.0, 269.0, 150.0))),
+            ))
+            .unwrap_err();
+        assert!(
+            matches!(smaller, Reason::TooBig { most, .. } if most == 4.0),
+            "{smaller:?}"
+        );
     }
 
     #[test]
@@ -456,17 +558,27 @@ mod tests {
         let zones = FacecamAboveGameplay.zones(&[&fit], &settings).unwrap();
         let seam = fit.placement["face"].bottom();
         let middle = zones.title.y + zones.title.height / 2.0;
-        assert!((middle - seam).abs() < 1.0, "the title zone is centred on the seam at {seam}: {:?}", zones.title);
+        assert!(
+            (middle - seam).abs() < 1.0,
+            "the title zone is centred on the seam at {seam}: {:?}",
+            zones.title
+        );
         assert_eq!(fit.placement["game"].y, seam);
         assert!(zones.captions.y >= fit.placement["game"].bottom());
         assert!(zones.captions.bottom() <= 1920.0);
     }
 
     #[test]
-    fn the_camera_panel_is_37_percent_of_the_frame_at_most_and_the_game_ends_where_the_app_buttons_begin() {
+    fn the_camera_panel_is_37_percent_of_the_frame_at_most_and_the_game_ends_where_the_app_buttons_begin(
+    ) {
         let settings = settings();
         // A 4 : 3 camera would be 810 tall at the frame's width: it is trimmed to 710 (37%).
-        let fit = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(1440.0, 0.0, 480.0, 360.0))))).unwrap();
+        let fit = FacecamAboveGameplay
+            .fit(&view(
+                &settings,
+                Some(camera(Area::new(1440.0, 0.0, 480.0, 360.0))),
+            ))
+            .unwrap();
         assert_eq!(fit.placement["face"].height, 710.0);
         assert_eq!(fit.placement["game"].bottom(), 1710.0);
         assert!((fit.placement["face"].height / 1920.0 - 0.37).abs() < 0.005);

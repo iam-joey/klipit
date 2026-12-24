@@ -50,7 +50,9 @@ pub enum Checked {
 fn loud_second_at_the_end(signals: &Signals, end: f64) -> Option<usize> {
     let audio = &signals.audio;
     let flagged = |second: usize| {
-        [&audio.loud, &audio.scream, &audio.laugh, &audio.burst].iter().any(|track| track.get(second).is_some_and(|value| *value >= FLAGGED))
+        [&audio.loud, &audio.scream, &audio.laugh, &audio.burst]
+            .iter()
+            .any(|track| track.get(second).is_some_and(|value| *value >= FLAGGED))
     };
     let at = end.max(0.0) as usize;
     (at..=at + 1).find(|second| flagged(*second) && *second as f64 + 1.0 > end + 0.3)
@@ -61,12 +63,30 @@ fn loud_second_at_the_end(signals: &Signals, end: f64) -> Option<usize> {
 /// never earlier than the end of the sentence the picker closed on. A sentence that holds a punch line (`punches`: the joke's line and the
 /// marked punchlines) is never cut, whatever it is. `None` when the end is fine, or when going back would leave the clip under the least
 /// a clip may be.
-fn back_to_the_outcome(transcript: &Transcript, start: f64, end: f64, until: f64, punches: &[f64]) -> Option<f64> {
+fn back_to_the_outcome(
+    transcript: &Transcript,
+    start: f64,
+    end: f64,
+    until: f64,
+    punches: &[f64],
+) -> Option<f64> {
     let sentences = &transcript.sentences;
-    let closing = sentences.iter().rposition(|sentence| sentence.start < until - 0.05)?;
-    let held = sentences.iter().rposition(|sentence| sentence.start < end - 0.3)?;
-    let holds_a_punch = |at: usize| punches.iter().any(|punch| *punch >= sentences[at].start - 0.05 && *punch <= sentences[at].end + 0.5);
-    let wrong = |at: usize| at > closing && !holds_a_punch(at) && (is_question(&sentences[at].text) || starts_the_next_thing(&sentences[at].text));
+    let closing = sentences
+        .iter()
+        .rposition(|sentence| sentence.start < until - 0.05)?;
+    let held = sentences
+        .iter()
+        .rposition(|sentence| sentence.start < end - 0.3)?;
+    let holds_a_punch = |at: usize| {
+        punches
+            .iter()
+            .any(|punch| *punch >= sentences[at].start - 0.05 && *punch <= sentences[at].end + 0.5)
+    };
+    let wrong = |at: usize| {
+        at > closing
+            && !holds_a_punch(at)
+            && (is_question(&sentences[at].text) || starts_the_next_thing(&sentences[at].text))
+    };
     if held <= closing || !wrong(held) {
         return None;
     }
@@ -75,41 +95,85 @@ fn back_to_the_outcome(transcript: &Transcript, start: f64, end: f64, until: f64
         last -= 1;
     }
     let sentence = &sentences[last];
-    let word = transcript.words.get(sentence.first_word + sentence.word_count.saturating_sub(1)).filter(|word| (word.end - sentence.end).abs() < 1.5)?;
-    let quiet = transcript.words.get(sentence.first_word + sentence.word_count).map_or(9.0, |next| next.start - word.end);
+    let word = transcript
+        .words
+        .get(sentence.first_word + sentence.word_count.saturating_sub(1))
+        .filter(|word| (word.end - sentence.end).abs() < 1.5)?;
+    let quiet = transcript
+        .words
+        .get(sentence.first_word + sentence.word_count)
+        .map_or(9.0, |next| next.start - word.end);
     let back = word.end + 0.35f64.min((quiet - 0.06).max(0.0));
     (back < end - 0.05 && back - start >= shortest_kept()).then_some(back)
 }
 
 /// Checks the cut of `pick` (see the module's notes) and mends it. `dead` says whether a second of the stream is a pause screen, a menu
 /// or a map. What was done is told in the pick's adjustments, with no points.
-pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>, dead: &dyn Fn(f64) -> bool, duration: f64) -> Checked {
+pub fn check(
+    pick: &mut Pick,
+    transcript: &Transcript,
+    signals: Option<&Signals>,
+    dead: &dyn Fn(f64) -> bool,
+    duration: f64,
+) -> Checked {
     let (was_start, was_end) = (pick.start, pick.end);
-    let moment = pick.peak_at.map(|share| pick.start + f64::from(share) * (pick.end - pick.start));
+    let moment = pick
+        .peak_at
+        .map(|share| pick.start + f64::from(share) * (pick.end - pick.start));
     let at = moment.unwrap_or((pick.start + pick.end) / 2.0);
     let (mut start, mut end) = (pick.start, pick.end);
     let mut said: Vec<String> = Vec::new();
     // 1. The picker's punch line is inside the cut.
-    let line = pick.joke.as_ref().filter(|joke| joke.end > joke.start).map(|joke| (joke.start, joke.end));
+    let line = pick
+        .joke
+        .as_ref()
+        .filter(|joke| joke.end > joke.start)
+        .map(|joke| (joke.start, joke.end));
     if let Some((line_start, line_end)) = line {
         if line_start < start + 0.2 {
             // The start of the sentence the line is in, else a place to start a beat before the line.
             let low = (line_start - 10.0).max(0.0);
-            let sentence = transcript.sentences.iter().map(|s| s.start).filter(|at| *at >= low && *at <= line_start + 0.05).max_by(f64::total_cmp);
-            start = sentence.unwrap_or_else(|| start_near(line_start - 2.0, low, line_start - BEFORE_LINE, &transcript.sentences, &transcript.words).min(line_start).max(low));
+            let sentence = transcript
+                .sentences
+                .iter()
+                .map(|s| s.start)
+                .filter(|at| *at >= low && *at <= line_start + 0.05)
+                .max_by(f64::total_cmp);
+            start = sentence.unwrap_or_else(|| {
+                start_near(
+                    line_start - 2.0,
+                    low,
+                    line_start - BEFORE_LINE,
+                    &transcript.sentences,
+                    &transcript.words,
+                )
+                .min(line_start)
+                .max(low)
+            });
             said.push(format!("the picker's punch line (\"{}\") began before the clip did: the start is {start:.1} s (it was {was_start:.1})", pick.joke.as_ref().map_or("", |joke| joke.line.as_str())));
         }
         if line_end > end - 0.05 {
-            end = end_from(line_end, line_end + REACH, transcript, dead).unwrap_or(line_end + 0.15).min(duration);
+            end = end_from(line_end, line_end + REACH, transcript, dead)
+                .unwrap_or(line_end + 0.15)
+                .min(duration);
             said.push(format!("the picker's punch line (\"{}\") was after the clip's end: the end is {end:.1} s (it was {was_end:.1})", pick.joke.as_ref().map_or("", |joke| joke.line.as_str())));
         }
     }
     // 2. The clip does not stop just before a shout or a laugh: the end goes past it, to where a line is finished.
     if let Some(signals) = signals {
         for _ in 0..2 {
-            let Some(second) = loud_second_at_the_end(signals, end) else { break };
+            let Some(second) = loud_second_at_the_end(signals, end) else {
+                break;
+            };
             let from = second as f64 + 1.0;
-            let Some(later) = end_from(from, (from + REACH).min(duration).min(start + longest()), transcript, dead) else { break };
+            let Some(later) = end_from(
+                from,
+                (from + REACH).min(duration).min(start + longest()),
+                transcript,
+                dead,
+            ) else {
+                break;
+            };
             if later <= end + 0.05 {
                 break;
             }
@@ -122,9 +186,20 @@ pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>
     // end is then the picker's own outcome and is not grown again by the next step.
     let mut closed_on_the_outcome = false;
     // (Not when the stand-alone pass chose the end on a question on purpose, because the action had not landed before it.)
-    let on_purpose = pick.adjustments.iter().any(|adjustment| adjustment.reason.contains(super::standalone::QUESTION_END));
-    if let Some(until) = pick.story.as_ref().map(|story| story.until).filter(|until| *until > start && !on_purpose) {
-        let back = back_to_the_outcome(transcript, start, end, until, &punches(pick)).filter(|back| back - start >= short_needs_punch() || ends_on_its_punch(pick, start, *back, moment));
+    let on_purpose = pick
+        .adjustments
+        .iter()
+        .any(|adjustment| adjustment.reason.contains(super::standalone::QUESTION_END));
+    if let Some(until) = pick
+        .story
+        .as_ref()
+        .map(|story| story.until)
+        .filter(|until| *until > start && !on_purpose)
+    {
+        let back =
+            back_to_the_outcome(transcript, start, end, until, &punches(pick)).filter(|back| {
+                back - start >= short_needs_punch() || ends_on_its_punch(pick, start, *back, moment)
+            });
         if let Some(back) = back {
             said.push(format!("the clip ended on a question or on the line that begins the next thing, after the outcome the picker closed on ({until:.1} s): the end is {back:.1} s (it was {end:.1})"));
             end = back;
@@ -132,15 +207,28 @@ pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>
         }
     }
     // 4. A short clip stays only when it is one beat that ends on its punch; another is grown to the next finished outcome.
-    if !closed_on_the_outcome && end - start < short_needs_punch() && !ends_on_its_punch(pick, start, end, moment) {
+    if !closed_on_the_outcome
+        && end - start < short_needs_punch()
+        && !ends_on_its_punch(pick, start, end, moment)
+    {
         // Only as far as the stream was written down: what follows a hole in the transcript is not known, and is not grown into.
-        let known = (transcribed_until(&transcript.words, (end - 2.0).max(start)) + 0.5).min(duration);
+        let known =
+            (transcribed_until(&transcript.words, (end - 2.0).max(start)) + 0.5).min(duration);
         let until = (end + MOST_GROWN).min(start + longest()).min(known);
         // The end the picker gave the outcome, when the cut stops short of it; else the next finished line that makes the clip long enough.
-        let told = pick.story.as_ref().map(|story| story.until).filter(|told| *told > end + 1.0 && *told <= until && *told - start >= short_needs_punch());
+        let told = pick.story.as_ref().map(|story| story.until).filter(|told| {
+            *told > end + 1.0 && *told <= until && *told - start >= short_needs_punch()
+        });
         let grown = told
             .and_then(|told| end_from(told - 0.05, until, transcript, dead))
-            .or_else(|| end_from((end + 1.0).max(start + short_needs_punch()), until, transcript, dead));
+            .or_else(|| {
+                end_from(
+                    (end + 1.0).max(start + short_needs_punch()),
+                    until,
+                    transcript,
+                    dead,
+                )
+            });
         match grown {
             Some(later) => {
                 said.push(format!("{:.0} s long and not ending on its punch: grown to the next finished line, the end is {later:.1} s (it was {end:.1})", end - start));
@@ -154,11 +242,23 @@ pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>
     }
     // Never over the longest: the setup gives way, to the start of a sentence, but not the punch line.
     if end - start > longest() {
-        let latest = line.map_or(f64::MAX, |(line_start, _)| line_start - BEFORE_LINE).min(at - 3.0);
-        let later = start_near(end - longest(), end - longest(), end - longest() + 5.0, &transcript.sentences, &transcript.words).max(end - longest());
+        let latest = line
+            .map_or(f64::MAX, |(line_start, _)| line_start - BEFORE_LINE)
+            .min(at - 3.0);
+        let later = start_near(
+            end - longest(),
+            end - longest(),
+            end - longest() + 5.0,
+            &transcript.sentences,
+            &transcript.words,
+        )
+        .max(end - longest());
         start = later.min(latest).max(start);
         end = end.min(start + longest());
-        said.push(format!("brought inside {:.0} s: the start is {start:.1} s", longest()));
+        said.push(format!(
+            "brought inside {:.0} s: the start is {start:.1} s",
+            longest()
+        ));
     }
     if said.is_empty() {
         return Checked::Fine;
@@ -169,21 +269,31 @@ pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>
 }
 
 fn note(pick: &mut Pick, text: String) {
-    pick.adjustments.push(Adjustment { points: 0.0, reason: format!("{MARK} {text}") });
+    pick.adjustments.push(Adjustment {
+        points: 0.0,
+        reason: format!("{MARK} {text}"),
+    });
 }
 
 /// Checks every pick of `picks` (see [`check`]) and takes out those that are not clips. Returns how many were moved and how many dropped.
-pub fn apply(picks: &mut Vec<Pick>, transcript: &Transcript, signals: Option<&Signals>, duration: f64) -> (usize, usize) {
+pub fn apply(
+    picks: &mut Vec<Pick>,
+    transcript: &Transcript,
+    signals: Option<&Signals>,
+    duration: f64,
+) -> (usize, usize) {
     let dead = super::gate::dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
     let (mut moved, before) = (0, picks.len());
-    picks.retain_mut(|pick| match check(pick, transcript, signals, &dead, duration) {
-        Checked::Fine => true,
-        Checked::Moved => {
-            moved += 1;
-            true
-        }
-        Checked::Drop => false,
-    });
+    picks.retain_mut(
+        |pick| match check(pick, transcript, signals, &dead, duration) {
+            Checked::Fine => true,
+            Checked::Moved => {
+                moved += 1;
+                true
+            }
+            Checked::Drop => false,
+        },
+    );
     (moved, before - picks.len())
 }
 
@@ -202,15 +312,39 @@ mod tests {
             let first = words.len();
             for w in 0..8 {
                 let start = s as f64 * 5.0 + w as f64 * 0.45;
-                words.push(Word { text: if w == 7 { "end.".into() } else { "w".into() }, start, end: start + 0.4, confidence: 0.9 });
+                words.push(Word {
+                    text: if w == 7 { "end.".into() } else { "w".into() },
+                    start,
+                    end: start + 0.4,
+                    confidence: 0.9,
+                });
             }
-            sentences.push(Sentence { text: "w".into(), start: s as f64 * 5.0, end: s as f64 * 5.0 + 3.55, first_word: first, word_count: 8 });
+            sentences.push(Sentence {
+                text: "w".into(),
+                start: s as f64 * 5.0,
+                end: s as f64 * 5.0 + 3.55,
+                first_word: first,
+                word_count: 8,
+            });
         }
-        Transcript { language: "en".into(), model: "x".into(), words, sentences }
+        Transcript {
+            language: "en".into(),
+            model: "x".into(),
+            words,
+            sentences,
+        }
     }
 
     fn joke(start: f64, end: f64) -> Joke {
-        Joke { kind: JokeKind::Fail, line: "I didn't even click that".into(), why: "he fell out by accident".into(), laugh: 8, on_screen: String::new(), start, end }
+        Joke {
+            kind: JokeKind::Fail,
+            line: "I didn't even click that".into(),
+            why: "he fell out by accident".into(),
+            laugh: 8,
+            on_screen: String::new(),
+            start,
+            end,
+        }
     }
 
     fn pick(start: f64, end: f64, line: (f64, f64)) -> Pick {
@@ -221,8 +355,24 @@ mod tests {
     }
 
     fn quiet(seconds: usize) -> Signals {
-        let audio = audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None, looked: None, ..Default::default() }
+        let audio = audio::Track {
+            level: vec![-30.0; seconds],
+            jump: vec![0.0; seconds],
+            loud: vec![0.0; seconds],
+            scream: vec![0.0; seconds],
+            laugh: vec![0.0; seconds],
+            burst: vec![0.0; seconds],
+        };
+        Signals {
+            version: 1,
+            seconds,
+            audio,
+            chat: None,
+            visual: None,
+            lag: None,
+            looked: None,
+            ..Default::default()
+        }
     }
 
     const LIVE: &dyn Fn(f64) -> bool = &|_| false;
@@ -232,18 +382,40 @@ mod tests {
         let transcript = talk();
         // The clip is 40 to 63.6 s and the picker's line is said at 65.9 to 68.5 s, in the sentence after its end.
         let mut one = pick(40.0, 63.6, (65.9, 68.5));
-        assert_eq!(check(&mut one, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut one, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         // The end is after the line, on the end of its sentence (68.55 s) and a breath.
-        assert!(one.end > 68.5 && one.end < 69.0 && one.start == 40.0, "{} {}", one.start, one.end);
-        assert!(one.adjustments.last().unwrap().reason.starts_with(MARK) && one.adjustments.last().unwrap().reason.contains("after the clip's end"));
+        assert!(
+            one.end > 68.5 && one.end < 69.0 && one.start == 40.0,
+            "{} {}",
+            one.start,
+            one.end
+        );
+        assert!(
+            one.adjustments.last().unwrap().reason.starts_with(MARK)
+                && one
+                    .adjustments
+                    .last()
+                    .unwrap()
+                    .reason
+                    .contains("after the clip's end")
+        );
         assert_eq!(one.last, 14);
         // A line that began before the clip's start: the start moves to the sentence that holds it.
         let mut early = pick(52.0, 80.0, (50.4, 53.0));
-        assert_eq!(check(&mut early, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut early, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert_eq!((early.start, early.end), (50.0, 80.0));
         // A line inside the clip changes nothing.
         let mut fine = pick(40.0, 68.9, (60.0, 63.0));
-        assert_eq!(check(&mut fine, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut fine, &transcript, None, LIVE, 200.0),
+            Checked::Fine
+        );
         assert!(fine.adjustments.is_empty());
     }
 
@@ -254,42 +426,80 @@ mod tests {
         let mut signals = quiet(200);
         signals.audio.laugh[69] = 0.6;
         let mut one = pick(40.0, 68.9, (60.0, 63.0));
-        assert_eq!(check(&mut one, &transcript, Some(&signals), LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut one, &transcript, Some(&signals), LIVE, 200.0),
+            Checked::Moved
+        );
         // The end goes past the laugh to where the next line is finished (73.55 s and a breath): the streamer talks from 70 s on.
         assert!(one.end > 73.5 && one.end < 74.0, "{}", one.end);
-        assert!(one.adjustments.last().unwrap().reason.contains("loud or laughing second (69 s)"));
+        assert!(one
+            .adjustments
+            .last()
+            .unwrap()
+            .reason
+            .contains("loud or laughing second (69 s)"));
         // A laugh the clip already holds whole, or one three seconds on, moves nothing.
         let mut held = quiet(200);
         held.audio.laugh[67] = 1.0;
         held.audio.scream[72] = 1.0;
         let mut same = pick(40.0, 68.9, (60.0, 63.0));
-        assert_eq!(check(&mut same, &transcript, Some(&held), LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut same, &transcript, Some(&held), LIVE, 200.0),
+            Checked::Fine
+        );
         // With nobody talking after the laugh, the clip ends when the laughing second is over.
         let mut silent = talk();
         silent.words.retain(|word| word.start < 69.0);
         silent.sentences.retain(|sentence| sentence.start < 69.0);
         let mut one = pick(40.0, 68.9, (60.0, 63.0));
-        assert_eq!(check(&mut one, &silent, Some(&signals), LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut one, &silent, Some(&signals), LIVE, 200.0),
+            Checked::Moved
+        );
         assert_eq!(one.end, 70.0);
     }
 
     #[test]
-    fn a_short_clip_stays_only_when_it_ends_on_its_punch_else_it_is_grown_to_the_next_finished_line_or_dropped() {
+    fn a_short_clip_stays_only_when_it_ends_on_its_punch_else_it_is_grown_to_the_next_finished_line_or_dropped(
+    ) {
         let transcript = talk();
         // 16 s long, and its line ends 2 s before its end: one beat on its punch. It stays as it is.
         let mut beat = pick(50.0, 66.0, (60.5, 64.0));
-        assert_eq!(check(&mut beat, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut beat, &transcript, None, LIVE, 200.0),
+            Checked::Fine
+        );
         // 18 s long with its line 14 s before the end (and the moment as far): it stopped in the middle of something. It is grown to the
         // first finished line that makes it 22 s: the sentence that ends at 73.55 s.
         let mut cut_short = pick(50.0, 68.6, (51.0, 54.0));
         cut_short.peak_at = Some(0.2);
-        assert_eq!(check(&mut cut_short, &transcript, None, LIVE, 200.0), Checked::Moved);
-        assert!(cut_short.end > 73.5 && cut_short.end < 74.0 && cut_short.end - cut_short.start >= short_needs_punch(), "{}", cut_short.end);
+        assert_eq!(
+            check(&mut cut_short, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
+        assert!(
+            cut_short.end > 73.5
+                && cut_short.end < 74.0
+                && cut_short.end - cut_short.start >= short_needs_punch(),
+            "{}",
+            cut_short.end
+        );
         // The picker said where the outcome ends (83.55 s): the clip is grown to there.
         let mut told = pick(50.0, 68.6, (51.0, 54.0));
         told.peak_at = Some(0.2);
-        told.story = Some(Story { setup: "s".into(), payoff: 11, outcome: "o".into(), from: 50.0, payoff_from: 50.0, payoff_to: 53.55, until: 83.55 });
-        assert_eq!(check(&mut told, &transcript, None, LIVE, 200.0), Checked::Moved);
+        told.story = Some(Story {
+            setup: "s".into(),
+            payoff: 11,
+            outcome: "o".into(),
+            from: 50.0,
+            payoff_from: 50.0,
+            payoff_to: 53.55,
+            until: 83.55,
+        });
+        assert_eq!(
+            check(&mut told, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert!(told.end > 83.5 && told.end < 84.0, "{}", told.end);
         // Nothing is written down after it (a hole in the transcript): it cannot be grown, and is not a clip.
         let mut holed = talk();
@@ -313,22 +523,47 @@ mod tests {
             let step = (to - from) / each.len() as f64;
             for (index, word) in each.iter().enumerate() {
                 let start = from + index as f64 * step;
-                words.push(Word { text: (*word).into(), start, end: start + step * 0.9, confidence: 0.9 });
+                words.push(Word {
+                    text: (*word).into(),
+                    start,
+                    end: start + step * 0.9,
+                    confidence: 0.9,
+                });
             }
-            sentences.push(Sentence { text: (*text).into(), start: *from, end: *to, first_word: first, word_count: each.len() });
+            sentences.push(Sentence {
+                text: (*text).into(),
+                start: *from,
+                end: *to,
+                first_word: first,
+                word_count: each.len(),
+            });
         }
-        Transcript { language: "en".into(), model: "x".into(), words, sentences }
+        Transcript {
+            language: "en".into(),
+            model: "x".into(),
+            words,
+            sentences,
+        }
     }
 
     /// A pick of `start` to `end` whose outcome the picker closed on at `until`, with its punch line at `line`.
     fn closed_on(start: f64, end: f64, until: f64, line: (f64, f64)) -> Pick {
         let mut pick = pick(start, end, line);
-        pick.story = Some(Story { setup: "s".into(), payoff: 2, outcome: "o".into(), from: start, payoff_from: line.0, payoff_to: line.1, until });
+        pick.story = Some(Story {
+            setup: "s".into(),
+            payoff: 2,
+            outcome: "o".into(),
+            from: start,
+            payoff_from: line.0,
+            payoff_to: line.1,
+            until,
+        });
         pick
     }
 
     #[test]
-    fn a_clip_that_ran_on_past_the_outcome_to_a_question_or_the_first_line_of_the_next_thing_goes_back_to_the_outcome() {
+    fn a_clip_that_ran_on_past_the_outcome_to_a_question_or_the_first_line_of_the_next_thing_goes_back_to_the_outcome(
+    ) {
         // The aunt clip of a test run: the picker closed on "We are in." (62 s); the stand-alone pass moved the end onto "Okay. Where are
         // the jets?", the first lines of the next thing.
         let transcript = said(&[
@@ -340,23 +575,48 @@ mod tests {
             ("Where are the jets?", 64.0, 66.5),
         ]);
         let mut aunt = closed_on(38.0, 66.85, 62.0, (50.0, 53.0));
-        assert_eq!(check(&mut aunt, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut aunt, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         // The end is a breath after "We are in." and no later; the outcome is whole and the next thing is not in the clip.
-        assert!(aunt.end > 62.0 && aunt.end < 62.5 && aunt.start == 38.0, "{} {}", aunt.start, aunt.end);
-        assert!(aunt.adjustments.last().unwrap().reason.contains("question or on the line that begins the next thing"));
+        assert!(
+            aunt.end > 62.0 && aunt.end < 62.5 && aunt.start == 38.0,
+            "{} {}",
+            aunt.start,
+            aunt.end
+        );
+        assert!(aunt
+            .adjustments
+            .last()
+            .unwrap()
+            .reason
+            .contains("question or on the line that begins the next thing"));
         // A question that is the only thing after the outcome goes too; a statement after the outcome stays (the aftermath is kept).
-        let questions = said(&[("I have never invaded the base.", 38.0, 41.0), ("We are in.", 59.0, 62.0), ("So where are the jets?", 62.8, 65.0)]);
+        let questions = said(&[
+            ("I have never invaded the base.", 38.0, 41.0),
+            ("We are in.", 59.0, 62.0),
+            ("So where are the jets?", 62.8, 65.0),
+        ]);
         let mut one = closed_on(38.0, 65.35, 62.0, (50.0, 53.0));
-        assert_eq!(check(&mut one, &questions, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut one, &questions, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert!(one.end > 62.0 && one.end < 62.5, "{}", one.end);
-        let reacts = said(&[("I have never invaded the base.", 38.0, 41.0), ("We are in.", 59.0, 62.0), ("That was insane.", 62.8, 65.0)]);
+        let reacts = said(&[
+            ("I have never invaded the base.", 38.0, 41.0),
+            ("We are in.", 59.0, 62.0),
+            ("That was insane.", 62.8, 65.0),
+        ]);
         let mut kept = closed_on(38.0, 65.35, 62.0, (50.0, 53.0));
         assert_eq!(check(&mut kept, &reacts, None, LIVE, 200.0), Checked::Fine);
         assert_eq!(kept.end, 65.35);
     }
 
     #[test]
-    fn an_end_on_a_question_the_model_chose_on_purpose_because_the_action_had_not_landed_is_left_alone() {
+    fn an_end_on_a_question_the_model_chose_on_purpose_because_the_action_had_not_landed_is_left_alone(
+    ) {
         // The aunt clip again: the car is in the air at "We are in." and lands during the questions that follow.
         let transcript = said(&[
             ("I have never invaded the base.", 38.0, 41.0),
@@ -366,11 +626,17 @@ mod tests {
         ]);
         let mut chosen = closed_on(38.0, 65.75, 58.0, (50.0, 53.0));
         chosen.adjustments.push(Adjustment { points: 0.0, reason: format!("stand-alone pass: start 38.0 -> 38.0 s; {} ENDS ON A QUESTION: the car lands at 64", super::super::standalone::QUESTION_END) });
-        assert_eq!(check(&mut chosen, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut chosen, &transcript, None, LIVE, 200.0),
+            Checked::Fine
+        );
         assert_eq!(chosen.end, 65.75);
         // Without that note the question after the outcome is cut.
         let mut plain = closed_on(38.0, 65.75, 58.0, (50.0, 53.0));
-        assert_eq!(check(&mut plain, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut plain, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert!(plain.end < 62.5, "{}", plain.end);
     }
 
@@ -383,18 +649,34 @@ mod tests {
             ("What am I doing?", 59.0, 61.5),
         ]);
         let mut plane = closed_on(30.0, 61.85, 58.0, (59.0, 61.5));
-        assert_eq!(check(&mut plane, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut plane, &transcript, None, LIVE, 200.0),
+            Checked::Fine
+        );
         assert_eq!(plane.end, 61.85);
         // With the picker's line elsewhere, the same question is cut, but only back to the sentence the picker closed on, never into it.
         let mut other = closed_on(30.0, 61.85, 58.0, (31.0, 34.0));
-        assert_eq!(check(&mut other, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut other, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert!(other.end > 58.0 && other.end < 58.5, "{}", other.end);
         // Nothing the picker named is cut: a clip that ends on the sentence it closed on is as it was, question or not.
-        let ends_on_it = said(&[("I am the biggest plane in the sky.", 30.0, 34.0), ("What am I doing?", 55.0, 58.0)]);
+        let ends_on_it = said(&[
+            ("I am the biggest plane in the sky.", 30.0, 34.0),
+            ("What am I doing?", 55.0, 58.0),
+        ]);
         let mut same = closed_on(30.0, 58.35, 58.0, (31.0, 34.0));
-        assert_eq!(check(&mut same, &ends_on_it, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(
+            check(&mut same, &ends_on_it, None, LIVE, 200.0),
+            Checked::Fine
+        );
         // A cut back that would leave the clip too short is not made.
-        let short = said(&[("I am the biggest plane in the sky.", 38.0, 41.0), ("Here I go.", 41.5, 44.0), ("Okay.", 44.5, 45.0)]);
+        let short = said(&[
+            ("I am the biggest plane in the sky.", 38.0, 41.0),
+            ("Here I go.", 41.5, 44.0),
+            ("Okay.", 44.5, 45.0),
+        ]);
         let mut tiny = closed_on(38.0, 45.35, 44.0, (39.0, 41.0));
         assert_eq!(check(&mut tiny, &short, None, LIVE, 200.0), Checked::Fine);
         assert_eq!(tiny.end, 45.35);
@@ -409,7 +691,10 @@ mod tests {
             ("Ab jet kahan hai?", 60.0, 62.0),
         ]);
         let mut hindi = closed_on(30.0, 62.35, 58.0, (31.0, 34.0));
-        assert_eq!(check(&mut hindi, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert_eq!(
+            check(&mut hindi, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
         assert!(hindi.end > 58.0 && hindi.end < 58.5, "{}", hindi.end);
     }
 
@@ -419,8 +704,23 @@ mod tests {
         // 59 s long, and the line is 4 s after its end: holding the line makes 64 s, so the start gives way to a sentence start.
         let mut long = pick(40.0, 99.0, (100.5, 103.0));
         long.peak_at = Some(0.9);
-        assert_eq!(check(&mut long, &transcript, None, LIVE, 200.0), Checked::Moved);
-        assert!(long.end > 103.0 && long.end - long.start <= longest() + 1e-6 && long.start >= 44.0, "{} {}", long.start, long.end);
-        assert!(transcript.sentences.iter().any(|s| (s.start - long.start).abs() < 1e-6), "{}", long.start);
+        assert_eq!(
+            check(&mut long, &transcript, None, LIVE, 200.0),
+            Checked::Moved
+        );
+        assert!(
+            long.end > 103.0 && long.end - long.start <= longest() + 1e-6 && long.start >= 44.0,
+            "{} {}",
+            long.start,
+            long.end
+        );
+        assert!(
+            transcript
+                .sentences
+                .iter()
+                .any(|s| (s.start - long.start).abs() < 1e-6),
+            "{}",
+            long.start
+        );
     }
 }

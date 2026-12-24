@@ -32,9 +32,16 @@ pub enum Link {
 /// The id of the broadcast or highlight a link points at (digits only), or `None` for any other link.
 pub fn video_id(url: &str) -> Option<String> {
     let rest = url.trim().split_once("://")?.1;
-    let (path, query) = rest.split_once('/').map_or(("", ""), |(_, tail)| tail.split_once('?').unwrap_or((tail, "")));
+    let (path, query) = rest.split_once('/').map_or(("", ""), |(_, tail)| {
+        tail.split_once('?').unwrap_or((tail, ""))
+    });
     let path = path.split('#').next().unwrap_or_default();
-    let from_query = query.split('#').next().unwrap_or_default().split('&').find_map(|pair| pair.strip_prefix("video="));
+    let from_query = query
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("video="));
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let id = match segments.as_slice() {
         ["videos", id] | [_, "v" | "video" | "b", id] => Some(*id),
@@ -130,7 +137,10 @@ fn agent() -> ureq::Agent {
 }
 
 fn ask(agent: &ureq::Agent, body: &Value) -> Result<Value> {
-    let reply = agent.post(GQL).set("Client-ID", CLIENT_ID).send_json(body)?;
+    let reply = agent
+        .post(GQL)
+        .set("Client-ID", CLIENT_ID)
+        .send_json(body)?;
     Ok(reply.into_json()?)
 }
 
@@ -141,7 +151,12 @@ pub fn facts(id: &str) -> Option<(bool, Option<String>)> {
     let reply = ask(&agent(), &json!({ "query": query })).ok()?;
     let video = reply.pointer("/data/video")?;
     let recording = video["status"].as_str() == Some("RECORDING");
-    let language = video["language"].as_str().map(str::to_lowercase).filter(|code| (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase()));
+    let language = video["language"]
+        .as_str()
+        .map(str::to_lowercase)
+        .filter(|code| {
+            (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase())
+        });
     Some((recording, language))
 }
 
@@ -156,16 +171,35 @@ pub struct Page {
 pub fn parse_page(reply: &Value) -> Result<Page> {
     let answer = reply.get(0).unwrap_or(reply);
     if let Some(error) = answer["errors"].get(0) {
-        return Err(anyhow!("Twitch answered the chat query with an error: {}", error["message"].as_str().unwrap_or("unknown")));
+        return Err(anyhow!(
+            "Twitch answered the chat query with an error: {}",
+            error["message"].as_str().unwrap_or("unknown")
+        ));
     }
     let comments = &answer["data"]["video"]["comments"];
-    let mut page = Page { comments: Vec::new(), more: comments["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false) };
+    let mut page = Page {
+        comments: Vec::new(),
+        more: comments["pageInfo"]["hasNextPage"]
+            .as_bool()
+            .unwrap_or(false),
+    };
     for edge in comments["edges"].as_array().into_iter().flatten() {
         let node = &edge["node"];
-        let Some(at) = node["contentOffsetSeconds"].as_f64() else { continue };
+        let Some(at) = node["contentOffsetSeconds"].as_f64() else {
+            continue;
+        };
         // The words of a comment are its fragments; an emote's is its name ("KEKW").
-        let text: String = node["message"]["fragments"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
-        page.comments.push((at, text, node["id"].as_str().unwrap_or_default().to_string()));
+        let text: String = node["message"]["fragments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        page.comments.push((
+            at,
+            text,
+            node["id"].as_str().unwrap_or_default().to_string(),
+        ));
     }
     Ok(page)
 }
@@ -204,7 +238,11 @@ pub fn chat(id: &str, seconds: f64, cancel: &AtomicBool) -> Result<Option<Messag
     let walked: Vec<Result<Vec<(f64, String, String)>>> = std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..workers as u64)
             .map(|worker| {
-                let (agent, from, to) = (&agent, worker * stretch, ((worker + 1) * stretch).min(total));
+                let (agent, from, to) = (
+                    &agent,
+                    worker * stretch,
+                    ((worker + 1) * stretch).min(total),
+                );
                 scope.spawn(move || {
                     let mut got = Vec::new();
                     let mut at = from;
@@ -213,10 +251,17 @@ pub fn chat(id: &str, seconds: f64, cancel: &AtomicBool) -> Result<Option<Messag
                             return Err(Problem::cancelled().into());
                         }
                         if began.elapsed() > CHAT_MOST {
-                            return Err(anyhow!("Twitch's chat replay took more than {} minutes", CHAT_MOST.as_secs() / 60));
+                            return Err(anyhow!(
+                                "Twitch's chat replay took more than {} minutes",
+                                CHAT_MOST.as_secs() / 60
+                            ));
                         }
                         let page = comments_page(agent, id, at)?;
-                        let last = page.comments.iter().map(|(second, ..)| *second as u64).max();
+                        let last = page
+                            .comments
+                            .iter()
+                            .map(|(second, ..)| *second as u64)
+                            .max();
                         got.extend(page.comments);
                         // On to the last comment's second; a page with nothing past `at` and no more after it is the end.
                         match last {
@@ -229,7 +274,12 @@ pub fn chat(id: &str, seconds: f64, cancel: &AtomicBool) -> Result<Option<Messag
                 })
             })
             .collect();
-        jobs.into_iter().map(|job| job.join().unwrap_or_else(|_| Err(anyhow!("a chat reader stopped")))).collect()
+        jobs.into_iter()
+            .map(|job| {
+                job.join()
+                    .unwrap_or_else(|_| Err(anyhow!("a chat reader stopped")))
+            })
+            .collect()
     });
     let mut seen = HashSet::new();
     let mut messages = Vec::new();
@@ -241,7 +291,11 @@ pub fn chat(id: &str, seconds: f64, cancel: &AtomicBool) -> Result<Option<Messag
         }
     }
     messages.sort_by(|a, b| a.0.total_cmp(&b.0));
-    tracing::info!(messages = messages.len(), seconds = began.elapsed().as_secs(), "twitch: the chat replay is read");
+    tracing::info!(
+        messages = messages.len(),
+        seconds = began.elapsed().as_secs(),
+        "twitch: the chat replay is read"
+    );
     Ok((!messages.is_empty()).then_some(messages))
 }
 
@@ -331,19 +385,38 @@ mod tests {
         ] {
             assert_eq!(video_id(url).as_deref(), Some("2944332558"), "{url}");
         }
-        for url in ["https://www.twitch.tv/nickeh30", "https://clips.twitch.tv/Slug", "https://www.twitch.tv/videos/abc", "https://youtu.be/x", "not a link"] {
+        for url in [
+            "https://www.twitch.tv/nickeh30",
+            "https://clips.twitch.tv/Slug",
+            "https://www.twitch.tv/videos/abc",
+            "https://youtu.be/x",
+            "not a link",
+        ] {
             assert_eq!(video_id(url), None, "{url}");
         }
     }
 
     #[test]
     fn a_saved_comments_reply_gives_each_comment_with_its_second_and_its_emotes_as_names() {
-        let reply: Value = serde_json::from_str(include_str!("../../tests/fixtures/twitch_comments.json")).unwrap();
+        let reply: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/twitch_comments.json"))
+                .unwrap();
         let page = parse_page(&reply).unwrap();
         assert!(page.more);
         assert_eq!(page.comments.len(), 4);
-        assert!(page.comments[0].1.starts_with("Good morning ehWaving"), "{}", page.comments[0].1);
-        assert_eq!(page.comments[2], (3333.0, "Hit it against a pole".to_string(), page.comments[2].2.clone()));
+        assert!(
+            page.comments[0].1.starts_with("Good morning ehWaving"),
+            "{}",
+            page.comments[0].1
+        );
+        assert_eq!(
+            page.comments[2],
+            (
+                3333.0,
+                "Hit it against a pole".to_string(),
+                page.comments[2].2.clone()
+            )
+        );
         assert!(!page.comments[2].2.is_empty());
     }
 

@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{
+    made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
+};
 use super::facecam_above_gameplay::{game_crop_and_panel, trimmed};
 use crate::clips::Shape;
 
@@ -46,7 +48,10 @@ impl Layout for GameplayAboveFacecam {
             return Err(Reason::TooSmall);
         }
         // With the padding of a card the pictures are as much narrower, and start that far down.
-        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+        let (left, wide) = (
+            f64::from(view.settings.zones.inset),
+            picture_width(&view.settings.zones),
+        );
         let face_height = (wide * border.height / border.width)
             .min(FACE_TALLEST)
             .round();
@@ -58,7 +63,12 @@ impl Layout for GameplayAboveFacecam {
         }
         // The game's subtitles stay whole; a panel made shorter for them stays against the camera under it.
         let (game_crop, shorter) = game_crop_and_panel(&camera, view, game_panel);
-        let game_panel = Area::new(shorter.x, game_panel.bottom() - shorter.height, shorter.width, shorter.height);
+        let game_panel = Area::new(
+            shorter.x,
+            game_panel.bottom() - shorter.height,
+            shorter.width,
+            shorter.height,
+        );
         let enlargement = (wide / face_crop.width).max(wide / game_crop.width);
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
@@ -88,7 +98,12 @@ impl Layout for GameplayAboveFacecam {
         let side = f64::from(zones.side);
         Some(Zones {
             // On the black above the game.
-            title: Area::new(side, f64::from(zones.top), CANVAS_WIDTH - 2.0 * side, game.y - f64::from(zones.top) - f64::from(zones.gap)),
+            title: Area::new(
+                side,
+                f64::from(zones.top),
+                CANVAS_WIDTH - 2.0 * side,
+                game.y - f64::from(zones.top) - f64::from(zones.gap),
+            ),
             captions: Area::new(
                 f64::from(zones.side),
                 face.bottom() + f64::from(zones.gap),
@@ -116,7 +131,8 @@ mod tests {
             height: 1080.0,
             focus: None,
             partner: None,
-            third: None, fourth: None,
+            third: None,
+            fourth: None,
             camera,
             allow_zoom: false,
             settings,

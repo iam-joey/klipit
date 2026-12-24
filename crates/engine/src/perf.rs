@@ -36,9 +36,14 @@ impl Thermal {
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Thermal::Nominal, Thermal::Fair, Thermal::Serious, Thermal::Critical]
-            .into_iter()
-            .find(|state| state.name() == name)
+        [
+            Thermal::Nominal,
+            Thermal::Fair,
+            Thermal::Serious,
+            Thermal::Critical,
+        ]
+        .into_iter()
+        .find(|state| state.name() == name)
     }
 
     /// Serious or worse: the Mac is slowing itself down to cool off.
@@ -111,7 +116,13 @@ pub(crate) fn tree_totals(ps: &str, root: u32) -> (u64, f64) {
             rss += row.2 * 1024;
             cpu += row.3;
         }
-        next.extend(children.get(&pid).into_iter().flatten().map(|index| rows[*index].0));
+        next.extend(
+            children
+                .get(&pid)
+                .into_iter()
+                .flatten()
+                .map(|index| rows[*index].0),
+        );
     }
     (rss, cpu)
 }
@@ -284,14 +295,19 @@ mod tests {
                 });
             }
         }
-        let window = sampler.window(start, start + Duration::from_secs(5)).unwrap();
+        let window = sampler
+            .window(start, start + Duration::from_secs(5))
+            .unwrap();
         assert_eq!(window.peak_rss, 300);
         assert!((window.cpu - 40.0).abs() < 1e-9);
         assert_eq!(window.thermal, Some(Thermal::Serious));
         assert!(window.short_of_memory());
         assert_eq!(window.looks, 3);
         assert!(sampler
-            .window(start + Duration::from_secs(5), start + Duration::from_secs(9))
+            .window(
+                start + Duration::from_secs(5),
+                start + Duration::from_secs(9)
+            )
             .is_none());
         assert!(Thermal::Serious.is_hot() && !Thermal::Fair.is_hot());
     }

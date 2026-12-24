@@ -57,13 +57,20 @@ fn shipped_dirs(sub: &str) -> Vec<PathBuf> {
 
 /// The environment variable that names the program `name`: `CLIPKIT_FFMPEG`, `CLIPKIT_YTDLP`, `CLIPKIT_WHISPER_CLI`.
 pub fn variable_for(name: &str) -> String {
-    let part = if name == "yt-dlp" { "YTDLP".to_string() } else { name.to_ascii_uppercase().replace('-', "_") };
+    let part = if name == "yt-dlp" {
+        "YTDLP".to_string()
+    } else {
+        name.to_ascii_uppercase().replace('-', "_")
+    };
     format!("CLIPKIT_{part}")
 }
 
 /// The program called `name` (`node`, `ffmpeg`, `ffprobe`, `whisper-cli` or `yt-dlp`), in the order above.
 pub fn find(name: &str) -> Option<PathBuf> {
-    if let Some(named) = std::env::var_os(variable_for(name)).map(PathBuf::from).filter(|path| path.is_file()) {
+    if let Some(named) = std::env::var_os(variable_for(name))
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+    {
         return Some(named);
     }
     let mut dirs = shipped_dirs(TOOLS);

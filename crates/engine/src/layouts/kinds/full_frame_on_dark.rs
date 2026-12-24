@@ -34,7 +34,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_picture_is_placed_as_the_blur_layout_places_it_with_the_title_above_and_the_captions_below() {
+    fn the_picture_is_placed_as_the_blur_layout_places_it_with_the_title_above_and_the_captions_below(
+    ) {
         let settings = Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
             .unwrap()
             .layouts;

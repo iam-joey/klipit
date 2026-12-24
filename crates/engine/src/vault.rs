@@ -40,7 +40,8 @@ fn name(service: &str, account: &str) -> String {
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    getrandom::fill(&mut bytes).map_err(|error| anyhow!("no random numbers to make a key from: {error}"))?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow!("no random numbers to make a key from: {error}"))?;
     Ok(bytes)
 }
 
@@ -70,7 +71,14 @@ impl Vault<'_> {
                         key = random()?;
                         write_private(&file, &key)?;
                     }
-                    Err(error) => return Err(anyhow!(error)).with_context(|| format!("could not read {}; without it the saved keys cannot be opened", file.display())),
+                    Err(error) => {
+                        return Err(anyhow!(error)).with_context(|| {
+                            format!(
+                                "could not read {}; without it the saved keys cannot be opened",
+                                file.display()
+                            )
+                        })
+                    }
                 }
             }
         }
@@ -80,7 +88,9 @@ impl Vault<'_> {
     fn read(&self) -> Result<BTreeMap<String, String>> {
         let bytes = match std::fs::read(self.file()) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeMap::new())
+            }
             Err(error) => return Err(error.into()),
         };
         if bytes.len() < HEADER + NONCE || &bytes[..MAGIC.len()] != MAGIC {
@@ -115,7 +125,13 @@ impl Vault<'_> {
         }
         let key = self.key(mode, &header[MAGIC.len() + 1..], true)?;
         let sealed = ChaCha20Poly1305::new(Key::from_slice(&key))
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: &serde_json::to_vec(keys)?, aad: &header })
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &serde_json::to_vec(keys)?,
+                    aad: &header,
+                },
+            )
             .map_err(|_| anyhow!("the keys could not be sealed"))?;
         let mut out = header;
         out.extend_from_slice(&nonce);
@@ -178,15 +194,27 @@ mod tests {
     #[test]
     fn a_key_is_saved_read_and_removed_and_is_not_in_the_file_as_written() {
         let dir = folder("roundtrip");
-        let vault = Vault { dir: &dir, passphrase: None };
+        let vault = Vault {
+            dir: &dir,
+            passphrase: None,
+        };
         assert_eq!(vault.get("clipkit", "deepgram"), None);
         vault.set("clipkit", "deepgram", "dg-secret-123").unwrap();
         vault.set("clipkit", "other", "o-456").unwrap();
         vault.set("other-service", "deepgram", "elsewhere").unwrap();
-        assert_eq!(vault.get("clipkit", "deepgram").as_deref(), Some("dg-secret-123"));
-        assert_eq!(vault.get("other-service", "deepgram").as_deref(), Some("elsewhere"));
+        assert_eq!(
+            vault.get("clipkit", "deepgram").as_deref(),
+            Some("dg-secret-123")
+        );
+        assert_eq!(
+            vault.get("other-service", "deepgram").as_deref(),
+            Some("elsewhere")
+        );
         let raw = std::fs::read(dir.join("secrets.enc")).unwrap();
-        assert!(!String::from_utf8_lossy(&raw).contains("dg-secret-123"), "the file holds the key in the clear");
+        assert!(
+            !String::from_utf8_lossy(&raw).contains("dg-secret-123"),
+            "the file holds the key in the clear"
+        );
         assert!(vault.remove("clipkit", "deepgram").unwrap());
         assert!(!vault.remove("clipkit", "deepgram").unwrap());
         assert_eq!(vault.get("clipkit", "deepgram"), None);
@@ -195,7 +223,11 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             for file in ["secrets.enc", "secrets.key"] {
-                assert_eq!(dir.join(file).metadata().unwrap().permissions().mode() & 0o777, 0o600, "{file}");
+                assert_eq!(
+                    dir.join(file).metadata().unwrap().permissions().mode() & 0o777,
+                    0o600,
+                    "{file}"
+                );
             }
         }
     }
@@ -203,13 +235,41 @@ mod tests {
     #[test]
     fn a_passphrase_locks_the_file_and_the_wrong_one_opens_nothing() {
         let dir = folder("passphrase");
-        let vault = Vault { dir: &dir, passphrase: Some("correct horse") };
+        let vault = Vault {
+            dir: &dir,
+            passphrase: Some("correct horse"),
+        };
         vault.set("clipkit", "a", "key-a").unwrap();
-        assert!(!dir.join("secrets.key").exists(), "a passphrase needs no key file");
+        assert!(
+            !dir.join("secrets.key").exists(),
+            "a passphrase needs no key file"
+        );
         assert_eq!(vault.get("clipkit", "a").as_deref(), Some("key-a"));
-        assert_eq!(Vault { dir: &dir, passphrase: Some("wrong") }.get("clipkit", "a"), None);
-        assert_eq!(Vault { dir: &dir, passphrase: None }.get("clipkit", "a"), None);
-        assert!(Vault { dir: &dir, passphrase: None }.set("clipkit", "b", "key-b").is_err(), "a locked file is not overwritten by a program that cannot read it");
+        assert_eq!(
+            Vault {
+                dir: &dir,
+                passphrase: Some("wrong")
+            }
+            .get("clipkit", "a"),
+            None
+        );
+        assert_eq!(
+            Vault {
+                dir: &dir,
+                passphrase: None
+            }
+            .get("clipkit", "a"),
+            None
+        );
+        assert!(
+            Vault {
+                dir: &dir,
+                passphrase: None
+            }
+            .set("clipkit", "b", "key-b")
+            .is_err(),
+            "a locked file is not overwritten by a program that cannot read it"
+        );
         // Saving with the passphrase keeps it openable.
         vault.set("clipkit", "b", "key-b").unwrap();
         assert_eq!(vault.get("clipkit", "b").as_deref(), Some("key-b"));
@@ -219,7 +279,10 @@ mod tests {
     #[test]
     fn a_damaged_file_or_a_lost_key_file_gives_nothing_and_is_not_made_worse() {
         let dir = folder("damaged");
-        let vault = Vault { dir: &dir, passphrase: None };
+        let vault = Vault {
+            dir: &dir,
+            passphrase: None,
+        };
         vault.set("clipkit", "a", "key-a").unwrap();
         let sealed = std::fs::read(dir.join("secrets.enc")).unwrap();
         let mut flipped = sealed.clone();
@@ -228,9 +291,16 @@ mod tests {
         assert_eq!(vault.get("clipkit", "a"), None);
         std::fs::write(dir.join("secrets.enc"), &sealed).unwrap();
         std::fs::write(dir.join("secrets.key"), [0u8; 32]).unwrap();
-        assert_eq!(vault.get("clipkit", "a"), None, "another key file opens nothing");
+        assert_eq!(
+            vault.get("clipkit", "a"),
+            None,
+            "another key file opens nothing"
+        );
         std::fs::write(dir.join("secrets.enc"), b"not a vault").unwrap();
         assert!(vault.set("clipkit", "b", "x").is_err());
-        assert_eq!(std::fs::read(dir.join("secrets.enc")).unwrap(), b"not a vault");
+        assert_eq!(
+            std::fs::read(dir.join("secrets.enc")).unwrap(),
+            b"not a vault"
+        );
     }
 }

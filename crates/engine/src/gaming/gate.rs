@@ -124,8 +124,15 @@ pub struct Passed {
 /// about the tests than about the picks, and a find that gives no clips at all is worse than one that gives weak ones; they lose the points of
 /// a failing clip instead.
 pub fn apply(picks: &mut Vec<crate::picks::Pick>, signals: &super::windows::Signals) -> Passed {
-    let gates: Vec<Option<Gate>> = picks.iter().map(|pick| signals.gate(pick.start.floor() as usize, pick.end.ceil() as usize)).collect();
-    let all_fail = !picks.is_empty() && gates.iter().all(|gate| gate.as_ref().is_some_and(|gate| gate.verdict == Verdict::Fail));
+    let gates: Vec<Option<Gate>> = picks
+        .iter()
+        .map(|pick| signals.gate(pick.start.floor() as usize, pick.end.ceil() as usize))
+        .collect();
+    let all_fail = !picks.is_empty()
+        && gates.iter().all(|gate| {
+            gate.as_ref()
+                .is_some_and(|gate| gate.verdict == Verdict::Fail)
+        });
     let mut passed = Passed::default();
     let mut gates = gates.into_iter();
     picks.retain_mut(|pick| {
@@ -165,8 +172,16 @@ pub fn darken(picks: &mut [crate::picks::Pick], signals: &super::windows::Signal
         return 0;
     };
     let mut marked = 0;
-    for pick in picks.iter_mut().filter(|pick| !pick.adjustments.iter().any(|a| a.reason.starts_with(DARK_MARK))) {
-        let Some((mean, penalty)) = dark_penalty(track, pick.start.floor() as usize, pick.end.ceil() as usize).filter(|found| found.1 > 0.0) else {
+    for pick in picks.iter_mut().filter(|pick| {
+        !pick
+            .adjustments
+            .iter()
+            .any(|a| a.reason.starts_with(DARK_MARK))
+    }) {
+        let Some((mean, penalty)) =
+            dark_penalty(track, pick.start.floor() as usize, pick.end.ceil() as usize)
+                .filter(|found| found.1 > 0.0)
+        else {
             continue;
         };
         // A penalty and never a drop: a clip that was good enough to keep is not marked down below the least a clip is kept at (it only falls behind the lit ones).
@@ -195,7 +210,11 @@ pub fn dark_penalty(track: &Track, from: usize, to: usize) -> Option<(f32, f32)>
     if from >= to {
         return None;
     }
-    let seen: Vec<f32> = track.bright[from..to].iter().copied().filter(|b| *b >= 0.0).collect();
+    let seen: Vec<f32> = track.bright[from..to]
+        .iter()
+        .copied()
+        .filter(|b| *b >= 0.0)
+        .collect();
     if seen.len() * 2 < to - from {
         return None;
     }
@@ -227,7 +246,7 @@ const TEXT_WIDTH: usize = 960;
 const TEXT_HEIGHT: usize = 540;
 
 /// How many lines of text the game panel shows at each second of `length` seconds of `file` (from `file_from`): the lines outside the
-/// camera, which is where menus, maps and inventories have their writing. 
+/// camera, which is where menus, maps and inventories have their writing.
 pub fn lines_of_text(
     file: &Path,
     file_from: f64,
@@ -273,14 +292,19 @@ pub fn lines_of_text(
             let lines = faces.texts(&picture).unwrap_or_default();
             let in_camera = |x: f32, y: f32| {
                 camera.is_some_and(|c| {
-                    let (x, y) = (f64::from(x) / TEXT_WIDTH as f64, f64::from(y) / TEXT_HEIGHT as f64);
+                    let (x, y) = (
+                        f64::from(x) / TEXT_WIDTH as f64,
+                        f64::from(y) / TEXT_HEIGHT as f64,
+                    );
                     x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height
                 })
             };
             counts.push(
                 lines
                     .iter()
-                    .filter(|line| !in_camera(line.x + line.width / 2.0, line.y + line.height / 2.0))
+                    .filter(|line| {
+                        !in_camera(line.x + line.width / 2.0, line.y + line.height / 2.0)
+                    })
                     .count() as f32,
             );
             Ok(())
@@ -310,8 +334,12 @@ pub fn check(track: &Track, from: usize, to: usize) -> Option<Gate> {
 /// Whether more of the stream's read seconds are dead screens than [`DEAD_STREAM`] allows, given its `usual` sharpness: the dead-screen tests do not fit
 /// such a stream, and what they say of its clips is left out.
 pub fn mostly_dead(track: &Track, usual: f32) -> bool {
-    let read = (0..track.covered.len()).filter(|second| track.covered[*second]).count();
-    let dead = (0..track.covered.len()).filter(|second| dead_second(track, usual, *second)).count();
+    let read = (0..track.covered.len())
+        .filter(|second| track.covered[*second])
+        .count();
+    let dead = (0..track.covered.len())
+        .filter(|second| dead_second(track, usual, *second))
+        .count();
     read > 0 && dead as f32 > DEAD_STREAM * read as f32
 }
 
@@ -320,7 +348,9 @@ pub fn mostly_dead(track: &Track, usual: f32) -> bool {
 pub fn dead_seconds(track: Option<&Track>) -> impl Fn(f64) -> bool + '_ {
     let usual = track.map_or(0.0, usual_detail);
     let off = track.is_some_and(|track| mostly_dead(track, usual));
-    move |at: f64| !off && track.is_some_and(|track| dead_second(track, usual, at.max(0.0) as usize))
+    move |at: f64| {
+        !off && track.is_some_and(|track| dead_second(track, usual, at.max(0.0) as usize))
+    }
 }
 
 /// What a second's game picture is: blurred (a pause or photo screen), a menu or map, a mosaic of blocks.
@@ -388,10 +418,11 @@ pub fn check_with(track: &Track, usual: f32, from: usize, to: usize) -> Option<G
             continue;
         }
         looks += face::FPS;
-        matched += (track.streamer.get(s).copied().unwrap_or(0.0) * face::FPS as f32).round() as usize;
+        matched +=
+            (track.streamer.get(s).copied().unwrap_or(0.0) * face::FPS as f32).round() as usize;
     }
-    let streamer = (looks >= LEAST_LOOKS && track.usual.is_some())
-        .then(|| matched as f32 / looks as f32);
+    let streamer =
+        (looks >= LEAST_LOOKS && track.usual.is_some()).then(|| matched as f32 / looks as f32);
     let mut notes = Vec::new();
     let mut verdict = Verdict::Good;
     let mut worse = |to: Verdict| {
@@ -525,8 +556,13 @@ pub fn finish(track: &mut Track) {
         }
         let looks = &track.looks[second];
         track.faced[second] = looks.seen.iter().flatten().count() as f32 / face::FPS as f32;
-        track.streamer[second] =
-            looks.seen.iter().flatten().filter(|s| is_streamer(s)).count() as f32 / face::FPS as f32;
+        track.streamer[second] = looks
+            .seen
+            .iter()
+            .flatten()
+            .filter(|s| is_streamer(s))
+            .count() as f32
+            / face::FPS as f32;
     }
     // Expression, against the streamer's own usual face.
     let mut jaws = Vec::new();
@@ -534,7 +570,12 @@ pub fn finish(track: &mut Track) {
     let mut brows = Vec::new();
     let mut leans = Vec::new();
     for looks in &track.looks {
-        for seen in looks.seen.iter().flatten().filter(|s| is_streamer(s) || usual.is_none()) {
+        for seen in looks
+            .seen
+            .iter()
+            .flatten()
+            .filter(|s| is_streamer(s) || usual.is_none())
+        {
             jaws.push(seen.jaw);
             eyes.push(seen.eyes);
             brows.push(seen.brows);
@@ -550,9 +591,16 @@ pub fn finish(track: &mut Track) {
     track.expr = vec![0.0; seconds];
     for second in 0..seconds {
         let mut top = 0.0f32;
-        for seen in track.looks[second].seen.iter().flatten().filter(|s| is_streamer(s) || usual.is_none()) {
+        for seen in track.looks[second]
+            .seen
+            .iter()
+            .flatten()
+            .filter(|s| is_streamer(s) || usual.is_none())
+        {
             // Mouth wide open, eyes wide, brows up (the strongest of them, a little less when only one of them is up), a sudden lean.
-            let face = jaw(seen.jaw).max(eye(seen.eyes)).max(brow(seen.brows) * 0.8);
+            let face = jaw(seen.jaw)
+                .max(eye(seen.eyes))
+                .max(brow(seen.brows) * 0.8);
             top = top.max(face).max(lean(seen.lean) * 0.9);
         }
         track.expr[second] = top;
@@ -578,12 +626,25 @@ mod tests {
     use crate::gaming::face::Looks;
 
     fn seen_with(print: Print, jaw: f32) -> Seen {
-        Seen { x: 0.5, y: 0.5, h: 0.4, jaw, eyes: 0.1, brows: 0.1, lean: 0.02, print }
+        Seen {
+            x: 0.5,
+            y: 0.5,
+            h: 0.4,
+            jaw,
+            eyes: 0.1,
+            brows: 0.1,
+            lean: 0.02,
+            print,
+        }
     }
 
-    const SPEED: Print = [0.40, 0.31, 0.55, 0.30, 0.30, 0.12, 0.86, 0.45, 0.50, 1.30, 0.80, 0.52, 0.45, 0.45, 0.42];
+    const SPEED: Print = [
+        0.40, 0.31, 0.55, 0.30, 0.30, 0.12, 0.86, 0.45, 0.50, 1.30, 0.80, 0.52, 0.45, 0.45, 0.42,
+    ];
     // Another person: sits to the right and smaller.
-    const FRIEND: Print = [0.36, 0.33, 0.70, 0.34, 0.33, 0.45, 0.80, 0.52, 0.44, 1.18, 0.90, 0.47, 0.66, 0.50, 0.30];
+    const FRIEND: Print = [
+        0.36, 0.33, 0.70, 0.34, 0.33, 0.45, 0.80, 0.52, 0.44, 1.18, 0.90, 0.47, 0.66, 0.50, 0.30,
+    ];
 
     /// A stream of `n` seconds, all read; seconds in `friend` show the friend, the others the streamer.
     fn stream(n: usize, friend: std::ops::Range<usize>) -> Track {
@@ -593,7 +654,9 @@ mod tests {
             track.detail[s] = 10.0;
             track.still[s] = 5.0;
             let who = if friend.contains(&s) { FRIEND } else { SPEED };
-            track.looks[s] = Looks { seen: [Some(seen_with(who, 0.1)); 3] };
+            track.looks[s] = Looks {
+                seen: [Some(seen_with(who, 0.1)); 3],
+            };
             track.faced[s] = 0.0;
         }
         track
@@ -659,9 +722,16 @@ mod tests {
         }
         let broken = check(&track, 400, 420).unwrap();
         assert_eq!(broken.verdict, Verdict::Fail);
-        assert!(broken.notes.iter().any(|n| n.contains("pixelated")), "{broken:?}");
+        assert!(
+            broken.notes.iter().any(|n| n.contains("pixelated")),
+            "{broken:?}"
+        );
         let photo = check(&track, 100, 130).unwrap();
-        assert_eq!((photo.verdict, photo.blurred > 0.99), (Verdict::Fail, true), "{photo:?}");
+        assert_eq!(
+            (photo.verdict, photo.blurred > 0.99),
+            (Verdict::Fail, true),
+            "{photo:?}"
+        );
         assert!(photo.notes[0].contains("blurred"));
         let map = check(&track, 195, 225).unwrap();
         assert_eq!(map.verdict, Verdict::Good, "{map:?}");
@@ -681,7 +751,10 @@ mod tests {
         assert!(check(&track, 100, 130).is_none());
         // Read, but with no camera looks: only the game panel has a say.
         let game_only = check(&track, 10, 40).unwrap();
-        assert_eq!((game_only.verdict, game_only.streamer), (Verdict::Good, None));
+        assert_eq!(
+            (game_only.verdict, game_only.streamer),
+            (Verdict::Good, None)
+        );
     }
 
     #[test]
@@ -697,7 +770,12 @@ mod tests {
             look.jaw = 0.9;
         }
         finish(&mut track);
-        assert!(track.expr[150] > 0.95 && track.expr[100] < 0.05, "{} {}", track.expr[150], track.expr[100]);
+        assert!(
+            track.expr[150] > 0.95 && track.expr[100] < 0.05,
+            "{} {}",
+            track.expr[150],
+            track.expr[100]
+        );
     }
 
     #[test]
@@ -727,12 +805,30 @@ mod tests {
             track.still[s] = 0.2;
         }
         finish(&mut track);
-        let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
-        let pick = |start: f64, total: f32| crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total);
+        let signals = Signals {
+            visual: Some(track),
+            seconds: 600,
+            ..Signals::default()
+        };
+        let pick = |start: f64, total: f32| {
+            crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total)
+        };
         // Good, friend on the camera, weak (6 dead seconds of 15), good but better scored than the weak one after its penalty.
-        let mut picks = vec![pick(40.0, 8.0), pick(105.0, 9.5), pick(300.0, 9.0), pick(400.0, 8.0)];
+        let mut picks = vec![
+            pick(40.0, 8.0),
+            pick(105.0, 9.5),
+            pick(300.0, 9.0),
+            pick(400.0, 8.0),
+        ];
         let passed = apply(&mut picks, &signals);
-        assert_eq!(passed, Passed { dropped: 1, weakened: 1, ..Passed::default() });
+        assert_eq!(
+            passed,
+            Passed {
+                dropped: 1,
+                weakened: 1,
+                ..Passed::default()
+            }
+        );
         assert_eq!(picks.len(), 3);
         assert!(picks.iter().all(|p| p.start != 105.0));
         let weak = picks.iter().find(|p| p.start == 300.0).unwrap();
@@ -742,40 +838,74 @@ mod tests {
     }
 
     #[test]
-    fn dark_footage_is_marked_down_a_little_by_how_dark_it_is_and_never_dropped_and_an_unmeasured_track_says_nothing() {
+    fn dark_footage_is_marked_down_a_little_by_how_dark_it_is_and_never_dropped_and_an_unmeasured_track_says_nothing(
+    ) {
         use crate::gaming::windows::Signals;
         let mut track = stream(600, 0..0);
         // Lit from 0 to 99 s (mean grey 90), a dim night from 100 to 199 s (25), a very dark tunnel from 200 to 299 s (6), the rest not measured (-1).
         for s in 0..300 {
-            track.bright[s] = if s < 100 { 90.0 } else if s < 200 { 25.0 } else { 6.0 };
+            track.bright[s] = if s < 100 {
+                90.0
+            } else if s < 200 {
+                25.0
+            } else {
+                6.0
+            };
         }
         finish(&mut track);
         let (mean, none) = dark_penalty(&track, 10, 40).map(|(m, p)| (m, p)).unwrap();
         assert!((mean - 90.0).abs() < 1e-3 && none == 0.0);
         let (_, dim) = dark_penalty(&track, 110, 140).unwrap();
         let (_, black) = dark_penalty(&track, 210, 240).unwrap();
-        assert!(dim > 0.2 && dim < DARK_MOST && (black - DARK_MOST).abs() < 1e-6, "{dim} {black}");
+        assert!(
+            dim > 0.2 && dim < DARK_MOST && (black - DARK_MOST).abs() < 1e-6,
+            "{dim} {black}"
+        );
         // Not measured (or measured for under half of the seconds): nothing.
-        assert!(dark_penalty(&track, 400, 430).is_none() && dark_penalty(&track, 280, 400).is_none());
+        assert!(
+            dark_penalty(&track, 400, 430).is_none() && dark_penalty(&track, 280, 400).is_none()
+        );
         // At the gate the dark ones lose only that, are never dropped, and a lit pick of a little less quality comes before a dark one of a little more.
-        let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
-        let pick = |start: f64, total: f32| crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total);
+        let signals = Signals {
+            visual: Some(track),
+            seconds: 600,
+            ..Signals::default()
+        };
+        let pick = |start: f64, total: f32| {
+            crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total)
+        };
         let mut picks = vec![pick(110.0, 8.0), pick(10.0, 7.8), pick(210.0, 9.0)];
         let passed = apply(&mut picks, &signals);
         assert_eq!((passed.dropped, passed.darkened), (0, 2));
-        assert_eq!(picks.iter().map(|p| p.start as i64).collect::<Vec<_>>(), vec![210, 10, 110]);
+        assert_eq!(
+            picks.iter().map(|p| p.start as i64).collect::<Vec<_>>(),
+            vec![210, 10, 110]
+        );
         // A dim pick just over the least a clip is kept at loses only what keeps it there: marked down behind the lit ones, never dropped for it.
         let mut near = vec![pick(110.0, super::super::limits::weakest_kept() + 0.1)];
         assert_eq!(darken(&mut near, &signals), 1);
-        assert!((near[0].total - super::super::limits::weakest_kept()).abs() < 1e-5, "{}", near[0].total);
+        assert!(
+            (near[0].total - super::super::limits::weakest_kept()).abs() < 1e-5,
+            "{}",
+            near[0].total
+        );
         let mut under = vec![pick(110.0, super::super::limits::weakest_kept())];
         assert_eq!(darken(&mut under, &signals), 0);
         // (the 9 of the tunnel loses 0.6 and stays first: a great dark moment can still make it; the 8 of the night loses 0.4 and falls behind the lit 7.8)
-        assert!(picks[0].adjustments.last().unwrap().reason.starts_with(DARK_MARK) && picks[0].adjustments.last().unwrap().points < 0.0);
+        assert!(
+            picks[0]
+                .adjustments
+                .last()
+                .unwrap()
+                .reason
+                .starts_with(DARK_MARK)
+                && picks[0].adjustments.last().unwrap().points < 0.0
+        );
     }
 
     #[test]
-    fn a_sharp_picture_that_does_not_move_at_all_is_dead_and_a_busy_one_that_moves_a_little_is_not_a_menu() {
+    fn a_sharp_picture_that_does_not_move_at_all_is_dead_and_a_busy_one_that_moves_a_little_is_not_a_menu(
+    ) {
         let mut track = stream(100, 0..0);
         // A sharp second (as sharp as the usual) that is frozen, or black: dead whatever it shows. The same second moving a little is alive.
         track.still[10] = 0.3;
@@ -791,7 +921,8 @@ mod tests {
     }
 
     #[test]
-    fn a_second_counts_for_all_in_a_ranking_a_weak_stretch_for_less_and_a_failing_one_for_nothing() {
+    fn a_second_counts_for_all_in_a_ranking_a_weak_stretch_for_less_and_a_failing_one_for_nothing()
+    {
         let mut track = stream(300, 0..0);
         // 100..130 is a pause screen, 200..204 a short dead stretch.
         for s in (100..130).chain(200..204) {
@@ -801,7 +932,10 @@ mod tests {
         finish(&mut track);
         // Each second counts for the ten seconds from it on.
         let factors = factors(&track, 0, 10);
-        assert_eq!((factors[50], factors[100], factors[195]), (1.0, 0.0, WEAK_FACTOR));
+        assert_eq!(
+            (factors[50], factors[100], factors[195]),
+            (1.0, 0.0, WEAK_FACTOR)
+        );
         // A second the picture was not read for counts fully.
         let mut unread = track.clone();
         unread.covered[100] = false;
@@ -809,7 +943,8 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_whose_screens_are_mostly_dead_is_not_judged_by_them_and_a_find_never_loses_every_pick_to_the_gate() {
+    fn a_stream_whose_screens_are_mostly_dead_is_not_judged_by_them_and_a_find_never_loses_every_pick_to_the_gate(
+    ) {
         use crate::gaming::windows::Signals;
         // A game whose picture holds still (cards, chess): seven seconds of ten are dead, so no clip of it is judged by that.
         let mut held = stream(300, 0..0);
@@ -824,8 +959,14 @@ mod tests {
         assert!(check(&held, 100, 130).is_none());
         assert!(factors(&held, 0, 10).iter().all(|f| *f == 1.0));
         assert_eq!(dead_tail(&held, 100, 107, 2), None);
-        let signals = Signals { visual: Some(held), seconds: 300, ..Signals::default() };
-        let pick = |start: f64, total: f32| crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total);
+        let signals = Signals {
+            visual: Some(held),
+            seconds: 300,
+            ..Signals::default()
+        };
+        let pick = |start: f64, total: f32| {
+            crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total)
+        };
         let mut picks = vec![pick(100.0, 8.0), pick(200.0, 7.0)];
         assert_eq!(apply(&mut picks, &signals), Passed::default());
         assert_eq!((picks[0].total, picks[1].total), (8.0, 7.0));
@@ -837,15 +978,37 @@ mod tests {
         }
         finish(&mut track);
         assert!(!mostly_dead(&track, usual_detail(&track)));
-        let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
+        let signals = Signals {
+            visual: Some(track),
+            seconds: 600,
+            ..Signals::default()
+        };
         let mut every = vec![pick(105.0, 9.0), pick(305.0, 8.0)];
         let passed = apply(&mut every, &signals);
-        assert_eq!(passed, Passed { dropped: 0, weakened: 2, ..Passed::default() });
+        assert_eq!(
+            passed,
+            Passed {
+                dropped: 0,
+                weakened: 2,
+                ..Passed::default()
+            }
+        );
         assert_eq!(every.len(), 2);
-        assert!((every[0].total - 5.0).abs() < 1e-4 && (every[1].total - 4.0).abs() < 1e-4, "{:?}", every.iter().map(|p| p.total).collect::<Vec<_>>());
+        assert!(
+            (every[0].total - 5.0).abs() < 1e-4 && (every[1].total - 4.0).abs() < 1e-4,
+            "{:?}",
+            every.iter().map(|p| p.total).collect::<Vec<_>>()
+        );
         // One pick that does not fail is a reason to drop the ones that do, as before.
         let mut some = vec![pick(105.0, 9.0), pick(400.0, 8.0)];
-        assert_eq!(apply(&mut some, &signals), Passed { dropped: 1, weakened: 0, ..Passed::default() });
+        assert_eq!(
+            apply(&mut some, &signals),
+            Passed {
+                dropped: 1,
+                weakened: 0,
+                ..Passed::default()
+            }
+        );
         assert_eq!(some.len(), 1);
     }
 

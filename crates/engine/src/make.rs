@@ -15,6 +15,7 @@ use crate::captions;
 use crate::clips::{self, Cleanup, ClipFile, SwearMode};
 use crate::export::batch::{self, Exported};
 use crate::export::{self, Cancel, Mode, Size, Songs};
+use crate::gaming;
 use crate::intake;
 use crate::layouts::{
     self,
@@ -25,7 +26,6 @@ use crate::paths;
 use crate::picks;
 use crate::post;
 use crate::problem::{Code, Problem};
-use crate::gaming;
 use crate::recipes::{self, EditStyle};
 use crate::sounds;
 use crate::speech::{self, sources};
@@ -289,7 +289,11 @@ fn saved_missing(what: &str) -> anyhow::Error {
 /// gaming (or as none given, which cannot be taken to be gaming), and the person gave no subtitles of their own. The make line is given no kind,
 /// for it picks nothing: a video whose saved picks are a gaming stream's (`saved_kind`) keeps the regions' transcript that those picks were
 /// made from, and not a whole one (an 11-hour stream written down whole would make the picks stale and cost hours of speech service).
-fn forgets_regions(content_type: Option<&str>, saved_kind: Option<&str>, own_subtitles: bool) -> bool {
+fn forgets_regions(
+    content_type: Option<&str>,
+    saved_kind: Option<&str>,
+    own_subtitles: bool,
+) -> bool {
     content_type.or(saved_kind) != Some("gaming") && !own_subtitles
 }
 
@@ -356,9 +360,11 @@ fn run_phases(
     // that the picks have them and the clips are laid out with the streamer's camera. Not being able to is no reason to stop; the picks are
     // then made from the words alone. Of a long stream only what is said round its best windows is written down.
     let heard = if options.saved_only.is_none() && options.content_type == Some("gaming") {
-        gaming::measure(&home, &folder, &manifest.info, cancel.flag(), &mut |note| on_event(Event::Working(note)))?
-            .as_ref()
-            .and_then(gaming::regions_to_hear)
+        gaming::measure(&home, &folder, &manifest.info, cancel.flag(), &mut |note| {
+            on_event(Event::Working(note))
+        })?
+        .as_ref()
+        .and_then(gaming::regions_to_hear)
     } else {
         None
     };
@@ -368,7 +374,11 @@ fn run_phases(
     let (content_type, reused): (String, bool) = if options.saved_only.is_some() {
         for number in 2..=4 {
             on_event(Event::Starting { number });
-            on_event(Event::Finished { number, reused: true, note: "saved".into() });
+            on_event(Event::Finished {
+                number,
+                reused: true,
+                note: "saved".into(),
+            });
         }
         on_event(Event::Starting { number: 5 });
         if clip_files(&folder).map_or(true, |files| files.is_empty()) {
@@ -379,22 +389,30 @@ fn run_phases(
         // 2. transcript
         on_event(Event::Starting { number: 2 });
         // A transcript of a stream's windows alone is not the words of the whole video: a video made as another kind now, or as none given, is listened to whole.
-        if forgets_regions(options.content_type, picks::saved_kind(&folder).as_deref(), options.subtitles.is_some()) && gaming::regions::partial(&folder) {
+        if forgets_regions(
+            options.content_type,
+            picks::saved_kind(&folder).as_deref(),
+            options.subtitles.is_some(),
+        ) && gaming::regions::partial(&folder)
+        {
             gaming::regions::forget(&folder);
         }
         // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
         // them, a transcript saved from subtitles earlier is not the video's words any more: the video is listened to.
         let (transcript, reused, warning) = match options.subtitles {
             Some(file) => {
-                let (transcript, warning) = speech::use_subtitles(&folder, file, options.language, &manifest.info)?;
+                let (transcript, warning) =
+                    speech::use_subtitles(&folder, file, options.language, &manifest.info)?;
                 // Their words are the whole video's.
                 gaming::regions::unmark(&folder);
                 (transcript, false, warning)
             }
             None => {
-                let mut saved = speech::saved(&folder)
-                    .ok()
-                    .filter(|saved| options.speech_model.is_none() && options.language.is_none() && !saved.from_subtitles());
+                let mut saved = speech::saved(&folder).ok().filter(|saved| {
+                    options.speech_model.is_none()
+                        && options.language.is_none()
+                        && !saved.from_subtitles()
+                });
                 // A transcript of Hindi made before it was written in Roman letters is written so now.
                 if let Some(transcript) = saved.as_mut() {
                     speech::roman::ensure(&folder, transcript)?;
@@ -425,15 +443,32 @@ fn run_phases(
                             }
                         };
                         let written = match &heard {
-                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, cancel.flag(), &mut tell),
-                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map(|(_, transcript)| {
+                            Some(regions) => gaming::regions::transcribe(
+                                &folder,
+                                model.as_ref(),
+                                options.language,
+                                regions,
+                                cancel.flag(),
+                                &mut tell,
+                            ),
+                            None => speech::transcribe(
+                                &folder,
+                                model.as_ref(),
+                                options.language,
+                                &mut tell,
+                            )
+                            .map(|(_, transcript)| {
                                 // Written down whole over what may have been a stream's regions alone.
                                 gaming::regions::unmark(&folder);
                                 transcript
                             }),
                         };
                         // (A stream in which nobody talks is said in a stream's words.)
-                        let transcript = if options.content_type == Some("gaming") { written.map_err(gaming::in_gaming_words)? } else { written? };
+                        let transcript = if options.content_type == Some("gaming") {
+                            written.map_err(gaming::in_gaming_words)?
+                        } else {
+                            written?
+                        };
                         (transcript, false, None)
                     }
                 }
@@ -724,7 +759,11 @@ fn run_phases(
             "Giving each clip the style that goes with its length".into(),
         ));
         // A gaming video has its own styles; the podcast ones are made for length.
-        let edit_style = if content_type == "gaming" && options.edit_style == EditStyle::Mix { EditStyle::Gaming } else { options.edit_style };
+        let edit_style = if content_type == "gaming" && options.edit_style == EditStyle::Mix {
+            EditStyle::Gaming
+        } else {
+            options.edit_style
+        };
         styled = recipes::assign(&home, &folder, &manifest, &mut loaded, edit_style)?;
     }
     on_event(Event::Finished {
@@ -749,19 +788,43 @@ fn run_phases(
     if !stale.is_empty() {
         // A look that is drawn with the clip's matte (words behind the speaker, a line round them) has it made first, once for the clip: a minute or so
         // for a minute of clip, said as it goes and stopped when the job is.
-        let cut_out: Vec<&ClipFile> = loaded.iter().filter(|(file, clip)| stale.contains(file) && crate::matte::of(&folder, clip) == crate::matte::State::Missing).map(|(_, clip)| clip).collect();
+        let cut_out: Vec<&ClipFile> = loaded
+            .iter()
+            .filter(|(file, clip)| {
+                stale.contains(file)
+                    && crate::matte::of(&folder, clip) == crate::matte::State::Missing
+            })
+            .map(|(_, clip)| clip)
+            .collect();
         for (n, clip) in cut_out.iter().enumerate() {
-            let which = if cut_out.len() > 1 { format!(" (clip {} of {})", n + 1, cut_out.len()) } else { String::new() };
+            let which = if cut_out.len() > 1 {
+                format!(" (clip {} of {})", n + 1, cut_out.len())
+            } else {
+                String::new()
+            };
             let mut said = -1;
             let mut tell = |done: i64, of: i64| {
                 let percent = done * 100 / of.max(1);
                 if percent != said {
                     said = percent;
-                    on_event(Event::Working(format!("Cutting out the speaker{which}: {percent}%")));
+                    on_event(Event::Working(format!(
+                        "Cutting out the speaker{which}: {percent}%"
+                    )));
                 }
             };
-            tracing::info!(clip = clip.id, "cutting the speaker out of a clip, for a look that is drawn with its matte");
-            crate::matte::ensure(&folder, &manifest, clip, &mut crate::matte::Watch { cancel: Some(cancel), progress: Some(&mut tell) })?;
+            tracing::info!(
+                clip = clip.id,
+                "cutting the speaker out of a clip, for a look that is drawn with its matte"
+            );
+            crate::matte::ensure(
+                &folder,
+                &manifest,
+                clip,
+                &mut crate::matte::Watch {
+                    cancel: Some(cancel),
+                    progress: Some(&mut tell),
+                },
+            )?;
         }
         let caption_options = captions::Options {
             content_type: &content_type,
@@ -901,20 +964,30 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_look_of_a_video_works_from_its_clip_files_alone_and_never_asks_the_model_or_fetches_or_transcribes_or_picks() {
+    fn changing_the_look_of_a_video_works_from_its_clip_files_alone_and_never_asks_the_model_or_fetches_or_transcribes_or_picks(
+    ) {
         crate::process::with_home("make-saved-only", || {
             let asked = || crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
             let before = asked();
             let key = "youtube-savedonly";
-            let options = Options { saved_only: Some(key), ..Default::default() };
+            let options = Options {
+                saved_only: Some(key),
+                ..Default::default()
+            };
             let run = |options: &Options| {
                 let cancel = Cancel::default();
                 let mut phases = Vec::new();
-                let result = run_phases("https://example.com/x", options, &cancel, &mut |event| match event {
-                    Event::Finished { number: 5, .. } => cancel.cancel(),
-                    Event::Finished { number, reused, .. } => phases.push((number, reused)),
-                    _ => {}
-                });
+                let result =
+                    run_phases(
+                        "https://example.com/x",
+                        options,
+                        &cancel,
+                        &mut |event| match event {
+                            Event::Finished { number: 5, .. } => cancel.cancel(),
+                            Event::Finished { number, reused, .. } => phases.push((number, reused)),
+                            _ => {}
+                        },
+                    );
                 (result.err().map(|error| Problem::of(&error)), phases)
             };
             // A video that is not saved: said plainly (nothing is fetched from the link).
@@ -922,7 +995,11 @@ mod tests {
             assert!(problem.unwrap().message.contains("cannot be changed"));
             let folder = paths::videos_dir().join(key);
             std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("video.json"), serde_json::to_string(&crate::chat::session::tests::manifest()).unwrap()).unwrap();
+            std::fs::write(
+                folder.join("video.json"),
+                serde_json::to_string(&crate::chat::session::tests::manifest()).unwrap(),
+            )
+            .unwrap();
             // Saved, but without clip files: what is missing is said.
             let (problem, _) = run(&options);
             assert!(problem.unwrap().message.contains("the clips saved"));
@@ -942,7 +1019,9 @@ mod tests {
             std::thread::scope(|scope| {
                 scope.spawn(move || {
                     let _own = offline.enter();
-                    let refused = crate::model::default_provider().err().map(|error| Problem::of(&error).message);
+                    let refused = crate::model::default_provider()
+                        .err()
+                        .map(|error| Problem::of(&error).message);
                     assert!(refused.unwrap().contains("only what is saved"));
                 });
             });
@@ -998,22 +1077,47 @@ mod tests {
     }
 
     #[test]
-    fn a_transcript_of_a_streams_regions_is_forgotten_unless_the_video_is_made_as_gaming_or_has_subtitles_of_its_own() {
-        assert!(forgets_regions(Some("podcast"), None, false) && forgets_regions(None, None, false));
-        assert!(!forgets_regions(Some("gaming"), None, false) && !forgets_regions(Some("podcast"), None, true) && !forgets_regions(None, None, true));
+    fn a_transcript_of_a_streams_regions_is_forgotten_unless_the_video_is_made_as_gaming_or_has_subtitles_of_its_own(
+    ) {
+        assert!(
+            forgets_regions(Some("podcast"), None, false) && forgets_regions(None, None, false)
+        );
+        assert!(
+            !forgets_regions(Some("gaming"), None, false)
+                && !forgets_regions(Some("podcast"), None, true)
+                && !forgets_regions(None, None, true)
+        );
         // The make line is given no kind: the saved picks' kind stands for it (a gaming stream's regions are kept), and a kind that is given wins.
-        assert!(!forgets_regions(None, Some("gaming"), false) && forgets_regions(None, Some("podcast"), false));
+        assert!(
+            !forgets_regions(None, Some("gaming"), false)
+                && forgets_regions(None, Some("podcast"), false)
+        );
         assert!(forgets_regions(Some("podcast"), Some("gaming"), false));
     }
 
     #[test]
-    fn a_video_made_with_no_kind_given_is_listened_to_whole_and_subtitles_say_the_words_are_the_whole_videos() {
+    fn a_video_made_with_no_kind_given_is_listened_to_whole_and_subtitles_say_the_words_are_the_whole_videos(
+    ) {
         crate::process::with_home("make-regions-forgotten", || {
-            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else {
+                return;
+            };
             let folder = crate::process::scratch("make-regions-forgotten-files");
             let video = folder.join("stream.mp4");
             let made = std::process::Command::new(ffmpeg)
-                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=24", "-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=320x240:rate=25:duration=24",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=300:duration=24",
+                ])
                 .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
                 .arg(&video)
                 .status();
@@ -1024,28 +1128,65 @@ mod tests {
             std::fs::write(&good, "1\n00:00:01,000 --> 00:00:05,000\nThis is what is said first.\n\n2\n00:00:06,000 --> 00:00:22,000\nAnd this is the rest of it, all the way to the end.\n").unwrap();
             let input = video.display().to_string();
             // Own subtitles: their transcript is the whole video's, so a mark of regions left before is taken away and the transcript stays.
-            let options = Options { subtitles: Some(&good), speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
-            let work = run_phases(&input, &options, &Cancel::default(), &mut |_| {}).unwrap().folder;
+            let options = Options {
+                subtitles: Some(&good),
+                speech_model: Some("there-is-no-such-model"),
+                stop_after: Some(2),
+                ..Default::default()
+            };
+            let work = run_phases(&input, &options, &Cancel::default(), &mut |_| {})
+                .unwrap()
+                .folder;
             std::fs::write(work.join("gaming-regions.json"), "[[1.0, 9.0]]").unwrap();
             run_phases(&input, &options, &Cancel::default(), &mut |_| {}).unwrap();
-            assert!(!gaming::regions::partial(&work) && work.join(speech::TRANSCRIPT_FILE).is_file());
+            assert!(
+                !gaming::regions::partial(&work) && work.join(speech::TRANSCRIPT_FILE).is_file()
+            );
             // No kind given: what was saved of regions is not the video's words; the video is listened to (here the missing model is opened).
             std::fs::write(work.join("gaming-regions.json"), "[[1.0, 9.0]]").unwrap();
-            let again = Options { speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
-            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {}).map(|_| ()).unwrap_err();
-            assert!(Problem::of(&problem).message.contains("there-is-no-such-model"), "{problem:#}");
-            assert!(!gaming::regions::partial(&work) && !work.join(speech::TRANSCRIPT_FILE).exists());
+            let again = Options {
+                speech_model: Some("there-is-no-such-model"),
+                stop_after: Some(2),
+                ..Default::default()
+            };
+            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {})
+                .map(|_| ())
+                .unwrap_err();
+            assert!(
+                Problem::of(&problem)
+                    .message
+                    .contains("there-is-no-such-model"),
+                "{problem:#}"
+            );
+            assert!(
+                !gaming::regions::partial(&work) && !work.join(speech::TRANSCRIPT_FILE).exists()
+            );
         });
     }
 
     #[test]
-    fn a_video_with_the_persons_own_subtitles_is_never_listened_to_and_stops_with_a_plain_message_when_they_are_for_another_cut() {
+    fn a_video_with_the_persons_own_subtitles_is_never_listened_to_and_stops_with_a_plain_message_when_they_are_for_another_cut(
+    ) {
         crate::process::with_home("make-subtitles", || {
-            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else {
+                return;
+            };
             let folder = crate::process::scratch("make-subtitles-files");
             let video = folder.join("talk.mp4");
             let made = std::process::Command::new(ffmpeg)
-                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=24", "-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=320x240:rate=25:duration=24",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=300:duration=24",
+                ])
                 .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
                 .arg(&video)
                 .status();
@@ -1058,31 +1199,67 @@ mod tests {
             // A speech model that does not exist: listening to the video would fail, so getting past the transcript step shows nothing listened.
             let input = video.display().to_string();
             let run = |subtitles: &Path| {
-                let options = Options { subtitles: Some(subtitles), speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+                let options = Options {
+                    subtitles: Some(subtitles),
+                    speech_model: Some("there-is-no-such-model"),
+                    stop_after: Some(2),
+                    ..Default::default()
+                };
                 let mut notes = Vec::new();
                 let result = run_phases(&input, &options, &Cancel::default(), &mut |event| {
-                    if let Event::Finished { number: 2, note, reused, .. } = event {
+                    if let Event::Finished {
+                        number: 2,
+                        note,
+                        reused,
+                        ..
+                    } = event
+                    {
                         notes.push((note, reused));
                     }
                 });
-                (result.map(|_| ()).map_err(|error| Problem::of(&error)), notes)
+                (
+                    result.map(|_| ()).map_err(|error| Problem::of(&error)),
+                    notes,
+                )
             };
             let (result, notes) = run(&good);
             result.unwrap();
             assert_eq!(notes.len(), 1);
-            assert!(notes[0].0.contains("from your subtitles") && notes[0].0.contains("language en"), "{}", notes[0].0);
-            assert!(!notes[0].0.contains("subtitles-"), "the note says who wrote it in words: {}", notes[0].0);
+            assert!(
+                notes[0].0.contains("from your subtitles") && notes[0].0.contains("language en"),
+                "{}",
+                notes[0].0
+            );
+            assert!(
+                !notes[0].0.contains("subtitles-"),
+                "the note says who wrote it in words: {}",
+                notes[0].0
+            );
             assert!(!notes[0].1);
             // The same video found again without the subtitles is listened to, not given the words of the file: here that means the (missing) speech model is opened.
-            let again = Options { speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
-            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {}).map(|_| ()).unwrap_err();
-            assert!(Problem::of(&problem).message.contains("there-is-no-such-model"), "{problem:#}");
+            let again = Options {
+                speech_model: Some("there-is-no-such-model"),
+                stop_after: Some(2),
+                ..Default::default()
+            };
+            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {})
+                .map(|_| ())
+                .unwrap_err();
+            assert!(
+                Problem::of(&problem)
+                    .message
+                    .contains("there-is-no-such-model"),
+                "{problem:#}"
+            );
             // Subtitles for a longer cut are refused before anything else is done, saying what is wrong.
             let (result, notes) = run(&wrong);
             let problem = result.unwrap_err();
-            assert!(problem.message.contains("longer cut") && problem.message.contains("0:24"), "{}", problem.message);
+            assert!(
+                problem.message.contains("longer cut") && problem.message.contains("0:24"),
+                "{}",
+                problem.message
+            );
             assert!(notes.is_empty());
         });
     }
-
 }

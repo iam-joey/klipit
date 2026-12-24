@@ -180,7 +180,18 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout, inset, bare }: Tuning) -> Layouts {
+    pub fn for_look(
+        &self,
+        Tuning {
+            shape,
+            room,
+            whole,
+            window,
+            cutout,
+            inset,
+            bare,
+        }: Tuning,
+    ) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -205,9 +216,13 @@ impl Layouts {
         }
         if cutout {
             // A person cut out of a wide shot is small in it: the close crop may go as far as the cut-outs do.
-            let most = self.several.max_enlargement.max(self.speaker_focus.max_enlargement);
+            let most = self
+                .several
+                .max_enlargement
+                .max(self.speaker_focus.max_enlargement);
             let focus = &mut made.speaker_focus;
-            (focus.max_enlargement, focus.max_close, focus.max_fill) = (most, most, most.max(focus.max_fill));
+            (focus.max_enlargement, focus.max_close, focus.max_fill) =
+                (most, most, most.max(focus.max_fill));
             focus.smallest_face = focus.smallest_face.min(self.several.smallest_face);
             focus.min_face = focus.min_face.max(self.several.min_face);
             made.cutout = true;
@@ -237,7 +252,15 @@ pub struct Tuning {
 impl Tuning {
     /// The usual zones of a shape: the picture edge to edge, room under it for the captions, no window.
     pub fn of(shape: Shape) -> Self {
-        Self { shape, room: false, whole: false, window: None, cutout: false, inset: None, bare: false }
+        Self {
+            shape,
+            room: false,
+            whole: false,
+            window: None,
+            cutout: false,
+            inset: None,
+            bare: false,
+        }
     }
 }
 
@@ -299,7 +322,11 @@ pub struct Cutout {
 
 impl Default for Cutout {
     fn default() -> Self {
-        Self { max_enlargement: 4.0, smallest_face: 70.0, min_face: Self::default_min_face() }
+        Self {
+            max_enlargement: 4.0,
+            smallest_face: 70.0,
+            min_face: Self::default_min_face(),
+        }
     }
 }
 
@@ -354,7 +381,11 @@ impl SpeakerFocus {
 
     /// The most a crop may be enlarged for the frame `zones` are for.
     pub fn most_enlarged(&self, zones: &Zones) -> f64 {
-        if zones.whole_frame && !zones.windowed() { self.max_enlargement.max(self.max_fill) } else { self.max_enlargement }
+        if zones.whole_frame && !zones.windowed() {
+            self.max_enlargement.max(self.max_fill)
+        } else {
+            self.max_enlargement
+        }
     }
 }
 
@@ -486,7 +517,15 @@ mod tests {
     fn the_zones_of_every_shape_are_as_tall_as_the_shape() {
         let settings = Settings::load(&scratch("layout-settings-heights")).unwrap();
         for shape in Shape::ALL {
-            assert_eq!(settings.layouts.for_look(Tuning::of(shape)).zones.canvas_height, shape.height(), "{shape:?}");
+            assert_eq!(
+                settings
+                    .layouts
+                    .for_look(Tuning::of(shape))
+                    .zones
+                    .canvas_height,
+                shape.height(),
+                "{shape:?}"
+            );
         }
         assert_eq!(settings.layouts.zones.canvas_height, Shape::Tall.height());
     }

@@ -15,7 +15,8 @@ pub const ID: &str = "offline";
 
 /// Whether the offline picker is switched on (`CLIPKIT_OFFLINE_PICKER` set to anything but empty, `0` or `false`).
 pub fn enabled() -> bool {
-    std::env::var("CLIPKIT_OFFLINE_PICKER").is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false" | "no"))
+    std::env::var("CLIPKIT_OFFLINE_PICKER")
+        .is_ok_and(|value| !matches!(value.trim(), "" | "0" | "false" | "no"))
 }
 
 /// Whether `provider` is the offline picker, which is never asked anything.
@@ -35,13 +36,20 @@ impl ModelProvider for Offline {
     }
 
     fn status(&self) -> ProviderStatus {
-        ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+        ProviderStatus {
+            installed: true,
+            signed_in: true,
+            ..ProviderStatus::missing(self)
+        }
     }
 
     fn ask_json(&self, _prompt: &str, _schema: &Value, _options: &AskOptions) -> Result<Value> {
-        Err(Problem::new(Code::Unexpected, "The offline picker cannot answer questions.")
-            .detail("a step that needs a language model asked it")
-            .into())
+        Err(Problem::new(
+            Code::Unexpected,
+            "The offline picker cannot answer questions.",
+        )
+        .detail("a step that needs a language model asked it")
+        .into())
     }
 }
 
@@ -52,7 +60,9 @@ mod tests {
     #[test]
     fn it_is_ready_and_refuses_every_question() {
         assert!(Offline.status().ready());
-        assert!(Offline.ask_json("x", &Value::Null, &AskOptions::default()).is_err());
+        assert!(Offline
+            .ask_json("x", &Value::Null, &AskOptions::default())
+            .is_err());
         assert!(is_offline(&Offline));
     }
 }

@@ -88,9 +88,9 @@ impl Person {
             if after < from || after > to || after - before > LONGEST_STEP {
                 continue;
             }
-            let jaw = old_blend
-                .zip(new_blend)
-                .map_or(0.0, |(old, new)| f64::from((new.jaw_open - old.jaw_open).abs()));
+            let jaw = old_blend.zip(new_blend).map_or(0.0, |(old, new)| {
+                f64::from((new.jaw_open - old.jaw_open).abs())
+            });
             moved.push(f64::from((new.open - old.open).abs()) + JAW_WEIGHT * jaw);
         }
         let lips = if moved.is_empty() {

@@ -71,13 +71,22 @@ pub fn transliterate_text(text: &str) -> String {
     if !has_devanagari(text) {
         return text.to_string();
     }
-    text.split(' ').map(transliterate).collect::<Vec<_>>().join(" ")
+    text.split(' ')
+        .map(transliterate)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The Devanagari full stop and double bar as the full stop they are; everything else as it was.
 fn plain_marks(text: &str) -> String {
     text.chars()
-        .map(|letter| if letter == '।' || letter == '॥' { '.' } else { letter })
+        .map(|letter| {
+            if letter == '।' || letter == '॥' {
+                '.'
+            } else {
+                letter
+            }
+        })
         .collect()
 }
 
@@ -88,22 +97,122 @@ fn is_letter(letter: char) -> bool {
 
 /// The words people say all the time, spelled as they are typed in Hinglish.
 const COMMON: &[(&str, &str)] = &[
-    ("है", "hai"), ("हैं", "hain"), ("था", "tha"), ("थी", "thi"), ("थे", "the"), ("हूं", "hoon"), ("हूँ", "hoon"), ("हो", "ho"),
-    ("नहीं", "nahi"), ("नही", "nahi"), ("ना", "na"), ("न", "na"), ("हां", "haan"), ("हाँ", "haan"), ("जी", "ji"), ("तो", "toh"),
-    ("और", "aur"), ("या", "ya"), ("भी", "bhi"), ("ही", "hi"), ("का", "ka"), ("की", "ki"), ("के", "ke"), ("को", "ko"),
-    ("से", "se"), ("में", "mein"), ("मे", "mein"), ("पर", "par"), ("तक", "tak"), ("लिए", "liye"), ("वाला", "wala"), ("वाली", "wali"),
-    ("मैं", "main"), ("मै", "main"), ("हम", "hum"), ("तुम", "tum"), ("तू", "tu"), ("आप", "aap"), ("वो", "woh"), ("वह", "woh"),
-    ("ये", "ye"), ("यह", "yeh"), ("इस", "is"), ("उस", "us"), ("इसे", "ise"), ("उसे", "use"), ("उन", "un"), ("इन", "in"),
-    ("मेरा", "mera"), ("मेरी", "meri"), ("मेरे", "mere"), ("तेरा", "tera"), ("तेरी", "teri"), ("हमारा", "hamara"), ("हमारी", "hamari"),
-    ("तुम्हारा", "tumhara"), ("आपका", "aapka"), ("आपकी", "aapki"), ("अपना", "apna"), ("अपनी", "apni"), ("अपने", "apne"),
-    ("क्या", "kya"), ("क्यों", "kyun"), ("क्योंकि", "kyunki"), ("कैसे", "kaise"), ("कौन", "kaun"), ("कब", "kab"), ("कहां", "kahan"),
-    ("कुछ", "kuch"), ("कोई", "koi"), ("सब", "sab"), ("बहुत", "bahut"), ("बस", "bas"), ("अब", "ab"),
-    ("जब", "jab"), ("तब", "tab"), ("फिर", "phir"), ("अभी", "abhi"), ("यहां", "yahan"), ("वहां", "wahan"), ("जैसे", "jaise"),
-    ("लेकिन", "lekin"), ("मगर", "magar"), ("अगर", "agar"), ("इसलिए", "isliye"), ("मतलब", "matlab"), ("अच्छा", "achha"), ("ठीक", "theek"),
-    ("सही", "sahi"), ("गलत", "galat"), ("बात", "baat"), ("काम", "kaam"), ("लोग", "log"), ("पैसा", "paisa"), ("पैसे", "paise"),
-    ("समय", "samay"), ("दिन", "din"), ("रात", "raat"), ("घर", "ghar"), ("भाई", "bhai"), ("यार", "yaar"), ("दोस्त", "dost"),
-    ("करना", "karna"), ("करते", "karte"), ("करता", "karta"), ("करती", "karti"), ("किया", "kiya"), ("कर", "kar"), ("गया", "gaya"),
-    ("रहा", "raha"), ("रही", "rahi"), ("रहे", "rahe"), ("होता", "hota"), ("होती", "hoti"), ("होते", "hote"), ("चाहिए", "chahiye"),
+    ("है", "hai"),
+    ("हैं", "hain"),
+    ("था", "tha"),
+    ("थी", "thi"),
+    ("थे", "the"),
+    ("हूं", "hoon"),
+    ("हूँ", "hoon"),
+    ("हो", "ho"),
+    ("नहीं", "nahi"),
+    ("नही", "nahi"),
+    ("ना", "na"),
+    ("न", "na"),
+    ("हां", "haan"),
+    ("हाँ", "haan"),
+    ("जी", "ji"),
+    ("तो", "toh"),
+    ("और", "aur"),
+    ("या", "ya"),
+    ("भी", "bhi"),
+    ("ही", "hi"),
+    ("का", "ka"),
+    ("की", "ki"),
+    ("के", "ke"),
+    ("को", "ko"),
+    ("से", "se"),
+    ("में", "mein"),
+    ("मे", "mein"),
+    ("पर", "par"),
+    ("तक", "tak"),
+    ("लिए", "liye"),
+    ("वाला", "wala"),
+    ("वाली", "wali"),
+    ("मैं", "main"),
+    ("मै", "main"),
+    ("हम", "hum"),
+    ("तुम", "tum"),
+    ("तू", "tu"),
+    ("आप", "aap"),
+    ("वो", "woh"),
+    ("वह", "woh"),
+    ("ये", "ye"),
+    ("यह", "yeh"),
+    ("इस", "is"),
+    ("उस", "us"),
+    ("इसे", "ise"),
+    ("उसे", "use"),
+    ("उन", "un"),
+    ("इन", "in"),
+    ("मेरा", "mera"),
+    ("मेरी", "meri"),
+    ("मेरे", "mere"),
+    ("तेरा", "tera"),
+    ("तेरी", "teri"),
+    ("हमारा", "hamara"),
+    ("हमारी", "hamari"),
+    ("तुम्हारा", "tumhara"),
+    ("आपका", "aapka"),
+    ("आपकी", "aapki"),
+    ("अपना", "apna"),
+    ("अपनी", "apni"),
+    ("अपने", "apne"),
+    ("क्या", "kya"),
+    ("क्यों", "kyun"),
+    ("क्योंकि", "kyunki"),
+    ("कैसे", "kaise"),
+    ("कौन", "kaun"),
+    ("कब", "kab"),
+    ("कहां", "kahan"),
+    ("कुछ", "kuch"),
+    ("कोई", "koi"),
+    ("सब", "sab"),
+    ("बहुत", "bahut"),
+    ("बस", "bas"),
+    ("अब", "ab"),
+    ("जब", "jab"),
+    ("तब", "tab"),
+    ("फिर", "phir"),
+    ("अभी", "abhi"),
+    ("यहां", "yahan"),
+    ("वहां", "wahan"),
+    ("जैसे", "jaise"),
+    ("लेकिन", "lekin"),
+    ("मगर", "magar"),
+    ("अगर", "agar"),
+    ("इसलिए", "isliye"),
+    ("मतलब", "matlab"),
+    ("अच्छा", "achha"),
+    ("ठीक", "theek"),
+    ("सही", "sahi"),
+    ("गलत", "galat"),
+    ("बात", "baat"),
+    ("काम", "kaam"),
+    ("लोग", "log"),
+    ("पैसा", "paisa"),
+    ("पैसे", "paise"),
+    ("समय", "samay"),
+    ("दिन", "din"),
+    ("रात", "raat"),
+    ("घर", "ghar"),
+    ("भाई", "bhai"),
+    ("यार", "yaar"),
+    ("दोस्त", "dost"),
+    ("करना", "karna"),
+    ("करते", "karte"),
+    ("करता", "karta"),
+    ("करती", "karti"),
+    ("किया", "kiya"),
+    ("कर", "kar"),
+    ("गया", "gaya"),
+    ("रहा", "raha"),
+    ("रही", "rahi"),
+    ("रहे", "rahe"),
+    ("होता", "hota"),
+    ("होती", "hoti"),
+    ("होते", "hote"),
+    ("चाहिए", "chahiye"),
 ];
 
 /// Whether `word` (lower case, no punctuation) is one of the common Hindi words, in the Roman spelling people type it with.
@@ -113,10 +222,30 @@ pub(super) fn is_common_roman(word: &str) -> bool {
 
 /// English words as they are written in Devanagari, in their English spelling.
 const LOANWORDS: &[(&str, &str)] = &[
-    ("डॉक्टर", "doctor"), ("बिज़नेस", "business"), ("बिजनेस", "business"), ("पॉडकास्ट", "podcast"), ("ओके", "ok"), ("लाइफ", "life"),
-    ("टाइम", "time"), ("मनी", "money"), ("सक्सेस", "success"), ("फैमिली", "family"), ("इंपॉर्टेंट", "important"), ("इम्पॉर्टेंट", "important"),
-    ("प्रॉब्लम", "problem"), ("स्टोरी", "story"), ("वीडियो", "video"), ("शो", "show"), ("गेस्ट", "guest"), ("सर", "sir"),
-    ("प्लीज़", "please"), ("सॉरी", "sorry"), ("स्टार्ट", "start"), ("जॉब", "job"), ("रिलेशनशिप", "relationship"), ("कंपनी", "company"),
+    ("डॉक्टर", "doctor"),
+    ("बिज़नेस", "business"),
+    ("बिजनेस", "business"),
+    ("पॉडकास्ट", "podcast"),
+    ("ओके", "ok"),
+    ("लाइफ", "life"),
+    ("टाइम", "time"),
+    ("मनी", "money"),
+    ("सक्सेस", "success"),
+    ("फैमिली", "family"),
+    ("इंपॉर्टेंट", "important"),
+    ("इम्पॉर्टेंट", "important"),
+    ("प्रॉब्लम", "problem"),
+    ("स्टोरी", "story"),
+    ("वीडियो", "video"),
+    ("शो", "show"),
+    ("गेस्ट", "guest"),
+    ("सर", "sir"),
+    ("प्लीज़", "please"),
+    ("सॉरी", "sorry"),
+    ("स्टार्ट", "start"),
+    ("जॉब", "job"),
+    ("रिलेशनशिप", "relationship"),
+    ("कंपनी", "company"),
 ];
 
 /// The letters of a Devanagari word in Roman ones, with the short "a" left out where a person would not say it
@@ -147,26 +276,48 @@ fn spell(word: &str) -> String {
                 // A halant: no vowel, the consonant joins the next letter.
                 Some('\u{094D}') => {
                     at += 1;
-                    units.push(Unit { text, schwa: false, sounded: false });
+                    units.push(Unit {
+                        text,
+                        schwa: false,
+                        sounded: false,
+                    });
                 }
                 Some(sign) if vowel_sign(sign).is_some() => {
                     at += 1;
                     text.push_str(vowel_sign(sign).unwrap_or_default());
-                    units.push(Unit { text, schwa: false, sounded: true });
+                    units.push(Unit {
+                        text,
+                        schwa: false,
+                        sounded: true,
+                    });
                 }
-                _ => units.push(Unit { text, schwa: true, sounded: true }),
+                _ => units.push(Unit {
+                    text,
+                    schwa: true,
+                    sounded: true,
+                }),
             }
         } else if let Some(vowel) = vowel(letter) {
-            units.push(Unit { text: vowel.to_string(), schwa: false, sounded: true });
+            units.push(Unit {
+                text: vowel.to_string(),
+                schwa: false,
+                sounded: true,
+            });
         } else {
             let text = match letter {
                 'ं' | 'ँ' => "n".to_string(),
                 'ः' => "h".to_string(),
                 '\u{093C}' | '\u{094D}' => String::new(),
-                digit @ '०'..='९' => char::from(b'0' + (digit as u32 - '०' as u32) as u8).to_string(),
+                digit @ '०'..='९' => {
+                    char::from(b'0' + (digit as u32 - '०' as u32) as u8).to_string()
+                }
                 other => other.to_string(),
             };
-            units.push(Unit { text, schwa: false, sounded: false });
+            units.push(Unit {
+                text,
+                schwa: false,
+                sounded: false,
+            });
         }
     }
     // From the right: the "a" of a consonant is not said at the end of a word, nor between two said vowels, so
@@ -177,14 +328,21 @@ fn spell(word: &str) -> String {
             continue;
         }
         let nothing_after = at >= last_vowel;
-        let between = at > 0 && units[at - 1].sounded && units.get(at + 1).is_some_and(|next| next.sounded);
+        let between =
+            at > 0 && units[at - 1].sounded && units.get(at + 1).is_some_and(|next| next.sounded);
         if nothing_after || between {
             units[at].sounded = false;
         }
     }
     let roman: String = units
         .iter()
-        .map(|unit| if unit.schwa && unit.sounded { format!("{}a", unit.text) } else { unit.text.clone() })
+        .map(|unit| {
+            if unit.schwa && unit.sounded {
+                format!("{}a", unit.text)
+            } else {
+                unit.text.clone()
+            }
+        })
         .collect();
     shorten(&roman)
 }
@@ -204,13 +362,46 @@ fn shorten(roman: &str) -> String {
 
 fn consonant(letter: char) -> Option<&'static str> {
     Some(match letter {
-        'क' => "k", 'ख' => "kh", 'ग' => "g", 'घ' => "gh", 'ङ' => "n",
-        'च' => "ch", 'छ' => "chh", 'ज' => "j", 'झ' => "jh", 'ञ' => "n",
-        'ट' => "t", 'ठ' => "th", 'ड' => "d", 'ढ' => "dh", 'ण' => "n",
-        'त' => "t", 'थ' => "th", 'द' => "d", 'ध' => "dh", 'न' => "n",
-        'प' => "p", 'फ' => "ph", 'ब' => "b", 'भ' => "bh", 'म' => "m",
-        'य' => "y", 'र' => "r", 'ल' => "l", 'व' => "v", 'श' => "sh", 'ष' => "sh", 'स' => "s", 'ह' => "h",
-        '\u{0958}' => "q", '\u{0959}' => "kh", '\u{095A}' => "g", '\u{095B}' => "z", '\u{095C}' => "d", '\u{095D}' => "dh", '\u{095E}' => "f",
+        'क' => "k",
+        'ख' => "kh",
+        'ग' => "g",
+        'घ' => "gh",
+        'ङ' => "n",
+        'च' => "ch",
+        'छ' => "chh",
+        'ज' => "j",
+        'झ' => "jh",
+        'ञ' => "n",
+        'ट' => "t",
+        'ठ' => "th",
+        'ड' => "d",
+        'ढ' => "dh",
+        'ण' => "n",
+        'त' => "t",
+        'थ' => "th",
+        'द' => "d",
+        'ध' => "dh",
+        'न' => "n",
+        'प' => "p",
+        'फ' => "ph",
+        'ब' => "b",
+        'भ' => "bh",
+        'म' => "m",
+        'य' => "y",
+        'र' => "r",
+        'ल' => "l",
+        'व' => "v",
+        'श' => "sh",
+        'ष' => "sh",
+        'स' => "s",
+        'ह' => "h",
+        '\u{0958}' => "q",
+        '\u{0959}' => "kh",
+        '\u{095A}' => "g",
+        '\u{095B}' => "z",
+        '\u{095C}' => "d",
+        '\u{095D}' => "dh",
+        '\u{095E}' => "f",
         _ => return None,
     })
 }
@@ -218,23 +409,49 @@ fn consonant(letter: char) -> Option<&'static str> {
 /// A consonant with a dot under it (written as the letter and a nukta).
 fn nukta(letter: char) -> Option<&'static str> {
     Some(match letter {
-        'क' => "k", 'ख' => "kh", 'ग' => "g", 'ज' => "z", 'ड' => "d", 'ढ' => "dh", 'फ' => "f",
+        'क' => "k",
+        'ख' => "kh",
+        'ग' => "g",
+        'ज' => "z",
+        'ड' => "d",
+        'ढ' => "dh",
+        'फ' => "f",
         _ => return None,
     })
 }
 
 fn vowel(letter: char) -> Option<&'static str> {
     Some(match letter {
-        'अ' => "a", 'आ' => "aa", 'इ' => "i", 'ई' => "ee", 'उ' => "u", 'ऊ' => "oo", 'ऋ' => "ri",
-        'ए' => "e", 'ऐ' => "ai", 'ओ' => "o", 'औ' => "au", 'ऑ' => "o",
+        'अ' => "a",
+        'आ' => "aa",
+        'इ' => "i",
+        'ई' => "ee",
+        'उ' => "u",
+        'ऊ' => "oo",
+        'ऋ' => "ri",
+        'ए' => "e",
+        'ऐ' => "ai",
+        'ओ' => "o",
+        'औ' => "au",
+        'ऑ' => "o",
         _ => return None,
     })
 }
 
 fn vowel_sign(letter: char) -> Option<&'static str> {
     Some(match letter {
-        'ा' => "aa", 'ि' => "i", 'ी' => "ee", 'ु' => "u", 'ू' => "oo", 'ृ' => "ri",
-        'े' => "e", 'ै' => "ai", 'ो' => "o", 'ौ' => "au", 'ॉ' => "o", 'ॅ' => "e",
+        'ा' => "aa",
+        'ि' => "i",
+        'ी' => "ee",
+        'ु' => "u",
+        'ू' => "oo",
+        'ृ' => "ri",
+        'े' => "e",
+        'ै' => "ai",
+        'ो' => "o",
+        'ौ' => "au",
+        'ॉ' => "o",
+        'ॅ' => "e",
         _ => return None,
     })
 }
@@ -249,9 +466,9 @@ struct Cache {
 /// The leading and trailing marks of `word`, which stay as they were when its letters are written again.
 fn marks_of(word: &str) -> (&str, &str) {
     let start = word.find(is_letter).unwrap_or(word.len());
-    let end = word
-        .rfind(is_letter)
-        .map_or(start, |at| at + word[at..].chars().next().map_or(0, char::len_utf8));
+    let end = word.rfind(is_letter).map_or(start, |at| {
+        at + word[at..].chars().next().map_or(0, char::len_utf8)
+    });
     (&word[..start], &word[end..])
 }
 
@@ -259,7 +476,12 @@ fn marks_of(word: &str) -> (&str, &str) {
 pub(super) fn with_marks_of(native: &str, roman: &str) -> String {
     let (lead, tail) = marks_of(native);
     let (own_lead, own_tail) = marks_of(roman);
-    format!("{}{}{}", plain_marks(lead), &roman[own_lead.len()..roman.len() - own_tail.len()], plain_marks(tail))
+    format!(
+        "{}{}{}",
+        plain_marks(lead),
+        &roman[own_lead.len()..roman.len() - own_tail.len()],
+        plain_marks(tail)
+    )
 }
 
 /// A Roman word the model wrote for `native`, if it is one: not empty, not several words, with no Devanagari left in it.
@@ -316,7 +538,10 @@ fn prompt(batch: &[(usize, Vec<&str>)]) -> String {
 }
 
 /// Asks the model for the Roman words of the sentences in `batch`, as `(id, words)`.
-fn ask(provider: &dyn ModelProvider, batch: &[(usize, Vec<&str>)]) -> Result<Vec<(usize, Vec<String>)>> {
+fn ask(
+    provider: &dyn ModelProvider,
+    batch: &[(usize, Vec<&str>)],
+) -> Result<Vec<(usize, Vec<String>)>> {
     #[derive(Deserialize)]
     struct Written {
         id: usize,
@@ -328,20 +553,37 @@ fn ask(provider: &dyn ModelProvider, batch: &[(usize, Vec<&str>)]) -> Result<Vec
         ..AskOptions::default()
     };
     let reply = model::ask_json(provider, &prompt(batch), &schema(), &options)?;
-    let written: Vec<Written> = serde_json::from_value(reply.get("sentences").cloned().unwrap_or_default())
-        .map_err(|error| Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string()))?;
-    Ok(written.into_iter().map(|sentence| (sentence.id, sentence.words)).collect())
+    let written: Vec<Written> =
+        serde_json::from_value(reply.get("sentences").cloned().unwrap_or_default()).map_err(
+            |error| Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string()),
+        )?;
+    Ok(written
+        .into_iter()
+        .map(|sentence| (sentence.id, sentence.words))
+        .collect())
 }
 
 /// The transcript with its Devanagari words written in Roman letters, asking `provider` (or nobody, when there is none). The
 /// model's work is kept in `folder`. Returns how many sentences the model wrote.
-pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transcript: &mut Transcript) -> Result<usize> {
-    let heard: Vec<&str> = transcript.words.iter().map(|word| word.text.as_str()).collect();
+pub fn romanise_with(
+    folder: &Path,
+    provider: Option<&dyn ModelProvider>,
+    transcript: &mut Transcript,
+) -> Result<usize> {
+    let heard: Vec<&str> = transcript
+        .words
+        .iter()
+        .map(|word| word.text.as_str())
+        .collect();
     let todo: Vec<(usize, usize, usize)> = transcript
         .sentences
         .iter()
         .enumerate()
-        .filter(|(_, sentence)| heard[sentence.first_word..sentence.first_word + sentence.word_count].iter().any(|word| has_devanagari(word)))
+        .filter(|(_, sentence)| {
+            heard[sentence.first_word..sentence.first_word + sentence.word_count]
+                .iter()
+                .any(|word| has_devanagari(word))
+        })
         .map(|(id, sentence)| (id, sentence.first_word, sentence.word_count))
         .collect();
     if todo.is_empty() {
@@ -363,17 +605,24 @@ pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transc
                 batches.push(Vec::new());
                 size = 0;
             }
-            batches.last_mut().expect("a batch was just added").push((id, sentence_words(first, count)));
+            batches
+                .last_mut()
+                .expect("a batch was just added")
+                .push((id, sentence_words(first, count)));
             size += count;
         }
     }
     let mut wrote = Vec::<(usize, Vec<String>)>::new();
     if let Some(provider) = provider.filter(|_| !batches.is_empty()) {
         let meter = Meter::default();
-        for answered in parallel::map_parallel(&batches, AT_ONCE, |batch| ask(&meter.step(provider, "romanising"), batch)) {
+        for answered in parallel::map_parallel(&batches, AT_ONCE, |batch| {
+            ask(&meter.step(provider, "romanising"), batch)
+        }) {
             match answered {
                 Ok(answers) => wrote.extend(answers),
-                Err(error) => tracing::warn!("some of the speech was not written in Roman letters by the model: {error:#}"),
+                Err(error) => tracing::warn!(
+                    "some of the speech was not written in Roman letters by the model: {error:#}"
+                ),
             }
         }
         if let Err(error) = meter.save(folder) {
@@ -393,7 +642,10 @@ pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transc
     for &(_, first, count) in &todo {
         let written = cache.sentences.get(&key(first, count));
         model_wrote += usize::from(written.is_some());
-        for (at, text) in roman_sentence(&sentence_words(first, count), written.map(Vec::as_slice)).into_iter().enumerate() {
+        for (at, text) in roman_sentence(&sentence_words(first, count), written.map(Vec::as_slice))
+            .into_iter()
+            .enumerate()
+        {
             romanised.push((first + at, text));
         }
     }
@@ -432,14 +684,25 @@ pub(super) fn ensure_with(
     transcript: &mut Transcript,
     provider: impl FnOnce() -> Option<Box<dyn ModelProvider>>,
 ) -> Result<()> {
-    if !transcript.words.iter().any(|word| has_devanagari(&word.text)) {
+    if !transcript
+        .words
+        .iter()
+        .any(|word| has_devanagari(&word.text))
+    {
         return Ok(());
     }
     let provider = provider();
     let began = std::time::Instant::now();
     let wrote = romanise_with(folder, provider.as_deref(), transcript)?;
-    tracing::info!(sentences_by_model = wrote, secs = crate::logging::secs(began.elapsed()), "speech written in Roman letters");
-    paths::write_atomic(&folder.join(super::TRANSCRIPT_FILE), &serde_json::to_string(&*transcript)?)?;
+    tracing::info!(
+        sentences_by_model = wrote,
+        secs = crate::logging::secs(began.elapsed()),
+        "speech written in Roman letters"
+    );
+    paths::write_atomic(
+        &folder.join(super::TRANSCRIPT_FILE),
+        &serde_json::to_string(&*transcript)?,
+    )?;
     Ok(())
 }
 
@@ -484,14 +747,21 @@ mod tests {
             "Writes"
         }
         fn status(&self) -> ProviderStatus {
-            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+            ProviderStatus {
+                installed: true,
+                signed_in: true,
+                ..ProviderStatus::missing(self)
+            }
         }
         fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> Result<Value> {
             *self.asked.lock().unwrap() += 1;
             let mut sentences = Vec::new();
             for block in prompt.split("\nid ").skip(1) {
                 let id: usize = block.lines().next().unwrap().parse().unwrap();
-                let words = block.lines().find_map(|line| line.strip_prefix("words: ")).unwrap();
+                let words = block
+                    .lines()
+                    .find_map(|line| line.strip_prefix("words: "))
+                    .unwrap();
                 let answer = self.answers.iter().find(|(native, _)| {
                     let listed: Vec<String> = serde_json::from_str(words).unwrap();
                     listed.join(" ") == *native
@@ -505,16 +775,31 @@ mod tests {
     }
 
     fn writes(answers: Vec<(&'static str, Vec<&'static str>)>) -> Writes {
-        Writes { answers, asked: StdMutex::new(0) }
+        Writes {
+            answers,
+            asked: StdMutex::new(0),
+        }
     }
 
     fn texts(transcript: &Transcript) -> Vec<&str> {
-        transcript.words.iter().map(|word| word.text.as_str()).collect()
+        transcript
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect()
     }
 
     #[test]
     fn common_words_are_spelled_as_people_type_them() {
-        for (native, roman) in [("नहीं", "nahi"), ("है,", "hai,"), ("क्या?", "kya?"), ("मैं", "main"), ("बहुत", "bahut"), ("आप", "aap"), ("समझ।", "samajh.")] {
+        for (native, roman) in [
+            ("नहीं", "nahi"),
+            ("है,", "hai,"),
+            ("क्या?", "kya?"),
+            ("मैं", "main"),
+            ("बहुत", "bahut"),
+            ("आप", "aap"),
+            ("समझ।", "samajh."),
+        ] {
             assert_eq!(transliterate(native), roman, "{native}");
         }
         assert_eq!(transliterate("important"), "important");
@@ -544,20 +829,50 @@ mod tests {
     fn the_models_words_replace_the_heard_ones_one_for_one_with_the_times_and_punctuation_kept() {
         let folder = scratch("roman-model");
         let mut heard = transcript("मैं नहीं जानता, यह important है। क्या आप समझे?");
-        let before: Vec<(f64, f64)> = heard.words.iter().map(|word| (word.start, word.end)).collect();
+        let before: Vec<(f64, f64)> = heard
+            .words
+            .iter()
+            .map(|word| (word.start, word.end))
+            .collect();
         let provider = writes(vec![
-            ("मैं नहीं जानता, यह important है।", vec!["main", "nahi", "jaanta,", "yeh", "important", "hai."]),
+            (
+                "मैं नहीं जानता, यह important है।",
+                vec!["main", "nahi", "jaanta,", "yeh", "important", "hai."],
+            ),
             ("क्या आप समझे?", vec!["kya", "aap", "samjhe?"]),
         ]);
         let wrote = romanise_with(&folder, Some(&provider), &mut heard).unwrap();
         assert_eq!(wrote, 2);
-        assert_eq!(texts(&heard), ["main", "nahi", "jaanta,", "yeh", "important", "hai.", "kya", "aap", "samjhe?"]);
-        assert_eq!(heard.words.iter().map(|word| (word.start, word.end)).collect::<Vec<_>>(), before);
+        assert_eq!(
+            texts(&heard),
+            [
+                "main",
+                "nahi",
+                "jaanta,",
+                "yeh",
+                "important",
+                "hai.",
+                "kya",
+                "aap",
+                "samjhe?"
+            ]
+        );
+        assert_eq!(
+            heard
+                .words
+                .iter()
+                .map(|word| (word.start, word.end))
+                .collect::<Vec<_>>(),
+            before
+        );
         assert_eq!(heard.sentences.len(), 2);
         // The words as heard are kept, and what the model wrote is, so the same video is never asked about again.
         assert!(folder.join(NATIVE_FILE).is_file() && folder.join(CACHE_FILE).is_file());
         let mut again = transcript("मैं नहीं जानता, यह important है। क्या आप समझे?");
-        assert_eq!(romanise_with(&folder, Some(&provider), &mut again).unwrap(), 2);
+        assert_eq!(
+            romanise_with(&folder, Some(&provider), &mut again).unwrap(),
+            2
+        );
         assert_eq!(*provider.asked.lock().unwrap(), 1);
         assert_eq!(texts(&again), texts(&heard));
     }
@@ -567,7 +882,10 @@ mod tests {
         let folder = scratch("roman-count");
         let mut heard = transcript("मैं नहीं जानता है।");
         // Joined two words, as a model sometimes does: not used, and not kept.
-        let provider = writes(vec![("मैं नहीं जानता है।", vec!["main", "nahi jaanta", "hai."])]);
+        let provider = writes(vec![(
+            "मैं नहीं जानता है।",
+            vec!["main", "nahi jaanta", "hai."],
+        )]);
         romanise_with(&folder, Some(&provider), &mut heard).unwrap();
         assert_eq!(heard.words.len(), 4);
         assert_eq!(texts(&heard), ["main", "nahi", "jaanta", "hai."]);
@@ -591,7 +909,10 @@ mod tests {
         let folder = scratch("roman-no-model");
         let mut heard = transcript("यह बहुत important है। और कुछ नहीं");
         romanise_with(&folder, None, &mut heard).unwrap();
-        assert_eq!(texts(&heard), ["yeh", "bahut", "important", "hai.", "aur", "kuch", "nahi"]);
+        assert_eq!(
+            texts(&heard),
+            ["yeh", "bahut", "important", "hai.", "aur", "kuch", "nahi"]
+        );
         assert!(heard.words.iter().all(|word| !has_devanagari(&word.text)));
         // Nothing the model wrote is kept when it was not asked.
         assert!(!folder.join(CACHE_FILE).exists());
@@ -602,7 +923,10 @@ mod tests {
         let folder = scratch("roman-nothing");
         let mut heard = transcript("yeh bahut important hai. Let us begin.");
         let provider = writes(Vec::new());
-        assert_eq!(romanise_with(&folder, Some(&provider), &mut heard).unwrap(), 0);
+        assert_eq!(
+            romanise_with(&folder, Some(&provider), &mut heard).unwrap(),
+            0
+        );
         assert_eq!(*provider.asked.lock().unwrap(), 0);
         assert!(!folder.join(NATIVE_FILE).exists());
     }
@@ -611,12 +935,24 @@ mod tests {
     fn long_speech_goes_to_the_model_in_several_requests_and_stays_aligned() {
         let folder = scratch("roman-batches");
         let sentence = "मैं नहीं जानता कि यह सब कैसे हुआ और क्यों हुआ।";
-        let mut heard = transcript(&std::iter::repeat_n(sentence, 60).collect::<Vec<_>>().join(" "));
-        let provider = writes(vec![(sentence, "main nahi jaanta ki yeh sab kaise hua aur kyon hua.".split(' ').collect())]);
+        let mut heard = transcript(
+            &std::iter::repeat_n(sentence, 60)
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        let provider = writes(vec![(
+            sentence,
+            "main nahi jaanta ki yeh sab kaise hua aur kyon hua."
+                .split(' ')
+                .collect(),
+        )]);
         romanise_with(&folder, Some(&provider), &mut heard).unwrap();
         assert!(*provider.asked.lock().unwrap() > 1);
         assert_eq!(heard.words.len(), 60 * 11);
         assert!(heard.words.iter().all(|word| !has_devanagari(&word.text)));
-        assert!(heard.words.chunks(11).all(|chunk| chunk[1].text == "nahi" && chunk[10].text == "hua."));
+        assert!(heard
+            .words
+            .chunks(11)
+            .all(|chunk| chunk[1].text == "nahi" && chunk[10].text == "hua."));
     }
 }

@@ -281,9 +281,14 @@ fn terminal_script(title: &str, command: &str) -> String {
 /// There is no Terminal to open on a server or a PC: the person is told the command to run in their own.
 #[cfg(not(target_os = "macos"))]
 pub fn open_in_terminal(_title: &str, command: &str) -> Result<()> {
-    Err(Problem::new(Code::Unexpected, "Clipkit cannot open a terminal window on this computer.")
-        .fix(format!("Run this in a terminal on the computer Clipkit runs on, then check again: {command}"))
-        .into())
+    Err(Problem::new(
+        Code::Unexpected,
+        "Clipkit cannot open a terminal window on this computer.",
+    )
+    .fix(format!(
+        "Run this in a terminal on the computer Clipkit runs on, then check again: {command}"
+    ))
+    .into())
 }
 
 /// Opens a Terminal window and runs `command` in it. Terminal opens a `.command` file and runs it, which unlike

@@ -79,13 +79,19 @@ impl Deepgram {
         language: Option<&str>,
         on_progress: &mut dyn FnMut(f64),
     ) -> Result<String> {
-        let terms = self.terms.lock().map(|terms| terms.clone()).unwrap_or_default();
+        let terms = self
+            .terms
+            .lock()
+            .map(|terms| terms.clone())
+            .unwrap_or_default();
         if terms.is_empty() {
             return self.send(key, audio, language, &[], on_progress);
         }
         match self.send(key, audio, language, &terms, on_progress) {
             Err(error) if refused_key_terms(&error) => {
-                tracing::info!("the speech service does not take key terms here, so it is asked without them");
+                tracing::info!(
+                    "the speech service does not take key terms here, so it is asked without them"
+                );
                 self.send(key, audio, language, &[], on_progress)
             }
             reply => reply,
@@ -287,7 +293,9 @@ impl SpeechModel for Deepgram {
 /// Whether Deepgram refused a request because of its key terms: a 400 that names them.
 fn refused_key_terms(error: &anyhow::Error) -> bool {
     let problem = Problem::of(error);
-    problem.detail.as_deref().is_some_and(|detail| detail.starts_with("HTTP 400") && detail.to_lowercase().contains("keyterm"))
+    problem.detail.as_deref().is_some_and(|detail| {
+        detail.starts_with("HTTP 400") && detail.to_lowercase().contains("keyterm")
+    })
 }
 
 /// A word Deepgram wrote as "Goa,." (a comma and a full stop, when the person is cut off by the other voice) ends on the
@@ -408,7 +416,10 @@ mod tests {
         assert_eq!(tidy("...".into()), "...");
         let reply = r#"{"results":{"channels":[{"detected_language":"en","alternatives":[{"words":[
             {"word":"goa","start":0.1,"end":0.5,"confidence":0.8,"punctuated_word":"Goa,."}]}]}]}}"#;
-        assert_eq!(offline().parse_reply(reply, None).unwrap().words[0].text, "Goa.");
+        assert_eq!(
+            offline().parse_reply(reply, None).unwrap().words[0].text,
+            "Goa."
+        );
     }
 
     #[test]
@@ -447,7 +458,10 @@ mod tests {
         let (heard, voices) = offline().parse(reply, None).unwrap();
         assert_eq!(heard.words.len(), 3);
         assert_eq!(
-            voices.iter().map(|voice| (voice.start, voice.end, voice.speaker)).collect::<Vec<_>>(),
+            voices
+                .iter()
+                .map(|voice| (voice.start, voice.end, voice.speaker))
+                .collect::<Vec<_>>(),
             [(0.1, 0.8, 0), (1.0, 1.3, 2)]
         );
         assert!(offline().parse(REPLY, None).unwrap().1.is_empty());
@@ -466,8 +480,9 @@ mod tests {
 
         let request = server.join().unwrap();
         assert!(
-            request
-                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&detect_language=true "),
+            request.starts_with(
+                "POST /v1/listen?model=nova-3&punctuate=true&diarize=true&detect_language=true "
+            ),
             "{request}"
         );
         assert!(
@@ -491,17 +506,21 @@ mod tests {
                 &mut |_| {},
             )
             .unwrap();
-        assert!(server
-            .join()
-            .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=multi "));
+        assert!(server.join().unwrap().starts_with(
+            "POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=multi "
+        ));
     }
 
     #[test]
     fn a_language_other_than_hindi_is_asked_for_as_it_is() {
         let (deepgram, server) = stand_in("200 OK", REPLY);
         deepgram
-            .listen("test-key", &sound("deepgram-english"), Some("en"), &mut |_| {})
+            .listen(
+                "test-key",
+                &sound("deepgram-english"),
+                Some("en"),
+                &mut |_| {},
+            )
             .unwrap();
         assert!(server
             .join()
@@ -635,10 +654,18 @@ mod tests {
     }
 
     #[test]
-    fn the_names_of_the_video_go_with_the_request_as_key_terms_and_without_names_nothing_is_added() {
+    fn the_names_of_the_video_go_with_the_request_as_key_terms_and_without_names_nothing_is_added()
+    {
         let (deepgram, server) = stand_in("200 OK", REPLY);
         deepgram.listen_for(&["Jensen Huang".to_string(), "Nvidia".to_string()]);
-        deepgram.listen("test-key", &sound("deepgram-terms"), Some("en"), &mut |_| {}).unwrap();
+        deepgram
+            .listen(
+                "test-key",
+                &sound("deepgram-terms"),
+                Some("en"),
+                &mut |_| {},
+            )
+            .unwrap();
         let request = server.join().unwrap();
         assert!(
             request.starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=en&keyterm=Jensen+Huang&keyterm=Nvidia "),
@@ -647,24 +674,54 @@ mod tests {
         // Hindi is still asked for as the mix of languages, with the terms.
         let (deepgram, server) = stand_in("200 OK", REPLY);
         deepgram.listen_for(&["Narasimha Rao".to_string()]);
-        deepgram.listen("test-key", &sound("deepgram-terms-hi"), Some("hi"), &mut |_| {}).unwrap();
-        assert!(server.join().unwrap().contains("language=multi&keyterm=Narasimha+Rao "));
+        deepgram
+            .listen(
+                "test-key",
+                &sound("deepgram-terms-hi"),
+                Some("hi"),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(server
+            .join()
+            .unwrap()
+            .contains("language=multi&keyterm=Narasimha+Rao "));
         // No names: the request is as it was.
         let (deepgram, server) = stand_in("200 OK", REPLY);
-        deepgram.listen("test-key", &sound("deepgram-no-terms"), Some("en"), &mut |_| {}).unwrap();
+        deepgram
+            .listen(
+                "test-key",
+                &sound("deepgram-no-terms"),
+                Some("en"),
+                &mut |_| {},
+            )
+            .unwrap();
         assert!(!server.join().unwrap().contains("keyterm"));
     }
 
     #[test]
-    fn a_refusal_that_names_the_key_terms_is_told_apart_so_that_the_request_is_sent_again_without_them() {
+    fn a_refusal_that_names_the_key_terms_is_told_apart_so_that_the_request_is_sent_again_without_them(
+    ) {
         let refused = |body: &'static str| {
             let (deepgram, server) = stand_in("400 Bad Request", body);
-            let error = deepgram.send("test-key", &sound("deepgram-refused"), Some("en"), &["Nvidia".to_string()], &mut |_| {}).unwrap_err();
+            let error = deepgram
+                .send(
+                    "test-key",
+                    &sound("deepgram-refused"),
+                    Some("en"),
+                    &["Nvidia".to_string()],
+                    &mut |_| {},
+                )
+                .unwrap_err();
             server.join().unwrap();
             refused_key_terms(&error)
         };
-        assert!(refused(r#"{"err_code":"INVALID_QUERY_PARAMETER","err_msg":"keyterm is not supported for this model/language"}"#));
-        assert!(!refused(r#"{"err_code":"INVALID_QUERY_PARAMETER","err_msg":"Bad Request: corrupt or unsupported data"}"#));
+        assert!(refused(
+            r#"{"err_code":"INVALID_QUERY_PARAMETER","err_msg":"keyterm is not supported for this model/language"}"#
+        ));
+        assert!(!refused(
+            r#"{"err_code":"INVALID_QUERY_PARAMETER","err_msg":"Bad Request: corrupt or unsupported data"}"#
+        ));
     }
 
     /// A look at what key terms do to the words of a few stretches of a recording, with the real service and the person's own key:
@@ -676,13 +733,27 @@ mod tests {
     fn key_terms_probe() {
         use std::io::Write;
         let audio = std::path::PathBuf::from(std::env::var("CLIPKIT_PROBE_AUDIO").unwrap());
-        let meta: Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("CLIPKIT_PROBE_META").unwrap()).unwrap()).unwrap();
-        let info = crate::intake::ytdlp::parse_info(&meta, "https://www.youtube.com/watch?v=probe").unwrap();
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("CLIPKIT_PROBE_META").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let info = crate::intake::ytdlp::parse_info(&meta, "https://www.youtube.com/watch?v=probe")
+            .unwrap();
         let mut terms = crate::speech::keyterms::from_info(&info);
         // Names that are not on the page, to see whether the service takes them up at all.
-        terms.extend(std::env::var("CLIPKIT_PROBE_EXTRA").unwrap_or_default().split(',').filter(|term| !term.is_empty()).map(str::to_owned));
+        terms.extend(
+            std::env::var("CLIPKIT_PROBE_EXTRA")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|term| !term.is_empty())
+                .map(str::to_owned),
+        );
         let language = std::env::var("CLIPKIT_PROBE_LANGUAGE").unwrap_or_else(|_| "hi".into());
-        let deepgram = Deepgram { spec: services::find("deepgram").unwrap(), address: ADDRESS.into(), terms: Mutex::new(Vec::new()) };
+        let deepgram = Deepgram {
+            spec: services::find("deepgram").unwrap(),
+            address: ADDRESS.into(),
+            terms: Mutex::new(Vec::new()),
+        };
         let mut out = std::fs::File::create(std::env::var("CLIPKIT_PROBE_OUT").unwrap()).unwrap();
         writeln!(out, "{}", serde_json::json!({"terms": terms})).unwrap();
         for range in std::env::var("CLIPKIT_PROBE_RANGES").unwrap().split(',') {
@@ -701,10 +772,19 @@ mod tests {
                 } else {
                     deepgram.hear_between(&audio, &language, range).unwrap()
                 };
-                words.iter().map(|word| word.text.clone()).collect::<Vec<_>>().join(" ")
+                words
+                    .iter()
+                    .map(|word| word.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
             };
             let (without, with) = (heard(&[]), heard(&terms));
-            writeln!(out, "{}", serde_json::json!({"range": [range.0, range.1], "without": without, "with": with})).unwrap();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"range": [range.0, range.1], "without": without, "with": with})
+            )
+            .unwrap();
         }
     }
 }

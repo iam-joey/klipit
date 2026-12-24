@@ -62,12 +62,11 @@ pub fn curve(home: &Path) -> Result<Curve> {
     let curve: Curve = paths::setting(home, CURVE_FILE, BUILT_IN_CURVE)?;
     match curve.check() {
         None => Ok(curve),
-        Some(fault) => Err(Problem::new(
-            Code::BadInput,
-            format!("The file {CURVE_FILE} {fault}."),
-        )
-        .fix("Fix it, or delete it to use the built-in curve.")
-        .into()),
+        Some(fault) => Err(
+            Problem::new(Code::BadInput, format!("The file {CURVE_FILE} {fault}."))
+                .fix("Fix it, or delete it to use the built-in curve.")
+                .into(),
+        ),
     }
 }
 
@@ -116,7 +115,10 @@ mod tests {
         assert_eq!(read(7.1), 9.0);
         // Between the anchors it runs straight, and past the ends it stays at them.
         assert_eq!(read(5.25), 6.5);
-        assert_eq!((read(0.0), read(10.0), read(-1.0), read(12.0)), (0.0, 10.0, 0.0, 10.0));
+        assert_eq!(
+            (read(0.0), read(10.0), read(-1.0), read(12.0)),
+            (0.0, 10.0, 0.0, 10.0)
+        );
         assert!(read(3.0) <= 3.0 && read(8.0) < 10.0);
     }
 
@@ -145,7 +147,10 @@ mod tests {
     #[test]
     fn labels_change_at_5_7_and_8() {
         let words: Vec<_> = [0.0, 4.9, 5.0, 6.9, 7.0, 7.9, 8.0, 10.0].map(label).into();
-        assert_eq!(words, ["Weak", "Weak", "Good", "Good", "Strong", "Strong", "Banger", "Banger"]);
+        assert_eq!(
+            words,
+            ["Weak", "Weak", "Good", "Good", "Strong", "Strong", "Banger", "Banger"]
+        );
     }
 
     #[test]
@@ -154,7 +159,11 @@ mod tests {
         std::fs::write(home.join(CURVE_FILE), r#"{"anchors": [[0, 0], [10, 5]]}"#).unwrap();
         assert_eq!(curve(&home).unwrap().shown(10.0), 5.0);
         assert_eq!(look(&home, 10.0), (5.0, "Good"));
-        std::fs::write(home.join(CURVE_FILE), r#"{"anchors": [[0, 5], [4, 6], [3, 8]]}"#).unwrap();
+        std::fs::write(
+            home.join(CURVE_FILE),
+            r#"{"anchors": [[0, 5], [4, 6], [3, 8]]}"#,
+        )
+        .unwrap();
         let problem = Problem::of(&curve(&home).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
         assert!(problem.message.contains(CURVE_FILE), "{}", problem.message);

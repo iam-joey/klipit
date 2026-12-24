@@ -57,7 +57,11 @@ impl Signals {
     /// What the chat says about the sound: measured when the chat is there and it was not yet.
     pub fn measured(mut self) -> Self {
         let seconds = self.seconds;
-        self.play = if self.segments.is_empty() { Vec::new() } else { segments::play_mask(&self.segments, seconds) };
+        self.play = if self.segments.is_empty() {
+            Vec::new()
+        } else {
+            segments::play_mask(&self.segments, seconds)
+        };
         if let Some(visual) = self.visual.as_mut() {
             visual.fit(seconds);
         }
@@ -92,8 +96,8 @@ impl Signals {
         let sound = (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
         let crowd = self.chat.as_ref().map_or(0.0, |chat| {
             // The crowd answers some seconds late: the chat of a moment later is about this second.
-            let later = ((second as f64 + self.delay()) as usize)
-                .min(chat.seconds().saturating_sub(1));
+            let later =
+                ((second as f64 + self.delay()) as usize).min(chat.seconds().saturating_sub(1));
             chat.heat.get(later).copied().unwrap_or(0.0)
         });
         let face = self
@@ -117,8 +121,12 @@ impl Signals {
                 if !self.is_play(second) {
                     return 0.0;
                 }
-                let sound = (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
-                let face = self.visual.as_ref().map_or(0.0, |visual| visual.face(second));
+                let sound =
+                    (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
+                let face = self
+                    .visual
+                    .as_ref()
+                    .map_or(0.0, |visual| visual.face(second));
                 sound.max(0.8 * face)
             })
             .collect()
@@ -132,7 +140,12 @@ impl Signals {
         hash.update(visual.covered.iter().filter(|c| **c).count().to_le_bytes());
         hash.update(self.factors().iter().sum::<f32>().to_le_bytes());
         hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
-        Some(hash.finalize().iter().take(8).fold(0u64, |acc, byte| acc << 8 | u64::from(*byte)))
+        Some(
+            hash.finalize()
+                .iter()
+                .take(8)
+                .fold(0u64, |acc, byte| acc << 8 | u64::from(*byte)),
+        )
     }
 
     /// What the picture showed round each second (the stretch from [`SETUP`] before it to [`AFTER`] after): a second whose stretch is
@@ -154,7 +167,9 @@ impl Signals {
 
     /// What the picture shows of the stretch `from` to `to`, when it was read for it.
     pub fn gate(&self, from: usize, to: usize) -> Option<gate::Gate> {
-        self.visual.as_ref().and_then(|visual| gate::check(visual, from, to))
+        self.visual
+            .as_ref()
+            .and_then(|visual| gate::check(visual, from, to))
     }
 
     /// The strength of each second, kept for a moment: a payoff is a second or two long, and the second the sound peaks in is not
@@ -227,7 +242,10 @@ impl Signals {
                     .iter()
                     .all(|w| (w.peak - peak as f64).abs() >= SPACING)
             {
-                found.push(self.window_at(peak, self.strength(peak).max(chat.heat[second] * 0.9) * factor));
+                found.push(self.window_at(
+                    peak,
+                    self.strength(peak).max(chat.heat[second] * 0.9) * factor,
+                ));
                 added += 1;
             }
         }
@@ -401,7 +419,8 @@ mod tests {
     }
 
     #[test]
-    fn of_a_long_stream_only_what_is_said_round_its_windows_is_written_down_and_a_video_that_is_mostly_windows_is_written_down_whole() {
+    fn of_a_long_stream_only_what_is_said_round_its_windows_is_written_down_and_a_video_that_is_mostly_windows_is_written_down_whole(
+    ) {
         let shout = |signals: &mut Signals, second: usize| {
             signals.audio.scream[second] = 0.9;
             signals.audio.jump[second] = 14.0;
@@ -414,7 +433,12 @@ mod tests {
         }
         let regions = super::super::regions_to_hear(&long).expect("only the regions");
         assert_eq!(regions.len(), 5, "{regions:?}");
-        assert!(regions.iter().all(|(from, to)| to - from < 120.0) && regions[0].0 < 600.0 && regions[0].1 > 600.0, "{regions:?}");
+        assert!(
+            regions.iter().all(|(from, to)| to - from < 120.0)
+                && regions[0].0 < 600.0
+                && regions[0].1 > 600.0,
+            "{regions:?}"
+        );
         assert!(super::super::regions::total_seconds(&regions) < 600.0);
         // Ten minutes with a shout every half a minute: nearly all of it is round a window, so it is written down whole.
         let mut dense = quiet(600);
@@ -427,11 +451,22 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_in_which_nobody_talks_is_said_in_its_own_words_and_other_problems_are_left_as_they_are() {
+    fn a_stream_in_which_nobody_talks_is_said_in_its_own_words_and_other_problems_are_left_as_they_are(
+    ) {
         use crate::problem::{Code, Problem};
-        let said = Problem::of(&super::super::in_gaming_words(Problem::no_speech("No speech was found in this video.").into()));
+        let said = Problem::of(&super::super::in_gaming_words(
+            Problem::no_speech("No speech was found in this video.").into(),
+        ));
         assert_eq!(said.code, Code::NoSpeech);
-        assert!(said.message.contains("Nobody was heard talking in this stream") && said.fix.as_deref().is_some_and(|fix| fix.contains("streamer")), "{said:?}");
+        assert!(
+            said.message
+                .contains("Nobody was heard talking in this stream")
+                && said
+                    .fix
+                    .as_deref()
+                    .is_some_and(|fix| fix.contains("streamer")),
+            "{said:?}"
+        );
         let other = Problem::of(&super::super::in_gaming_words(Problem::cancelled().into()));
         assert_eq!(other.code, Code::Cancelled);
     }
@@ -484,7 +519,8 @@ mod tests {
     }
 
     #[test]
-    fn a_third_of_the_balanced_windows_come_from_the_chat_each_a_delay_before_its_spike_and_apart_from_the_rest() {
+    fn a_third_of_the_balanced_windows_come_from_the_chat_each_a_delay_before_its_spike_and_apart_from_the_rest(
+    ) {
         let mut signals = quiet(700);
         let mut chat = chat::Track {
             heat: vec![0.0; 700],
@@ -503,19 +539,35 @@ mod tests {
             chat.heat[second] = heat;
         }
         signals.chat = Some(chat.clone());
-        signals.lag = Some(lag::Lag { seconds: 4.0, ..lag::Lag::default() });
+        signals.lag = Some(lag::Lag {
+            seconds: 4.0,
+            ..lag::Lag::default()
+        });
         let found = signals.balanced(6, 0.0, 700.0);
         let mut peaks: Vec<f64> = found.iter().map(|window| window.peak).collect();
         peaks.sort_by(f64::total_cmp);
-        assert!(peaks.iter().any(|peak| (peak - 150.0).abs() <= 1.0), "the spike at 154 s is a moment at 150: {peaks:?}");
-        assert!(peaks.iter().any(|peak| (peak - 346.0).abs() <= 1.0) && peaks.iter().any(|peak| (peak - 516.0).abs() <= 1.0), "{peaks:?}");
-        assert!(peaks.windows(2).all(|pair| pair[1] - pair[0] >= SPACING), "no two windows on one moment: {peaks:?}");
+        assert!(
+            peaks.iter().any(|peak| (peak - 150.0).abs() <= 1.0),
+            "the spike at 154 s is a moment at 150: {peaks:?}"
+        );
+        assert!(
+            peaks.iter().any(|peak| (peak - 346.0).abs() <= 1.0)
+                && peaks.iter().any(|peak| (peak - 516.0).abs() <= 1.0),
+            "{peaks:?}"
+        );
+        assert!(
+            peaks.windows(2).all(|pair| pair[1] - pair[0] >= SPACING),
+            "no two windows on one moment: {peaks:?}"
+        );
         // The spike next to the shout is not a window of its own.
         assert_eq!(peaks.len(), 4, "{peaks:?}");
         // A chat of 200 messages or fewer is not a crowd: the windows are the plain ones.
         chat.total = 150;
         signals.chat = Some(chat);
-        assert_eq!(signals.balanced(6, 0.0, 700.0), signals.windows(6, 0.0, 700.0));
+        assert_eq!(
+            signals.balanced(6, 0.0, 700.0),
+            signals.windows(6, 0.0, 700.0)
+        );
     }
 
     #[test]
@@ -534,7 +586,11 @@ mod tests {
         signals.chat = Some(chat);
         assert_eq!(signals.delay(), 12.0);
         let windows = signals.windows(1, 0.0, 300.0);
-        assert!((windows[0].peak - 150.0).abs() <= 1.0, "{}", windows[0].peak);
+        assert!(
+            (windows[0].peak - 150.0).abs() <= 1.0,
+            "{}",
+            windows[0].peak
+        );
     }
 
     #[test]

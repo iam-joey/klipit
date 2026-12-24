@@ -77,7 +77,13 @@ pub fn around(
 ) -> Result<Around> {
     let (first, last) = edges(clip, transcript)?;
     let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
-    Ok(around_sentences(&transcript.sentences, (first, last), (from, to), before, after))
+    Ok(around_sentences(
+        &transcript.sentences,
+        (first, last),
+        (from, to),
+        before,
+        after,
+    ))
 }
 
 /// [`around`] for a clip that is known by the numbers (from 1) of its first and last sentence and where it starts and ends in the video.

@@ -9,9 +9,9 @@
 
 use anyhow::Result;
 
+use super::Mode;
 use crate::clips::Shape;
 use crate::intake::{VideoInfo, Want};
-use super::Mode;
 use crate::problem::{Code, Problem};
 
 /// A picture a few pixels short of a size (a 1920 x 1038 "1080p" with its black bars cut off) still counts as that size.
@@ -154,7 +154,11 @@ pub fn picture_for(info: &VideoInfo, frame_width: u32) -> Want {
     }
     // A frame wider than 1080 (4K) is asked for no taller than the video is: a 1080p video has nothing bigger to fetch, and asking for 2160 rows
     // would only make the parts fetched for 1080 look too small, and fetch them all again.
-    let usual = Want::up_to(if frame_width > Size::P1080.width() { frame_width.min(info.height) } else { frame_width });
+    let usual = Want::up_to(if frame_width > Size::P1080.width() {
+        frame_width.min(info.height)
+    } else {
+        frame_width
+    });
     let needed = (f64::from(frame_width) * SLACK).min(height).ceil();
     // Rows of the copy the usual ask gets: a site scales a picture to 16:9 of the cap wide, and does not enlarge.
     let usual_rows = height * (f64::from(frame_width) * 16.0 / 9.0 / width).min(1.0);
@@ -233,10 +237,24 @@ mod tests {
 
     #[test]
     fn a_square_and_a_4_5_frame_are_as_wide_as_the_size_and_even_tall() {
-        let tall: Vec<u32> = [Size::P540, Size::P720, Size::P1080, Size::P2160].iter().map(|size| size.frame_height(Shape::Tall)).collect();
-        assert_eq!(tall, [960, 1280, 1920, 3840], "9:16 is the height it always was");
-        assert_eq!([Size::P720, Size::P1080, Size::P2160].map(|size| size.frame_height(Shape::Square)), [720, 1080, 2160]);
-        assert_eq!([Size::P540, Size::P720, Size::P1080, Size::P2160].map(|size| size.frame_height(Shape::Portrait)), [676, 900, 1350, 2700]);
+        let tall: Vec<u32> = [Size::P540, Size::P720, Size::P1080, Size::P2160]
+            .iter()
+            .map(|size| size.frame_height(Shape::Tall))
+            .collect();
+        assert_eq!(
+            tall,
+            [960, 1280, 1920, 3840],
+            "9:16 is the height it always was"
+        );
+        assert_eq!(
+            [Size::P720, Size::P1080, Size::P2160].map(|size| size.frame_height(Shape::Square)),
+            [720, 1080, 2160]
+        );
+        assert_eq!(
+            [Size::P540, Size::P720, Size::P1080, Size::P2160]
+                .map(|size| size.frame_height(Shape::Portrait)),
+            [676, 900, 1350, 2700]
+        );
     }
 
     fn video(width: u32, height: u32) -> VideoInfo {
@@ -264,12 +282,21 @@ mod tests {
         assert_eq!(offered(3840, 2160), ALL);
         // 4K is offered to every video that fills 1080p (the text and graphics are drawn at 4K; the video is as sharp as it is), though only
         // a 4K picture fills it. Odd sizes are judged by the shorter side; a few missing rows still count; a portrait video goes by its width.
-        for (width, height) in [(1920, 1080), (2560, 1440), (1920, 1038), (4096, 2160), (1080, 1920)] {
+        for (width, height) in [
+            (1920, 1080),
+            (2560, 1440),
+            (1920, 1038),
+            (4096, 2160),
+            (1080, 1920),
+        ] {
             assert_eq!(offered(width, height), ALL, "{width} x {height}");
         }
         assert!(!Size::P2160.picture_fills(1920, 1080) && !Size::P2160.picture_fills(2560, 1440));
         assert!(Size::P2160.picture_fills(3840, 2160) && Size::P1080.picture_fills(1920, 1038));
-        assert!(!Size::P1080.is_offered(1280, 720) && !Size::P2160.is_offered(1280, 720), "a 720p video is not blown up to 1080p or 4K");
+        assert!(
+            !Size::P1080.is_offered(1280, 720) && !Size::P2160.is_offered(1280, 720),
+            "a 720p video is not blown up to 1080p or 4K"
+        );
         // Too small for any size still has the smallest, and a video whose size is not known is not turned away.
         assert_eq!(offered(640, 360), [Size::P720]);
         assert_eq!(offered(0, 0), [Size::P720]);
@@ -353,7 +380,11 @@ mod tests {
         assert_eq!(choose(&small, None).unwrap(), Size::P720);
         assert_eq!(choose(&uhd, Some(Size::P2160)).unwrap(), Size::P2160);
         assert_eq!(choose(&hd, Some(Size::P720)).unwrap(), Size::P720);
-        assert_eq!(choose(&hd, Some(Size::P2160)).unwrap(), Size::P2160, "4K is asked for, never chosen unasked");
+        assert_eq!(
+            choose(&hd, Some(Size::P2160)).unwrap(),
+            Size::P2160,
+            "4K is asked for, never chosen unasked"
+        );
         assert_eq!(choose(&hd, None).unwrap(), Size::P1080);
         let problem = Problem::of(&choose(&small, Some(Size::P2160)).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
@@ -394,11 +425,18 @@ mod tests {
 
     #[test]
     fn only_a_size_above_1080_is_big_and_only_a_final_export_at_one_draws_its_own_captions() {
-        assert_eq!([Size::P540, Size::P720, Size::P1080, Size::P2160].map(Size::is_big), [false, false, false, true]);
+        assert_eq!(
+            [Size::P540, Size::P720, Size::P1080, Size::P2160].map(Size::is_big),
+            [false, false, false, true]
+        );
         assert!(draws_own_captions(Mode::Final, Size::P2160));
-        for (mode, size) in [(Mode::Preview, Size::P2160), (Mode::Draft, Size::P2160), (Mode::Final, Size::P1080), (Mode::Final, Size::P720)] {
+        for (mode, size) in [
+            (Mode::Preview, Size::P2160),
+            (Mode::Draft, Size::P2160),
+            (Mode::Final, Size::P1080),
+            (Mode::Final, Size::P720),
+        ] {
             assert!(!draws_own_captions(mode, size), "{mode:?} {size:?}");
         }
     }
-
 }

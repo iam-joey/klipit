@@ -56,7 +56,11 @@ pub fn search_dirs() -> Vec<PathBuf> {
 
 /// The first executable file called `name` in `dirs` (on Windows, `name.exe` as well).
 pub fn find_binary_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-    let names: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") { vec![format!("{name}.exe"), name.to_string()] } else { vec![name.to_string()] };
+    let names: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
+        vec![format!("{name}.exe"), name.to_string()]
+    } else {
+        vec![name.to_string()]
+    };
     dirs.iter()
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| is_executable(path))
@@ -86,7 +90,12 @@ pub fn run(command: &mut Command, stdin: Option<&str>, timeout: Duration) -> Res
 }
 
 /// Like [`run`], and the program is stopped as soon as `cancel` is set, which comes back as [`Code::Cancelled`].
-pub fn run_stoppable(command: &mut Command, stdin: Option<&str>, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<Output> {
+pub fn run_stoppable(
+    command: &mut Command,
+    stdin: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Output> {
     let (success, stdout, stderr) = run_bytes_until(command, stdin, timeout, cancel)?;
     Ok(Output {
         success,
@@ -449,7 +458,8 @@ impl Ran {
         let (program, args) = (&self.program, &self.args);
         // Which signal ended it says what happened: 9 is the system taking it away (out of memory), 11 or 6 a crash of its own.
         #[cfg(unix)]
-        let signal = std::os::unix::process::ExitStatusExt::signal(&status).map_or_else(String::new, |signal| format!(" {signal}"));
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status)
+            .map_or_else(String::new, |signal| format!(" {signal}"));
         #[cfg(not(unix))]
         let signal = String::new();
         let code = status.code().map_or_else(
@@ -812,7 +822,8 @@ mod tests {
     }
 
     #[test]
-    fn a_program_run_with_a_switch_is_stopped_when_the_switch_is_set_and_says_that_it_was_stopped() {
+    fn a_program_run_with_a_switch_is_stopped_when_the_switch_is_set_and_says_that_it_was_stopped()
+    {
         let cancel = AtomicBool::new(false);
         let began = Instant::now();
         let error = thread::scope(|scope| {
@@ -820,12 +831,27 @@ mod tests {
                 thread::sleep(Duration::from_millis(150));
                 cancel.store(true, Ordering::Relaxed);
             });
-            run_stoppable(Command::new("/bin/sleep").arg("20"), None, Duration::from_secs(20), Some(&cancel)).unwrap_err()
+            run_stoppable(
+                Command::new("/bin/sleep").arg("20"),
+                None,
+                Duration::from_secs(20),
+                Some(&cancel),
+            )
+            .unwrap_err()
         });
         assert!(Problem::is_cancelled(&error), "{error:#}");
         assert!(began.elapsed() < Duration::from_secs(5));
         // With no switch, or one that is never set, it runs to its end.
-        assert!(run_stoppable(&mut Command::new("/usr/bin/true"), None, Duration::from_secs(5), Some(&AtomicBool::new(false))).unwrap().success);
+        assert!(
+            run_stoppable(
+                &mut Command::new("/usr/bin/true"),
+                None,
+                Duration::from_secs(5),
+                Some(&AtomicBool::new(false))
+            )
+            .unwrap()
+            .success
+        );
     }
 
     #[test]

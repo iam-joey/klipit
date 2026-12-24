@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{canvas_height, made_for, picture_width, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{
+    canvas_height, made_for, picture_width, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
+};
 use super::facecam_above_gameplay::{game_centred, game_crop_and_panel};
 use crate::clips::Shape;
 
@@ -37,17 +39,32 @@ impl Layout for GameOnly {
         made_for(self, &view.settings.zones)?;
         let zones = &view.settings.zones;
         let (left, wide) = (f64::from(zones.inset), picture_width(zones));
-        let bottom = if zones.whole_frame { canvas_height(zones) } else { GAME_BOTTOM };
+        let bottom = if zones.whole_frame {
+            canvas_height(zones)
+        } else {
+            GAME_BOTTOM
+        };
         let panel = Area::new(left, left, wide, bottom - left);
         let (crop, panel) = match view.camera {
             Some(camera) => game_crop_and_panel(&camera, view, panel),
             // No camera: the middle of the picture, where the action is.
-            None => (game_centred(&Area::new(0.0, 0.0, 0.0, 0.0), view.width, view.height, panel.width / panel.height), panel),
+            None => (
+                game_centred(
+                    &Area::new(0.0, 0.0, 0.0, 0.0),
+                    view.width,
+                    view.height,
+                    panel.width / panel.height,
+                ),
+                panel,
+            ),
         };
         let enlargement = wide / crop.width;
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
-            return Err(Reason::TooBig { needed: enlargement, most });
+            return Err(Reason::TooBig {
+                needed: enlargement,
+                most,
+            });
         }
         Ok(Fit {
             crops: BTreeMap::from([("picture", crop)]),
@@ -66,9 +83,18 @@ impl Layout for GameOnly {
         let wide = CANVAS_WIDTH - 2.0 * side;
         let picture = fit.placement["picture"];
         let captions_height = f64::from(settings.facecam_above_gameplay.captions_height);
-        let captions_y = if zones.whole_frame { picture.bottom() - f64::from(zones.bottom) - captions_height } else { picture.bottom() + gap };
+        let captions_y = if zones.whole_frame {
+            picture.bottom() - f64::from(zones.bottom) - captions_height
+        } else {
+            picture.bottom() + gap
+        };
         Some(Zones {
-            title: Area::new(side, picture.y.max(f64::from(zones.top)), wide, f64::from(zones.title_height)),
+            title: Area::new(
+                side,
+                picture.y.max(f64::from(zones.top)),
+                wide,
+                f64::from(zones.title_height),
+            ),
             captions: Area::new(side, captions_y, wide, captions_height),
         })
     }
@@ -87,7 +113,17 @@ mod tests {
     }
 
     fn view(settings: &Layouts, camera: Option<Camera>) -> View<'_> {
-        View { width: 1920.0, height: 1080.0, focus: None, partner: None, third: None, fourth: None, camera, allow_zoom: false, settings }
+        View {
+            width: 1920.0,
+            height: 1080.0,
+            focus: None,
+            partner: None,
+            third: None,
+            fourth: None,
+            camera,
+            allow_zoom: false,
+            settings,
+        }
     }
 
     #[test]
@@ -95,25 +131,40 @@ mod tests {
         let mut settings = settings();
         settings.zones.whole_frame = true;
         let fit = GameOnly.fit(&view(&settings, None)).unwrap();
-        assert_eq!(fit.placement["picture"], Area::new(0.0, 0.0, 1080.0, 1920.0));
+        assert_eq!(
+            fit.placement["picture"],
+            Area::new(0.0, 0.0, 1080.0, 1920.0)
+        );
         let crop = fit.crops["picture"];
         assert_eq!((crop.y, crop.height), (0.0, 1080.0));
-        assert!((crop.width / crop.height - 1080.0 / 1920.0).abs() < 0.01, "{crop:?}");
+        assert!(
+            (crop.width / crop.height - 1080.0 / 1920.0).abs() < 0.01,
+            "{crop:?}"
+        );
         assert!((crop.x + crop.width / 2.0 - 960.0).abs() <= 1.0, "{crop:?}");
         // With a camera at the left, the crop leaves it out (as far as the picture allows) and keeps to the middle.
-        let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
+        let camera = Camera {
+            border: Area::new(0.0, 700.0, 480.0, 270.0),
+            face: None,
+            subtitles: None,
+            cutout: false,
+        };
         let with = GameOnly.fit(&view(&settings, Some(camera))).unwrap();
         assert!(with.crops["picture"].x >= 480.0 || with.crops["picture"].bottom() <= 700.0);
     }
 
     #[test]
-    fn with_the_captions_under_it_the_picture_stops_above_the_buttons_and_is_made_for_the_tall_frame_only() {
+    fn with_the_captions_under_it_the_picture_stops_above_the_buttons_and_is_made_for_the_tall_frame_only(
+    ) {
         let settings = settings();
         let fit = GameOnly.fit(&view(&settings, None)).unwrap();
         assert_eq!(fit.placement["picture"].bottom(), 1710.0);
         let zones = GameOnly.zones(&[&fit], &settings).unwrap();
         assert!(zones.captions.y >= 1710.0);
         let square = settings.for_look(crate::layouts::settings::Tuning::of(Shape::Square));
-        assert_eq!(GameOnly.fit(&view(&square, None)).unwrap_err(), Reason::OtherShape);
+        assert_eq!(
+            GameOnly.fit(&view(&square, None)).unwrap_err(),
+            Reason::OtherShape
+        );
     }
 }

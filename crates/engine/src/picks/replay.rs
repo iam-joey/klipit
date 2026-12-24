@@ -16,7 +16,9 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::checks::{best_first, merge_overlaps, rank, refine_with, shorts_that_land, Dropped};
+    use super::super::checks::{
+        best_first, merge_overlaps, rank, refine_with, shorts_that_land, Dropped,
+    };
     use super::super::finish::{self, Check};
     use super::super::{settings, windows, Candidate, Chapters, Settled};
     use crate::speech::Transcript;
@@ -46,7 +48,10 @@ mod tests {
                 serde_json::from_value(saved["made_from"]["settled"].clone()).unwrap();
             let sentences = &transcript.sentences;
             // Who says each sentence, when the video's voices were told apart.
-            let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(&folder), sentences);
+            let talkers = crate::speech::speakers::of_sentences(
+                &crate::speech::speakers::read(&folder),
+                sentences,
+            );
             let plan = windows::plan(sentences, settled.from, settled.to);
             let chapters = chapters_of(&folder);
             let mut all = Vec::new();
@@ -64,7 +69,11 @@ mod tests {
                         numbers.clone(),
                         sentences,
                         &transcript.words,
-                        if std::env::var_os("CLIPKIT_REPLAY_NO_VOICES").is_some() { &[] } else { &talkers },
+                        if std::env::var_os("CLIPKIT_REPLAY_NO_VOICES").is_some() {
+                            &[]
+                        } else {
+                            &talkers
+                        },
                         &settled,
                         opening.as_ref(),
                         &chapters,
@@ -94,9 +103,25 @@ mod tests {
             let all = if std::env::var_os("CLIPKIT_REPLAY_NO_SHORT_RULE").is_some() {
                 all
             } else {
-                shorts_that_land(all, sentences, &talkers, &settled, opening.as_ref(), &chapters, &mut dropped)
+                shorts_that_land(
+                    all,
+                    sentences,
+                    &talkers,
+                    &settled,
+                    opening.as_ref(),
+                    &chapters,
+                    &mut dropped,
+                )
             };
-            let grown = all.iter().filter(|draft| draft.note.as_deref().is_some_and(|note| note.contains("was grown"))).count();
+            let grown = all
+                .iter()
+                .filter(|draft| {
+                    draft
+                        .note
+                        .as_deref()
+                        .is_some_and(|note| note.contains("was grown"))
+                })
+                .count();
             let kept: Vec<Value> = all
                 .iter()
                 .map(|draft| json!({"title": draft.title, "first": draft.first, "last": draft.last, "kind": draft.length_kind, "seconds": draft.end(sentences) - draft.start(sentences), "note": draft.note}))
@@ -105,10 +130,24 @@ mod tests {
             let drafts = merge_overlaps(all, sentences, &weights, &mut dropped);
             if std::env::var_os("CLIPKIT_REPLAY_ENDINGS").is_some() {
                 let rules = opening.as_ref().expect("opening rules");
-                let check = Check { sentences, talkers: &talkers, rules, chapters: &chapters, settled: &settled, language: &transcript.language };
+                let check = Check {
+                    sentences,
+                    talkers: &talkers,
+                    rules,
+                    chapters: &chapters,
+                    settled: &settled,
+                    language: &transcript.language,
+                };
                 let asked = check.asked(&drafts, |draft| draft.total(&weights));
-                let chosen: Vec<&super::super::checks::Draft> = asked.iter().map(|at| &drafts[*at]).collect();
-                let reply = crate::model::ask_json(crate::model::default_provider().unwrap().as_ref(), &check.prompt(&chosen), &finish::schema(chosen.len()), &Default::default()).unwrap();
+                let chosen: Vec<&super::super::checks::Draft> =
+                    asked.iter().map(|at| &drafts[*at]).collect();
+                let reply = crate::model::ask_json(
+                    crate::model::default_provider().unwrap().as_ref(),
+                    &check.prompt(&chosen),
+                    &finish::schema(chosen.len()),
+                    &Default::default(),
+                )
+                .unwrap();
                 let verdicts = finish::verdicts(&reply, chosen.len());
                 let mut thrown = Dropped::default();
                 let after = check.apply(drafts.clone(), &asked, &verdicts, &mut thrown);
@@ -130,9 +169,16 @@ mod tests {
                 .collect();
             writeln!(out, "{}", json!({"video": video, "best": best})).unwrap();
             // A gaming video's clips as the shaping leaves them (its signals are read from the folder): where each starts and ends, and what the shaping said.
-            if let Some(signals) = crate::gaming::saved(&folder).filter(|_| settled.content_type == "gaming") {
+            if let Some(signals) =
+                crate::gaming::saved(&folder).filter(|_| settled.content_type == "gaming")
+            {
                 let mut shaped = picks.clone();
-                crate::gaming::shape::apply(&mut shaped, &transcript, &signals, signals.seconds as f64);
+                crate::gaming::shape::apply(
+                    &mut shaped,
+                    &transcript,
+                    &signals,
+                    signals.seconds as f64,
+                );
                 let lines: Vec<Value> = picks
                     .iter()
                     .zip(&shaped)
@@ -148,13 +194,32 @@ mod tests {
         if std::env::var_os("CLIPKIT_REPLAY_NO_CHAPTERS").is_some() {
             return Chapters::default();
         }
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("video.json")).unwrap()).unwrap();
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("video.json")).unwrap())
+                .unwrap();
         let info = &saved["info"];
-        if let (Some(given), Some(origin)) = (std::env::var_os("CLIPKIT_REPLAY_INFO"), info["origin"].as_str()) {
-            let id = std::path::Path::new(origin).file_stem().unwrap().to_string_lossy().to_string();
-            let page: Value = serde_json::from_str(&std::fs::read_to_string(PathBuf::from(given).join(format!("{id}.json"))).unwrap()).unwrap();
-            return Chapters::new(&crate::intake::ytdlp::parse_info(&page, origin).unwrap().chapters);
+        if let (Some(given), Some(origin)) = (
+            std::env::var_os("CLIPKIT_REPLAY_INFO"),
+            info["origin"].as_str(),
+        ) {
+            let id = std::path::Path::new(origin)
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let page: Value = serde_json::from_str(
+                &std::fs::read_to_string(PathBuf::from(given).join(format!("{id}.json"))).unwrap(),
+            )
+            .unwrap();
+            return Chapters::new(
+                &crate::intake::ytdlp::parse_info(&page, origin)
+                    .unwrap()
+                    .chapters,
+            );
         }
-        Chapters::new(&serde_json::from_value::<Vec<crate::intake::Chapter>>(info["chapters"].clone()).unwrap_or_default())
+        Chapters::new(
+            &serde_json::from_value::<Vec<crate::intake::Chapter>>(info["chapters"].clone())
+                .unwrap_or_default(),
+        )
     }
 }

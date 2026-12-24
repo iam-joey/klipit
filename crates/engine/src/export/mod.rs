@@ -289,7 +289,10 @@ pub(crate) fn read_captions_stamped(folder: &Path) -> Result<(CaptionList, u64)>
             .frames
             .iter()
             .any(|frame| !plain(&frame.file) || !folder.join(&frame.file).is_file())
-        || list.ticker.as_ref().is_some_and(|strip| !plain(&strip.file) || !folder.join(&strip.file).is_file())
+        || list
+            .ticker
+            .as_ref()
+            .is_some_and(|strip| !plain(&strip.file) || !folder.join(&strip.file).is_file())
     {
         return Err(missing().into());
     }
@@ -435,7 +438,8 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions), matte: None,
+                    captions: Some(&captions),
+                    matte: None,
                     sound: &sound,
                     out: &out,
                     mode,
@@ -460,7 +464,8 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_that_opens_with_its_best_moment_is_rendered_with_the_lead_and_the_clip_and_passes_its_checks_when_neither_is_on_a_frame() {
+    fn a_clip_that_opens_with_its_best_moment_is_rendered_with_the_lead_and_the_clip_and_passes_its_checks_when_neither_is_on_a_frame(
+    ) {
         let folder = scratch("export-lead");
         let Some((mut clip, video, sound, _)) = set_up(&folder) else {
             return;
@@ -479,7 +484,18 @@ mod tests {
                 sound.to_str().unwrap_or_default(),
             ])
         };
-        if !ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.to_str().unwrap()]) || !tone(0.0) {
+        if !ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=25:duration=24",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            video.to_str().unwrap(),
+        ]) || !tone(0.0)
+        {
             return;
         }
         let Ok((lufs, _)) = crate::sounds::loudness(&sound) else {
@@ -490,18 +506,41 @@ mod tests {
         }
         // The clip is 20.022 s (500.55 frames of 25 a second, so 501), its best moment 18.018 to 24.042 s of the source: 6.024 s, which is 150.6 frames, and is
         // cut from frame 225 (225.45) to 376 (376.05): 151 frames. The two roundings together are 0.4 frames more than the seconds that were asked for.
-        clip.kept = vec![crate::clips::Span { start: 10.0, end: 30.022 }];
+        clip.kept = vec![crate::clips::Span {
+            start: 10.0,
+            end: 30.022,
+        }];
         clip.cuts.clear();
         clip.zooms.clear();
-        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment { start: 18.018, end: 24.042, by: crate::clips::MomentBy::Manual });
+        clip.recipe =
+            Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment {
+            start: 18.018,
+            end: 24.042,
+            by: crate::clips::MomentBy::Manual,
+        });
         let picture = probe(&video, 9.0).unwrap();
         let moved = aligned(&clip, &picture);
-        assert!((moved.lead_seconds() - 151.0 / 25.0).abs() < 1e-6 && (moved.seconds() - 501.0 / 25.0).abs() < 1e-6, "{} {}", moved.lead_seconds(), moved.seconds());
+        assert!(
+            (moved.lead_seconds() - 151.0 / 25.0).abs() < 1e-6
+                && (moved.seconds() - 501.0 / 25.0).abs() < 1e-6,
+            "{} {}",
+            moved.lead_seconds(),
+            moved.seconds()
+        );
         let out = folder.join("lead.mp4");
         let made = render(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: None, matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs {
+                clip: &clip,
+                picture: &picture,
+                captions: None,
+                matte: None,
+                sound: &sound,
+                out: &out,
+                mode: Mode::Preview,
+                size: Size::P1080,
+            },
             &Cancel::default(),
             &mut |_| {},
         )
@@ -510,7 +549,11 @@ mod tests {
         assert!(report.passed(), "{:?}", report.problems);
         // The frames of the lead and the frames of the clip, and a sound as long as the picture.
         assert_eq!(report.frames, 151 + 501);
-        assert!(report.has_audio && (report.seconds - 652.0 / 25.0).abs() < 0.05, "{}", report.seconds);
+        assert!(
+            report.has_audio && (report.seconds - 652.0 / 25.0).abs() < 0.05,
+            "{}",
+            report.seconds
+        );
     }
 
     #[test]
@@ -522,7 +565,15 @@ mod tests {
         let picture = probe(&video, 9.0).unwrap();
         // The handle's picture is a red square: the card shows it on black after the clip.
         let handle = captions.join("endcard.png");
-        assert!(ffmpeg(&["-f", "lavfi", "-i", "color=c=red:s=1080x1920,format=rgba", "-frames:v", "1", handle.to_str().unwrap()]));
+        assert!(ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=1080x1920,format=rgba",
+            "-frames:v",
+            "1",
+            handle.to_str().unwrap()
+        ]));
         std::fs::write(
             captions.join("list.json"),
             json!({"frames": [{"start": 0.0, "end": 3.6, "file": "blank.png"}], "endcard": "endcard.png"}).to_string(),
@@ -539,7 +590,16 @@ mod tests {
         let out = folder.join("recipe.mp4");
         let made = render(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs {
+                clip: &clip,
+                picture: &picture,
+                captions: Some(&captions),
+                matte: None,
+                sound: &sound,
+                out: &out,
+                mode: Mode::Preview,
+                size: Size::P1080,
+            },
             &Cancel::default(),
             &mut |_| {},
         )
@@ -553,15 +613,32 @@ mod tests {
             let out = std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
                 .args(["-v", "error", "-ss", &format!("{at}"), "-i"])
                 .arg(&out)
-                .args(["-frames:v", "1", "-vf", "scale=8:16,format=gray", "-f", "rawvideo", "-"])
+                .args([
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=8:16,format=gray",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ])
                 .output()
                 .unwrap();
             out.stdout
         };
-        assert!(frame(0.0).iter().all(|luma| *luma < 20), "the first frame is black");
-        assert!(frame(1.2).iter().any(|luma| *luma > 60), "the picture is there after the opening");
+        assert!(
+            frame(0.0).iter().all(|luma| *luma < 20),
+            "the first frame is black"
+        );
+        assert!(
+            frame(1.2).iter().any(|luma| *luma > 60),
+            "the picture is there after the opening"
+        );
         let card = frame(3.52 + 0.6);
-        assert!(card.iter().any(|luma| *luma > 25), "the card's picture is on it");
+        assert!(
+            card.iter().any(|luma| *luma > 25),
+            "the card's picture is on it"
+        );
     }
 
     #[test]
@@ -591,7 +668,8 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions), matte: None,
+                    captions: Some(&captions),
+                    matte: None,
                     sound: &sound,
                     out: &out,
                     mode: Mode::Final,
@@ -636,7 +714,8 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions), matte: None,
+                    captions: Some(&captions),
+                    matte: None,
                     sound: &sound,
                     out: &out,
                     mode,
@@ -657,7 +736,8 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: None, matte: None,
+                captions: None,
+                matte: None,
                 sound: &sound,
                 out: &out,
                 mode: Mode::Preview,
@@ -684,7 +764,8 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions), matte: None,
+                    captions: Some(&captions),
+                    matte: None,
                     sound: &sound,
                     out: &out,
                     mode: Mode::Preview,
@@ -716,7 +797,8 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: Some(&captions), matte: None,
+                captions: Some(&captions),
+                matte: None,
                 sound: &sound,
                 out: &out,
                 mode: Mode::Final,
@@ -744,7 +826,8 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: Some(&empty), matte: None,
+                captions: Some(&empty),
+                matte: None,
                 sound: &sound,
                 out: &folder.join("x.mp4"),
                 mode: Mode::Preview,
@@ -765,7 +848,13 @@ mod tests {
             Problem::of(&Mode::parse("best").unwrap_err()).code,
             Code::BadInput
         );
-        assert_eq!((Songs::default(), Songs::parse("clean").unwrap()), (Songs::With, Songs::Clean));
-        assert_eq!(Problem::of(&Songs::parse("some").unwrap_err()).code, Code::BadInput);
+        assert_eq!(
+            (Songs::default(), Songs::parse("clean").unwrap()),
+            (Songs::With, Songs::Clean)
+        );
+        assert_eq!(
+            Problem::of(&Songs::parse("some").unwrap_err()).code,
+            Code::BadInput
+        );
     }
 }

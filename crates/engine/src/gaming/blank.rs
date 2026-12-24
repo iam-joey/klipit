@@ -109,7 +109,11 @@ impl Look {
 /// Whether the look at `index` shows nothing: black, or a dark or flat screen that is still.
 fn is_empty(looks: &[Look], index: usize) -> bool {
     // (The first look has nothing before it: whether it is still is what the second look says of it.)
-    let still = if index == 0 { looks[0].is_dull_picture() && looks.get(1).is_some_and(|next| next.change < STILL) } else { looks[index].is_static_dull() };
+    let still = if index == 0 {
+        looks[0].is_dull_picture() && looks.get(1).is_some_and(|next| next.change < STILL)
+    } else {
+        looks[index].is_static_dull()
+    };
     looks[index].is_black() || still
 }
 
@@ -117,7 +121,9 @@ fn is_empty(looks: &[Look], index: usize) -> bool {
 pub fn looks(frames: &[u8], camera: Option<Camera>) -> Vec<Look> {
     let size = WIDTH * HEIGHT;
     let cam = visual::camera_box(camera);
-    let in_cam = |x: usize, y: usize| cam.is_some_and(|(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1);
+    let in_cam = |x: usize, y: usize| {
+        cam.is_some_and(|(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1)
+    };
     let mut found: Vec<Look> = Vec::new();
     for (index, frame) in frames.chunks_exact(size).enumerate() {
         let (mut sum, mut square, mut n) = (0f64, 0f64, 0f64);
@@ -137,7 +143,11 @@ pub fn looks(frames: &[u8], camera: Option<Camera>) -> Vec<Look> {
             }
         }
         let mean = if n > 0.0 { sum / n } else { 0.0 };
-        let spread = if n > 0.0 { (square / n - mean * mean).max(0.0).sqrt() } else { 0.0 };
+        let spread = if n > 0.0 {
+            (square / n - mean * mean).max(0.0).sqrt()
+        } else {
+            0.0
+        };
         let mut grid = [-1f32; GRID.0 * GRID.1];
         for (cell, block) in grid.iter_mut().zip(blocks) {
             if block.1 > 0.0 {
@@ -163,19 +173,33 @@ pub fn looks(frames: &[u8], camera: Option<Camera>) -> Vec<Look> {
                 }
             }
         };
-        found.push(Look { mean: mean as f32, spread: spread as f32, change, grid });
+        found.push(Look {
+            mean: mean as f32,
+            spread: spread as f32,
+            change,
+            grid,
+        });
     }
     found
 }
 
 /// How alike two looks are: the correlation of their grids of brightness over the blocks both have (0 when too few, or when either is one flat colour).
 pub fn alike(a: &Look, b: &Look) -> f32 {
-    let pairs: Vec<(f32, f32)> = a.grid.iter().zip(&b.grid).filter(|(x, y)| **x >= 0.0 && **y >= 0.0).map(|(x, y)| (*x, *y)).collect();
+    let pairs: Vec<(f32, f32)> = a
+        .grid
+        .iter()
+        .zip(&b.grid)
+        .filter(|(x, y)| **x >= 0.0 && **y >= 0.0)
+        .map(|(x, y)| (*x, *y))
+        .collect();
     if pairs.len() < 8 {
         return 0.0;
     }
     let n = pairs.len() as f32;
-    let (ma, mb) = (pairs.iter().map(|p| p.0).sum::<f32>() / n, pairs.iter().map(|p| p.1).sum::<f32>() / n);
+    let (ma, mb) = (
+        pairs.iter().map(|p| p.0).sum::<f32>() / n,
+        pairs.iter().map(|p| p.1).sum::<f32>() / n,
+    );
     let (mut cov, mut va, mut vb) = (0f32, 0f32, 0f32);
     for (x, y) in pairs {
         cov += (x - ma) * (y - mb);
@@ -194,7 +218,9 @@ fn is_cut(looks: &[Look], index: usize) -> bool {
         && looks[index].change >= CUT_CHANGE
         && alike(&looks[index - 1], &looks[index]) < SAME_SCENE
         && (index < 2 || looks[index - 1].change < CALM)
-        && looks.get(index + 1).map_or(true, |after| after.change < CALM)
+        && looks
+            .get(index + 1)
+            .map_or(true, |after| after.change < CALM)
 }
 
 /// The runs of empty looks (black, or a dark or flat screen that is still): from the first look of each to one past the last.
@@ -247,7 +273,10 @@ fn at(from: f64, index: usize) -> f64 {
 
 /// The breath left after a word that ends at `end`: never into the next word.
 fn breath(end: f64, words: &[Word]) -> f64 {
-    let gap = words.iter().find(|word| word.start >= end - 0.01).map_or(9.0, |word| word.start - end);
+    let gap = words
+        .iter()
+        .find(|word| word.start >= end - 0.01)
+        .map_or(9.0, |word| word.start - end);
     0.15f64.min((gap - 0.03).max(0.0))
 }
 
@@ -255,8 +284,17 @@ fn breath(end: f64, words: &[Word]) -> f64 {
 /// when it holds no word (`plain` is `limit` less its slack, the time to end at when nothing finished is in reach). `None` when nothing fits.
 fn settled(transcript: &Transcript, limit: f64, plain: f64, floor: f64) -> Option<f64> {
     let words = &transcript.words;
-    let sentence = transcript.sentences.iter().rev().find(|sentence| sentence.end + 0.01 <= limit).map(|sentence| sentence.end);
-    let word = words.iter().rev().find(|word| word.end + 0.01 <= limit).map(|word| word.end);
+    let sentence = transcript
+        .sentences
+        .iter()
+        .rev()
+        .find(|sentence| sentence.end + 0.01 <= limit)
+        .map(|sentence| sentence.end);
+    let word = words
+        .iter()
+        .rev()
+        .find(|word| word.end + 0.01 <= limit)
+        .map(|word| word.end);
     for end in [sentence, word].into_iter().flatten() {
         let end = (end + breath(end, words)).min(limit.max(end));
         if end >= floor {
@@ -264,31 +302,50 @@ fn settled(transcript: &Transcript, limit: f64, plain: f64, floor: f64) -> Optio
         }
     }
     // Nothing finished is in reach: `plain` itself (the limit without its slack), if no word is being said then.
-    let through_a_word = words.iter().any(|word| word.start < plain - 0.01 && word.end > plain + 0.01);
+    let through_a_word = words
+        .iter()
+        .any(|word| word.start < plain - 0.01 && word.end > plain + 0.01);
     (plain >= floor && !through_a_word).then_some(plain)
 }
 
 /// Whether the streamer is mid-reaction in the stream seconds `from` to `to`: a word is said, or a laugh or a scream is heard.
 fn reacting_in(heard: &Heard, from: f64, to: f64) -> bool {
-    heard.transcript.words.iter().any(|word| word.start < to && word.end > from)
+    heard
+        .transcript
+        .words
+        .iter()
+        .any(|word| word.start < to && word.end > from)
         || (from.max(0.0) as usize..=to.max(0.0) as usize).any(|second| (heard.reacting)(second))
 }
 
 /// Where a clip whose picture reads `looks` (the first look at stream second `from`, the last just before the clip's `end`) ends, so that it
 /// does not end on, or soon after, a screen with nothing in it.
-pub fn end_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, heard: &Heard) -> Verdict {
+pub fn end_for(
+    looks: &[Look],
+    from: f64,
+    start: f64,
+    end: f64,
+    keep: Keep,
+    heard: &Heard,
+) -> Verdict {
     let floor = (start + shortest_kept()).max(keep.moment_end + AFTERMATH);
     let tail = end - TAIL;
     let runs = black_runs(looks);
     let reaches_end = |run: &(usize, usize)| at(from, run.1) >= end - 1.0 / FPS as f64 - 0.01;
     let wanted = |run: &&(usize, usize)| {
         let (first, last) = (at(from, run.0), at(from, run.1));
-        last > tail && ((last - first >= LEAST_RUN && first < end - 0.5) || (reaches_end(run) && last - first >= LEAST_AT_END))
+        last > tail
+            && ((last - first >= LEAST_RUN && first < end - 0.5)
+                || (reaches_end(run) && last - first >= LEAST_AT_END))
     };
     // A black stretch in the tail: the clip ends where it starts.
     if let Some(run) = runs.iter().find(wanted) {
         let black = at(from, run.0).max(start);
-        let kept = if reacting_in(heard, black, black + MOST_KEPT) { MOST_KEPT } else { 0.0 };
+        let kept = if reacting_in(heard, black, black + MOST_KEPT) {
+            MOST_KEPT
+        } else {
+            0.0
+        };
         let mut plain = black + kept;
         let mut limit = plain + if kept > 0.0 { SLACK } else { 0.0 };
         // The moment's aftermath may run a little into the black (a "wasted" screen that fades to black): the clip then ends where the aftermath does, never after more than
@@ -308,15 +365,24 @@ pub fn end_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, hear
     let last = looks.len().saturating_sub(1);
     let cut = (1..looks.len()).rev().find(|index| {
         let moment = at(from, *index);
-        end - moment < AFTER_CUT && end - moment > 0.0 && is_cut(looks, *index) && alike(&looks[*index - 1], &looks[last]) < OTHER_SCENE
+        end - moment < AFTER_CUT
+            && end - moment > 0.0
+            && is_cut(looks, *index)
+            && alike(&looks[*index - 1], &looks[last]) < OTHER_SCENE
     });
     if let Some(index) = cut {
         let moment = at(from, index);
-        let why = format!("the clip ended {:.1} s after a hard cut into another scene (at {moment:.1} s)", end - moment);
+        let why = format!(
+            "the clip ended {:.1} s after a hard cut into another scene (at {moment:.1} s)",
+            end - moment
+        );
         return match settled(heard.transcript, moment - 0.05, moment - 0.05, floor) {
             Some(new) if new < end - 0.1 => Verdict::Moved(new, why),
             Some(_) => Verdict::Fine,
-            None => Verdict::Left(format!("{why}, but ending before it would cut the moment or leave the clip under {:.0} s", shortest_kept())),
+            None => Verdict::Left(format!(
+                "{why}, but ending before it would cut the moment or leave the clip under {:.0} s",
+                shortest_kept()
+            )),
         };
     }
     Verdict::Fine
@@ -324,15 +390,36 @@ pub fn end_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, hear
 
 /// Where a clip that opens on a black picture starts instead: where the picture comes, at the start of the line said then (a breath ahead of it),
 /// when that is within three seconds of it.
-pub fn start_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, heard: &Heard) -> Verdict {
-    let black = (0..looks.len()).take_while(|index| is_empty(looks, *index)).count();
+pub fn start_for(
+    looks: &[Look],
+    from: f64,
+    start: f64,
+    end: f64,
+    keep: Keep,
+    heard: &Heard,
+) -> Verdict {
+    let black = (0..looks.len())
+        .take_while(|index| is_empty(looks, *index))
+        .count();
     if (black as f64) / (FPS as f64) < LEAST_AT_START {
         return Verdict::Fine;
     }
     let picture = at(from, black);
     // (Starting later than the first look of the picture by up to a breath is fine; a start through a word is not.)
-    let sentence = heard.transcript.sentences.iter().find(|sentence| sentence.start >= picture - 0.3).filter(|sentence| sentence.start <= picture + 3.0).map(|sentence| sentence.start);
-    let word = heard.transcript.words.iter().find(|word| word.start >= picture - 0.3).filter(|word| word.start <= picture + 1.0).map(|word| word.start);
+    let sentence = heard
+        .transcript
+        .sentences
+        .iter()
+        .find(|sentence| sentence.start >= picture - 0.3)
+        .filter(|sentence| sentence.start <= picture + 3.0)
+        .map(|sentence| sentence.start);
+    let word = heard
+        .transcript
+        .words
+        .iter()
+        .find(|word| word.start >= picture - 0.3)
+        .filter(|word| word.start <= picture + 1.0)
+        .map(|word| word.start);
     let new = match sentence.or(word) {
         Some(first) => first - 0.25f64.min(first - (picture - 0.3)).max(0.0),
         None => picture,
@@ -340,7 +427,10 @@ pub fn start_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, he
     .max(start);
     let why = format!("the clip opened on a black or empty screen until {picture:.1} s");
     if end - new < shortest_kept() || new > keep.moment_start - 1.0 {
-        return Verdict::Left(format!("{why}, but starting after it would leave the clip under {:.0} s or cut its moment", shortest_kept()));
+        return Verdict::Left(format!(
+            "{why}, but starting after it would leave the clip under {:.0} s or cut its moment",
+            shortest_kept()
+        ));
     }
     Verdict::Moved(new, why)
 }
@@ -365,10 +455,16 @@ pub struct Change {
 
 /// The moment of a pick: where its joke, striking second and peak are.
 fn keep_of(pick: &Pick) -> Keep {
-    let peak = pick.peak_at.map(|at| pick.start + f64::from(at) * (pick.end - pick.start));
+    let peak = pick
+        .peak_at
+        .map(|at| pick.start + f64::from(at) * (pick.end - pick.start));
     let joke = pick.joke.as_ref().map(|joke| (joke.start, joke.end));
     let (mut first, mut last) = (f64::MAX, f64::MIN);
-    for time in [peak, pick.striking_at].into_iter().flatten().chain(joke.iter().flat_map(|(a, b)| [*a, *b])) {
+    for time in [peak, pick.striking_at]
+        .into_iter()
+        .flatten()
+        .chain(joke.iter().flat_map(|(a, b)| [*a, *b]))
+    {
         first = first.min(time);
         last = last.max(time);
     }
@@ -377,15 +473,25 @@ fn keep_of(pick: &Pick) -> Keep {
         first = (pick.start + pick.end) / 2.0;
         last = first;
     }
-    Keep { moment_start: first, moment_end: last }
+    Keep {
+        moment_start: first,
+        moment_end: last,
+    }
 }
 
 /// The game picture at the ends of the clip `start..end`, from the downloaded part of the stream: the looks of the first [`READ_START`] seconds and of the
 /// last [`READ_END`], each with the stream second of its first look. A part that is not on disk is an error.
-pub fn read_ends(folder: &Path, manifest: &crate::intake::Manifest, start: f64, end: f64) -> Result<((f64, Vec<Look>), (f64, Vec<Look>))> {
+pub fn read_ends(
+    folder: &Path,
+    manifest: &crate::intake::Manifest,
+    start: f64,
+    end: f64,
+) -> Result<((f64, Vec<Look>), (f64, Vec<Look>))> {
     let one = |from: f64, to: f64| -> Result<(f64, Vec<Look>)> {
         let part = crate::layouts::scan::part_for(folder, manifest, from, to, super::LOOK_WIDTH)?;
-        let camera = super::camera::saved_at(folder, (from + to) / 2.0).filter(|found| !found.none).map(|found| found.camera);
+        let camera = super::camera::saved_at(folder, (from + to) / 2.0)
+            .filter(|found| !found.none)
+            .map(|found| found.camera);
         let frames = visual::grey_frames(&part.file, part.file_from, to - from)?;
         Ok((from, looks(&frames, camera)))
     };
@@ -396,27 +502,46 @@ pub fn read_ends(folder: &Path, manifest: &crate::intake::Manifest, start: f64, 
 
 /// Mends the ends of the final `picks` that open or close on a screen with nothing in it (see the module's words). The picture is read from the
 /// downloaded parts of the stream (fetched again when they are gone). Returns what was done; a clip whose picture cannot be read is left as it is.
-pub fn apply(folder: &Path, picks: &mut [Pick], transcript: &Transcript, signals: &Signals, duration: f64, cancel: &AtomicBool) -> Result<Report> {
+pub fn apply(
+    folder: &Path,
+    picks: &mut [Pick],
+    transcript: &Transcript,
+    signals: &Signals,
+    duration: f64,
+    cancel: &AtomicBool,
+) -> Result<Report> {
     let mut report = Report::default();
     if picks.is_empty() {
         return Ok(report);
     }
-    let ranges: Vec<(f64, f64)> = picks.iter().map(|pick| (pick.start.max(0.0), pick.end.min(duration))).collect();
-    let manifest = crate::intake::fetch_sections(folder, &ranges, super::LOOK_WIDTH, cancel, &mut |_| {})?;
-    let reacting = |second: usize| [&signals.audio.laugh, &signals.audio.scream].iter().any(|track| track.get(second).is_some_and(|value| *value >= HEARD));
-    let heard = Heard { transcript, reacting: &reacting };
+    let ranges: Vec<(f64, f64)> = picks
+        .iter()
+        .map(|pick| (pick.start.max(0.0), pick.end.min(duration)))
+        .collect();
+    let manifest =
+        crate::intake::fetch_sections(folder, &ranges, super::LOOK_WIDTH, cancel, &mut |_| {})?;
+    let reacting = |second: usize| {
+        [&signals.audio.laugh, &signals.audio.scream]
+            .iter()
+            .any(|track| track.get(second).is_some_and(|value| *value >= HEARD))
+    };
+    let heard = Heard {
+        transcript,
+        reacting: &reacting,
+    };
     for (index, pick) in picks.iter_mut().enumerate() {
-        let ((head_from, head), (tail_from, tail)) = match read_ends(folder, &manifest, pick.start, pick.end) {
-            Ok(read) => read,
-            Err(error) => {
-                if crate::problem::Problem::is_cancelled(&error) {
-                    return Err(error);
+        let ((head_from, head), (tail_from, tail)) =
+            match read_ends(folder, &manifest, pick.start, pick.end) {
+                Ok(read) => read,
+                Err(error) => {
+                    if crate::problem::Problem::is_cancelled(&error) {
+                        return Err(error);
+                    }
+                    tracing::warn!("the ends of a clip were not read for blank screens: {error:#}");
+                    report.unread += 1;
+                    continue;
                 }
-                tracing::warn!("the ends of a clip were not read for blank screens: {error:#}");
-                report.unread += 1;
-                continue;
-            }
-        };
+            };
         let keep = keep_of(pick);
         let (old_start, old_end) = (pick.start, pick.end);
         let mut said: Vec<String> = Vec::new();
@@ -449,10 +574,18 @@ pub fn apply(folder: &Path, picks: &mut [Pick], transcript: &Transcript, signals
             super::shape::retarget(pick, transcript, start, end, moment.clamp(start, end));
         }
         for text in &said {
-            pick.adjustments.push(Adjustment { points: 0.0, reason: format!("{MARK} {text}") });
+            pick.adjustments.push(Adjustment {
+                points: 0.0,
+                reason: format!("{MARK} {text}"),
+            });
         }
         if (start, end) != (old_start, old_end) {
-            report.moved.push(Change { pick: index, start: (old_start, start), end: (old_end, end), why: said.join("; ") });
+            report.moved.push(Change {
+                pick: index,
+                start: (old_start, start),
+                end: (old_end, end),
+                why: said.join("; "),
+            });
         }
     }
     Ok(report)
@@ -467,9 +600,18 @@ mod tests {
         // A grid whose blocks vary with `shade` (so two shades are two different pictures).
         let mut grid = [0f32; GRID.0 * GRID.1];
         for (index, cell) in grid.iter_mut().enumerate() {
-            *cell = if shade == 0.0 { 5.0 } else { 40.0 + ((index as f32 * shade) % 150.0) };
+            *cell = if shade == 0.0 {
+                5.0
+            } else {
+                40.0 + ((index as f32 * shade) % 150.0)
+            };
         }
-        Look { mean, spread, change, grid }
+        Look {
+            mean,
+            spread,
+            change,
+            grid,
+        }
     }
     fn play(shade: f32) -> Look {
         look(60.0, 50.0, 3.0, shade)
@@ -490,11 +632,27 @@ mod tests {
             let pieces: Vec<&str> = text.split(' ').collect();
             let step = (end - start) / pieces.len() as f64;
             for (n, piece) in pieces.iter().enumerate() {
-                words.push(Word { text: (*piece).to_string(), start: start + n as f64 * step, end: start + (n + 1) as f64 * step - 0.05, confidence: 1.0 });
+                words.push(Word {
+                    text: (*piece).to_string(),
+                    start: start + n as f64 * step,
+                    end: start + (n + 1) as f64 * step - 0.05,
+                    confidence: 1.0,
+                });
             }
-            sentences.push(Sentence { text: (*text).to_string(), start: *start, end: end - 0.05, first_word, word_count: pieces.len() });
+            sentences.push(Sentence {
+                text: (*text).to_string(),
+                start: *start,
+                end: end - 0.05,
+                first_word,
+                word_count: pieces.len(),
+            });
         }
-        Transcript { language: "en".into(), model: "test".into(), words, sentences }
+        Transcript {
+            language: "en".into(),
+            model: "test".into(),
+            words,
+            sentences,
+        }
     }
 
     fn quiet(_second: usize) -> bool {
@@ -509,7 +667,10 @@ mod tests {
         assert!(!look(24.0, 52.0, 2.0, 1.0).is_black());
         assert!(!look(17.0, 24.0, 2.0, 1.0).is_black());
         assert!(!look(90.0, 5.0, 2.0, 1.0).is_black());
-        assert_eq!(black_runs(&[play(1.0), black(), black(), play(1.0), black()]), vec![(1, 3), (4, 5)]);
+        assert_eq!(
+            black_runs(&[play(1.0), black(), black(), play(1.0), black()]),
+            vec![(1, 3), (4, 5)]
+        );
     }
 
     #[test]
@@ -531,14 +692,28 @@ mod tests {
         looks.extend(many(3 * FPS, || look(22.0, 30.0, 0.05, 1.0)));
         looks.extend(many(FPS, || play(1.0)));
         assert_eq!(black_runs(&looks), vec![(FPS, 4 * FPS)]);
-        assert_eq!(black_runs(&[look(22.0, 30.0, 0.0, 1.0), look(22.0, 30.0, 0.0, 1.0), play(1.0)]), vec![(0, 2)]);
+        assert_eq!(
+            black_runs(&[
+                look(22.0, 30.0, 0.0, 1.0),
+                look(22.0, 30.0, 0.0, 1.0),
+                play(1.0)
+            ]),
+            vec![(0, 2)]
+        );
     }
 
     #[test]
-    fn a_clip_that_ends_on_a_dark_loading_screen_ends_where_it_starts_and_dark_play_is_left_alone() {
+    fn a_clip_that_ends_on_a_dark_loading_screen_ends_where_it_starts_and_dark_play_is_left_alone()
+    {
         let transcript = transcript(&[("so that is it", 108.0, 111.8)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
-        let keep = Keep { moment_start: 90.0, moment_end: 92.0 };
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
+        let keep = Keep {
+            moment_start: 90.0,
+            moment_end: 92.0,
+        };
         // 12 s of play from 100 s, then 6 s of a dark loading screen with a tip (not black: it has a spinner and text), to the clip's end at 118 s.
         let mut loading = many(12 * FPS, || play(1.0));
         loading.extend(many(6 * FPS, || look(20.0, 32.0, 0.05, 2.0)));
@@ -552,29 +727,52 @@ mod tests {
         // The same dark scene but moving (night driving) is play: the clip is as it is.
         let mut night = many(12 * FPS, || play(1.0));
         night.extend(many(6 * FPS, || look(20.0, 32.0, 2.5, 2.0)));
-        assert_eq!(end_for(&night, 100.0, 80.0, 118.0, keep, &heard), Verdict::Fine);
+        assert_eq!(
+            end_for(&night, 100.0, 80.0, 118.0, keep, &heard),
+            Verdict::Fine
+        );
         // A clip that opens on one starts where the picture comes.
         let mut opening = many(3 * FPS, || look(20.0, 32.0, 0.05, 2.0));
         opening.extend(many(5 * FPS, || play(1.0)));
-        assert!(matches!(start_for(&opening, 100.0, 100.0, 150.0, Keep { moment_start: 130.0, moment_end: 132.0 }, &Heard { transcript: &Transcript { words: vec![], sentences: vec![], ..transcript.clone() }, reacting: &quiet }), Verdict::Moved(start, _) if (start - 103.0).abs() < 0.01));
+        assert!(
+            matches!(start_for(&opening, 100.0, 100.0, 150.0, Keep { moment_start: 130.0, moment_end: 132.0 }, &Heard { transcript: &Transcript { words: vec![], sentences: vec![], ..transcript.clone() }, reacting: &quiet }), Verdict::Moved(start, _) if (start - 103.0).abs() < 0.01)
+        );
     }
 
     #[test]
-    fn a_wasted_screen_that_fades_to_black_inside_the_aftermath_ends_the_clip_at_the_end_of_the_aftermath() {
+    fn a_wasted_screen_that_fades_to_black_inside_the_aftermath_ends_the_clip_at_the_end_of_the_aftermath(
+    ) {
         // The moment ends at 91 s; the picture is black from 91.75 s (to 98 s), the clip 70..110 ends in the next scene. The aftermath runs to 93 s, 1.25 s into the black.
-        let silent = Transcript { words: vec![], sentences: vec![], language: "en".into(), model: "test".into() };
-        let heard = Heard { transcript: &silent, reacting: &quiet };
+        let silent = Transcript {
+            words: vec![],
+            sentences: vec![],
+            language: "en".into(),
+            model: "test".into(),
+        };
+        let heard = Heard {
+            transcript: &silent,
+            reacting: &quiet,
+        };
         let mut looks = many(7 * FPS + 3, || play(1.0));
         looks.extend(many(7 * FPS, black));
         looks.extend(many(6 * FPS, || play(3.0)));
-        let keep = Keep { moment_start: 89.0, moment_end: 91.0 };
+        let keep = Keep {
+            moment_start: 89.0,
+            moment_end: 91.0,
+        };
         match end_for(&looks, 84.0, 70.0, 104.5, keep, &heard) {
             Verdict::Moved(end, _) => assert!((end - 93.0).abs() < 0.01, "{end}"),
             other => panic!("{other:?}"),
         }
         // With the black starting more than 1.5 s before the aftermath ends, the clip is left (the moment would be cut).
-        let late = Keep { moment_start: 94.0, moment_end: 96.0 };
-        assert!(matches!(end_for(&looks, 84.0, 70.0, 104.5, late, &heard), Verdict::Left(_)));
+        let late = Keep {
+            moment_start: 94.0,
+            moment_end: 96.0,
+        };
+        assert!(matches!(
+            end_for(&looks, 84.0, 70.0, 104.5, late, &heard),
+            Verdict::Left(_)
+        ));
     }
 
     #[test]
@@ -583,9 +781,18 @@ mod tests {
         let mut looks = many(9 * FPS, || play(1.0));
         looks.extend(many(6 * FPS, black));
         looks.extend(many(4 * FPS, || play(3.0)));
-        let transcript = transcript(&[("Did you hear that curse too", 106.0, 108.5), ("That is a crazy timing death", 109.0, 112.0)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
-        let keep = Keep { moment_start: 100.0, moment_end: 102.0 };
+        let transcript = transcript(&[
+            ("Did you hear that curse too", 106.0, 108.5),
+            ("That is a crazy timing death", 109.0, 112.0),
+        ]);
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
+        let keep = Keep {
+            moment_start: 100.0,
+            moment_end: 102.0,
+        };
         // The streamer talks through the first of the black: the end is the last finished line within 1.5 s of it, not a cut through the next.
         match end_for(&looks, 100.0, 70.0, 119.0, keep, &heard) {
             Verdict::Moved(end, why) => {
@@ -595,15 +802,25 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // Nobody reacting in the black: the end is just before it.
-        let silent = Transcript { words: vec![], sentences: vec![], ..transcript.clone() };
-        let heard = Heard { transcript: &silent, reacting: &quiet };
+        let silent = Transcript {
+            words: vec![],
+            sentences: vec![],
+            ..transcript.clone()
+        };
+        let heard = Heard {
+            transcript: &silent,
+            reacting: &quiet,
+        };
         match end_for(&looks, 100.0, 70.0, 119.0, keep, &heard) {
             Verdict::Moved(end, _) => assert!((end - 109.0).abs() < 0.01, "{end}"),
             other => panic!("{other:?}"),
         }
         // A laugh heard in the first of the black keeps up to 1.5 s of it.
         let laughing = |second: usize| second == 109;
-        let heard = Heard { transcript: &silent, reacting: &laughing };
+        let heard = Heard {
+            transcript: &silent,
+            reacting: &laughing,
+        };
         match end_for(&looks, 100.0, 70.0, 119.0, keep, &heard) {
             Verdict::Moved(end, _) => assert!((end - 110.5).abs() < 0.01, "{end}"),
             other => panic!("{other:?}"),
@@ -611,43 +828,82 @@ mod tests {
     }
 
     #[test]
-    fn a_short_flash_of_black_in_the_middle_of_play_does_not_move_the_end_and_one_that_runs_to_the_end_does() {
+    fn a_short_flash_of_black_in_the_middle_of_play_does_not_move_the_end_and_one_that_runs_to_the_end_does(
+    ) {
         let transcript = transcript(&[("something", 90.0, 92.0)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
-        let keep = Keep { moment_start: 100.0, moment_end: 102.0 };
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
+        let keep = Keep {
+            moment_start: 100.0,
+            moment_end: 102.0,
+        };
         let mut flash = many(10 * FPS, || play(1.0));
         flash.extend(many(FPS, black));
         flash.extend(many(9 * FPS, || play(1.0)));
-        assert_eq!(end_for(&flash, 100.0, 70.0, 120.0, keep, &heard), Verdict::Fine);
+        assert_eq!(
+            end_for(&flash, 100.0, 70.0, 120.0, keep, &heard),
+            Verdict::Fine
+        );
         // A second and a half of black at the very end is a dead end.
         let mut at_end = many(18 * FPS, || play(1.0));
         at_end.extend(many(FPS + 2, black));
-        assert!(matches!(end_for(&at_end, 100.0, 70.0, 119.6, keep, &heard), Verdict::Moved(end, _) if (end - 118.0).abs() < 0.01));
+        assert!(
+            matches!(end_for(&at_end, 100.0, 70.0, 119.6, keep, &heard), Verdict::Moved(end, _) if (end - 118.0).abs() < 0.01)
+        );
     }
 
     #[test]
     fn a_clip_is_never_cut_under_its_least_length_or_before_its_moment_has_played_out() {
         let transcript = transcript(&[("a line", 80.0, 82.0)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
         let mut looks = many(9 * FPS, || play(1.0));
         looks.extend(many(10 * FPS, black));
         // Black from 109 s in a clip of 90..119: ending there leaves 19 s (fine); of 100..119, 9 s (under 15): left.
-        let keep = Keep { moment_start: 95.0, moment_end: 97.0 };
-        assert!(matches!(end_for(&looks, 100.0, 90.0, 119.0, keep, &heard), Verdict::Moved(..)));
-        assert!(matches!(end_for(&looks, 100.0, 100.0, 119.0, keep, &heard), Verdict::Left(note) if note.contains("under 15")));
+        let keep = Keep {
+            moment_start: 95.0,
+            moment_end: 97.0,
+        };
+        assert!(matches!(
+            end_for(&looks, 100.0, 90.0, 119.0, keep, &heard),
+            Verdict::Moved(..)
+        ));
+        assert!(
+            matches!(end_for(&looks, 100.0, 100.0, 119.0, keep, &heard), Verdict::Left(note) if note.contains("under 15"))
+        );
         // The moment's last second is 109.5 s: the clip needs 2 s of aftermath, which is 2.5 s into the black (more than the 1.5 s of it that is kept), so it cannot end at 109.
-        let late = Keep { moment_start: 106.0, moment_end: 109.5 };
-        assert!(matches!(end_for(&looks, 100.0, 70.0, 119.0, late, &heard), Verdict::Left(note) if note.contains("moment")));
+        let late = Keep {
+            moment_start: 106.0,
+            moment_end: 109.5,
+        };
+        assert!(
+            matches!(end_for(&looks, 100.0, 70.0, 119.0, late, &heard), Verdict::Left(note) if note.contains("moment"))
+        );
     }
 
     #[test]
-    fn a_clip_does_not_end_within_two_seconds_after_a_hard_cut_into_another_scene_but_a_cut_inside_the_same_scene_is_fine() {
+    fn a_clip_does_not_end_within_two_seconds_after_a_hard_cut_into_another_scene_but_a_cut_inside_the_same_scene_is_fine(
+    ) {
         let transcript = transcript(&[("first line", 100.0, 104.0), ("then more", 105.0, 107.0)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
-        let keep = Keep { moment_start: 90.0, moment_end: 92.0 };
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
+        let keep = Keep {
+            moment_start: 90.0,
+            moment_end: 92.0,
+        };
         let mut cut = many(8 * FPS, || play(1.0));
         let mut new_scene = play(50.0);
-        assert!(alike(&play(1.0), &new_scene) < SAME_SCENE, "{}", alike(&play(1.0), &new_scene));
+        assert!(
+            alike(&play(1.0), &new_scene) < SAME_SCENE,
+            "{}",
+            alike(&play(1.0), &new_scene)
+        );
         new_scene.change = 80.0;
         cut.push(new_scene);
         cut.extend(many(FPS + 1, || play(50.0)));
@@ -660,14 +916,20 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // 3 s after the cut is far enough.
-        assert_eq!(end_for(&cut, 100.0, 80.0, 111.0, keep, &heard), Verdict::Fine);
+        assert_eq!(
+            end_for(&cut, 100.0, 80.0, 111.0, keep, &heard),
+            Verdict::Fine
+        );
         // The same picture after a big change (a camera whip inside one scene) is not another scene.
         let mut same = many(8 * FPS, || play(1.0));
         let mut whip = play(1.0);
         whip.change = 80.0;
         same.push(whip);
         same.extend(many(FPS + 1, || play(1.0)));
-        assert_eq!(end_for(&same, 100.0, 80.0, 109.5, keep, &heard), Verdict::Fine);
+        assert_eq!(
+            end_for(&same, 100.0, 80.0, 109.5, keep, &heard),
+            Verdict::Fine
+        );
         // A fast pan (the picture changing a lot at every look, with nothing in common between looks) is not a cut either, even at 2 s from the end.
         let mut pan = many(6 * FPS, || play(1.0));
         for n in 0..(3 * FPS) {
@@ -675,14 +937,23 @@ mod tests {
             turning.change = 55.0;
             pan.push(turning);
         }
-        assert_eq!(end_for(&pan, 100.0, 80.0, 109.5, keep, &heard), Verdict::Fine);
+        assert_eq!(
+            end_for(&pan, 100.0, 80.0, 109.5, keep, &heard),
+            Verdict::Fine
+        );
     }
 
     #[test]
     fn a_clip_that_opens_on_black_starts_where_the_picture_comes_at_the_start_of_a_line() {
         let transcript = transcript(&[("so here we go", 52.9, 54.5), ("and more", 56.0, 57.0)]);
-        let heard = Heard { transcript: &transcript, reacting: &quiet };
-        let keep = Keep { moment_start: 80.0, moment_end: 82.0 };
+        let heard = Heard {
+            transcript: &transcript,
+            reacting: &quiet,
+        };
+        let keep = Keep {
+            moment_start: 80.0,
+            moment_end: 82.0,
+        };
         let mut looks = many(3 * FPS, black);
         looks.extend(many(5 * FPS, || play(1.0)));
         // Black for 3 s from 50 s: the picture is at 53 s, the line starts at 52.9 s (inside the 0.3 s before it): start a breath ahead of that.
@@ -694,15 +965,34 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // A clip that does not open on black is as it is, and a shorter clip is left.
-        assert_eq!(start_for(&many(8 * FPS, || play(1.0)), 50.0, 50.0, 110.0, keep, &heard), Verdict::Fine);
-        assert!(matches!(start_for(&looks, 50.0, 50.0, 66.0, keep, &heard), Verdict::Left(_)));
+        assert_eq!(
+            start_for(
+                &many(8 * FPS, || play(1.0)),
+                50.0,
+                50.0,
+                110.0,
+                keep,
+                &heard
+            ),
+            Verdict::Fine
+        );
+        assert!(matches!(
+            start_for(&looks, 50.0, 50.0, 66.0, keep, &heard),
+            Verdict::Left(_)
+        ));
     }
 
     #[test]
-    fn the_looks_of_a_frame_are_measured_outside_the_camera_and_a_black_game_with_a_moving_camera_is_black() {
+    fn the_looks_of_a_frame_are_measured_outside_the_camera_and_a_black_game_with_a_moving_camera_is_black(
+    ) {
         let size = WIDTH * HEIGHT;
         // The camera covers the left half and is bright; the game is black.
-        let camera = Camera { x: 0.0, y: 0.0, width: 0.5, height: 1.0 };
+        let camera = Camera {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 1.0,
+        };
         let mut frame = vec![0u8; size];
         for y in 0..HEIGHT {
             for x in 0..WIDTH / 2 {

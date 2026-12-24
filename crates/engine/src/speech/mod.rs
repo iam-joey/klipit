@@ -214,7 +214,10 @@ pub fn saved(folder: &Path) -> Result<Transcript> {
 
 /// What a transcript made from a person's subtitle file is called as its "model": the same file gives the same name, a changed one another.
 fn subtitles_id(bytes: &[u8]) -> String {
-    format!("{SUBTITLES_PREFIX}{:08x}", intake::fnv1a(bytes) & 0xFFFF_FFFF)
+    format!(
+        "{SUBTITLES_PREFIX}{:08x}",
+        intake::fnv1a(bytes) & 0xFFFF_FFFF
+    )
 }
 
 /// The words of the video in `folder` read from the subtitle file `file`, saved as its transcript, with no speech model asked. `language` is the
@@ -230,9 +233,12 @@ pub fn use_subtitles(
     info: &intake::VideoInfo,
 ) -> Result<(Transcript, Option<String>)> {
     let bytes = std::fs::read(file).map_err(|error| {
-        Problem::new(Code::BadInput, format!("The subtitle file {} could not be read.", file.display()))
-            .fix("Pick the subtitle file again.")
-            .detail(error.to_string())
+        Problem::new(
+            Code::BadInput,
+            format!("The subtitle file {} could not be read.", file.display()),
+        )
+        .fix("Pick the subtitle file again.")
+        .detail(error.to_string())
     })?;
     let cues = subtitles::parse(&bytes)?;
     let warning = subtitles::fit(&cues, info.duration)?;
@@ -246,8 +252,19 @@ pub fn use_subtitles(
     let mut words = subtitles::words(&cues);
     put_in_order(&mut words);
     share_time(&mut words);
-    let language = if words.iter().any(|word| hindi::has_devanagari(&word.text)) { hindi::HINDI.to_string() } else { language.unwrap_or_else(|| info.spoken_language()).to_string() };
-    tracing::info!(words = words.len(), cues = cues.len(), language, "the person's own subtitles read as the transcript");
+    let language = if words.iter().any(|word| hindi::has_devanagari(&word.text)) {
+        hindi::HINDI.to_string()
+    } else {
+        language
+            .unwrap_or_else(|| info.spoken_language())
+            .to_string()
+    };
+    tracing::info!(
+        words = words.len(),
+        cues = cues.len(),
+        language,
+        "the person's own subtitles read as the transcript"
+    );
     let (_, mut transcript) = save(folder.join(TRANSCRIPT_FILE), language, &id, words)?;
     roman::ensure(folder, &mut transcript)?;
     Ok((transcript, warning))
@@ -271,7 +288,14 @@ pub fn transcribe(
             );
             // One made before Hindi was written in Roman letters is written so now, and names are proofread once.
             roman::ensure(folder, &mut saved)?;
-            proofread::ensure(folder, &mut saved, intake::open(folder).ok().map(|manifest| manifest.info).as_ref())?;
+            proofread::ensure(
+                folder,
+                &mut saved,
+                intake::open(folder)
+                    .ok()
+                    .map(|manifest| manifest.info)
+                    .as_ref(),
+            )?;
             return Ok((file, saved));
         }
     }
@@ -291,7 +315,9 @@ pub fn transcribe(
         requested_language = language,
         "transcription started"
     );
-    let seconds = intake::media::probe(&audio).ok().map(|probe| probe.duration);
+    let seconds = intake::media::probe(&audio)
+        .ok()
+        .map(|probe| probe.duration);
     // Hinglish is found out before the whole is listened to: left to find the language itself, a model calls it English and
     // writes only the English words.
     let language = match language {
@@ -361,7 +387,12 @@ fn hindi_among_english(model: &dyn SpeechModel, audio: &Path, seconds: Option<f6
         }
     }
     let hindi = hindi::has_hindi_in_it(&heard);
-    tracing::info!(speech = model.id(), words = heard.len(), hindi, "listened for Hindi among the English");
+    tracing::info!(
+        speech = model.id(),
+        words = heard.len(),
+        hindi,
+        "listened for Hindi among the English"
+    );
     hindi
 }
 
@@ -370,7 +401,9 @@ fn loudness_of(audio: &Path, seconds: f64) -> Option<Vec<f32>> {
     match crate::moments::sound::measure(audio, seconds) {
         Ok(sound) => Some(sound.loudness_rank),
         Err(error) => {
-            tracing::warn!("the loudness of the sound could not be measured to look for Hindi: {error:#}");
+            tracing::warn!(
+                "the loudness of the sound could not be measured to look for Hindi: {error:#}"
+            );
             None
         }
     }
@@ -380,12 +413,20 @@ fn loudness_of(audio: &Path, seconds: f64) -> Option<Vec<f32>> {
 /// and the transcript has hardly a word, that stretch is heard again with the mix of languages, and what it hears takes the place of
 /// what was there when it has Hindi in it. English alone, or nothing, changes nothing. The language becomes Hindi when the Hindi found
 /// is enough to call the speech Hinglish.
-fn hear_hindi_left_out(model: &dyn SpeechModel, audio: &Path, heard: Heard, loudness: &[f32]) -> Heard {
+fn hear_hindi_left_out(
+    model: &dyn SpeechModel,
+    audio: &Path,
+    heard: Heard,
+    loudness: &[f32],
+) -> Heard {
     let stretches = hindi::unheard_stretches(&heard.words, loudness);
     if stretches.is_empty() {
         return heard;
     }
-    let Heard { mut language, mut words } = heard;
+    let Heard {
+        mut language,
+        mut words,
+    } = heard;
     let mut taken = 0;
     for &range in &stretches {
         match model.hear_between(audio, hindi::HINDI, range) {
@@ -394,13 +435,20 @@ fn hear_hindi_left_out(model: &dyn SpeechModel, audio: &Path, heard: Heard, loud
                 taken += 1;
             }
             Ok(_) => {}
-            Err(error) => tracing::warn!("a stretch with no words could not be listened to for Hindi: {error:#}"),
+            Err(error) => tracing::warn!(
+                "a stretch with no words could not be listened to for Hindi: {error:#}"
+            ),
         }
     }
     if hindi::has_hindi_in_it(&words) {
         language = hindi::HINDI.to_string();
     }
-    tracing::info!(stretches = stretches.len(), with_hindi = taken, language, "listened again where talk had no words");
+    tracing::info!(
+        stretches = stretches.len(),
+        with_hindi = taken,
+        language,
+        "listened again where talk had no words"
+    );
     Heard { language, words }
 }
 
@@ -426,7 +474,9 @@ fn hear_again_if_hindi(
         Ok(forced) if hindi::keep_forced(&heard.words, &forced.words) => forced,
         Ok(_) => heard,
         Err(error) => {
-            tracing::warn!("hearing it again as Hindi failed, so the first transcript is kept: {error:#}");
+            tracing::warn!(
+                "hearing it again as Hindi failed, so the first transcript is kept: {error:#}"
+            );
             heard
         }
     }
@@ -1182,7 +1232,8 @@ mod tests {
     fn a_reel_the_model_calls_english_with_one_word_is_heard_again_as_hindi() {
         // What happened to a real Hinglish reel: one word found, and 57 once Hindi was asked for.
         let model = hinglish("en", "Yes", &"word ".repeat(57));
-        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(23.0));
+        let heard =
+            hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(23.0));
         assert_eq!((heard.language.as_str(), heard.words.len()), ("hi", 57));
         assert_eq!(*model.asked.borrow(), [Some("hi".to_string())]);
     }
@@ -1194,26 +1245,40 @@ mod tests {
         assert_eq!(heard.language, "hi");
         // Urdu is what Hindi speech is also taken for.
         let model = hinglish("ur", "x y z", "यह है और");
-        assert_eq!(hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None).language, "hi");
+        assert_eq!(
+            hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None).language,
+            "hi"
+        );
     }
 
     #[test]
     fn english_is_not_heard_again_and_a_hindi_listen_that_lost_the_words_is_not_kept() {
         let english = "the main thing to me is that we make the show for people who like to listen to it every week";
         let model = hinglish("en", english, "x");
-        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(10.0));
-        assert_eq!((heard.language.as_str(), model.asked.borrow().len()), ("en", 0));
+        let heard =
+            hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(10.0));
+        assert_eq!(
+            (heard.language.as_str(), model.asked.borrow().len()),
+            ("en", 0)
+        );
         // Words that look Hindi, but Hindi made far fewer of them: the first listen stands.
         let model = hinglish("en", LONG_HINGLISH, "kya");
         let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None);
-        assert_eq!((heard.language.as_str(), model.asked.borrow().len()), ("en", 1));
+        assert_eq!(
+            (heard.language.as_str(), model.asked.borrow().len()),
+            ("en", 1)
+        );
         assert_eq!(heard.words.len(), LONG_HINGLISH.split(' ').count());
     }
 
     #[test]
     fn hindi_found_by_the_model_is_not_doubted_and_a_failed_second_listen_keeps_the_first() {
         let model = hinglish("hi", "Yes", "x");
-        assert_eq!(hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(60.0)).language, "hi");
+        assert_eq!(
+            hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(60.0))
+                .language,
+            "hi"
+        );
         assert!(model.asked.borrow().is_empty());
 
         struct Refuses;
@@ -1228,7 +1293,10 @@ mod tests {
                 Err(Problem::new(Code::BadInput, "No Hindi.").into())
             }
         }
-        let first = Heard { language: "en".into(), words: said("Yes") };
+        let first = Heard {
+            language: "en".into(),
+            words: said("Yes"),
+        };
         let heard = hear_again_if_hindi(&Refuses, Path::new("x.wav"), first, Some(60.0));
         assert_eq!((heard.language.as_str(), heard.words.len()), ("en", 1));
     }
@@ -1259,24 +1327,40 @@ mod tests {
             })
         }
         fn hear_between(&self, _: &Path, language: &str, range: (f64, f64)) -> Result<Vec<Word>> {
-            self.stretches.borrow_mut().push((language.to_string(), range));
-            self.stretch.clone().map_err(|error| Problem::new(Code::BadInput, error).into())
+            self.stretches
+                .borrow_mut()
+                .push((language.to_string(), range));
+            self.stretch
+                .clone()
+                .map_err(|error| Problem::new(Code::BadInput, error).into())
         }
     }
 
     fn mixed(keeps: bool, stretch: Result<Vec<Word>, &'static str>) -> Mixed {
-        Mixed { stretch, keeps, asked: RefCell::new(Vec::new()), stretches: RefCell::new(Vec::new()) }
+        Mixed {
+            stretch,
+            keeps,
+            asked: RefCell::new(Vec::new()),
+            stretches: RefCell::new(Vec::new()),
+        }
     }
 
     const HINGLISH_MIXED: &str = "earth को process करोगे you need China आपके पास option ही नहीं है और जब तक आप option search करोगे";
 
     #[test]
-    fn hindi_said_between_english_is_found_by_listening_to_a_few_stretches_with_the_mix_of_languages() {
+    fn hindi_said_between_english_is_found_by_listening_to_a_few_stretches_with_the_mix_of_languages(
+    ) {
         let model = mixed(true, Ok(said(HINGLISH_MIXED)));
-        assert!(hindi_among_english(&model, Path::new("x.wav"), Some(3600.0)));
+        assert!(hindi_among_english(
+            &model,
+            Path::new("x.wav"),
+            Some(3600.0)
+        ));
         let stretches = model.stretches.borrow();
         assert_eq!(stretches.len(), 3);
-        assert!(stretches.iter().all(|(language, (from, until))| language == "hi" && until - from == 30.0));
+        assert!(stretches
+            .iter()
+            .all(|(language, (from, until))| language == "hi" && until - from == 30.0));
         // A short recording is listened to once, at its start, and never past its end.
         let model = mixed(true, Ok(said(HINGLISH_MIXED)));
         assert!(hindi_among_english(&model, Path::new("x.wav"), Some(20.0)));
@@ -1286,41 +1370,83 @@ mod tests {
     #[test]
     fn english_a_model_without_the_mix_and_a_listen_that_failed_are_not_hindi() {
         let english = said("the main thing to me is that we make the show for people who like to listen to it every week");
-        assert!(!hindi_among_english(&mixed(true, Ok(english.clone())), Path::new("x.wav"), Some(600.0)));
+        assert!(!hindi_among_english(
+            &mixed(true, Ok(english.clone())),
+            Path::new("x.wav"),
+            Some(600.0)
+        ));
         // A model that cannot keep both languages is not asked at all.
         let model = mixed(false, Ok(said(HINGLISH_MIXED)));
-        assert!(!hindi_among_english(&model, Path::new("x.wav"), Some(600.0)));
+        assert!(!hindi_among_english(
+            &model,
+            Path::new("x.wav"),
+            Some(600.0)
+        ));
         assert!(model.stretches.borrow().is_empty());
-        assert!(!hindi_among_english(&mixed(true, Err("no")), Path::new("x.wav"), Some(600.0)));
+        assert!(!hindi_among_english(
+            &mixed(true, Err("no")),
+            Path::new("x.wav"),
+            Some(600.0)
+        ));
     }
 
     #[test]
     fn a_video_with_hindi_in_it_is_listened_to_as_hindi_straight_away_and_english_as_before() {
         let model = mixed(true, Ok(said(HINGLISH_MIXED)));
-        let (_, transcript) = transcribe(&with_sound("transcript-hinglish-mix"), &model, None, &mut |_| {}).unwrap();
+        let (_, transcript) = transcribe(
+            &with_sound("transcript-hinglish-mix"),
+            &model,
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
         // One listen for all of it, as Hindi: the language is never left to the model, which would drop the Hindi words.
         assert_eq!(*model.asked.borrow(), [Some("hi".to_string())]);
         assert_eq!(transcript.language, "hi");
 
-        let model = mixed(true, Ok(said("the main thing to me is that we make the show for people")));
-        transcribe(&with_sound("transcript-english-mix"), &model, None, &mut |_| {}).unwrap();
+        let model = mixed(
+            true,
+            Ok(said(
+                "the main thing to me is that we make the show for people",
+            )),
+        );
+        transcribe(
+            &with_sound("transcript-english-mix"),
+            &model,
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(*model.asked.borrow(), [None]);
 
         // A language said by the person is used as it is, with no listening to find out.
         let model = mixed(true, Ok(said(HINGLISH_MIXED)));
-        transcribe(&with_sound("transcript-said-english"), &model, Some("en"), &mut |_| {}).unwrap();
+        transcribe(
+            &with_sound("transcript-said-english"),
+            &model,
+            Some("en"),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(*model.asked.borrow(), [Some("en".to_string())]);
         assert!(model.stretches.borrow().is_empty());
     }
 
     #[test]
-    fn hindi_the_english_listen_left_out_is_heard_again_where_talk_has_no_words_and_takes_the_place_of_what_was_there() {
+    fn hindi_the_english_listen_left_out_is_heard_again_where_talk_has_no_words_and_takes_the_place_of_what_was_there(
+    ) {
         // 60 seconds of talk: words to second 20, two words in 20 to 40 (a Hindi stretch left out), words again after.
         let loud = vec![0.7f32; 60];
-        let mut words: Vec<Word> = (0..20).chain(40..60).map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5)).collect();
+        let mut words: Vec<Word> = (0..20)
+            .chain(40..60)
+            .map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5))
+            .collect();
         words.push(at_word("Yes", 25.0, 25.5));
         put_in_order(&mut words);
-        let heard = Heard { language: "en".into(), words };
+        let heard = Heard {
+            language: "en".into(),
+            words,
+        };
         // What the listen again hears, timed inside the gap on the recording's own clock.
         let hindi_words: Vec<Word> = "मैं यह बात कहूंगा कि हमारा देश बहुत बड़ा है और इसकी history बहुत पुरानी है and that is why we study it"
             .split(' ')
@@ -1331,22 +1457,71 @@ mod tests {
         let found = hear_hindi_left_out(&model, Path::new("x.wav"), heard, &loud);
         // Only the stretch was heard again, as Hindi, and what it heard is in the words now, in time order.
         let stretches = model.stretches.borrow();
-        assert!(!stretches.is_empty() && stretches.iter().all(|(language, (from, until))| language == "hi" && *from >= 10.0 && *until <= 50.0), "{stretches:?}");
-        assert!(found.words.iter().any(|word| word.text == "बात"), "{:?}", found.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>());
-        assert!(found.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
-        assert!(found.words.iter().any(|word| word.text == "w0") && found.words.iter().any(|word| word.text == "w59"));
+        assert!(
+            !stretches.is_empty()
+                && stretches
+                    .iter()
+                    .all(|(language, (from, until))| language == "hi"
+                        && *from >= 10.0
+                        && *until <= 50.0),
+            "{stretches:?}"
+        );
+        assert!(
+            found.words.iter().any(|word| word.text == "बात"),
+            "{:?}",
+            found
+                .words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(found
+            .words
+            .windows(2)
+            .all(|pair| pair[0].start <= pair[1].start));
+        assert!(
+            found.words.iter().any(|word| word.text == "w0")
+                && found.words.iter().any(|word| word.text == "w59")
+        );
     }
 
     #[test]
-    fn english_with_a_quiet_stretch_a_laugh_or_a_listen_with_no_hindi_in_it_is_left_exactly_as_it_was() {
+    fn english_with_a_quiet_stretch_a_laugh_or_a_listen_with_no_hindi_in_it_is_left_exactly_as_it_was(
+    ) {
         let loud = vec![0.7f32; 60];
-        let words: Vec<Word> = (0..20).chain(40..60).map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5)).collect();
-        let before: Vec<(String, f64)> = words.iter().map(|word| (word.text.clone(), word.start)).collect();
-        let after = |heard: Heard| heard.words.iter().map(|word| (word.text.clone(), word.start)).collect::<Vec<_>>();
+        let words: Vec<Word> = (0..20)
+            .chain(40..60)
+            .map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5))
+            .collect();
+        let before: Vec<(String, f64)> = words
+            .iter()
+            .map(|word| (word.text.clone(), word.start))
+            .collect();
+        let after = |heard: Heard| {
+            heard
+                .words
+                .iter()
+                .map(|word| (word.text.clone(), word.start))
+                .collect::<Vec<_>>()
+        };
         // The stretch is heard again and is English (or nothing): nothing changes, and the language stays.
-        for stretch in [Ok(said("so that is the point of all this talk here in the middle of it")), Ok(Vec::new()), Err("no")] {
+        for stretch in [
+            Ok(said(
+                "so that is the point of all this talk here in the middle of it",
+            )),
+            Ok(Vec::new()),
+            Err("no"),
+        ] {
             let model = mixed(true, stretch);
-            let heard = hear_hindi_left_out(&model, Path::new("x.wav"), Heard { language: "en".into(), words: words.clone() }, &loud);
+            let heard = hear_hindi_left_out(
+                &model,
+                Path::new("x.wav"),
+                Heard {
+                    language: "en".into(),
+                    words: words.clone(),
+                },
+                &loud,
+            );
             assert_eq!(heard.language, "en");
             assert_eq!(after(heard), before);
             assert!(!model.stretches.borrow().is_empty());
@@ -1357,12 +1532,25 @@ mod tests {
             *rank = 0.02;
         }
         let model = mixed(true, Ok(said(HINGLISH_MIXED)));
-        let heard = hear_hindi_left_out(&model, Path::new("x.wav"), Heard { language: "en".into(), words }, &quiet);
+        let heard = hear_hindi_left_out(
+            &model,
+            Path::new("x.wav"),
+            Heard {
+                language: "en".into(),
+                words,
+            },
+            &quiet,
+        );
         assert!(model.stretches.borrow().is_empty() && heard.language == "en");
     }
 
     fn at_word(text: &str, start: f64, end: f64) -> Word {
-        Word { text: text.to_string(), start, end, confidence: 0.9 }
+        Word {
+            text: text.to_string(),
+            start,
+            end,
+            confidence: 0.9,
+        }
     }
 
     #[test]
@@ -1375,11 +1563,21 @@ mod tests {
             words: said("मैं नहीं जानता important है।"),
         };
         transcript.sentences = sentences(&transcript.words);
-        save(folder.join(TRANSCRIPT_FILE), "hi".into(), "fake", transcript.words.clone()).unwrap();
+        save(
+            folder.join(TRANSCRIPT_FILE),
+            "hi".into(),
+            "fake",
+            transcript.words.clone(),
+        )
+        .unwrap();
         roman::ensure_with(&folder, &mut transcript, || None).unwrap();
         let reread = saved(&folder).unwrap();
         assert_eq!(
-            reread.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            reread
+                .words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
             ["main", "nahi", "jaanta", "important", "hai."]
         );
         assert_eq!(reread.sentences.len(), 1);
@@ -1625,41 +1823,94 @@ mod tests {
         let before = crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
         let _offline = crate::model::offline();
         let (transcript, warning) = use_subtitles(&folder, &file, None, &info).unwrap();
-        assert!(transcript.model.starts_with("subtitles-"), "{}", transcript.model);
+        assert!(
+            transcript.model.starts_with("subtitles-"),
+            "{}",
+            transcript.model
+        );
         assert_eq!(transcript.language, "en");
-        assert_eq!(transcript.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["So,", "what", "do", "we", "do?", "We", "begin."]);
-        assert!((transcript.words[0].start - 1.0).abs() < 1e-9 && (transcript.words[4].end - 3.0).abs() < 1e-9);
+        assert_eq!(
+            transcript
+                .words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
+            ["So,", "what", "do", "we", "do?", "We", "begin."]
+        );
+        assert!(
+            (transcript.words[0].start - 1.0).abs() < 1e-9
+                && (transcript.words[4].end - 3.0).abs() < 1e-9
+        );
         assert!(transcript.words.iter().all(|word| !word.doubtful()));
-        assert_eq!(transcript.sentences.len(), 2, "split at the full stop and the question mark: {:?}", transcript.sentences);
+        assert_eq!(
+            transcript.sentences.len(),
+            2,
+            "split at the full stop and the question mark: {:?}",
+            transcript.sentences
+        );
         // The video is 100 s long and the subtitles stop at 5 s: used, and the part without words is said.
         assert!(warning.unwrap().contains("stop at 0:05"));
         // The same file is what the saved transcript is; saved() reads it back like any other.
         assert_eq!(saved(&folder).unwrap(), transcript);
-        assert_eq!(use_subtitles(&folder, &file, None, &info).unwrap().0, transcript);
+        assert_eq!(
+            use_subtitles(&folder, &file, None, &info).unwrap().0,
+            transcript
+        );
         // A changed file is another transcript.
         std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nChanged.\n").unwrap();
-        assert_ne!(use_subtitles(&folder, &file, None, &info).unwrap().0.model, transcript.model);
+        assert_ne!(
+            use_subtitles(&folder, &file, None, &info).unwrap().0.model,
+            transcript.model
+        );
         // English subtitles never ask a language model for anything.
-        assert_eq!(crate::model::ASKED_OFFLINE.with(std::cell::Cell::get), before);
+        assert_eq!(
+            crate::model::ASKED_OFFLINE.with(std::cell::Cell::get),
+            before
+        );
     }
 
     #[test]
-    fn subtitles_in_devanagari_go_through_the_step_a_hindi_transcript_goes_through_and_come_out_in_roman_letters() {
+    fn subtitles_in_devanagari_go_through_the_step_a_hindi_transcript_goes_through_and_come_out_in_roman_letters(
+    ) {
         let folder = scratch("subtitles-hindi");
         let info = crate::chat::session::tests::manifest().info;
         let file = folder.join("hindi.vtt");
-        std::fs::write(&file, "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nमैं बहुत खुश हूँ।\n").unwrap();
+        std::fs::write(
+            &file,
+            "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nमैं बहुत खुश हूँ।\n",
+        )
+        .unwrap();
         let before = crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
         // Offline, the language model cannot be asked: the words are spelled plainly, and that was the only request tried.
         let _offline = crate::model::offline();
         let (transcript, _) = use_subtitles(&folder, &file, Some("en"), &info).unwrap();
-        assert_eq!(crate::model::ASKED_OFFLINE.with(std::cell::Cell::get), before + 1);
-        assert_eq!(transcript.language, "hi", "Devanagari is Hindi whatever was said");
+        assert_eq!(
+            crate::model::ASKED_OFFLINE.with(std::cell::Cell::get),
+            before + 1
+        );
+        assert_eq!(
+            transcript.language, "hi",
+            "Devanagari is Hindi whatever was said"
+        );
         assert_eq!(transcript.words.len(), 4);
-        assert!(transcript.words.iter().all(|word| !hindi::has_devanagari(&word.text)), "{:?}", transcript.words);
-        assert!(transcript.words.windows(2).all(|pair| pair[0].end <= pair[1].start + 1e-9));
+        assert!(
+            transcript
+                .words
+                .iter()
+                .all(|word| !hindi::has_devanagari(&word.text)),
+            "{:?}",
+            transcript.words
+        );
+        assert!(transcript
+            .words
+            .windows(2)
+            .all(|pair| pair[0].end <= pair[1].start + 1e-9));
         // What is saved is the Roman one too.
-        assert!(saved(&folder).unwrap().words.iter().all(|word| !hindi::has_devanagari(&word.text)));
+        assert!(saved(&folder)
+            .unwrap()
+            .words
+            .iter()
+            .all(|word| !hindi::has_devanagari(&word.text)));
     }
 
     #[test]
@@ -1669,12 +1920,27 @@ mod tests {
         let file = folder.join("long.srt");
         std::fs::write(&file, "1\n00:00:01,000 --> 00:00:03,000\nhello\n\n2\n00:09:00,000 --> 00:09:03,000\nfar too late\n").unwrap();
         let problem = Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err());
-        assert!(problem.message.contains("9:03") && problem.message.contains("1:40") && problem.message.contains("longer cut"), "{}", problem.message);
+        assert!(
+            problem.message.contains("9:03")
+                && problem.message.contains("1:40")
+                && problem.message.contains("longer cut"),
+            "{}",
+            problem.message
+        );
         assert!(!folder.join(TRANSCRIPT_FILE).exists());
         // A file that is not there, or not subtitles, is a plain problem too.
-        assert_eq!(Problem::of(&use_subtitles(&folder, &folder.join("none.srt"), None, &info).unwrap_err()).code, Code::BadInput);
+        assert_eq!(
+            Problem::of(
+                &use_subtitles(&folder, &folder.join("none.srt"), None, &info).unwrap_err()
+            )
+            .code,
+            Code::BadInput
+        );
         std::fs::write(&file, "not subtitles").unwrap();
-        assert!(Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err()).message.contains("does not look like a subtitle file"));
+        assert!(
+            Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err())
+                .message
+                .contains("does not look like a subtitle file")
+        );
     }
-
 }

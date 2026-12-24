@@ -125,7 +125,12 @@ fn percentile(values: &[f32], p: f64) -> f32 {
 pub fn calibrate(mut track: Track, play: Option<&[bool]>) -> Track {
     let rare = |values: &[f32], least: f32| -> Vec<f32> {
         let counted: Vec<f32> = match play {
-            Some(play) if play.iter().any(|p| *p) => values.iter().zip(play).filter(|(_, p)| **p).map(|(value, _)| *value).collect(),
+            Some(play) if play.iter().any(|p| *p) => values
+                .iter()
+                .zip(play)
+                .filter(|(_, p)| **p)
+                .map(|(value, _)| *value)
+                .collect(),
             _ => values.to_vec(),
         };
         let low = percentile(&counted, 0.97).max(least);

@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::chapters::Chapters;
-use super::checks::{end_fault, plural, punctuated, same_voice, thought_ends_after, Draft, Dropped, NEAR};
+use super::checks::{
+    end_fault, plural, punctuated, same_voice, thought_ends_after, Draft, Dropped, NEAR,
+};
 use super::settings::Opening;
 use super::Settled;
 use crate::chat::chips::short;
@@ -89,7 +91,10 @@ impl Check<'_> {
         let (floor, longest) = self.settled.range(draft.length_kind);
         // A clip that already runs past its length (an end that finished a point was allowed to) may not get longer.
         let cap = longest.max(end - start);
-        let fence = self.chapters.fence(sentences, draft.last).map_or(sentences.len(), |(_, last)| last);
+        let fence = self
+            .chapters
+            .fence(sentences, draft.last)
+            .map_or(sentences.len(), |(_, last)| last);
         let punctuated = punctuated(sentences);
         let allowed = |number: usize| {
             let length = sentences[number - 1].end - start;
@@ -97,17 +102,36 @@ impl Check<'_> {
                 && length <= cap
                 && number <= fence
                 && same_voice(sentences, self.talkers, draft.first, number)
-                && end_fault(self.rules, sentences, (self.talkers, draft.first), number, punctuated).is_none()
+                && end_fault(
+                    self.rules,
+                    sentences,
+                    (self.talkers, draft.first),
+                    number,
+                    punctuated,
+                )
+                .is_none()
                 && thought_ends_after(sentences, self.talkers, number, fence)
         };
         let from = draft.last.saturating_sub(TAIL - 1).max(draft.first);
-        let mut ends: Vec<usize> = (from..draft.last).filter(|number| allowed(*number)).collect();
+        let mut ends: Vec<usize> = (from..draft.last)
+            .filter(|number| allowed(*number))
+            .collect();
         // What follows, as far as the model reads; a silence of more than a few seconds is a break the clip is not stretched over.
-        let following = around_sentences(sentences, (draft.first, draft.last), (start, end), 0, MOST_FOLLOWING);
+        let following = around_sentences(
+            sentences,
+            (draft.first, draft.last),
+            (start, end),
+            0,
+            MOST_FOLLOWING,
+        );
         let mut to = draft.last;
         let mut reachable = true;
         let mut before = end;
-        for near in following.after.iter().take_while(|near| near.by <= FOLLOWING_SECONDS) {
+        for near in following
+            .after
+            .iter()
+            .take_while(|near| near.by <= FOLLOWING_SECONDS)
+        {
             reachable = reachable && near.start - before <= NEAR;
             before = near.end;
             to = near.number;
@@ -145,9 +169,20 @@ impl Check<'_> {
         for (index, draft) in drafts.iter().enumerate() {
             let window = self.window(draft);
             let seconds = sentences[draft.last - 1].end - sentences[draft.first - 1].start;
-            text.push_str(&format!("\n--- id {}: \"{}\" ({:.0} seconds). About: {}\n", index + 1, draft.title, seconds, short(draft.reason.trim(), SENTENCE_CHARS)));
-            let opens: Vec<&str> = (draft.first..=draft.last.min(draft.first + 1)).map(|number| sentences[number - 1].text.trim()).collect();
-            text.push_str(&format!("It opens: \"{}\"\n", short(&opens.join(" "), SENTENCE_CHARS)));
+            text.push_str(&format!(
+                "\n--- id {}: \"{}\" ({:.0} seconds). About: {}\n",
+                index + 1,
+                draft.title,
+                seconds,
+                short(draft.reason.trim(), SENTENCE_CHARS)
+            ));
+            let opens: Vec<&str> = (draft.first..=draft.last.min(draft.first + 1))
+                .map(|number| sentences[number - 1].text.trim())
+                .collect();
+            text.push_str(&format!(
+                "It opens: \"{}\"\n",
+                short(&opens.join(" "), SENTENCE_CHARS)
+            ));
             let mut in_chapter = None;
             for number in window.from..=window.to {
                 let sentence = &sentences[number - 1];
@@ -157,13 +192,35 @@ impl Check<'_> {
                     text.extend(self.chapters.heading(now));
                     in_chapter = now;
                 }
-                if number > window.from && sentence.start - sentences[number - 2].end >= SHOWN_PAUSE {
-                    text.push_str(&format!("   (pause of {:.1} seconds)\n", sentence.start - sentences[number - 2].end));
+                if number > window.from && sentence.start - sentences[number - 2].end >= SHOWN_PAUSE
+                {
+                    text.push_str(&format!(
+                        "   (pause of {:.1} seconds)\n",
+                        sentence.start - sentences[number - 2].end
+                    ));
                 }
-                let mark = if window.ends.contains(&number) { "\u{2713}" } else { " " };
-                let voice = self.talkers.get(number - 1).copied().flatten().map_or(String::from("?"), |id| ((b'A' + (id % 26) as u8) as char).to_string());
-                let cut = if number == draft.last { "   << CLIP ENDS HERE" } else { "" };
-                text.push_str(&format!("{mark} {number} [{voice}] {}{cut}\n", short(sentence.text.trim(), SENTENCE_CHARS)));
+                let mark = if window.ends.contains(&number) {
+                    "\u{2713}"
+                } else {
+                    " "
+                };
+                let voice = self
+                    .talkers
+                    .get(number - 1)
+                    .copied()
+                    .flatten()
+                    .map_or(String::from("?"), |id| {
+                        ((b'A' + (id % 26) as u8) as char).to_string()
+                    });
+                let cut = if number == draft.last {
+                    "   << CLIP ENDS HERE"
+                } else {
+                    ""
+                };
+                text.push_str(&format!(
+                    "{mark} {number} [{voice}] {}{cut}\n",
+                    short(sentence.text.trim(), SENTENCE_CHARS)
+                ));
             }
             if window.ends.is_empty() {
                 text.push_str("(no line is marked \u{2713} for this clip)\n");
@@ -175,7 +232,13 @@ impl Check<'_> {
     /// The clips that go on: the model's verdicts (one for each clip in `asked`, a position of `drafts`) applied to `drafts`. A clip that is
     /// finished, or that the model said nothing useful about, stays; one that is not finished moves to the end the model named, and is
     /// thrown out when none was named.
-    pub fn apply(&self, drafts: Vec<Draft>, asked: &[usize], verdicts: &[Option<Verdict>], dropped: &mut Dropped) -> Vec<Draft> {
+    pub fn apply(
+        &self,
+        drafts: Vec<Draft>,
+        asked: &[usize],
+        verdicts: &[Option<Verdict>],
+        dropped: &mut Dropped,
+    ) -> Vec<Draft> {
         drafts
             .into_iter()
             .enumerate()
@@ -243,10 +306,21 @@ pub fn verdicts(reply: &Value, clips: usize) -> Vec<Option<Verdict>> {
         end_finishes: bool,
     }
     let mut found: Vec<Option<Verdict>> = vec![None; clips];
-    let answers: Vec<Answer> = serde_json::from_value(reply.get("clips").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+    let answers: Vec<Answer> =
+        serde_json::from_value(reply.get("clips").cloned().unwrap_or(Value::Null))
+            .unwrap_or_default();
     for answer in answers {
-        if let Some(slot) = answer.id.checked_sub(1).and_then(|index| found.get_mut(index)) {
-            *slot = Some(Verdict { reason: answer.reason, finished: answer.finished, end: answer.end, there: answer.end_finishes });
+        if let Some(slot) = answer
+            .id
+            .checked_sub(1)
+            .and_then(|index| found.get_mut(index))
+        {
+            *slot = Some(Verdict {
+                reason: answer.reason,
+                finished: answer.finished,
+                end: answer.end,
+                there: answer.end_finishes,
+            });
         }
     }
     found
@@ -282,12 +356,20 @@ pub(super) mod tests {
         texts
             .iter()
             .enumerate()
-            .map(|(at, text)| Sentence { text: text.clone(), start: at as f64 * 6.0, end: at as f64 * 6.0 + 5.0, first_word: 0, word_count: 1 })
+            .map(|(at, text)| Sentence {
+                text: text.clone(),
+                start: at as f64 * 6.0,
+                end: at as f64 * 6.0 + 5.0,
+                first_word: 0,
+                word_count: 1,
+            })
             .collect()
     }
 
     pub(in crate::picks) fn lines(count: usize) -> Vec<String> {
-        (1..=count).map(|number| format!("Point number {number} is made here.")).collect()
+        (1..=count)
+            .map(|number| format!("Point number {number} is made here."))
+            .collect()
     }
 
     pub(in crate::picks) fn draft(first: usize, last: usize) -> Draft {
@@ -295,7 +377,13 @@ pub(super) mod tests {
             first,
             last,
             category: Category::Funny,
-            scores: Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 },
+            scores: Scores {
+                hook: 5,
+                moment: 5,
+                stands_alone: 5,
+                energy: 5,
+                share: 5,
+            },
             title: "A clip".into(),
             short_title: String::new(),
             reason: "It is good.".into(),
@@ -338,21 +426,53 @@ pub(super) mod tests {
     }
 
     fn unfinished(end: usize) -> Option<Verdict> {
-        Some(Verdict { reason: "the answer comes after".into(), finished: false, end, there: end != 0 })
+        Some(Verdict {
+            reason: "the answer comes after".into(),
+            finished: false,
+            end,
+            there: end != 0,
+        })
     }
 
-    fn applied(sentences: &[Sentence], chapters: &Chapters, talkers: &[Option<u32>], drafts: Vec<Draft>, verdicts: &[Option<Verdict>]) -> (Vec<Draft>, Dropped) {
+    fn applied(
+        sentences: &[Sentence],
+        chapters: &Chapters,
+        talkers: &[Option<u32>],
+        drafts: Vec<Draft>,
+        verdicts: &[Option<Verdict>],
+    ) -> (Vec<Draft>, Dropped) {
         let (rules, settled) = (rules(), settled());
-        let check = Check { sentences, talkers, rules: &rules, chapters, settled: &settled, language: "en" };
+        let check = Check {
+            sentences,
+            talkers,
+            rules: &rules,
+            chapters,
+            settled: &settled,
+            language: "en",
+        };
         let asked: Vec<usize> = (0..drafts.len()).collect();
         let mut dropped = Dropped::default();
         let kept = check.apply(drafts, &asked, verdicts, &mut dropped);
         (kept, dropped)
     }
 
-    fn ends_of(sentences: &[Sentence], chapters: &Chapters, talkers: &[Option<u32>], draft: &Draft) -> Vec<usize> {
+    fn ends_of(
+        sentences: &[Sentence],
+        chapters: &Chapters,
+        talkers: &[Option<u32>],
+        draft: &Draft,
+    ) -> Vec<usize> {
         let (rules, settled) = (rules(), settled());
-        Check { sentences, talkers, rules: &rules, chapters, settled: &settled, language: "en" }.window(draft).ends
+        Check {
+            sentences,
+            talkers,
+            rules: &rules,
+            chapters,
+            settled: &settled,
+            language: "en",
+        }
+        .window(draft)
+        .ends
     }
 
     #[test]
@@ -360,14 +480,35 @@ pub(super) mod tests {
         let sentences = talk(&lines(20));
         let none = Chapters::default();
         // Eight sentences are 47 seconds; the answer is in the next one, 53 seconds in.
-        let done = Some(Verdict { reason: "done".into(), finished: true, end: 0, there: false });
-        let (kept, dropped) = applied(&sentences, &none, &[], vec![draft(1, 8), draft(1, 8), draft(1, 8)], &[done, unfinished(9), unfinished(7)]);
-        assert_eq!(kept.iter().map(|draft| draft.last).collect::<Vec<_>>(), [8, 9, 7]);
+        let done = Some(Verdict {
+            reason: "done".into(),
+            finished: true,
+            end: 0,
+            there: false,
+        });
+        let (kept, dropped) = applied(
+            &sentences,
+            &none,
+            &[],
+            vec![draft(1, 8), draft(1, 8), draft(1, 8)],
+            &[done, unfinished(9), unfinished(7)],
+        );
+        assert_eq!(
+            kept.iter().map(|draft| draft.last).collect::<Vec<_>>(),
+            [8, 9, 7]
+        );
         assert_eq!(dropped.total(), 0);
         assert!(kept[0].note.is_none());
         let note = kept[1].note.as_deref().unwrap();
-        assert!(note.contains("moved 1 sentence later") && note.contains("the answer comes after"), "{note}");
-        assert!(kept[2].note.as_deref().unwrap().contains("moved 1 sentence earlier"));
+        assert!(
+            note.contains("moved 1 sentence later") && note.contains("the answer comes after"),
+            "{note}"
+        );
+        assert!(kept[2]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("moved 1 sentence earlier"));
     }
 
     #[test]
@@ -379,7 +520,10 @@ pub(super) mod tests {
         let sentences = talk(&texts);
         let none = Chapters::default();
         // From 1-8 (47 s) the clip may run to 60 s: sentence 9 (53 s) is allowed, 10 is a question, and 11 is 65 s in.
-        assert_eq!(ends_of(&sentences, &none, &[], &draft(1, 8)), [3, 4, 5, 6, 7, 9]);
+        assert_eq!(
+            ends_of(&sentences, &none, &[], &draft(1, 8)),
+            [3, 4, 5, 6, 7, 9]
+        );
         // A model that names the question anyway changes nothing.
         let (kept, dropped) = applied(&sentences, &none, &[], vec![draft(1, 8)], &[unfinished(10)]);
         assert_eq!((kept[0].last, dropped.total()), (8, 0));
@@ -389,22 +533,54 @@ pub(super) mod tests {
     fn a_clip_is_never_moved_across_a_change_of_chapter() {
         let sentences = talk(&lines(20));
         // The first chapter runs to 50 s: sentence 9 starts at 48 s, sentence 10 at 54 s.
-        let chapters = Chapters::new(&[crate::intake::Chapter { start: 0.0, end: 50.0, title: "One".into() }, crate::intake::Chapter { start: 50.0, end: 200.0, title: "Two".into() }]);
-        assert_eq!(ends_of(&sentences, &chapters, &[], &draft(1, 8)).last(), Some(&9));
-        let (kept, _) = applied(&sentences, &chapters, &[], vec![draft(1, 8)], &[unfinished(10)]);
+        let chapters = Chapters::new(&[
+            crate::intake::Chapter {
+                start: 0.0,
+                end: 50.0,
+                title: "One".into(),
+            },
+            crate::intake::Chapter {
+                start: 50.0,
+                end: 200.0,
+                title: "Two".into(),
+            },
+        ]);
+        assert_eq!(
+            ends_of(&sentences, &chapters, &[], &draft(1, 8)).last(),
+            Some(&9)
+        );
+        let (kept, _) = applied(
+            &sentences,
+            &chapters,
+            &[],
+            vec![draft(1, 8)],
+            &[unfinished(10)],
+        );
         assert_eq!(kept[0].last, 8);
         // The model reads the change of topic where it falls.
         let (rules, settled) = (rules(), settled());
-        let check = Check { sentences: &sentences, talkers: &[], rules: &rules, chapters: &chapters, settled: &settled, language: "en" };
+        let check = Check {
+            sentences: &sentences,
+            talkers: &[],
+            rules: &rules,
+            chapters: &chapters,
+            settled: &settled,
+            language: "en",
+        };
         let asked = check.prompt(&[&draft(1, 8)]);
-        assert!(asked.contains("== Chapter 1: One ==") && asked.contains("== Chapter 2: Two =="), "{asked}");
+        assert!(
+            asked.contains("== Chapter 1: One ==") && asked.contains("== Chapter 2: Two =="),
+            "{asked}"
+        );
     }
 
     #[test]
     fn a_clip_may_not_end_on_a_line_of_another_voice_or_get_longer_than_it_may_be() {
         let sentences = talk(&lines(20));
         // The guest (0) talks; the host (1) says sentence 9.
-        let talkers: Vec<Option<u32>> = (1..=20).map(|number| Some(u32::from(number == 9))).collect();
+        let talkers: Vec<Option<u32>> = (1..=20)
+            .map(|number| Some(u32::from(number == 9)))
+            .collect();
         let ends = ends_of(&sentences, &Chapters::default(), &talkers, &draft(1, 8));
         assert!(!ends.contains(&9) && ends.contains(&7), "{ends:?}");
         // A clip of 53 seconds that is 7 seconds from its longest: sentence 10 (59 s) is the last it may reach.
@@ -415,22 +591,57 @@ pub(super) mod tests {
     #[test]
     fn a_short_clip_that_was_grown_is_ended_within_the_long_clips_lengths() {
         let sentences = talk(&lines(20));
-        let (rules, settled) = (rules(), Settled { lengths: crate::picks::LengthKind::ALL.to_vec(), ..settled() });
-        let grown = Draft { length_kind: Some(crate::picks::LengthKind::Long), ..draft(1, 7) };
+        let (rules, settled) = (
+            rules(),
+            Settled {
+                lengths: crate::picks::LengthKind::ALL.to_vec(),
+                ..settled()
+            },
+        );
+        let grown = Draft {
+            length_kind: Some(crate::picks::LengthKind::Long),
+            ..draft(1, 7)
+        };
         let none = Chapters::default();
-        let check = Check { sentences: &sentences, talkers: &[], rules: &rules, chapters: &none, settled: &settled, language: "en" };
+        let check = Check {
+            sentences: &sentences,
+            talkers: &[],
+            rules: &rules,
+            chapters: &none,
+            settled: &settled,
+            language: "en",
+        };
         // 41 seconds long: a long clip does not get shorter than 30 seconds (sentence 6 ends at 35 s, sentence 5 at 29 s) or longer than 60 (sentence 10, 59 s).
         assert_eq!(check.window(&grown).ends, [6, 8, 9, 10]);
         let mut dropped = Dropped::default();
-        let kept = check.apply(vec![grown.clone(), grown], &[0, 1], &[unfinished(5), unfinished(10)], &mut dropped);
-        assert_eq!(kept.iter().map(|draft| draft.last).collect::<Vec<_>>(), [7, 10]);
+        let kept = check.apply(
+            vec![grown.clone(), grown],
+            &[0, 1],
+            &[unfinished(5), unfinished(10)],
+            &mut dropped,
+        );
+        assert_eq!(
+            kept.iter().map(|draft| draft.last).collect::<Vec<_>>(),
+            [7, 10]
+        );
     }
 
     #[test]
     fn a_clip_whose_best_end_still_leaves_the_thought_unfinished_is_thrown_out_too() {
         let sentences = talk(&lines(20));
-        let least_bad = Some(Verdict { reason: "only the quote would finish it".into(), finished: false, end: 9, there: false });
-        let (kept, dropped) = applied(&sentences, &Chapters::default(), &[], vec![draft(1, 8)], &[least_bad]);
+        let least_bad = Some(Verdict {
+            reason: "only the quote would finish it".into(),
+            finished: false,
+            end: 9,
+            there: false,
+        });
+        let (kept, dropped) = applied(
+            &sentences,
+            &Chapters::default(),
+            &[],
+            vec![draft(1, 8)],
+            &[least_bad],
+        );
         assert!(kept.is_empty());
         assert_eq!(dropped.unfinished_end, 1);
     }
@@ -438,8 +649,17 @@ pub(super) mod tests {
     #[test]
     fn a_clip_that_is_not_finished_and_has_no_end_to_go_to_is_thrown_out() {
         let sentences = talk(&lines(20));
-        let (kept, dropped) = applied(&sentences, &Chapters::default(), &[], vec![draft(1, 8), draft(10, 18)], &[unfinished(0), None]);
-        assert_eq!(kept.iter().map(|draft| draft.first).collect::<Vec<_>>(), [10]);
+        let (kept, dropped) = applied(
+            &sentences,
+            &Chapters::default(),
+            &[],
+            vec![draft(1, 8), draft(10, 18)],
+            &[unfinished(0), None],
+        );
+        assert_eq!(
+            kept.iter().map(|draft| draft.first).collect::<Vec<_>>(),
+            [10]
+        );
         assert_eq!((dropped.unfinished_end, dropped.total()), (1, 1));
     }
 
@@ -447,11 +667,34 @@ pub(super) mod tests {
     fn an_answer_that_is_missing_or_makes_no_sense_leaves_the_clips_as_they_were() {
         assert_eq!(verdicts(&json!({"clips": "nothing"}), 2), [None, None]);
         assert_eq!(verdicts(&json!({}), 1), [None]);
-        let found = verdicts(&json!({"clips": [{"id": 2, "reason": "x", "finished": false, "end": 9, "end_finishes": true}, {"id": 7, "reason": "y", "finished": true, "end": 0, "end_finishes": false}, {"id": 0, "reason": "z", "finished": true, "end": 0, "end_finishes": false}]}), 2);
-        assert_eq!(found, [None, Some(Verdict { reason: "x".into(), finished: false, end: 9, there: true })]);
+        let found = verdicts(
+            &json!({"clips": [{"id": 2, "reason": "x", "finished": false, "end": 9, "end_finishes": true}, {"id": 7, "reason": "y", "finished": true, "end": 0, "end_finishes": false}, {"id": 0, "reason": "z", "finished": true, "end": 0, "end_finishes": false}]}),
+            2,
+        );
+        assert_eq!(
+            found,
+            [
+                None,
+                Some(Verdict {
+                    reason: "x".into(),
+                    finished: false,
+                    end: 9,
+                    there: true
+                })
+            ]
+        );
         let sentences = talk(&lines(20));
-        let (kept, dropped) = applied(&sentences, &Chapters::default(), &[], vec![draft(1, 8), draft(1, 8)], &found);
-        assert_eq!(kept.iter().map(|draft| draft.last).collect::<Vec<_>>(), [8, 9]);
+        let (kept, dropped) = applied(
+            &sentences,
+            &Chapters::default(),
+            &[],
+            vec![draft(1, 8), draft(1, 8)],
+            &found,
+        );
+        assert_eq!(
+            kept.iter().map(|draft| draft.last).collect::<Vec<_>>(),
+            [8, 9]
+        );
         assert_eq!(dropped.total(), 0);
         // What the reply must look like.
         let reply = |id: u64| json!({"clips": [{"id": id, "reason": "ok", "finished": true, "end": 0, "end_finishes": false}]});
@@ -463,15 +706,41 @@ pub(super) mod tests {
     fn the_model_reads_the_end_of_the_clip_what_follows_and_who_talks() {
         let sentences = talk(&lines(30));
         // The guest (A) talks, and the host (B) says sentence 13.
-        let talkers: Vec<Option<u32>> = (1..=30).map(|number| Some(u32::from(number == 13))).collect();
+        let talkers: Vec<Option<u32>> = (1..=30)
+            .map(|number| Some(u32::from(number == 13)))
+            .collect();
         let (rules, settled, none) = (rules(), settled(), Chapters::default());
-        let check = Check { sentences: &sentences, talkers: &talkers, rules: &rules, chapters: &none, settled: &settled, language: "hi" };
+        let check = Check {
+            sentences: &sentences,
+            talkers: &talkers,
+            rules: &rules,
+            chapters: &none,
+            settled: &settled,
+            language: "hi",
+        };
         let text = check.prompt(&[&draft(1, 12)]);
         // Six sentences of the clip, the cut, and what follows for 40 seconds (the clip ends at 71 s: sentence 18 ends 36 s later).
-        assert!(text.contains(" 7 [A] Point number 7") && !text.contains(" 6 [") && text.contains("12 [A] Point number 12 is made here.   << CLIP ENDS HERE"), "{text}");
-        assert!(text.contains("13 [B]") && text.contains("18 [A]") && !text.contains("19 [A]"), "{text}");
-        assert!(text.contains("Hindi") && text.contains("It opens: \"Point number 1 is made here. Point number 2"), "{text}");
+        assert!(
+            text.contains(" 7 [A] Point number 7")
+                && !text.contains(" 6 [")
+                && text.contains("12 [A] Point number 12 is made here.   << CLIP ENDS HERE"),
+            "{text}"
+        );
+        assert!(
+            text.contains("13 [B]") && text.contains("18 [A]") && !text.contains("19 [A]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Hindi")
+                && text.contains("It opens: \"Point number 1 is made here. Point number 2"),
+            "{text}"
+        );
         // The sentences before the cut that it may end on are marked; the cut itself and the host's line are not (and the clip is as long as it may be).
-        assert!(text.contains("\u{2713} 11 [A]") && !text.contains("\u{2713} 12") && !text.contains("\u{2713} 13"), "{text}");
+        assert!(
+            text.contains("\u{2713} 11 [A]")
+                && !text.contains("\u{2713} 12")
+                && !text.contains("\u{2713} 13"),
+            "{text}"
+        );
     }
 }

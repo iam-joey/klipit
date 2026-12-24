@@ -78,7 +78,12 @@ impl Context {
             text.push_str(&format!(", on the channel \"{channel}\""));
         }
         text.push_str(".\n");
-        if let Some(description) = info.description.as_deref().map(str::trim).filter(|said| !said.is_empty()) {
+        if let Some(description) = info
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+        {
             let shown: String = description
                 .lines()
                 .filter(|line| !line.contains("://") && !line.contains('@'))
@@ -91,7 +96,10 @@ impl Context {
         }
         let terms = keyterms::from_info(info);
         if !terms.is_empty() {
-            text.push_str(&format!("Names and subjects that appear on its page: {}.\n", terms.join(", ")));
+            text.push_str(&format!(
+                "Names and subjects that appear on its page: {}.\n",
+                terms.join(", ")
+            ));
         }
         Self { text }
     }
@@ -122,7 +130,9 @@ fn distance(a: &str, b: &str) -> usize {
         row[0] = i + 1;
         for (j, right) in b.iter().enumerate() {
             let above = row[j + 1];
-            row[j + 1] = (diagonal + usize::from(left != right)).min(row[j] + 1).min(above + 1);
+            row[j + 1] = (diagonal + usize::from(left != right))
+                .min(row[j] + 1)
+                .min(above + 1);
             diagonal = above;
         }
     }
@@ -152,13 +162,17 @@ fn better_word(heard: &str, said: &str) -> Option<String> {
         || old == new
         || protected(heard)
         || protected(said)
-        || !new.chars().all(|letter| letter.is_alphabetic() || letter == '\'' || letter == '’' || letter == '-')
+        || !new.chars().all(|letter| {
+            letter.is_alphabetic() || letter == '\'' || letter == '’' || letter == '-'
+        })
     {
         return None;
     }
     let longest = old.chars().count().max(new.chars().count());
     // A change of capital letters alone is "Rao" for "rao"; any other change must still sound like the word.
-    if old.to_lowercase() != new.to_lowercase() && distance(old, new) as f64 / longest as f64 > MOST_DIFFERENT {
+    if old.to_lowercase() != new.to_lowercase()
+        && distance(old, new) as f64 / longest as f64 > MOST_DIFFERENT
+    {
         return None;
     }
     Some(roman::with_marks_of(heard, new))
@@ -176,7 +190,11 @@ fn corrected(heard: &[&str], said: &[String]) -> Option<Vec<String>> {
         .map(|(heard, said)| better_word(heard, said).unwrap_or_else(|| (*heard).to_string()))
         .collect();
     // Capital letters alone ("p v" for "P V") are not a rewrite of the sentence, so they are not counted.
-    let changed = words.iter().zip(heard).filter(|(now, was)| now.to_lowercase() != was.to_lowercase()).count();
+    let changed = words
+        .iter()
+        .zip(heard)
+        .filter(|(now, was)| now.to_lowercase() != was.to_lowercase())
+        .count();
     (changed <= 2 || (changed as f64) <= MOST_CHANGED * heard.len() as f64).then_some(words)
 }
 
@@ -206,7 +224,11 @@ fn prompt(context: &Context, batch: &[(usize, Vec<&str>)]) -> String {
 }
 
 /// Asks the model which of the sentences in `batch` have a mis-hearing, as `(id, words)` for those it answers.
-fn ask(provider: &dyn ModelProvider, context: &Context, batch: &[(usize, Vec<&str>)]) -> Result<Vec<(usize, Vec<String>)>> {
+fn ask(
+    provider: &dyn ModelProvider,
+    context: &Context,
+    batch: &[(usize, Vec<&str>)],
+) -> Result<Vec<(usize, Vec<String>)>> {
     #[derive(Deserialize)]
     struct Fix {
         id: usize,
@@ -219,31 +241,53 @@ fn ask(provider: &dyn ModelProvider, context: &Context, batch: &[(usize, Vec<&st
     };
     let reply = model::ask_json(provider, &prompt(context, batch), &schema(), &options)?;
     let fixes: Vec<Fix> = serde_json::from_value(reply.get("fixes").cloned().unwrap_or_default())
-        .map_err(|error| Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string()))?;
+        .map_err(|error| {
+        Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string())
+    })?;
     Ok(fixes.into_iter().map(|fix| (fix.id, fix.words)).collect())
 }
 
 /// The transcript with its mis-heard names and words fixed, asking `provider`. What the model said is kept in `folder`.
 /// Nothing is changed when there is no provider or a request fails (what it did answer is kept for next time).
-pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, context: &Context, transcript: &mut Transcript) -> Result<Report> {
+pub fn proofread_with(
+    folder: &Path,
+    provider: Option<&dyn ModelProvider>,
+    context: &Context,
+    transcript: &mut Transcript,
+) -> Result<Report> {
     let mut cache: Cache = paths::read_json(&folder.join(CACHE_FILE)).unwrap_or_default();
     let key = |first: usize, count: usize| {
-        transcript.words[first..first + count].iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")
+        transcript.words[first..first + count]
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     // Sentences the model has not been asked about, in requests of about `WORDS_AT_ONCE` words.
     let mut batches: Vec<Vec<(usize, Vec<&str>)>> = Vec::new();
     let mut size = 0;
     if provider.is_some() {
         for (id, sentence) in transcript.sentences.iter().enumerate() {
-            if sentence.word_count == 0 || cache.sentences.contains_key(&key(sentence.first_word, sentence.word_count)) {
+            if sentence.word_count == 0
+                || cache
+                    .sentences
+                    .contains_key(&key(sentence.first_word, sentence.word_count))
+            {
                 continue;
             }
             if batches.is_empty() || size >= WORDS_AT_ONCE {
                 batches.push(Vec::new());
                 size = 0;
             }
-            let words = transcript.words[sentence.first_word..sentence.first_word + sentence.word_count].iter().map(|word| word.text.as_str()).collect();
-            batches.last_mut().expect("a batch was just added").push((id, words));
+            let words = transcript.words
+                [sentence.first_word..sentence.first_word + sentence.word_count]
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect();
+            batches
+                .last_mut()
+                .expect("a batch was just added")
+                .push((id, words));
             size += sentence.word_count;
         }
     }
@@ -263,7 +307,9 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
                                 answered.lock().unwrap().extend(fixes);
                                 done.lock().unwrap().extend(batch.iter().map(|(id, _)| *id));
                             }
-                            Err(error) => tracing::warn!("some of the speech was not proofread by the model: {error:#}"),
+                            Err(error) => tracing::warn!(
+                                "some of the speech was not proofread by the model: {error:#}"
+                            ),
                         }
                     }
                 });
@@ -276,7 +322,11 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
         let done = done.into_inner().unwrap();
         for id in done {
             let sentence = &transcript.sentences[id];
-            let heard: Vec<&str> = transcript.words[sentence.first_word..sentence.first_word + sentence.word_count].iter().map(|word| word.text.as_str()).collect();
+            let heard: Vec<&str> = transcript.words
+                [sentence.first_word..sentence.first_word + sentence.word_count]
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect();
             let fixed = answered
                 .iter()
                 .find(|(answer, _)| *answer == id)
@@ -292,7 +342,12 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
     // Every sentence the model has answered for, now or before, takes its answer.
     let mut fixes: Vec<(usize, String)> = Vec::new();
     for sentence in &transcript.sentences {
-        let Some(fixed) = cache.sentences.get(&key(sentence.first_word, sentence.word_count)) else { continue };
+        let Some(fixed) = cache
+            .sentences
+            .get(&key(sentence.first_word, sentence.word_count))
+        else {
+            continue;
+        };
         if fixed.len() != sentence.word_count {
             continue;
         }
@@ -307,10 +362,18 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
         return Ok(report);
     }
     if !folder.join(HEARD_FILE).exists() {
-        paths::write_atomic(&folder.join(HEARD_FILE), &serde_json::to_string(&*transcript)?)?;
+        paths::write_atomic(
+            &folder.join(HEARD_FILE),
+            &serde_json::to_string(&*transcript)?,
+        )?;
     }
     for (word, text) in &fixes {
-        tracing::debug!(from = transcript.words[*word].text, to = text, at = transcript.words[*word].start, "word proofread");
+        tracing::debug!(
+            from = transcript.words[*word].text,
+            to = text,
+            at = transcript.words[*word].start,
+            "word proofread"
+        );
         transcript.words[*word].text = text.clone();
     }
     report.changed = fixes.len();
@@ -326,13 +389,15 @@ pub fn ensure(folder: &Path, transcript: &mut Transcript, info: Option<&VideoInf
     if cfg!(test) {
         return Ok(());
     }
-    ensure_with(folder, transcript, info, || match model::default_provider() {
-        // The offline picker answers nothing: the words stay as they are.
-        Ok(provider) if model::heuristic::is_offline(provider.as_ref()) => None,
-        Ok(provider) => Some(provider),
-        Err(error) => {
-            tracing::warn!("no language model to proofread the speech: {error:#}");
-            None
+    ensure_with(folder, transcript, info, || {
+        match model::default_provider() {
+            // The offline picker answers nothing: the words stay as they are.
+            Ok(provider) if model::heuristic::is_offline(provider.as_ref()) => None,
+            Ok(provider) => Some(provider),
+            Err(error) => {
+                tracing::warn!("no language model to proofread the speech: {error:#}");
+                None
+            }
         }
     })
 }
@@ -358,10 +423,23 @@ pub(super) fn ensure_with(
     });
     let provider = if all_asked { None } else { provider() };
     let began = std::time::Instant::now();
-    let report = proofread_with(folder, provider.as_deref(), &Context::from_info(info), transcript)?;
-    tracing::info!(sentences = report.asked, words_changed = report.changed, secs = crate::logging::secs(began.elapsed()), "speech proofread");
+    let report = proofread_with(
+        folder,
+        provider.as_deref(),
+        &Context::from_info(info),
+        transcript,
+    )?;
+    tracing::info!(
+        sentences = report.asked,
+        words_changed = report.changed,
+        secs = crate::logging::secs(began.elapsed()),
+        "speech proofread"
+    );
     if report.changed > 0 {
-        paths::write_atomic(&folder.join(super::TRANSCRIPT_FILE), &serde_json::to_string(&*transcript)?)?;
+        paths::write_atomic(
+            &folder.join(super::TRANSCRIPT_FILE),
+            &serde_json::to_string(&*transcript)?,
+        )?;
     }
     Ok(())
 }
@@ -378,9 +456,19 @@ mod tests {
         let words: Vec<Word> = text
             .split_whitespace()
             .enumerate()
-            .map(|(at, word)| Word { text: word.to_string(), start: at as f64 * 0.4, end: at as f64 * 0.4 + 0.3, confidence: 0.9 })
+            .map(|(at, word)| Word {
+                text: word.to_string(),
+                start: at as f64 * 0.4,
+                end: at as f64 * 0.4 + 0.3,
+                confidence: 0.9,
+            })
             .collect();
-        Transcript { language: "hi".into(), model: "fake".into(), sentences: sentences(&words), words }
+        Transcript {
+            language: "hi".into(),
+            model: "fake".into(),
+            sentences: sentences(&words),
+            words,
+        }
     }
 
     /// Answers the way a model would, with a prepared list of corrected sentences, and counts the requests and keeps the prompts.
@@ -398,7 +486,11 @@ mod tests {
             "Fixes"
         }
         fn status(&self) -> ProviderStatus {
-            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+            ProviderStatus {
+                installed: true,
+                signed_in: true,
+                ..ProviderStatus::missing(self)
+            }
         }
         fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> Result<Value> {
             *self.asked.lock().unwrap() += 1;
@@ -406,9 +498,16 @@ mod tests {
             let mut fixes = Vec::new();
             for block in prompt.split("\nid ").skip(1) {
                 let id: usize = block.lines().next().unwrap().parse().unwrap();
-                let words = block.lines().find_map(|line| line.strip_prefix("words: ")).unwrap();
+                let words = block
+                    .lines()
+                    .find_map(|line| line.strip_prefix("words: "))
+                    .unwrap();
                 let listed: Vec<String> = serde_json::from_str(words).unwrap();
-                if let Some((_, fixed)) = self.answers.iter().find(|(heard, _)| listed.join(" ") == *heard) {
+                if let Some((_, fixed)) = self
+                    .answers
+                    .iter()
+                    .find(|(heard, _)| listed.join(" ") == *heard)
+                {
                     fixes.push(json!({"id": id, "words": fixed}));
                 }
             }
@@ -417,28 +516,82 @@ mod tests {
     }
 
     fn fixes(answers: Vec<(&'static str, Vec<&'static str>)>) -> Fixes {
-        Fixes { answers, asked: StdMutex::new(0), prompts: StdMutex::new(Vec::new()) }
+        Fixes {
+            answers,
+            asked: StdMutex::new(0),
+            prompts: StdMutex::new(Vec::new()),
+        }
     }
 
     fn texts(transcript: &Transcript) -> Vec<&str> {
-        transcript.words.iter().map(|word| word.text.as_str()).collect()
+        transcript
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect()
     }
 
     #[test]
     fn a_misheard_name_is_fixed_in_place_with_the_times_and_punctuation_kept() {
         let folder = scratch("proofread-name");
-        let mut heard = transcript("to main p v narsima rao, ka naam loon. Facts machine ki industry khatam ho gayi.");
-        let before: Vec<(f64, f64)> = heard.words.iter().map(|word| (word.start, word.end)).collect();
+        let mut heard = transcript(
+            "to main p v narsima rao, ka naam loon. Facts machine ki industry khatam ho gayi.",
+        );
+        let before: Vec<(f64, f64)> = heard
+            .words
+            .iter()
+            .map(|word| (word.start, word.end))
+            .collect();
         let provider = fixes(vec![
-            ("to main p v narsima rao, ka naam loon.", vec!["to", "main", "P", "V", "Narasimha", "Rao,", "ka", "naam", "loon."]),
-            ("Facts machine ki industry khatam ho gayi.", vec!["fax", "machine", "ki", "industry", "khatam", "ho", "gayi."]),
+            (
+                "to main p v narsima rao, ka naam loon.",
+                vec![
+                    "to",
+                    "main",
+                    "P",
+                    "V",
+                    "Narasimha",
+                    "Rao,",
+                    "ka",
+                    "naam",
+                    "loon.",
+                ],
+            ),
+            (
+                "Facts machine ki industry khatam ho gayi.",
+                vec!["fax", "machine", "ki", "industry", "khatam", "ho", "gayi."],
+            ),
         ]);
-        let report = proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
+        let report =
+            proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
         // "narsima rao," is a name (and "p v" gets its capitals, which is not counted as a rewrite), "Facts" is "fax"; "rao," keeps its comma.
-        assert_eq!(texts(&heard)[..9], ["to", "main", "P", "V", "Narasimha", "Rao,", "ka", "naam", "loon."]);
-        assert_eq!(texts(&heard)[9..], ["fax", "machine", "ki", "industry", "khatam", "ho", "gayi."]);
+        assert_eq!(
+            texts(&heard)[..9],
+            [
+                "to",
+                "main",
+                "P",
+                "V",
+                "Narasimha",
+                "Rao,",
+                "ka",
+                "naam",
+                "loon."
+            ]
+        );
+        assert_eq!(
+            texts(&heard)[9..],
+            ["fax", "machine", "ki", "industry", "khatam", "ho", "gayi."]
+        );
         assert_eq!(report.changed, 5);
-        assert_eq!(heard.words.iter().map(|word| (word.start, word.end)).collect::<Vec<_>>(), before);
+        assert_eq!(
+            heard
+                .words
+                .iter()
+                .map(|word| (word.start, word.end))
+                .collect::<Vec<_>>(),
+            before
+        );
         assert_eq!(heard.sentences.len(), 2);
         assert!(heard.sentences[1].text.starts_with("fax machine"));
         // The words as they were heard are kept, and what the model said is too.
@@ -449,14 +602,26 @@ mod tests {
     fn a_sentence_answered_with_another_number_of_words_is_not_used_at_all() {
         let folder = scratch("proofread-count");
         let mut heard = transcript("Honey singer ne gaana gaya.");
-        let provider = fixes(vec![("Honey singer ne gaana gaya.", vec!["Honey", "Singh", "ne", "gaana", "gaya", "tha."])]);
+        let provider = fixes(vec![(
+            "Honey singer ne gaana gaya.",
+            vec!["Honey", "Singh", "ne", "gaana", "gaya", "tha."],
+        )]);
         proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
         assert_eq!(texts(&heard), ["Honey", "singer", "ne", "gaana", "gaya."]);
         assert!(!folder.join(HEARD_FILE).exists());
         // Joining two words into one is a different number too.
         let mut joined = transcript("Honey singer ne gaana gaya.");
-        let provider = fixes(vec![("Honey singer ne gaana gaya.", vec!["HoneySingh", "ne", "gaana", "gaya."])]);
-        proofread_with(&scratch("proofread-count-2"), Some(&provider), &Context::default(), &mut joined).unwrap();
+        let provider = fixes(vec![(
+            "Honey singer ne gaana gaya.",
+            vec!["HoneySingh", "ne", "gaana", "gaya."],
+        )]);
+        proofread_with(
+            &scratch("proofread-count-2"),
+            Some(&provider),
+            &Context::default(),
+            &mut joined,
+        )
+        .unwrap();
         assert_eq!(texts(&joined), ["Honey", "singer", "ne", "gaana", "gaya."]);
     }
 
@@ -467,36 +632,62 @@ mod tests {
         // The model "corrects" real Hinglish, a number, and swaps words for ones that sound nothing alike.
         let provider = fixes(vec![(
             "Yeh bank ke 100 log nahi aaye, matlab sab gaye.",
-            vec!["Yeh", "airport", "ka", "200", "lok", "nahin", "aaye,", "meaning", "sab", "gaye."],
+            vec![
+                "Yeh", "airport", "ka", "200", "lok", "nahin", "aaye,", "meaning", "sab", "gaye.",
+            ],
         )]);
-        let report = proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
-        assert_eq!(texts(&heard), ["Yeh", "bank", "ke", "100", "log", "nahi", "aaye,", "matlab", "sab", "gaye."]);
+        let report =
+            proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
+        assert_eq!(
+            texts(&heard),
+            ["Yeh", "bank", "ke", "100", "log", "nahi", "aaye,", "matlab", "sab", "gaye."]
+        );
         assert_eq!(report.changed, 0);
-        assert!(!folder.join(HEARD_FILE).exists(), "nothing changed, nothing to keep");
+        assert!(
+            !folder.join(HEARD_FILE).exists(),
+            "nothing changed, nothing to keep"
+        );
     }
 
     #[test]
     fn a_rewrite_that_changes_many_words_of_a_sentence_is_not_used() {
         let folder = scratch("proofread-rewrite");
         let mut heard = transcript("the cat sat on the mat today.");
-        let provider = fixes(vec![("the cat sat on the mat today.", vec!["the", "cut", "set", "on", "the", "mit", "toady."])]);
+        let provider = fixes(vec![(
+            "the cat sat on the mat today.",
+            vec!["the", "cut", "set", "on", "the", "mit", "toady."],
+        )]);
         proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
-        assert_eq!(texts(&heard), ["the", "cat", "sat", "on", "the", "mat", "today."]);
+        assert_eq!(
+            texts(&heard),
+            ["the", "cat", "sat", "on", "the", "mat", "today."]
+        );
     }
 
     #[test]
     fn what_the_model_said_is_kept_and_the_same_video_is_never_asked_again() {
         let folder = scratch("proofread-cache");
-        let provider = fixes(vec![("Empat jise kehte hain.", vec!["empathy", "jise", "kehte", "hain."])]);
+        let provider = fixes(vec![(
+            "Empat jise kehte hain.",
+            vec!["empathy", "jise", "kehte", "hain."],
+        )]);
         let mut heard = transcript("Empat jise kehte hain. Phir kya hua.");
         proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
         assert_eq!(heard.words[0].text, "empathy");
         assert_eq!(*provider.asked.lock().unwrap(), 1);
         // Both sentences were asked about; opened again as heard, or as corrected, nothing is asked and the fix is there.
-        for words in ["Empat jise kehte hain. Phir kya hua.", "empathy jise kehte hain. Phir kya hua."] {
+        for words in [
+            "Empat jise kehte hain. Phir kya hua.",
+            "empathy jise kehte hain. Phir kya hua.",
+        ] {
             let mut again = transcript(words);
-            let report = proofread_with(&folder, Some(&provider), &Context::default(), &mut again).unwrap();
-            assert_eq!((report.asked, again.words[0].text.as_str()), (0, "empathy"), "{words}");
+            let report =
+                proofread_with(&folder, Some(&provider), &Context::default(), &mut again).unwrap();
+            assert_eq!(
+                (report.asked, again.words[0].text.as_str()),
+                (0, "empathy"),
+                "{words}"
+            );
         }
         assert_eq!(*provider.asked.lock().unwrap(), 1);
     }
@@ -505,7 +696,10 @@ mod tests {
     fn without_a_model_or_when_it_fails_the_words_stay_as_they_were() {
         let folder = scratch("proofread-nobody");
         let mut heard = transcript("Empat jise kehte hain.");
-        assert_eq!(proofread_with(&folder, None, &Context::default(), &mut heard).unwrap(), Report::default());
+        assert_eq!(
+            proofread_with(&folder, None, &Context::default(), &mut heard).unwrap(),
+            Report::default()
+        );
         assert_eq!(heard.words[0].text, "Empat");
         assert!(!folder.join(CACHE_FILE).exists());
         // `ensure_with` does not even look for a model when every sentence has been asked about.
@@ -517,15 +711,38 @@ mod tests {
     #[test]
     fn the_model_is_shown_the_page_of_a_video_but_nothing_of_a_file_on_this_mac() {
         use crate::speech::keyterms::tests::link;
-        let info = link("Dharmendra Sir On Geopolitics", "Ranveer Allahbadia", &["Jensen Huang's Story"], "Dharmendra Sir talks about Nvidia and Jensen Huang.\nhttps://example.com/x");
+        let info = link(
+            "Dharmendra Sir On Geopolitics",
+            "Ranveer Allahbadia",
+            &["Jensen Huang's Story"],
+            "Dharmendra Sir talks about Nvidia and Jensen Huang.\nhttps://example.com/x",
+        );
         let context = Context::from_info(Some(&info));
-        assert!(context.text.contains("Dharmendra Sir On Geopolitics") && context.text.contains("Ranveer Allahbadia"), "{}", context.text);
-        assert!(context.text.contains("Jensen Huang") && !context.text.contains("https://"), "{}", context.text);
+        assert!(
+            context.text.contains("Dharmendra Sir On Geopolitics")
+                && context.text.contains("Ranveer Allahbadia"),
+            "{}",
+            context.text
+        );
+        assert!(
+            context.text.contains("Jensen Huang") && !context.text.contains("https://"),
+            "{}",
+            context.text
+        );
         let mut file = info.clone();
         file.kind = Kind::File;
-        assert!(Context::from_info(Some(&file)).text.is_empty() && Context::from_info(None).text.is_empty());
+        assert!(
+            Context::from_info(Some(&file)).text.is_empty()
+                && Context::from_info(None).text.is_empty()
+        );
         let provider = fixes(vec![]);
-        proofread_with(&scratch("proofread-context"), Some(&provider), &context, &mut transcript("Jensin Huang aaya.")).unwrap();
+        proofread_with(
+            &scratch("proofread-context"),
+            Some(&provider),
+            &context,
+            &mut transcript("Jensin Huang aaya."),
+        )
+        .unwrap();
         assert!(provider.prompts.lock().unwrap()[0].contains("Jensen Huang"));
     }
 
@@ -533,19 +750,39 @@ mod tests {
     fn long_speech_goes_in_several_requests_and_each_sentence_is_fixed_where_it_stands() {
         let folder = scratch("proofread-batches");
         let sentence = "Jensin ne kaha ki yeh sab kaise hua aur kyon hua.";
-        let mut heard = transcript(&std::iter::repeat_n(sentence, 60).collect::<Vec<_>>().join(" "));
-        let provider = fixes(vec![(sentence, "Jensen ne kaha ki yeh sab kaise hua aur kyon hua.".split(' ').collect())]);
-        let report = proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
+        let mut heard = transcript(
+            &std::iter::repeat_n(sentence, 60)
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        let provider = fixes(vec![(
+            sentence,
+            "Jensen ne kaha ki yeh sab kaise hua aur kyon hua."
+                .split(' ')
+                .collect(),
+        )]);
+        let report =
+            proofread_with(&folder, Some(&provider), &Context::default(), &mut heard).unwrap();
         assert!(*provider.asked.lock().unwrap() > 1);
         assert_eq!((report.asked, report.changed), (60, 60));
-        assert!(heard.words.chunks(11).all(|chunk| chunk[0].text == "Jensen" && chunk[10].text == "hua."));
+        assert!(heard
+            .words
+            .chunks(11)
+            .all(|chunk| chunk[0].text == "Jensen" && chunk[10].text == "hua."));
     }
 
     #[test]
     fn the_distance_of_a_changed_word_is_in_letters() {
         assert_eq!(distance("singer", "Singh"), 2);
         assert_eq!(distance("Jensin", "Jensen"), 1);
-        for (heard, said) in [("Empat", "empathy"), ("brush", "breast"), ("Facts", "fax"), ("narsima", "Narasimha"), ("Jensin", "Jensen"), ("singer", "Singh")] {
+        for (heard, said) in [
+            ("Empat", "empathy"),
+            ("brush", "breast"),
+            ("Facts", "fax"),
+            ("narsima", "Narasimha"),
+            ("Jensin", "Jensen"),
+            ("singer", "Singh"),
+        ] {
             assert!(better_word(heard, said).is_some(), "{heard} -> {said}");
         }
         for (heard, said) in [("bank", "airport"), ("nahi", "nahin"), ("100", "hundred")] {
@@ -562,23 +799,46 @@ mod tests {
     fn proofread_probe() {
         use std::io::Write;
         let folder = std::path::PathBuf::from(std::env::var("CLIPKIT_PROBE_FOLDER").unwrap());
-        let meta: Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("CLIPKIT_PROBE_META").unwrap()).unwrap()).unwrap();
-        let info = crate::intake::ytdlp::parse_info(&meta, "https://www.youtube.com/watch?v=probe").unwrap();
-        let mut transcript: Transcript = serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json")).unwrap()).unwrap();
-        if let Some(most) = std::env::var("CLIPKIT_PROBE_WORDS").ok().and_then(|most| most.parse::<usize>().ok()) {
-            transcript.sentences.retain(|sentence| sentence.first_word + sentence.word_count <= most);
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("CLIPKIT_PROBE_META").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let info = crate::intake::ytdlp::parse_info(&meta, "https://www.youtube.com/watch?v=probe")
+            .unwrap();
+        let mut transcript: Transcript =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json")).unwrap())
+                .unwrap();
+        if let Some(most) = std::env::var("CLIPKIT_PROBE_WORDS")
+            .ok()
+            .and_then(|most| most.parse::<usize>().ok())
+        {
+            transcript
+                .sentences
+                .retain(|sentence| sentence.first_word + sentence.word_count <= most);
             transcript.words.truncate(most);
         }
         let heard = transcript.clone();
         let work = scratch("proofread-probe");
         let provider = model::default_provider().unwrap();
         let began = std::time::Instant::now();
-        let report = proofread_with(&work, Some(provider.as_ref()), &Context::from_info(Some(&info)), &mut transcript).unwrap();
+        let report = proofread_with(
+            &work,
+            Some(provider.as_ref()),
+            &Context::from_info(Some(&info)),
+            &mut transcript,
+        )
+        .unwrap();
         let mut out = std::fs::File::create(std::env::var("CLIPKIT_PROBE_OUT").unwrap()).unwrap();
         writeln!(out, "{}", json!({"words": heard.words.len(), "sentences_asked": report.asked, "changed": report.changed, "secs": began.elapsed().as_secs()})).unwrap();
         for (at, (was, now)) in heard.words.iter().zip(&transcript.words).enumerate() {
             if was.text != now.text {
-                let around = |from: usize, to: usize| heard.words[from.min(heard.words.len())..to.min(heard.words.len())].iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ");
+                let around = |from: usize, to: usize| {
+                    heard.words[from.min(heard.words.len())..to.min(heard.words.len())]
+                        .iter()
+                        .map(|word| word.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
                 writeln!(out, "{}", json!({"at": at, "time": was.start, "from": was.text, "to": now.text, "context": format!("{} [{}] {}", around(at.saturating_sub(6), at), was.text, around(at + 1, at + 7))})).unwrap();
             }
         }

@@ -21,8 +21,9 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise, Several,
-    Shape, Side, Template, Title, Watermark,
+    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect,
+    EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position,
+    Recipe, Rise, Several, Shape, Side, Template, Title, Watermark,
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
@@ -47,7 +48,15 @@ pub enum EditStyle {
 }
 
 impl EditStyle {
-    pub const NAMES: [&'static str; 7] = ["mix", "punch", "title_bar", "dark_one_word", "gaming", "gaming_game_top", "gaming_inset"];
+    pub const NAMES: [&'static str; 7] = [
+        "mix",
+        "punch",
+        "title_bar",
+        "dark_one_word",
+        "gaming",
+        "gaming_game_top",
+        "gaming_inset",
+    ];
 
     /// A style as a person writes it: one of [`Self::NAMES`].
     pub fn parse(text: &str) -> Result<Self> {
@@ -59,9 +68,12 @@ impl EditStyle {
             "gaming" => Ok(Self::Gaming),
             "gaming_game_top" => Ok(Self::GamingGameTop),
             "gaming_inset" => Ok(Self::GamingInset),
-            _ => Err(Problem::new(Code::BadInput, format!("There is no edit style called \"{}\".", text.trim()))
-                .fix(format!("Use one of: {}.", Self::NAMES.join(", ")))
-                .into()),
+            _ => Err(Problem::new(
+                Code::BadInput,
+                format!("There is no edit style called \"{}\".", text.trim()),
+            )
+            .fix(format!("Use one of: {}.", Self::NAMES.join(", ")))
+            .into()),
         }
     }
 
@@ -287,7 +299,13 @@ pub struct PresetMusic {
 impl PresetMusic {
     /// The bed for `clip`: the named track; else a song of the music folder for the clip's mood (the usual mood when picking found none), other
     /// than those in `used` (what the run has put on other clips) while another fits. `None` when there is no song to choose from.
-    pub fn bed(&self, home: &Path, library: &crate::music::Library, clip: &ClipFile, used: &[String]) -> Option<clips::Music> {
+    pub fn bed(
+        &self,
+        home: &Path,
+        library: &crate::music::Library,
+        clip: &ClipFile,
+        used: &[String],
+    ) -> Option<clips::Music> {
         if let Some(track) = &self.track {
             let mut music = clips::Music::new(track.clone());
             music.level = self.level;
@@ -329,10 +347,13 @@ pub struct Customise {
 pub const SOFT_LANDING: f64 = 0.5;
 
 fn unreadable(file: &Path, reason: String) -> anyhow::Error {
-    Problem::new(Code::BadInput, format!("The style preset {} could not be read.", file.display()))
-        .fix("Fix the file, or delete it to use the built-in presets.")
-        .detail(reason)
-        .into()
+    Problem::new(
+        Code::BadInput,
+        format!("The style preset {} could not be read.", file.display()),
+    )
+    .fix("Fix the file, or delete it to use the built-in presets.")
+    .detail(reason)
+    .into()
 }
 
 /// The openings that come with the engine.
@@ -345,8 +366,10 @@ pub fn openings(home: &Path) -> Result<BTreeMap<String, Opening>> {
     let mut all = built_in_openings();
     let file = home.join(PRESETS_FOLDER).join(OPENINGS_FILE);
     if file.is_file() {
-        let text = std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
-        let own: BTreeMap<String, Opening> = serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
+        let text =
+            std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
+        let own: BTreeMap<String, Opening> =
+            serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
         all.extend(own);
     }
     Ok(all)
@@ -363,12 +386,18 @@ pub fn presets(home: &Path) -> Result<Vec<Preset>> {
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "json") && path.file_name().is_some_and(|name| name != OPENINGS_FILE))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+                && path.file_name().is_some_and(|name| name != OPENINGS_FILE)
+        })
         .collect();
     files.sort();
     for file in files {
-        let text = std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
-        let own: Preset = serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
+        let text =
+            std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
+        let own: Preset =
+            serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
         match all.iter_mut().find(|known| known.name == own.name) {
             Some(known) => *known = own,
             None => all.push(own),
@@ -394,16 +423,35 @@ pub fn preset(home: &Path, name: &str) -> Result<Preset> {
 impl Preset {
     /// What is wrong with the preset: a layout, look, opening or effect that does not exist, a setting that cannot be drawn.
     pub fn check(&self, openings: &BTreeMap<String, Opening>) -> Result<()> {
-        let wrong = |what: String| bad(format!("The style preset {} is not right: {what}.", self.name));
-        if let Some(layout) = self.layout.as_deref().filter(|name| slot::find(name).is_none()) {
+        let wrong = |what: String| {
+            bad(format!(
+                "The style preset {} is not right: {what}.",
+                self.name
+            ))
+        };
+        if let Some(layout) = self
+            .layout
+            .as_deref()
+            .filter(|name| slot::find(name).is_none())
+        {
             return Err(wrong(format!("\"{layout}\" is not a layout")));
         }
-        if let Some(look) = self.look.as_deref().filter(|name| !clips::LOOKS.contains(name)) {
-            return Err(wrong(format!("\"{look}\" is not a look (the looks are {})", clips::LOOKS.join(", "))));
+        if let Some(look) = self
+            .look
+            .as_deref()
+            .filter(|name| !clips::LOOKS.contains(name))
+        {
+            return Err(wrong(format!(
+                "\"{look}\" is not a look (the looks are {})",
+                clips::LOOKS.join(", ")
+            )));
         }
         if let Some(OpeningChoice::Named(name)) = &self.opening {
             if !openings.contains_key(name) {
-                return Err(wrong(format!("\"{name}\" is not an opening (the openings are {})", openings.keys().cloned().collect::<Vec<_>>().join(", "))));
+                return Err(wrong(format!(
+                    "\"{name}\" is not an opening (the openings are {})",
+                    openings.keys().cloned().collect::<Vec<_>>().join(", ")
+                )));
             }
         }
         for effect in &self.effects {
@@ -414,7 +462,9 @@ impl Preset {
         }
         if let Some(music) = &self.music {
             if music.track.is_none() == music.family.is_none() {
-                return Err(wrong("the music names a track or a family, not both and not neither".into()));
+                return Err(wrong(
+                    "the music names a track or a family, not both and not neither".into(),
+                ));
             }
             if !(-40.0..=6.0).contains(&music.level) {
                 return Err(wrong("the music level must be from -40 to 6 dB".into()));
@@ -431,7 +481,11 @@ impl Preset {
 }
 
 /// The recipe the preset makes for a clip, with what the person gave. The clip file checks it when it is written.
-pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: &Customise) -> Result<Recipe> {
+pub fn recipe_of(
+    preset: &Preset,
+    openings: &BTreeMap<String, Opening>,
+    custom: &Customise,
+) -> Result<Recipe> {
     preset.check(openings)?;
     let opening = match &preset.opening {
         None => None,
@@ -451,18 +505,32 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
                     *emoji = Some(own.clone());
                 }
             }
-            _ => return Err(bad(format!("The style {} has no title bar, so there is no title or emoji to change.", preset.name))),
+            _ => {
+                return Err(bad(format!(
+                    "The style {} has no title bar, so there is no title or emoji to change.",
+                    preset.name
+                )))
+            }
         }
     }
     let given = custom.handle.is_some() || custom.logo.is_some();
     let card = match &preset.ending.card {
-        None if given => return Err(bad(format!("The style {} has no end card, so there is nowhere to put a handle or a logo.", preset.name))),
+        None if given => {
+            return Err(bad(format!(
+                "The style {} has no end card, so there is nowhere to put a handle or a logo.",
+                preset.name
+            )))
+        }
         None => None,
         Some(card) => {
             let made = EndCard {
                 seconds: card.seconds,
                 text: custom.handle.clone().or_else(|| card.text.clone()),
-                image: custom.logo.as_ref().map(|path| path.display().to_string()).or_else(|| card.image.clone()),
+                image: custom
+                    .logo
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .or_else(|| card.image.clone()),
                 colour: card.colour.clone(),
                 fade_in: card.fade_in,
                 fade_out: card.fade_out,
@@ -473,21 +541,54 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         }
     };
     if custom.soft_landing && !preset.name.starts_with("gaming") {
-        return Err(bad(format!("The style {} is not a gaming style, so it has no soft landing to turn on.", preset.name)));
+        return Err(bad(format!(
+            "The style {} is not a gaming style, so it has no soft landing to turn on.",
+            preset.name
+        )));
     }
     let soft = custom.soft_landing.then_some(SOFT_LANDING);
-    let place = preset.ending.watermark_place.filter(|place| *place != clips::MarkPlace::default());
-    let logo = match (preset.ending.watermark, &custom.watermark) {
-        (true, Some(path)) => Some(Watermark { image: Some(path.display().to_string()), text: None, place }),
-        (true, None) => return Err(bad(format!("The style {} has a logo watermark, so it needs your logo.", preset.name))),
-        (false, Some(_)) => return Err(bad(format!("The style {} has no logo watermark, so there is nowhere to put a logo.", preset.name))),
-        (false, None) => match (preset.ending.watermark_text, &custom.mark_text) {
-            (true, Some(text)) => Some(Watermark { image: None, text: Some(text.clone()), place }),
-            (true, None) => return Err(bad(format!("The style {} has a handle watermark, so it needs your handle.", preset.name))),
-            (false, Some(_)) => return Err(bad(format!("The style {} has no handle watermark, so there is nowhere to put a handle.", preset.name))),
-            (false, None) => None,
-        },
-    };
+    let place = preset
+        .ending
+        .watermark_place
+        .filter(|place| *place != clips::MarkPlace::default());
+    let logo =
+        match (preset.ending.watermark, &custom.watermark) {
+            (true, Some(path)) => Some(Watermark {
+                image: Some(path.display().to_string()),
+                text: None,
+                place,
+            }),
+            (true, None) => {
+                return Err(bad(format!(
+                    "The style {} has a logo watermark, so it needs your logo.",
+                    preset.name
+                )))
+            }
+            (false, Some(_)) => {
+                return Err(bad(format!(
+                    "The style {} has no logo watermark, so there is nowhere to put a logo.",
+                    preset.name
+                )))
+            }
+            (false, None) => match (preset.ending.watermark_text, &custom.mark_text) {
+                (true, Some(text)) => Some(Watermark {
+                    image: None,
+                    text: Some(text.clone()),
+                    place,
+                }),
+                (true, None) => {
+                    return Err(bad(format!(
+                        "The style {} has a handle watermark, so it needs your handle.",
+                        preset.name
+                    )))
+                }
+                (false, Some(_)) => return Err(bad(format!(
+                    "The style {} has no handle watermark, so there is nowhere to put a handle.",
+                    preset.name
+                ))),
+                (false, None) => None,
+            },
+        };
     Ok(Recipe {
         name: preset.name.clone(),
         captions: CaptionPlan {
@@ -514,7 +615,11 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         size: preset.size,
         bg: preset.bg.clone(),
         pad: preset.pad,
-        music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
+        music: preset
+            .music
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()?,
         emph: preset.emph,
         cuts: preset.cuts,
         cutout: preset.cutout.clone(),
@@ -533,7 +638,10 @@ fn effects_of(clip: &ClipFile, preset: &Preset) -> Result<Vec<Effect>> {
     for template in &preset.effects {
         let kind = EffectKind::parse(&template.kind)?;
         let from = template.from.unwrap_or(0.0);
-        let to = template.to.or_else(|| kind.usual_seconds().map(|seconds| from + seconds)).unwrap_or_else(|| clip.seconds());
+        let to = template
+            .to
+            .or_else(|| kind.usual_seconds().map(|seconds| from + seconds))
+            .unwrap_or_else(|| clip.seconds());
         let (start, end) = crate::effects::to_source(clip, from, to.min(clip.seconds()));
         let mut effect = Effect::new(kind, start, end);
         if let Some(strength) = template.strength {
@@ -556,7 +664,11 @@ const EMPH_APART: f64 = 3.0;
 /// Where a clip's big moments are, as seconds of the source video: its punchlines (where the laugh or the payoff lands), and when picking found
 /// none its strongest line (where the music's drop goes too). Only moments that are kept, at least [`EMPH_APART`] apart, the first [`EMPH_MOST`].
 fn big_moments(clip: &ClipFile) -> Vec<f64> {
-    let kept = |at: f64| clip.kept.iter().any(|span| span.start <= at && at < span.end);
+    let kept = |at: f64| {
+        clip.kept
+            .iter()
+            .any(|span| span.start <= at && at < span.end)
+    };
     let mut found: Vec<f64> = clip
         .scorecard
         .iter()
@@ -564,7 +676,8 @@ fn big_moments(clip: &ClipFile) -> Vec<f64> {
         .filter(|at| kept(*at))
         .collect();
     if found.is_empty() {
-        let at = crate::clips::Timeline::new(clip).source_time(crate::music::select::peak_of(clip) * clip.seconds());
+        let at = crate::clips::Timeline::new(clip)
+            .source_time(crate::music::select::peak_of(clip) * clip.seconds());
         found.push(at);
     }
     found.sort_by(f64::total_cmp);
@@ -593,12 +706,27 @@ fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
     let mut made = Vec::new();
     let mut last = None;
     for (index, at) in big_moments(clip).into_iter().enumerate() {
-        let Some(from) = timeline.clip_time(at) else { continue };
-        let said = clip.scorecard.iter().flat_map(|card| card.punchlines.iter()).find(|punchline| punchline.start == at).and_then(|punchline| timeline.clip_time(punchline.end - 1e-3));
-        let to = said.filter(|to| *to > from).unwrap_or(from + LINE_SECONDS).min(clip.seconds());
+        let Some(from) = timeline.clip_time(at) else {
+            continue;
+        };
+        let said = clip
+            .scorecard
+            .iter()
+            .flat_map(|card| card.punchlines.iter())
+            .find(|punchline| punchline.start == at)
+            .and_then(|punchline| timeline.clip_time(punchline.end - 1e-3));
+        let to = said
+            .filter(|to| *to > from)
+            .unwrap_or(from + LINE_SECONDS)
+            .min(clip.seconds());
         let (start, end) = crate::effects::to_source(clip, from, to);
         if end > start {
-            made.push(Effect::new(EffectKind::Emphasis, start, end).with("colour", json!(LINE_COLOURS[index % LINE_COLOURS.len()])).with("scale", json!(1.0)).with("line", json!(true)));
+            made.push(
+                Effect::new(EffectKind::Emphasis, start, end)
+                    .with("colour", json!(LINE_COLOURS[index % LINE_COLOURS.len()]))
+                    .with("scale", json!(1.0))
+                    .with("line", json!(true)),
+            );
             last = Some(to);
         }
     }
@@ -606,7 +734,13 @@ fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
         let to = (from + EffectKind::Sticker.usual_seconds().unwrap_or(1.4)).min(clip.seconds());
         let (start, end) = crate::effects::to_source(clip, from, to);
         if end > start {
-            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")).with("on", json!("chest")).with("size", json!(LINE_SKULL)).with("glow", json!("#ffffff")));
+            made.push(
+                Effect::new(EffectKind::Sticker, start, end)
+                    .with("emoji", json!("skull"))
+                    .with("on", json!("chest"))
+                    .with("size", json!(LINE_SKULL))
+                    .with("glow", json!("#ffffff")),
+            );
         }
     }
     made
@@ -632,7 +766,11 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
             let (start, end) = crate::effects::to_source(clip, from, to);
             (end > start).then(|| match emoji {
                 // On the chest of whoever is in the picture, a fifth of the frame wide, with a soft glow of its own colour.
-                Some((name, glow)) => Effect::new(kind, start, end).with("emoji", json!(name)).with("on", json!("chest")).with("size", json!(EMOJI_POP)).with("glow", json!(glow)),
+                Some((name, glow)) => Effect::new(kind, start, end)
+                    .with("emoji", json!(name))
+                    .with("on", json!("chest"))
+                    .with("size", json!(EMOJI_POP))
+                    .with("glow", json!(glow)),
                 None => Effect::new(kind, start, end),
             })
         })
@@ -648,7 +786,10 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>, kept: &[EffectKind]) -> Vec<
     let mut all: Vec<Effect> = clip
         .effects
         .iter()
-        .filter(|effect| (effect.source != EffectSource::Auto || kept.contains(&effect.kind)) && !(has_look && effect.kind == EffectKind::Look))
+        .filter(|effect| {
+            (effect.source != EffectSource::Auto || kept.contains(&effect.kind))
+                && !(has_look && effect.kind == EffectKind::Look)
+        })
         .cloned()
         .collect();
     all.extend(made);
@@ -657,14 +798,29 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>, kept: &[EffectKind]) -> Vec<
 
 /// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
 /// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
-pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String]) -> Result<bool> {
+pub fn apply(
+    clip: &mut ClipFile,
+    preset: &Preset,
+    recipe: Recipe,
+    plan: Option<Plan>,
+    used: &[String],
+) -> Result<bool> {
     apply_recorded(clip, preset, recipe, plan, used, None, &[])
 }
 
 /// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit. `kept`: the kinds of effect the
 /// rules put on the clip before that stay (see `effects_with`).
-pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>, kept: &[EffectKind]) -> Result<bool> {
-    let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
+pub fn apply_recorded(
+    clip: &mut ClipFile,
+    preset: &Preset,
+    recipe: Recipe,
+    plan: Option<Plan>,
+    used: &[String],
+    choice: Option<Value>,
+    kept: &[EffectKind],
+) -> Result<bool> {
+    let mut places: Vec<(String, Option<Value>)> =
+        vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
     if choice.is_some() {
         places.push((clips::STUDIO_CHOICE.to_string(), choice));
     }
@@ -677,12 +833,30 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
         settings.extend(plan.layout_settings);
         places.push(("/parts".into(), Some(serde_json::to_value(&plan.parts)?)));
         places.push(("/zooms".into(), Some(serde_json::to_value(&plan.zooms)?)));
-        places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
-        places.push(("/planned_for".into(), Some(serde_json::to_value(plan.planned_for)?)));
+        places.push((
+            "/layout_settings".into(),
+            Some(serde_json::to_value(&settings)?),
+        ));
+        places.push((
+            "/planned_for".into(),
+            Some(serde_json::to_value(plan.planned_for)?),
+        ));
     }
     // A style that keeps the video's own sound alone takes off the sounds the rules put on the clip (a person's own stay), and none are planned again.
-    if preset.quiet && (clip.sounds.auto || clip.sounds.cues.iter().any(|cue| cue.by != clips::CueSource::Manual)) {
-        let own: Vec<&clips::SoundCue> = clip.sounds.cues.iter().filter(|cue| cue.by == clips::CueSource::Manual).collect();
+    if preset.quiet
+        && (clip.sounds.auto
+            || clip
+                .sounds
+                .cues
+                .iter()
+                .any(|cue| cue.by != clips::CueSource::Manual))
+    {
+        let own: Vec<&clips::SoundCue> = clip
+            .sounds
+            .cues
+            .iter()
+            .filter(|cue| cue.by == clips::CueSource::Manual)
+            .collect();
         places.push(("/sounds/cues".into(), Some(serde_json::to_value(&own)?)));
         places.push(("/sounds/auto".into(), Some(json!(false))));
     }
@@ -719,7 +893,9 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
         }
     }
     let now = serde_json::to_value(&*clip)?;
-    let same = places.iter().all(|(path, value)| now.pointer(path) == value.as_ref());
+    let same = places
+        .iter()
+        .all(|(path, value)| now.pointer(path) == value.as_ref());
     if same {
         return Ok(false);
     }
@@ -729,11 +905,12 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
 
 /// What the layout of every part of the clip is, when `layout` is already the clip's and planned.
 fn laid_out(clip: &ClipFile, layout: &str) -> bool {
-    clip.parts.iter().all(|part| part.layout == layout && part.picked)
-        && clip
-            .layout_settings
-            .get(layout)
-            .is_some_and(|settings| settings.contains_key("placement") && settings.contains_key("safe_zones"))
+    clip.parts
+        .iter()
+        .all(|part| part.layout == layout && part.picked)
+        && clip.layout_settings.get(layout).is_some_and(|settings| {
+            settings.contains_key("placement") && settings.contains_key("safe_zones")
+        })
 }
 
 /// What to do to the clips.
@@ -741,7 +918,10 @@ fn laid_out(clip: &ClipFile, layout: &str) -> bool {
 pub enum Action<'a> {
     /// Say which preset each clip has.
     List,
-    Apply { preset: &'a str, custom: &'a Customise },
+    Apply {
+        preset: &'a str,
+        custom: &'a Customise,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -764,11 +944,21 @@ pub struct Done {
 }
 
 /// Does what `action` says to the clips of the video in `folder`. `on_done` hears of each clip as it is finished.
-pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, action: &Action, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+pub fn run(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    options: &Options,
+    action: &Action,
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
     let files = layouts::run::select_clips(layouts::run::clip_files(folder)?, options.clip)?;
     let wanted = match action {
         Action::List => None,
-        Action::Apply { preset: name, custom } => {
+        Action::Apply {
+            preset: name,
+            custom,
+        } => {
             let chosen = preset(home, name)?;
             let known = openings(home)?;
             if let Some(style) = &chosen.captions.style {
@@ -785,7 +975,16 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
         let mut clip = clips::load(file)?;
         let mut changed = false;
         if let Some((recipe, chosen)) = &wanted {
-            changed = put_on(home, folder, manifest, file, &mut clip, chosen, recipe.clone(), &used)?;
+            changed = put_on(
+                home,
+                folder,
+                manifest,
+                file,
+                &mut clip,
+                chosen,
+                recipe.clone(),
+                &used,
+            )?;
         }
         used.extend(clip.music.iter().flat_map(|music| music.used()));
         // The captions depend on the style, so they are drawn again when what they were drawn from is not this clip: whatever made the difference.
@@ -823,7 +1022,16 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
 }
 
 /// Puts the preset on the clip, planning its layout first when the clip is not laid out that way, and saves the clip when it changed.
-fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &mut ClipFile, chosen: &Preset, recipe: Recipe, used: &[String]) -> Result<bool> {
+fn put_on(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    file: &Path,
+    clip: &mut ClipFile,
+    chosen: &Preset,
+    recipe: Recipe,
+    used: &[String],
+) -> Result<bool> {
     // The plan is made again when the layout is not the clip's yet, or what the style says about the frame (its shape, padding, a frame with
     // several people) is not what the clip was planned for.
     let wants_look = !layouts::plan::planned_for_style(clip, Some(&recipe));
@@ -832,7 +1040,9 @@ fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &m
         None if wants_look => Some(layouts::plan::usual_layout(clip)),
         _ => None,
     };
-    let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, clip, &recipe, layout)).transpose()?;
+    let plan = layout
+        .map(|layout| layouts::run::replan(home, folder, manifest, clip, &recipe, layout))
+        .transpose()?;
     let changed = apply(clip, chosen, recipe, plan, used)?;
     if changed {
         clips::save(file, clip)?;
@@ -843,21 +1053,39 @@ fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &m
 
 /// Gives each clip that has no style and has never been edited the preset `style` chooses for it, by the kind it was picked as. A clip a
 /// person has styled or edited, and one of no kind under `Mix`, is left as it is. Returns how many clips were styled.
-pub fn assign(home: &Path, folder: &Path, manifest: &Manifest, clips: &mut [(PathBuf, ClipFile)], style: EditStyle) -> Result<usize> {
+pub fn assign(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    clips: &mut [(PathBuf, ClipFile)],
+    style: EditStyle,
+) -> Result<usize> {
     let known = openings(home)?;
     let mut styled = 0;
     // The tracks the run's clips have, so that the music chosen for the next one is another.
-    let mut used: Vec<String> = clips.iter().flat_map(|(_, clip)| clip.music.iter().flat_map(|music| music.used())).collect();
+    let mut used: Vec<String> = clips
+        .iter()
+        .flat_map(|(_, clip)| clip.music.iter().flat_map(|music| music.used()))
+        .collect();
     for (file, clip) in clips {
         let kind = clip.scorecard.as_ref().and_then(|card| card.length_kind);
-        let Some(name) = style.preset_for(kind).filter(|_| clip.recipe.is_none() && !clip.edited()) else {
+        let Some(name) = style
+            .preset_for(kind)
+            .filter(|_| clip.recipe.is_none() && !clip.edited())
+        else {
             continue;
         };
         // A gaming clip's title is the pick's, with its emoji as a picture; a stream with no camera has no camera layout to put on.
-        let (name, custom) = if name.starts_with("gaming") { crate::gaming::style::for_clip(name, clip) } else { (name, Customise::default()) };
+        let (name, custom) = if name.starts_with("gaming") {
+            crate::gaming::style::for_clip(name, clip)
+        } else {
+            (name, Customise::default())
+        };
         let chosen = preset(home, name)?;
         let recipe = recipe_of(&chosen, &known, &custom)?;
-        styled += usize::from(put_on(home, folder, manifest, file, clip, &chosen, recipe, &used)?);
+        styled += usize::from(put_on(
+            home, folder, manifest, file, clip, &chosen, recipe, &used,
+        )?);
         used.extend(clip.music.iter().flat_map(|music| music.used()));
     }
     Ok(styled)
@@ -868,9 +1096,12 @@ fn check_style(home: &Path, style: &str) -> Result<()> {
     let known = crate::adjust::style_choices(home);
     if !known.is_empty() && !known.iter().any(|choice| choice.id == style) {
         let names: Vec<&str> = known.iter().map(|choice| choice.id.as_str()).collect();
-        return Err(Problem::new(Code::BadInput, format!("The caption style \"{style}\" of this preset is not one there is."))
-            .fix(format!("Use one of: {}.", names.join(", ")))
-            .into());
+        return Err(Problem::new(
+            Code::BadInput,
+            format!("The caption style \"{style}\" of this preset is not one there is."),
+        )
+        .fix(format!("Use one of: {}.", names.join(", ")))
+        .into());
     }
     Ok(())
 }
@@ -887,7 +1118,15 @@ mod tests {
         let part = Part {
             start: 9.88,
             layout: layout.into(),
-            crop: BTreeMap::from([("picture".to_string(), clips::Rect { x: 0, y: 0, width: 1920, height: 1080 })]),
+            crop: BTreeMap::from([(
+                "picture".to_string(),
+                clips::Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+            )]),
             speaker: None,
             picked: true,
             faces: Vec::new(),
@@ -897,8 +1136,14 @@ mod tests {
         let settings = BTreeMap::from([(
             layout.to_string(),
             BTreeMap::from([
-                ("placement".to_string(), json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}})),
-                ("safe_zones".to_string(), json!({"title": {"x": 60, "y": 412, "width": 960, "height": 220}, "captions": {"x": 60, "y": 1287, "width": 960, "height": 300}})),
+                (
+                    "placement".to_string(),
+                    json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}),
+                ),
+                (
+                    "safe_zones".to_string(),
+                    json!({"title": {"x": 60, "y": 412, "width": 960, "height": 220}, "captions": {"x": 60, "y": 1287, "width": 960, "height": 300}}),
+                ),
             ]),
         )]);
         Plan {
@@ -915,7 +1160,11 @@ mod tests {
     }
 
     fn recipe(name: &str, custom: &Customise) -> Result<Recipe> {
-        recipe_of(&built_in(name), &openings(Path::new("/no/such/home"))?, custom)
+        recipe_of(
+            &built_in(name),
+            &openings(Path::new("/no/such/home"))?,
+            custom,
+        )
     }
 
     #[test]
@@ -923,8 +1172,18 @@ mod tests {
         let home = Path::new("/no/such/home");
         let all = presets(home).unwrap();
         assert_eq!(
-            all.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(),
-            ["podcast_punch", "title_bar_podcast", "dark_one_word", "gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"]
+            all.iter()
+                .map(|preset| preset.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "podcast_punch",
+                "title_bar_podcast",
+                "dark_one_word",
+                "gaming_seam",
+                "gaming_game_top",
+                "gaming_inset",
+                "gaming_nocam"
+            ]
         );
         let known = openings(home).unwrap();
         for preset in &all {
@@ -932,7 +1191,11 @@ mod tests {
             assert!(!preset.label.is_empty() && !preset.description.is_empty());
             if preset.name.starts_with("gaming") {
                 // A gaming clip has the stream's own sound only: no captions, no music bed, a title bar for the whole clip.
-                assert!(preset.music.is_none() && preset.captions.off && matches!(preset.title, Some(Title::Bar { .. })));
+                assert!(
+                    preset.music.is_none()
+                        && preset.captions.off
+                        && matches!(preset.title, Some(Title::Bar { .. }))
+                );
                 continue;
             }
             // Every other preset says what music goes with it: a family at a level.
@@ -940,9 +1203,18 @@ mod tests {
             assert!(music.family.is_some() && (-40.0..=6.0).contains(&music.level));
         }
         // The openings of the study's pages: novxy opens in 1.766 s from a 3% band, ventormen in 0.866 s from 46%, glazemind widens too.
-        assert_eq!((known["novxy"].seconds, known["novxy"].start_height), (1.766, 0.033));
-        assert_eq!((known["ventormen"].seconds, known["ventormen"].start_height), (0.866, 0.46));
-        assert_eq!((known["glazemind"].start_width, known["glazemind"].seconds), (0.45, 1.849));
+        assert_eq!(
+            (known["novxy"].seconds, known["novxy"].start_height),
+            (1.766, 0.033)
+        );
+        assert_eq!(
+            (known["ventormen"].seconds, known["ventormen"].start_height),
+            (0.866, 0.46)
+        );
+        assert_eq!(
+            (known["glazemind"].start_width, known["glazemind"].seconds),
+            (0.45, 1.849)
+        );
         assert!(known.contains_key("scale_up") && known.contains_key("fade_up"));
     }
 
@@ -953,26 +1225,62 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let mut own = built_in("podcast_punch");
         own.captions.words = Some(1);
-        std::fs::write(folder.join("punch.json"), serde_json::to_string(&own).unwrap()).unwrap();
+        std::fs::write(
+            folder.join("punch.json"),
+            serde_json::to_string(&own).unwrap(),
+        )
+        .unwrap();
         own.name = "mine".into();
         own.opening = Some(OpeningChoice::Named("quick".into()));
-        std::fs::write(folder.join("mine.json"), serde_json::to_string(&own).unwrap()).unwrap();
-        std::fs::write(folder.join("openings.json"), json!({"quick": {"kind": "vertical_open", "seconds": 0.5}}).to_string()).unwrap();
+        std::fs::write(
+            folder.join("mine.json"),
+            serde_json::to_string(&own).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("openings.json"),
+            json!({"quick": {"kind": "vertical_open", "seconds": 0.5}}).to_string(),
+        )
+        .unwrap();
         let all = presets(&home).unwrap();
         assert_eq!(all.len(), 8);
-        assert_eq!(preset(&home, "podcast_punch").unwrap().captions.words, Some(1));
+        assert_eq!(
+            preset(&home, "podcast_punch").unwrap().captions.words,
+            Some(1)
+        );
         let known = openings(&home).unwrap();
         assert_eq!(known["quick"].seconds, 0.5);
-        assert_eq!(recipe_of(&preset(&home, "mine").unwrap(), &known, &Customise::default()).unwrap().opening.unwrap().seconds, 0.5);
+        assert_eq!(
+            recipe_of(
+                &preset(&home, "mine").unwrap(),
+                &known,
+                &Customise::default()
+            )
+            .unwrap()
+            .opening
+            .unwrap()
+            .seconds,
+            0.5
+        );
         // A file that does not read is named; a preset that points at nothing is refused.
         std::fs::write(folder.join("broken.json"), "{").unwrap();
-        assert!(Problem::of(&presets(&home).unwrap_err()).message.contains("broken.json"));
+        assert!(Problem::of(&presets(&home).unwrap_err())
+            .message
+            .contains("broken.json"));
         std::fs::remove_file(folder.join("broken.json")).unwrap();
         own.look = Some("sepia".into());
-        assert!(own.check(&known).unwrap_err().to_string().contains("not a look"));
+        assert!(own
+            .check(&known)
+            .unwrap_err()
+            .to_string()
+            .contains("not a look"));
         own.look = None;
         own.layout = Some("nope".into());
-        assert!(own.check(&known).unwrap_err().to_string().contains("not a layout"));
+        assert!(own
+            .check(&known)
+            .unwrap_err()
+            .to_string()
+            .contains("not a layout"));
     }
 
     #[test]
@@ -985,28 +1293,100 @@ mod tests {
     #[test]
     fn the_recipe_of_a_preset_takes_the_handle_and_logo_and_leaves_off_a_card_with_nothing_on_it() {
         let none = recipe("podcast_punch", &Customise::default()).unwrap();
-        assert_eq!(none.ending.card, None, "no handle, no card: not a black tail");
+        assert_eq!(
+            none.ending.card, None,
+            "no handle, no card: not a black tail"
+        );
         assert_eq!(none.captions.anim, Some(CaptionAnim::Twoatatime));
         assert_eq!(none.opening.as_ref().unwrap().seconds, 1.766);
-        let with = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+        let with = recipe(
+            "podcast_punch",
+            &Customise {
+                handle: Some("@me".into()),
+                ..Customise::default()
+            },
+        )
+        .unwrap();
         let card = with.ending.card.clone().unwrap();
-        assert_eq!((card.text.as_deref(), card.seconds, card.fade_in), (Some("@me"), 1.85, 0.333));
-        let logo = recipe("podcast_punch", &Customise { logo: Some("/a/logo.png".into()), ..Customise::default() }).unwrap();
-        assert_eq!(logo.ending.card.unwrap().image.as_deref(), Some("/a/logo.png"));
+        assert_eq!(
+            (card.text.as_deref(), card.seconds, card.fade_in),
+            (Some("@me"), 1.85, 0.333)
+        );
+        let logo = recipe(
+            "podcast_punch",
+            &Customise {
+                logo: Some("/a/logo.png".into()),
+                ..Customise::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            logo.ending.card.unwrap().image.as_deref(),
+            Some("/a/logo.png")
+        );
         // A hard cut to black is a card with nothing on it, on purpose.
         let cut = recipe("dark_one_word", &Customise::default()).unwrap();
-        assert!(cut.ending.card.is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
+        assert!(cut
+            .ending
+            .card
+            .is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
         // A title of one's own needs a title bar to go in (dark_one_word has none), and a handle a card.
-        let bar = recipe("title_bar_podcast", &Customise { title: Some("Hello".into()), emoji: Some("fire".into()), ..Customise::default() }).unwrap();
-        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, look: None, place: None }));
-        assert!(recipe("dark_one_word", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_err());
+        let bar = recipe(
+            "title_bar_podcast",
+            &Customise {
+                title: Some("Hello".into()),
+                emoji: Some("fire".into()),
+                ..Customise::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            bar.title,
+            Some(Title::Bar {
+                text: Some("Hello".into()),
+                emoji: Some("fire".into()),
+                highlight: None,
+                look: None,
+                place: None
+            })
+        );
+        assert!(recipe(
+            "dark_one_word",
+            &Customise {
+                title: Some("Hello".into()),
+                ..Customise::default()
+            }
+        )
+        .is_err());
         // Podcast Punch carries the hook as a title bar now, so a title of one's own goes in it.
-        assert!(recipe("podcast_punch", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_ok());
-        assert!(recipe("dark_one_word", &Customise { handle: Some("@me".into()), ..Customise::default() }).is_ok());
+        assert!(recipe(
+            "podcast_punch",
+            &Customise {
+                title: Some("Hello".into()),
+                ..Customise::default()
+            }
+        )
+        .is_ok());
+        assert!(recipe(
+            "dark_one_word",
+            &Customise {
+                handle: Some("@me".into()),
+                ..Customise::default()
+            }
+        )
+        .is_ok());
         let mut no_card = built_in("podcast_punch");
         no_card.ending.card = None;
         let known = openings(Path::new("/no/such/home")).unwrap();
-        assert!(recipe_of(&no_card, &known, &Customise { handle: Some("@me".into()), ..Customise::default() }).is_err());
+        assert!(recipe_of(
+            &no_card,
+            &known,
+            &Customise {
+                handle: Some("@me".into()),
+                ..Customise::default()
+            }
+        )
+        .is_err());
         // What comes out is what a clip file accepts.
         assert_eq!(with.captions.anim, Some(CaptionAnim::Twoatatime));
         let mut clip = made();
@@ -1016,83 +1396,210 @@ mod tests {
 
     fn podcast_punch(clip: &mut ClipFile) -> bool {
         let chosen = built_in("podcast_punch");
-        let made = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+        let made = recipe(
+            "podcast_punch",
+            &Customise {
+                handle: Some("@me".into()),
+                ..Customise::default()
+            },
+        )
+        .unwrap();
         apply(clip, &chosen, made, Some(plan("band_on_black")), &[]).unwrap()
     }
 
     #[test]
-    fn a_gaming_clip_can_land_softly_with_its_last_half_second_of_picture_and_sound_fading_out_and_nothing_else_has_it() {
-        let soft = Customise { soft_landing: true, emoji: Some("laughing".into()), ..Customise::default() };
-        for name in ["gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"] {
+    fn a_gaming_clip_can_land_softly_with_its_last_half_second_of_picture_and_sound_fading_out_and_nothing_else_has_it(
+    ) {
+        let soft = Customise {
+            soft_landing: true,
+            emoji: Some("laughing".into()),
+            ..Customise::default()
+        };
+        for name in [
+            "gaming_seam",
+            "gaming_game_top",
+            "gaming_inset",
+            "gaming_nocam",
+        ] {
             let landed = recipe(name, &soft).unwrap();
-            assert_eq!((landed.ending.fade_out, landed.ending.audio_fade), (Some(SOFT_LANDING), Some(SOFT_LANDING)), "{name}");
+            assert_eq!(
+                (landed.ending.fade_out, landed.ending.audio_fade),
+                (Some(SOFT_LANDING), Some(SOFT_LANDING)),
+                "{name}"
+            );
             assert_eq!(SOFT_LANDING, 0.5);
             // Without it the end is as it was: the sound's fifth of a second, and the picture stopping dead.
-            let usual = recipe(name, &Customise { emoji: Some("laughing".into()), ..Customise::default() }).unwrap();
-            assert_eq!((usual.ending.fade_out, usual.ending.audio_fade), (None, Some(0.2)), "{name}");
+            let usual = recipe(
+                name,
+                &Customise {
+                    emoji: Some("laughing".into()),
+                    ..Customise::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (usual.ending.fade_out, usual.ending.audio_fade),
+                (None, Some(0.2)),
+                "{name}"
+            );
         }
         // The same clip with and without it differs in its ending alone.
         let (chosen, mut with, mut without) = (built_in("gaming_seam"), made(), made());
         let known = openings(Path::new("/no/such/home")).unwrap();
-        assert!(apply(&mut with, &chosen, recipe_of(&chosen, &known, &soft).unwrap(), None, &[]).unwrap());
-        apply(&mut without, &chosen, recipe_of(&chosen, &known, &Customise { soft_landing: false, ..soft.clone() }).unwrap(), None, &[]).unwrap();
-        let (mut a, mut b) = (with.recipe.clone().unwrap(), without.recipe.clone().unwrap());
+        assert!(apply(
+            &mut with,
+            &chosen,
+            recipe_of(&chosen, &known, &soft).unwrap(),
+            None,
+            &[]
+        )
+        .unwrap());
+        apply(
+            &mut without,
+            &chosen,
+            recipe_of(
+                &chosen,
+                &known,
+                &Customise {
+                    soft_landing: false,
+                    ..soft.clone()
+                },
+            )
+            .unwrap(),
+            None,
+            &[],
+        )
+        .unwrap();
+        let (mut a, mut b) = (
+            with.recipe.clone().unwrap(),
+            without.recipe.clone().unwrap(),
+        );
         assert_ne!(a.ending, b.ending);
         (a.ending, b.ending) = (Ending::default(), Ending::default());
         assert_eq!(a, b);
         // A podcast style has no soft landing, and says so rather than ignoring it.
-        let error = recipe("podcast_punch", &Customise { soft_landing: true, handle: Some("@me".into()), ..Customise::default() }).unwrap_err();
+        let error = recipe(
+            "podcast_punch",
+            &Customise {
+                soft_landing: true,
+                handle: Some("@me".into()),
+                ..Customise::default()
+            },
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("not a gaming style"), "{error}");
     }
 
     #[test]
-    fn a_gaming_preset_leaves_the_clip_raw_with_no_sounds_and_no_effects_and_only_a_short_fade_of_the_sound_at_the_end() {
+    fn a_gaming_preset_leaves_the_clip_raw_with_no_sounds_and_no_effects_and_only_a_short_fade_of_the_sound_at_the_end(
+    ) {
         crate::process::with_home("preset-gaming-raw", || {
-            for name in ["gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"] {
+            for name in [
+                "gaming_seam",
+                "gaming_game_top",
+                "gaming_inset",
+                "gaming_nocam",
+            ] {
                 let chosen = built_in(name);
-                assert!(chosen.quiet && chosen.effects.is_empty() && chosen.music.is_none(), "{name}");
-                let recipe = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &Customise { emoji: Some("laughing".into()), ..Customise::default() }).unwrap();
+                assert!(
+                    chosen.quiet && chosen.effects.is_empty() && chosen.music.is_none(),
+                    "{name}"
+                );
+                let recipe = recipe_of(
+                    &chosen,
+                    &openings(Path::new("/no/such/home")).unwrap(),
+                    &Customise {
+                        emoji: Some("laughing".into()),
+                        ..Customise::default()
+                    },
+                )
+                .unwrap();
                 // A clip the rules have dressed: sounds of the rules' and one of the person's own, a zoom of the rules'.
                 let mut clip = made();
                 clip.sounds.auto = true;
-                clip.sounds.cues = vec![clips::SoundCue::new(11.0, "impact", clips::CueSource::Auto), clips::SoundCue::new(12.0, "ding", clips::CueSource::Tagged), clips::SoundCue::new(13.0, "pop", clips::CueSource::Manual)];
+                clip.sounds.cues = vec![
+                    clips::SoundCue::new(11.0, "impact", clips::CueSource::Auto),
+                    clips::SoundCue::new(12.0, "ding", clips::CueSource::Tagged),
+                    clips::SoundCue::new(13.0, "pop", clips::CueSource::Manual),
+                ];
                 let mut zoom = clips::Effect::new(EffectKind::Zoom, 11.0, 11.5);
                 zoom.source = EffectSource::Auto;
                 clip.effects = vec![zoom];
                 assert!(apply(&mut clip, &chosen, recipe.clone(), None, &[]).unwrap());
                 assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
-                let names: Vec<&str> = clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect();
+                let names: Vec<&str> = clip
+                    .sounds
+                    .cues
+                    .iter()
+                    .map(|cue| cue.name.as_str())
+                    .collect();
                 assert_eq!(names, ["pop"], "{name}: only the person's own sound stays");
-                assert!(!clip.sounds.auto && !clip.sounds.on && clip.effects.is_empty() && clip.music.is_none(), "{name}");
+                assert!(
+                    !clip.sounds.auto
+                        && !clip.sounds.on
+                        && clip.effects.is_empty()
+                        && clip.music.is_none(),
+                    "{name}"
+                );
                 let has = clip.recipe.as_ref().unwrap();
                 assert_eq!(has.ending.audio_fade, Some(0.2), "{name}");
                 // Planning the sounds again puts none on it, even for the punchlines the picking marked.
                 let library = crate::sounds::Library::starter().unwrap();
-                assert_eq!(crate::sounds::plan(&clip, &library, &crate::sounds::Rules::built_in()), clip.sounds.cues, "{name}");
-                assert!(!apply(&mut clip, &chosen, recipe, None, &[]).unwrap(), "{name}: applying it again changes nothing");
+                assert_eq!(
+                    crate::sounds::plan(&clip, &library, &crate::sounds::Rules::built_in()),
+                    clip.sounds.cues,
+                    "{name}"
+                );
+                assert!(
+                    !apply(&mut clip, &chosen, recipe, None, &[]).unwrap(),
+                    "{name}: applying it again changes nothing"
+                );
             }
             // A podcast style leaves a clip's sounds as the rules made them.
             let mut clip = made();
             clip.sounds.cues = vec![clips::SoundCue::new(11.0, "impact", clips::CueSource::Auto)];
             let chosen = built_in("podcast_punch");
-            let punch = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+            let punch = recipe_of(
+                &chosen,
+                &openings(Path::new("/no/such/home")).unwrap(),
+                &Customise {
+                    handle: Some("@me".into()),
+                    ..Customise::default()
+                },
+            )
+            .unwrap();
             apply(&mut clip, &chosen, punch, None, &[]).unwrap();
             assert!(clip.sounds.auto && clip.sounds.cues.len() == 1);
         });
     }
 
     #[test]
-    fn applying_a_preset_is_one_edit_with_the_recipe_the_style_the_layout_and_the_look_and_undo_gives_back_the_same_clip() {
+    fn applying_a_preset_is_one_edit_with_the_recipe_the_style_the_layout_and_the_look_and_undo_gives_back_the_same_clip(
+    ) {
         let mut clip = made();
         let before = clip.clone();
         assert!(podcast_punch(&mut clip));
         assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
         assert_eq!(clip.recipe.as_ref().unwrap().name, "podcast_punch");
         assert_eq!(clip.captions.style, "bold");
-        assert_eq!((clip.parts[0].layout.as_str(), clip.parts[0].picked), ("band_on_black", true));
-        assert!(clip.layout_settings.contains_key("band_on_black") && clip.layout_settings.contains_key("speaker_focus") == before.layout_settings.contains_key("speaker_focus"));
-        let look = clip.effects.iter().find(|effect| effect.kind == EffectKind::Look).unwrap();
-        assert_eq!((look.source, look.text("name")), (EffectSource::Auto, Some("dark")));
+        assert_eq!(
+            (clip.parts[0].layout.as_str(), clip.parts[0].picked),
+            ("band_on_black", true)
+        );
+        assert!(
+            clip.layout_settings.contains_key("band_on_black")
+                && clip.layout_settings.contains_key("speaker_focus")
+                    == before.layout_settings.contains_key("speaker_focus")
+        );
+        let look = clip
+            .effects
+            .iter()
+            .find(|effect| effect.kind == EffectKind::Look)
+            .unwrap();
+        assert_eq!(
+            (look.source, look.text("name")),
+            (EffectSource::Auto, Some("dark"))
+        );
         assert_eq!((look.start, look.end), (9.88, 16.12));
         // The same preset again changes nothing and adds no step.
         let applied = clip.clone();
@@ -1116,7 +1623,8 @@ mod tests {
 
     #[cfg(feature = "private-music")]
     #[test]
-    fn a_preset_puts_a_song_of_the_music_folder_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
+    fn a_preset_puts_a_song_of_the_music_folder_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own(
+    ) {
         crate::process::with_home("preset-music", || {
             // No music folder: the style still applies, and the clip has no music.
             let mut bare = made();
@@ -1135,15 +1643,24 @@ mod tests {
             clip.scorecard.as_mut().unwrap().mood = None;
             assert!(podcast_punch(&mut clip));
             let music = clip.music.clone().unwrap();
-            assert_eq!((music.mood, music.level, music.track.as_str()), (Some(crate::music::Mood::Inspiring), -7.0, "hope"));
+            assert_eq!(
+                (music.mood, music.level, music.track.as_str()),
+                (Some(crate::music::Mood::Inspiring), -7.0, "hope")
+            );
             assert!(crate::music::card::for_clip(&crate::paths::home(), &clip).is_some());
-            assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
+            assert_eq!(
+                clip.recipe.as_ref().unwrap().music,
+                Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0}))
+            );
             // A clip with a mood gets a song of the mood, and the bed is never louder than the mood allows (emotional: -10 under -6).
             let mut moody = made();
             moody.scorecard.as_mut().unwrap().mood = Some(crate::music::Mood::Emotional);
             assert!(podcast_punch(&mut moody));
             let music = moody.music.clone().unwrap();
-            assert_eq!((music.mood, music.level, music.track.as_str()), (Some(crate::music::Mood::Emotional), -10.0, "sad"));
+            assert_eq!(
+                (music.mood, music.level, music.track.as_str()),
+                (Some(crate::music::Mood::Emotional), -10.0, "sad")
+            );
             let title_bar = built_in("title_bar_podcast");
             assert_eq!(title_bar.music.unwrap().level, -9.0);
             // A clip that has music already keeps it.
@@ -1152,28 +1669,57 @@ mod tests {
             podcast_punch(&mut own);
             assert_eq!(own.music.unwrap().track, "/some/song.m4a");
             // A track named by the preset is used as it is; a preset that names both a track and a family, or neither, is refused.
-            let named = PresetMusic { track: Some("a".into()), family: None, level: -8.0, rise: None };
+            let named = PresetMusic {
+                track: Some("a".into()),
+                family: None,
+                level: -8.0,
+                rise: None,
+            };
             let (home, nothing) = (Path::new("/no/such/home"), crate::music::Library::default());
             assert_eq!(named.bed(home, &nothing, &clip, &[]).unwrap().track, "a");
             let mut both = built_in("podcast_punch");
-            both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0, rise: None });
-            assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
+            both.music = Some(PresetMusic {
+                track: Some("a".into()),
+                family: Some("b".into()),
+                level: -6.0,
+                rise: None,
+            });
+            assert!(both
+                .check(&openings(Path::new("/no/such/home")).unwrap())
+                .is_err());
         });
     }
 
     #[test]
     fn a_preset_replaces_what_the_rules_put_on_the_clip_and_keeps_what_a_person_did() {
         let mut clip = made();
-        clip.add_effect(Effect::new(EffectKind::Zoom, 10.0, 10.5)).unwrap();
+        clip.add_effect(Effect::new(EffectKind::Zoom, 10.0, 10.5))
+            .unwrap();
         let mut auto = Effect::new(EffectKind::Flash, 11.0, 11.3);
         auto.source = EffectSource::Auto;
         clip.add_effect(auto).unwrap();
-        clip.add_effect(Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm"))).unwrap();
+        clip.add_effect(Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm")))
+            .unwrap();
         podcast_punch(&mut clip);
         let kinds: Vec<EffectKind> = clip.effects.iter().map(|effect| effect.kind).collect();
-        assert_eq!(kinds.iter().filter(|kind| **kind == EffectKind::Zoom).count(), 1, "the person's zoom stays");
-        assert!(!kinds.contains(&EffectKind::Flash), "the rules' flash is replaced");
-        let looks: Vec<&str> = clip.effects.iter().filter(|effect| effect.kind == EffectKind::Look).filter_map(|effect| effect.text("name")).collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|kind| **kind == EffectKind::Zoom)
+                .count(),
+            1,
+            "the person's zoom stays"
+        );
+        assert!(
+            !kinds.contains(&EffectKind::Flash),
+            "the rules' flash is replaced"
+        );
+        let looks: Vec<&str> = clip
+            .effects
+            .iter()
+            .filter(|effect| effect.kind == EffectKind::Look)
+            .filter_map(|effect| effect.text("name"))
+            .collect();
         assert_eq!(looks, ["dark"], "a clip has one look");
     }
 
@@ -1182,19 +1728,51 @@ mod tests {
         let mut chosen = built_in("podcast_punch");
         chosen.look = None;
         chosen.effects = vec![
-            EffectTemplate { kind: "flash".into(), from: Some(1.0), to: None, strength: Some(0.8), params: BTreeMap::from([("mode".to_string(), json!("cut"))]) },
-            EffectTemplate { kind: "progress_bar".into(), from: None, to: None, strength: None, params: BTreeMap::new() },
+            EffectTemplate {
+                kind: "flash".into(),
+                from: Some(1.0),
+                to: None,
+                strength: Some(0.8),
+                params: BTreeMap::from([("mode".to_string(), json!("cut"))]),
+            },
+            EffectTemplate {
+                kind: "progress_bar".into(),
+                from: None,
+                to: None,
+                strength: None,
+                params: BTreeMap::new(),
+            },
         ];
         let mut clip = made();
-        let made_recipe = recipe_of(&chosen, &openings(Path::new("/x")).unwrap(), &Customise::default()).unwrap();
+        let made_recipe = recipe_of(
+            &chosen,
+            &openings(Path::new("/x")).unwrap(),
+            &Customise::default(),
+        )
+        .unwrap();
         apply(&mut clip, &chosen, made_recipe, None, &[]).unwrap();
-        let flash = clip.effects.iter().find(|effect| effect.kind == EffectKind::Flash).unwrap();
+        let flash = clip
+            .effects
+            .iter()
+            .find(|effect| effect.kind == EffectKind::Flash)
+            .unwrap();
         // One second into the clip: 0.54 s of the first kept part, then 0.46 s into the second, which starts at 10.88.
         assert!((flash.start - 11.34).abs() < 1e-6, "{flash:?}");
-        assert_eq!((flash.strength, flash.source, flash.text("mode")), (0.8, EffectSource::Auto, Some("cut")));
-        let bar = clip.effects.iter().find(|effect| effect.kind == EffectKind::ProgressBar).unwrap();
+        assert_eq!(
+            (flash.strength, flash.source, flash.text("mode")),
+            (0.8, EffectSource::Auto, Some("cut"))
+        );
+        let bar = clip
+            .effects
+            .iter()
+            .find(|effect| effect.kind == EffectKind::ProgressBar)
+            .unwrap();
         assert_eq!((bar.start, bar.end), (9.88, 16.12));
-        assert_eq!(clip.parts.len(), made().parts.len(), "no plan, so the layout is left as it was");
+        assert_eq!(
+            clip.parts.len(),
+            made().parts.len(),
+            "no plan, so the layout is left as it was"
+        );
     }
 
     #[test]
@@ -1202,19 +1780,41 @@ mod tests {
         let mut clip = made();
         let mut bad = recipe("podcast_punch", &Customise::default()).unwrap();
         bad.captions.words = Some(99);
-        let error = clip.edit(vec![("/recipe".into(), Some(serde_json::to_value(&bad).unwrap()))]).unwrap_err();
-        assert!(Problem::of(&error).message.contains("caption words"), "{error}");
+        let error = clip
+            .edit(vec![(
+                "/recipe".into(),
+                Some(serde_json::to_value(&bad).unwrap()),
+            )])
+            .unwrap_err();
+        assert!(
+            Problem::of(&error).message.contains("caption words"),
+            "{error}"
+        );
         assert_eq!(clip, made());
     }
 
     #[test]
-    fn mix_gives_a_short_clip_the_punch_style_and_a_long_one_the_title_bar_and_any_other_style_is_for_all() {
+    fn mix_gives_a_short_clip_the_punch_style_and_a_long_one_the_title_bar_and_any_other_style_is_for_all(
+    ) {
         use crate::picks::LengthKind::{Long, Short};
-        assert_eq!(EditStyle::Mix.preset_for(Some(Short)), Some("podcast_punch"));
-        assert_eq!(EditStyle::Mix.preset_for(Some(Long)), Some("title_bar_podcast"));
+        assert_eq!(
+            EditStyle::Mix.preset_for(Some(Short)),
+            Some("podcast_punch")
+        );
+        assert_eq!(
+            EditStyle::Mix.preset_for(Some(Long)),
+            Some("title_bar_podcast")
+        );
         assert_eq!(EditStyle::Mix.preset_for(None), None);
-        for (style, name) in [(EditStyle::Punch, "podcast_punch"), (EditStyle::TitleBar, "title_bar_podcast"), (EditStyle::DarkOneWord, "dark_one_word")] {
-            assert_eq!([Some(Short), Some(Long), None].map(|kind| style.preset_for(kind)), [Some(name); 3]);
+        for (style, name) in [
+            (EditStyle::Punch, "podcast_punch"),
+            (EditStyle::TitleBar, "title_bar_podcast"),
+            (EditStyle::DarkOneWord, "dark_one_word"),
+        ] {
+            assert_eq!(
+                [Some(Short), Some(Long), None].map(|kind| style.preset_for(kind)),
+                [Some(name); 3]
+            );
         }
         for name in EditStyle::NAMES {
             assert!(EditStyle::parse(name).is_ok());
@@ -1228,35 +1828,85 @@ mod tests {
     #[test]
     fn emphasis_goes_on_the_big_moments_a_few_apart_and_only_where_the_clip_is_kept() {
         use crate::picks::{Punchline, TagKind};
-        let punch = |start: f64| Punchline { kind: TagKind::Punchline, words: "x".into(), start, end: start + 0.5 };
+        let punch = |start: f64| Punchline {
+            kind: TagKind::Punchline,
+            words: "x".into(),
+            start,
+            end: start + 0.5,
+        };
         let mut clip = made();
         // Kept: 9.88-10.42, 10.88-12.62, 14.88-16.12 (source seconds). No punchline: the strongest line (30% in) is the one moment.
         assert_eq!(big_moments(&clip).len(), 1);
         // One in a cut part and one at once after another do not count; one near the start and one at the end do.
-        clip.scorecard.as_mut().unwrap().punchlines = vec![punch(15.9), punch(10.0), punch(10.3), punch(13.0), punch(14.9)];
-        assert_eq!(big_moments(&clip), vec![10.0, 14.9], "{:?}", big_moments(&clip));
-        clip.scorecard.as_mut().unwrap().punchlines = (0..6).map(|n| punch(9.9 + n as f64 * 0.3)).collect();
-        assert_eq!(big_moments(&clip).len(), 1, "moments within three seconds of each other are one");
+        clip.scorecard.as_mut().unwrap().punchlines = vec![
+            punch(15.9),
+            punch(10.0),
+            punch(10.3),
+            punch(13.0),
+            punch(14.9),
+        ];
+        assert_eq!(
+            big_moments(&clip),
+            vec![10.0, 14.9],
+            "{:?}",
+            big_moments(&clip)
+        );
+        clip.scorecard.as_mut().unwrap().punchlines =
+            (0..6).map(|n| punch(9.9 + n as f64 * 0.3)).collect();
+        assert_eq!(
+            big_moments(&clip).len(),
+            1,
+            "moments within three seconds of each other are one"
+        );
         // Each moment is a zoom or a shake of the kind's usual length, on the clip's clock inside the clip; none for none.
         clip.scorecard.as_mut().unwrap().punchlines = vec![punch(10.0), punch(14.9)];
         let zooms = emphasis_effects(&clip, Some(Emph::Zoom));
         assert_eq!(zooms.len(), 2);
-        assert!(zooms.iter().all(|effect| effect.kind == EffectKind::Zoom && effect.end > effect.start && effect.end <= 16.12 + 1e-6));
+        assert!(zooms.iter().all(|effect| effect.kind == EffectKind::Zoom
+            && effect.end > effect.start
+            && effect.end <= 16.12 + 1e-6));
         let shakes = emphasis_effects(&clip, Some(Emph::Shake));
-        assert!(shakes.iter().all(|effect| effect.kind == EffectKind::Shake && (effect.end - effect.start) < 0.5));
-        assert!(emphasis_effects(&clip, Some(Emph::None)).is_empty() && emphasis_effects(&clip, None).is_empty());
+        assert!(shakes
+            .iter()
+            .all(|effect| effect.kind == EffectKind::Shake && (effect.end - effect.start) < 0.5));
+        assert!(
+            emphasis_effects(&clip, Some(Emph::None)).is_empty()
+                && emphasis_effects(&clip, None).is_empty()
+        );
         // A line is an emphasis over the words of each moment, yellow and then red; with the skull, one sticker after the last.
         let lines = emphasis_effects(&clip, Some(Emph::Line));
-        assert_eq!(lines.iter().map(|effect| (effect.kind, effect.text("colour"), effect.params.get("line").and_then(Value::as_bool))).collect::<Vec<_>>(), vec![(EffectKind::Emphasis, Some("#ffd21f"), Some(true)), (EffectKind::Emphasis, Some("#ff2a2a"), Some(true))]);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|effect| (
+                    effect.kind,
+                    effect.text("colour"),
+                    effect.params.get("line").and_then(Value::as_bool)
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (EffectKind::Emphasis, Some("#ffd21f"), Some(true)),
+                (EffectKind::Emphasis, Some("#ff2a2a"), Some(true))
+            ]
+        );
         assert!(lines.iter().all(|effect| effect.end > effect.start));
         let with_skull = emphasis_effects(&clip, Some(Emph::LineSkull));
         assert_eq!(with_skull.len(), 3);
-        assert!(with_skull[2].kind == EffectKind::Sticker && with_skull[2].text("emoji") == Some("skull") && with_skull[2].start >= lines[1].end - 1e-6);
+        assert!(
+            with_skull[2].kind == EffectKind::Sticker
+                && with_skull[2].text("emoji") == Some("skull")
+                && with_skull[2].start >= lines[1].end - 1e-6
+        );
         // An emoji pops up at each moment for the sticker's usual time, and is one the captions have a picture of.
         for (emph, name) in [(Emph::Laugh, "laughing"), (Emph::Skull, "skull")] {
             let pops = emphasis_effects(&clip, Some(emph));
             assert_eq!(pops.len(), 2);
-            assert!(pops.iter().all(|effect| effect.kind == EffectKind::Sticker && effect.text("emoji") == Some(name) && effect.end > effect.start), "{pops:?}");
+            assert!(
+                pops.iter().all(|effect| effect.kind == EffectKind::Sticker
+                    && effect.text("emoji") == Some(name)
+                    && effect.end > effect.start),
+                "{pops:?}"
+            );
         }
     }
 
@@ -1264,24 +1914,68 @@ mod tests {
     fn a_style_with_a_logo_watermark_needs_the_logo_and_the_badge_goes_on_the_recipe() {
         let known = built_in_openings();
         let mut preset = preset(Path::new("/no/such/home"), "dark_one_word").unwrap();
-        assert!(recipe_of(&preset, &known, &Customise::default()).unwrap().ending.logo.is_none());
-        preset.ending.follow = Some(FollowBadge { text: Some("Follow".into()), seconds: Some(3.0) });
+        assert!(recipe_of(&preset, &known, &Customise::default())
+            .unwrap()
+            .ending
+            .logo
+            .is_none());
+        preset.ending.follow = Some(FollowBadge {
+            text: Some("Follow".into()),
+            seconds: Some(3.0),
+        });
         preset.ending.watermark = true;
         preset.emph = Some(Emph::Shake);
-        assert!(recipe_of(&preset, &known, &Customise::default()).unwrap_err().to_string().contains("needs your logo"));
-        let custom = Customise { watermark: Some("/Users/me/logo.png".into()), ..Customise::default() };
+        assert!(recipe_of(&preset, &known, &Customise::default())
+            .unwrap_err()
+            .to_string()
+            .contains("needs your logo"));
+        let custom = Customise {
+            watermark: Some("/Users/me/logo.png".into()),
+            ..Customise::default()
+        };
         let made = recipe_of(&preset, &known, &custom).unwrap();
-        assert_eq!(made.ending.logo, Some(Watermark::logo("/Users/me/logo.png")));
-        assert_eq!((made.ending.follow.as_ref().unwrap().seconds, made.emph), (Some(3.0), Some(Emph::Shake)));
+        assert_eq!(
+            made.ending.logo,
+            Some(Watermark::logo("/Users/me/logo.png"))
+        );
+        assert_eq!(
+            (made.ending.follow.as_ref().unwrap().seconds, made.emph),
+            (Some(3.0), Some(Emph::Shake))
+        );
         // A logo for a style that has nowhere for it is refused.
         preset.ending.watermark = false;
-        assert!(recipe_of(&preset, &known, &custom).unwrap_err().to_string().contains("nowhere to put a logo"));
+        assert!(recipe_of(&preset, &known, &custom)
+            .unwrap_err()
+            .to_string()
+            .contains("nowhere to put a logo"));
         // A bed that rises must end louder than it sits, and cannot also be steady.
-        let mut rising = Preset { music: Some(PresetMusic { track: None, family: Some("hip-hop".into()), level: -10.0, rise: Some(Rise { peak: -12.0, seconds: 5.0 }) }), ..preset.clone() };
-        assert!(rising.check(&known).unwrap_err().to_string().contains("louder"));
-        rising.music.as_mut().unwrap().rise = Some(Rise { peak: -2.0, seconds: 5.0 });
+        let mut rising = Preset {
+            music: Some(PresetMusic {
+                track: None,
+                family: Some("hip-hop".into()),
+                level: -10.0,
+                rise: Some(Rise {
+                    peak: -12.0,
+                    seconds: 5.0,
+                }),
+            }),
+            ..preset.clone()
+        };
+        assert!(rising
+            .check(&known)
+            .unwrap_err()
+            .to_string()
+            .contains("louder"));
+        rising.music.as_mut().unwrap().rise = Some(Rise {
+            peak: -2.0,
+            seconds: 5.0,
+        });
         rising.check(&known).unwrap();
         rising.steady_music = true;
-        assert!(rising.check(&known).unwrap_err().to_string().contains("not both"));
+        assert!(rising
+            .check(&known)
+            .unwrap_err()
+            .to_string()
+            .contains("not both"));
     }
 }

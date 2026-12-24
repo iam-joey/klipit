@@ -56,7 +56,16 @@ fn decode(bytes: &[u8]) -> String {
         return String::from_utf8_lossy(rest).into_owned();
     }
     let utf16 = |rest: &[u8], big: bool| {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| if big { u16::from_be_bytes([pair[0], pair[1]]) } else { u16::from_le_bytes([pair[0], pair[1]]) }).collect();
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|pair| {
+                if big {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                }
+            })
+            .collect();
         String::from_utf16_lossy(&units)
     };
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
@@ -67,7 +76,10 @@ fn decode(bytes: &[u8]) -> String {
     }
     let text = String::from_utf8_lossy(bytes);
     let lost = text.matches('\u{FFFD}').count();
-    let kept = text.chars().filter(|c| !c.is_ascii() && *c != '\u{FFFD}').count();
+    let kept = text
+        .chars()
+        .filter(|c| !c.is_ascii() && *c != '\u{FFFD}')
+        .count();
     if lost == 0 || kept >= lost * DAMAGED_BYTES_PER_LETTER {
         text.into_owned()
     } else {
@@ -84,7 +96,12 @@ fn time_of(text: &str) -> Option<f64> {
     // Hours, minutes and seconds count up by sixty; a comma may stand for the decimal point (SubRip), and nothing but digits is a number (no signs, no "inf").
     parts.iter().try_fold(0.0, |sum, part| {
         let number = part.replace(',', ".");
-        number.bytes().all(|b| b.is_ascii_digit() || b == b'.').then(|| number.parse::<f64>().ok()).flatten().map(|n| sum * 60.0 + n)
+        number
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.')
+            .then(|| number.parse::<f64>().ok())
+            .flatten()
+            .map(|n| sum * 60.0 + n)
     })
 }
 
@@ -111,7 +128,11 @@ fn clean(line: &str) -> String {
     while at < chars.len() {
         let c = chars[at];
         // `<` starts a mark only when a tag or a time follows it and it is closed soon; "a < b" is text.
-        if c == '<' && chars.get(at + 1).is_some_and(|next| next.is_ascii_alphanumeric() || *next == '/') {
+        if c == '<'
+            && chars
+                .get(at + 1)
+                .is_some_and(|next| next.is_ascii_alphanumeric() || *next == '/')
+        {
             if let Some(close) = chars[at..].iter().take(80).position(|&other| other == '>') {
                 if !chars[at + 1..at + close].contains(&'<') {
                     at += close + 1;
@@ -171,7 +192,9 @@ fn without_labels(line: &str) -> String {
     }
     text.push_str(rest);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let whole_label = |open: char, close: char| text.starts_with(open) && text.ends_with(close) && text.matches(open).count() == 1;
+    let whole_label = |open: char, close: char| {
+        text.starts_with(open) && text.ends_with(close) && text.matches(open).count() == 1
+    };
     if whole_label('(', ')') {
         return String::new();
     }
@@ -189,9 +212,14 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Cue>> {
     }
     let text = decode(bytes);
     if text.chars().filter(|c| *c == '\0').count() > 4 {
-        return Err(refused("This does not look like a subtitle file: it is not text."));
+        return Err(refused(
+            "This does not look like a subtitle file: it is not text.",
+        ));
     }
-    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
     let mut cues: Vec<Cue> = Vec::new();
     let mut current: Option<Cue> = None;
     let mut bad: Vec<usize> = Vec::new();
@@ -208,7 +236,13 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Cue>> {
         if let Some(times) = timing(line) {
             cues.extend(current.take());
             match times {
-                Some((start, end)) => current = Some(Cue { start, end, lines: Vec::new() }),
+                Some((start, end)) => {
+                    current = Some(Cue {
+                        start,
+                        end,
+                        lines: Vec::new(),
+                    })
+                }
                 None => bad.push(at + 1),
             }
             continue;
@@ -232,7 +266,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Cue>> {
             }
             None => {
                 let head = line.trim();
-                if head.starts_with("NOTE") || head.starts_with("STYLE") || head.starts_with("REGION") {
+                if head.starts_with("NOTE")
+                    || head.starts_with("STYLE")
+                    || head.starts_with("REGION")
+                {
                     skipping = true;
                 }
             }
@@ -248,7 +285,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Cue>> {
     if bad.len() as f64 > cues.len() as f64 * MOST_BAD {
         return Err(refused(format!("The subtitle file is badly damaged: {} of its {} lines of times could not be read (the first is line {}).", bad.len(), bad.len() + cues.len(), bad[0])));
     }
-    let said: Vec<Cue> = cues.into_iter().filter(|cue| !cue.lines.is_empty()).collect();
+    let said: Vec<Cue> = cues
+        .into_iter()
+        .filter(|cue| !cue.lines.is_empty())
+        .collect();
     if said.is_empty() {
         return Err(refused("The subtitle file has times but no words in it."));
     }
@@ -263,7 +303,8 @@ fn tidy(mut cues: Vec<Cue>) -> Vec<Cue> {
             cue.start = 0.0;
         }
         if cue.end <= cue.start {
-            cue.end = cue.start + longest_word(&cue.text()) * cue.text().split_whitespace().count().max(1) as f64;
+            cue.end = cue.start
+                + longest_word(&cue.text()) * cue.text().split_whitespace().count().max(1) as f64;
         }
     }
     cues.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
@@ -296,7 +337,11 @@ fn tidy(mut cues: Vec<Cue>) -> Vec<Cue> {
 pub fn words(cues: &[Cue]) -> Vec<Word> {
     let mut words = Vec::new();
     for cue in cues {
-        let spoken: Vec<&str> = cue.lines.iter().flat_map(|line| line.split_whitespace()).collect();
+        let spoken: Vec<&str> = cue
+            .lines
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .collect();
         let weight = |word: &str| letters(word).max(1) as f64;
         let total: f64 = spoken.iter().map(|word| weight(word)).sum();
         let mut so_far = 0.0;
@@ -304,7 +349,12 @@ pub fn words(cues: &[Cue]) -> Vec<Word> {
         for word in spoken {
             so_far += weight(word);
             let end = ms(cue.start + (cue.end - cue.start) * so_far / total);
-            words.push(Word { text: word.to_string(), start: ms(began), end, confidence: 1.0 });
+            words.push(Word {
+                text: word.to_string(),
+                start: ms(began),
+                end,
+                confidence: 1.0,
+            });
             began = end;
         }
     }
@@ -321,7 +371,10 @@ pub fn fit(cues: &[Cue], duration: f64) -> Result<Option<String>> {
     if duration <= 0.0 {
         return Ok(None);
     }
-    let (starts, stops) = (first.start, cues.iter().map(|cue| cue.end).fold(0.0, f64::max));
+    let (starts, stops) = (
+        first.start,
+        cues.iter().map(|cue| cue.end).fold(0.0, f64::max),
+    );
     if stops > duration * (1.0 + OVERRUN_SHARE) + OVERRUN_SECONDS {
         return Err(Problem::new(
             Code::BadInput,
@@ -354,7 +407,10 @@ mod tests {
         let file = "\u{FEFF}1\r\n00:00:01,000 --> 00:00:03,500\r\nHello there,\r\nmy friend.\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\nSecond.\r\n";
         let cues = parse(file.as_bytes()).unwrap();
         assert_eq!(cues.len(), 2);
-        assert_eq!((cues[0].start, cues[0].end, lines(&cues[0]).as_str()), (1.0, 3.5, "Hello there, / my friend."));
+        assert_eq!(
+            (cues[0].start, cues[0].end, lines(&cues[0]).as_str()),
+            (1.0, 3.5, "Hello there, / my friend.")
+        );
         assert_eq!((cues[1].start, cues[1].end), (4.0, 5.0));
     }
 
@@ -363,7 +419,10 @@ mod tests {
         let file = "WEBVTT - made by a tool\n\nNOTE this is a note\nover two lines\n\nSTYLE\n::cue { color: red }\n\nintro\n00:01.000 --> 00:02.500 align:start position:10%\n<v Ann>Hello <c.yellow>world</c>\n\n00:00:03.000 --> 00:00:04.000\n<00:00:03.100>Bye<00:00:03.500> now\n";
         let cues = parse(file.as_bytes()).unwrap();
         assert_eq!(cues.len(), 2);
-        assert_eq!((cues[0].start, cues[0].end, lines(&cues[0]).as_str()), (1.0, 2.5, "Hello world"));
+        assert_eq!(
+            (cues[0].start, cues[0].end, lines(&cues[0]).as_str()),
+            (1.0, 2.5, "Hello world")
+        );
         assert_eq!((cues[1].start, lines(&cues[1]).as_str()), (3.0, "Bye now"));
     }
 
@@ -380,18 +439,28 @@ mod tests {
     fn cues_without_blank_lines_or_numbers_are_still_cues_and_out_of_order_ones_are_sorted() {
         let file = "00:00:05,000 --> 00:00:06,000\nlater\n3\n00:00:01,000 --> 00:00:02,000\nearlier\n00:00:03,000 --> 00:00:04,000\nmiddle\n";
         let cues = parse(file.as_bytes()).unwrap();
-        assert_eq!(cues.iter().map(lines).collect::<Vec<_>>(), ["earlier", "middle", "later"]);
+        assert_eq!(
+            cues.iter().map(lines).collect::<Vec<_>>(),
+            ["earlier", "middle", "later"]
+        );
     }
 
     #[test]
-    fn overlapping_cues_cut_the_earlier_short_and_cues_shown_together_are_said_one_after_the_other() {
+    fn overlapping_cues_cut_the_earlier_short_and_cues_shown_together_are_said_one_after_the_other()
+    {
         let file = "1\n00:00:01,000 --> 00:00:05,000\nfirst cue\n\n2\n00:00:03,000 --> 00:00:06,000\nsecond cue\n\n3\n00:00:03,000 --> 00:00:04,000\nthird cue\n";
         let cues = parse(file.as_bytes()).unwrap();
         assert_eq!((cues[0].start, cues[0].end), (1.0, 3.0));
         assert_eq!(cues[1].start, 3.0);
-        assert!(cues[2].start >= cues[1].end && cues[2].end > cues[2].start, "{cues:?}");
+        assert!(
+            cues[2].start >= cues[1].end && cues[2].end > cues[2].start,
+            "{cues:?}"
+        );
         let said = words(&cues);
-        assert!(said.windows(2).all(|pair| pair[1].start >= pair[0].start), "words never go back");
+        assert!(
+            said.windows(2).all(|pair| pair[1].start >= pair[0].start),
+            "words never go back"
+        );
     }
 
     #[test]
@@ -412,14 +481,22 @@ mod tests {
     fn words_share_the_cues_time_by_their_letters_and_each_ends_where_the_next_begins() {
         let cues = parse(b"1\n00:00:10,000 --> 00:00:14,000\nI am unbelievably happy\n").unwrap();
         let said = words(&cues);
-        let read: Vec<(&str, f64, f64)> = said.iter().map(|w| (w.text.as_str(), w.start, w.end)).collect();
+        let read: Vec<(&str, f64, f64)> = said
+            .iter()
+            .map(|w| (w.text.as_str(), w.start, w.end))
+            .collect();
         // Letters 1, 2, 12, 5 of 20.
         assert_eq!(read[0], ("I", 10.0, 10.2));
         assert_eq!(read[1], ("am", 10.2, 10.6));
         assert_eq!(read[3].2, 14.0);
-        assert!((read[2].2 - read[2].1) > 2.0 * (read[1].2 - read[1].1), "a long word gets a longer time: {read:?}");
+        assert!(
+            (read[2].2 - read[2].1) > 2.0 * (read[1].2 - read[1].1),
+            "a long word gets a longer time: {read:?}"
+        );
         assert!(read.windows(2).all(|pair| pair[0].2 == pair[1].1));
-        assert!(said.iter().all(|word| word.confidence == 1.0 && !word.doubtful()));
+        assert!(said
+            .iter()
+            .all(|word| word.confidence == 1.0 && !word.doubtful()));
     }
 
     #[test]
@@ -435,15 +512,34 @@ mod tests {
     #[test]
     fn a_utf8_file_with_a_damaged_byte_is_still_utf8_and_a_latin1_file_is_still_latin1() {
         // A Hindi file with one bad byte in the middle of a line keeps its Devanagari (the damaged byte is lost), and is not turned into Latin-1.
-        let mut hindi = "1\n00:00:01,000 --> 00:00:03,000\nमैं बहुत खुश हूँ और आज बहुत अच्छा दिन है\n".as_bytes().to_vec();
+        let mut hindi = "1\n00:00:01,000 --> 00:00:03,000\nमैं बहुत खुश हूँ और आज बहुत अच्छा दिन है\n"
+            .as_bytes()
+            .to_vec();
         let at = hindi.len() - 20;
         hindi[at] = 0xFF;
         let said = words(&parse(&hindi).unwrap());
-        assert!(said.iter().filter(|word| super::super::hindi::has_devanagari(&word.text)).count() >= 8, "{said:?}");
-        assert!(said.iter().all(|word| !word.text.contains('Ã') && !word.text.contains('à')), "no Latin-1 nonsense: {said:?}");
+        assert!(
+            said.iter()
+                .filter(|word| super::super::hindi::has_devanagari(&word.text))
+                .count()
+                >= 8,
+            "{said:?}"
+        );
+        assert!(
+            said.iter()
+                .all(|word| !word.text.contains('Ã') && !word.text.contains('à')),
+            "no Latin-1 nonsense: {said:?}"
+        );
         // A Latin-1 file with several accents has no valid letters above 127 at all.
-        let latin1: Vec<u8> = "1\n00:00:01,000 --> 00:00:02,000\nSeñor Müller dit « bonjour » à l'été\n".chars().map(|c| c as u8).collect();
-        assert_eq!(lines(&parse(&latin1).unwrap()[0]), "Señor Müller dit « bonjour » à l'été");
+        let latin1: Vec<u8> =
+            "1\n00:00:01,000 --> 00:00:02,000\nSeñor Müller dit « bonjour » à l'été\n"
+                .chars()
+                .map(|c| c as u8)
+                .collect();
+        assert_eq!(
+            lines(&parse(&latin1).unwrap()[0]),
+            "Señor Müller dit « bonjour » à l'été"
+        );
     }
 
     #[test]
@@ -456,7 +552,11 @@ mod tests {
         assert!(message(&[0u8; 100]).contains("not text"));
         let broken = "1\n00:00:01,000 --> 00:00:02,000\nok\n\n2\nxx --> yy\nbad\n\n3\nxx --> yy\nbad\n\n4\nxx --> yy\nbad\n";
         let problem = Problem::of(&parse(broken.as_bytes()).unwrap_err());
-        assert!(problem.message.contains("badly damaged") && problem.message.contains("3 of its 4"), "{}", problem.message);
+        assert!(
+            problem.message.contains("badly damaged") && problem.message.contains("3 of its 4"),
+            "{}",
+            problem.message
+        );
         assert_eq!(problem.code, Code::BadInput);
         assert!(problem.fix.unwrap().contains("subtitle file"));
         // A few damaged lines among good ones are skipped.
@@ -467,17 +567,39 @@ mod tests {
     #[test]
     fn the_subtitles_are_checked_against_the_length_of_the_video() {
         let cues = |from: f64, to: f64| {
-            vec![Cue { start: from, end: from + 2.0, lines: vec!["a".into()] }, Cue { start: to - 2.0, end: to, lines: vec!["b".into()] }]
+            vec![
+                Cue {
+                    start: from,
+                    end: from + 2.0,
+                    lines: vec!["a".into()],
+                },
+                Cue {
+                    start: to - 2.0,
+                    end: to,
+                    lines: vec!["b".into()],
+                },
+            ]
         };
         // They cover it, with a little to spare at either end.
         assert_eq!(fit(&cues(1.0, 595.0), 600.0).unwrap(), None);
         assert_eq!(fit(&cues(1.0, 620.0), 600.0).unwrap(), None);
         // They go on far past the end: another cut. Refused, in plain words.
         let problem = Problem::of(&fit(&cues(1.0, 900.0), 600.0).unwrap_err());
-        assert!(problem.message.contains("15:00") && problem.message.contains("10:00") && problem.message.contains("longer cut"), "{}", problem.message);
+        assert!(
+            problem.message.contains("15:00")
+                && problem.message.contains("10:00")
+                && problem.message.contains("longer cut"),
+            "{}",
+            problem.message
+        );
         // They stop early or start late: used, and the part with no words is said.
         let early = fit(&cues(1.0, 200.0), 600.0).unwrap().unwrap();
-        assert!(early.contains("stop at 3:20") && early.contains("until 10:00") && early.contains("last 6:40"), "{early}");
+        assert!(
+            early.contains("stop at 3:20")
+                && early.contains("until 10:00")
+                && early.contains("last 6:40"),
+            "{early}"
+        );
         let late = fit(&cues(300.0, 600.0), 600.0).unwrap().unwrap();
         assert!(late.contains("start at 5:00"), "{late}");
         // A video of unknown length is not judged.
@@ -489,10 +611,28 @@ mod tests {
 
     #[test]
     fn times_are_read_in_every_form_a_file_writes_them() {
-        for (text, seconds) in [("00:00:01,000", 1.0), ("01:02:03.5", 3723.5), ("1:02", 62.0), ("00:01.250", 1.25), ("0:0:7", 7.0), (" 00:00:02,5 ", 2.5)] {
+        for (text, seconds) in [
+            ("00:00:01,000", 1.0),
+            ("01:02:03.5", 3723.5),
+            ("1:02", 62.0),
+            ("00:01.250", 1.25),
+            ("0:0:7", 7.0),
+            (" 00:00:02,5 ", 2.5),
+        ] {
             assert_eq!(time_of(text), Some(seconds), "{text}");
         }
-        for text in ["", "12", "a:b", "00:00:01,x", "1:2:3:4", "-1:00", "1:inf", "1:2.3.4", "1::2", ":30"] {
+        for text in [
+            "",
+            "12",
+            "a:b",
+            "00:00:01,x",
+            "1:2:3:4",
+            "-1:00",
+            "1:inf",
+            "1:2.3.4",
+            "1::2",
+            ":30",
+        ] {
             assert_eq!(time_of(text), None, "{text}");
         }
     }
