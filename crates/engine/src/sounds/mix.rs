@@ -76,21 +76,10 @@ fn on_video(covered: &[Span], lead: Option<(f64, f64)>) -> Vec<Span> {
     };
     let in_lead = covered
         .iter()
-        .map(|span| Span {
-            start: span.start.max(at),
-            end: span.end.min(at + seconds),
-        })
+        .map(|span| Span { start: span.start.max(at), end: span.end.min(at + seconds) })
         .filter(|span| span.end > span.start)
-        .map(|span| Span {
-            start: span.start - at,
-            end: span.end - at,
-        });
-    in_lead
-        .chain(covered.iter().map(|span| Span {
-            start: span.start + seconds,
-            end: span.end + seconds,
-        }))
-        .collect()
+        .map(|span| Span { start: span.start - at, end: span.end - at });
+    in_lead.chain(covered.iter().map(|span| Span { start: span.start + seconds, end: span.end + seconds })).collect()
 }
 
 /// What was written: how many sounds are in the track and how loud it came out.
@@ -164,22 +153,14 @@ fn silencer(covered: &[Span]) -> String {
 /// How long the clip's voice fades out at its end, in seconds: a short fade, so that it does not click against the silence after it, or the longer one a
 /// style asks for (a gaming clip's sound fades out over a fifth of a second).
 fn closing_fade(clip: &ClipFile) -> f64 {
-    clip.recipe
-        .as_ref()
-        .and_then(|recipe| recipe.ending.audio_fade)
-        .unwrap_or(0.012)
+    clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012)
 }
 
 /// The voice of the clip, as `voice` in a filter graph that reads the source sound from its start at the first kept part:
 /// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter. With a `lead` (see [`lead_place`])
 /// the voice of the video has a copy of that stretch of the levelled voice in front, faded in and out a little; the level is the clip's, so the lead is
 /// as loud as the same words are in the clip.
-fn voice_filter(
-    clip: &ClipFile,
-    level: &str,
-    covered: &[Span],
-    lead: Option<(f64, f64)>,
-) -> String {
+fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f64, f64)>) -> String {
     let origin = clip.kept[0].start;
     let parts = clip.kept.len();
     let leading = lead.is_some();
@@ -249,10 +230,7 @@ fn voice_filter(
             (seconds - LEAD_FADE).max(0.0)
         ));
         let closing = closing_fade(clip).min(clip.seconds());
-        graph.push(format!(
-            "[whole]afade=t=out:st={:.3}:d={closing:.3}[closed]",
-            (clip.seconds() - closing).max(0.0)
-        ));
+        graph.push(format!("[whole]afade=t=out:st={:.3}:d={closing:.3}[closed]", (clip.seconds() - closing).max(0.0)));
         graph.push("[lead][closed]concat=n=2:v=0:a=1[voice]".to_string());
     }
     graph.join(";")
@@ -280,15 +258,7 @@ fn tame_end(sound: &Path, seconds: f64, dir: &Path) -> Result<f64> {
     ])?;
     // Against the clip up to the ending: the ending's own loudness would otherwise pull the whole up with it.
     let head = dir.join("head.wav");
-    ffmpeg(&[
-        "-t",
-        &format!("{from:.3}"),
-        "-i",
-        &text(sound),
-        "-c:a",
-        "pcm_f32le",
-        &text(&head),
-    ])?;
+    ffmpeg(&["-t", &format!("{from:.3}"), "-i", &text(sound), "-c:a", "pcm_f32le", &text(&head)])?;
     let (whole, _) = loudness(&head)?;
     let (end, _) = loudness(&tail)?;
     // Silence measures as -70 or less, and that is nothing to put down.
@@ -616,8 +586,7 @@ fn mix_inner(
                 // moment of the clip is what played there without a lead (when the song has that much before its start; else it comes up to that late).
                 let mut setting = setting.clone();
                 setting.offset = (setting.offset - clip.lead_seconds()).max(0.0);
-                let (samples, report) =
-                    music::make(&file, &setting, &heard, clip.video_seconds() + tail)?;
+                let (samples, report) = music::make(&file, &setting, &heard, clip.video_seconds() + tail)?;
                 write_wav(&bed_wav, &samples)?;
                 layers.push(bed_wav);
                 Some(report)
@@ -899,22 +868,7 @@ mod tests {
         let folder = scratch("sounds-tame-end");
         let swell = folder.join("swell.wav");
         // Eight quiet seconds, then two loud ones: the source's music coming up at the end.
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=220:duration=8",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=330:duration=2",
-            "-filter_complex",
-            "[0:a]volume=0.05[a];[1:a]volume=0.6[b];[a][b]concat=n=2:v=0:a=1",
-            "-ar",
-            "48000",
-            &text(&swell),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=8", "-f", "lavfi", "-i", "sine=frequency=330:duration=2", "-filter_complex", "[0:a]volume=0.05[a];[1:a]volume=0.6[b];[a][b]concat=n=2:v=0:a=1", "-ar", "48000", &text(&swell)]).unwrap();
         let (whole_before, _) = loudness(&swell).unwrap();
         let down = tame_end(&swell, 10.0, &folder).unwrap();
         assert!(down > 5.0, "put down by {down} dB");
@@ -923,24 +877,10 @@ mod tests {
         ffmpeg(&["-ss", "8", "-t", "2", "-i", &text(&swell), &text(&tail)]).unwrap();
         let (end, _) = loudness(&tail).unwrap();
         let (whole, _) = loudness(&swell).unwrap();
-        assert!(
-            end - whole < 6.0,
-            "ending {end}, whole {whole} (was {whole_before})"
-        );
+        assert!(end - whole < 6.0, "ending {end}, whole {whole} (was {whole_before})");
         // An even clip is not touched.
         let even = folder.join("even.wav");
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=220:duration=10",
-            "-af",
-            "volume=0.1",
-            "-ar",
-            "48000",
-            &text(&even),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=10", "-af", "volume=0.1", "-ar", "48000", &text(&even)]).unwrap();
         assert_eq!(tame_end(&even, 10.0, &folder).unwrap(), 0.0);
     }
 
@@ -1015,24 +955,12 @@ mod tests {
     }
 
     #[test]
-    fn a_style_can_ask_for_the_sound_to_fade_out_over_a_fifth_of_a_second_at_the_end_and_without_it_the_cut_is_only_kept_from_clicking(
-    ) {
+    fn a_style_can_ask_for_the_sound_to_fade_out_over_a_fifth_of_a_second_at_the_end_and_without_it_the_cut_is_only_kept_from_clicking() {
         let folder = scratch("sounds-ending-fade");
         let Some(source) = voice_file(&folder) else {
             return;
         };
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=330:duration=20",
-            "-af",
-            "volume=0.3",
-            "-ar",
-            "48000",
-            &text(&source),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:duration=20", "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
         let (mut clip, library) = (clip(), Library::starter().unwrap());
         clip.sounds.cues.clear();
         clip.parts[0].start = 1.0;
@@ -1045,24 +973,12 @@ mod tests {
         let samples = samples_of(&plain);
         // Nine seconds kept: the last 20 ms are as loud as the rest but for the click-free 12 ms fade.
         assert!(level(&samples, 8.95, 8.99) > 0.5 * level(&samples, 4.0, 5.0));
-        clip.recipe = Some(
-            serde_json::from_value(
-                serde_json::json!({"name": "gaming_seam", "ending": {"audio_fade": 0.2}}),
-            )
-            .unwrap(),
-        );
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "gaming_seam", "ending": {"audio_fade": 0.2}})).unwrap());
         let faded = folder.join("faded.wav");
         mix(&clip, &library, &source, &faded, &Censor::none()).unwrap();
         let samples = samples_of(&faded);
-        let (loud, middle, last) = (
-            level(&samples, 4.0, 5.0),
-            level(&samples, 8.85, 8.9),
-            level(&samples, 8.97, 9.0),
-        );
-        assert!(
-            middle < 0.8 * loud && middle > 0.3 * loud,
-            "{middle} against {loud}"
-        );
+        let (loud, middle, last) = (level(&samples, 4.0, 5.0), level(&samples, 8.85, 8.9), level(&samples, 8.97, 9.0));
+        assert!(middle < 0.8 * loud && middle > 0.3 * loud, "{middle} against {loud}");
         assert!(last < 0.12 * loud, "{last} against {loud}");
     }
 
@@ -1365,58 +1281,31 @@ mod tests {
     }
 
     #[test]
-    fn over_an_end_card_the_music_plays_on_alone_and_fades_out_while_the_voice_ends_with_the_clip()
-    {
+    fn over_an_end_card_the_music_plays_on_alone_and_fades_out_while_the_voice_ends_with_the_clip() {
         let folder = scratch("sounds-music-card");
         let Some(source) = voice_file(&folder) else {
             return;
         };
         let bed = folder.join("bed.wav");
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=110:duration=6",
-            "-ar",
-            "48000",
-            &text(&bed),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=110:duration=6", "-ar", "48000", &text(&bed)]).unwrap();
         let (mut clip, library) = (clip(), Library::starter().unwrap());
         clip.sounds.on = false;
         clip.parts[0].start = 1.0;
         let mut music = crate::clips::Music::new(bed.to_string_lossy());
         music.fade_out_ms = 1500;
         clip.set_music(music).unwrap();
-        let mut recipe: crate::clips::Recipe = serde_json::from_value(
-            serde_json::json!({"name": "x", "ending": {"card": {"seconds": 2.0, "text": "@me"}}}),
-        )
-        .unwrap();
+        let mut recipe: crate::clips::Recipe = serde_json::from_value(serde_json::json!({"name": "x", "ending": {"card": {"seconds": 2.0, "text": "@me"}}})).unwrap();
         recipe.ending.card.as_mut().unwrap().fade_in = 0.0;
-        let without = mix_for_export(
-            &clip,
-            &library,
-            &source,
-            &folder.join("plain.wav"),
-            &Censor::none(),
-        )
-        .unwrap();
+        let without = mix_for_export(&clip, &library, &source, &folder.join("plain.wav"), &Censor::none()).unwrap();
         clip.recipe = Some(recipe);
         let out = folder.join("card.wav");
         let mixed = mix_for_export(&clip, &library, &source, &out, &Censor::none()).unwrap();
         // 9 s of clip and a 2 s card: the sound is 11 s, as long as the picture.
         let samples = samples_of(&out);
-        assert!(
-            (samples.len() as f64 / 48000.0 - 11.0).abs() < 0.01,
-            "{}",
-            samples.len()
-        );
+        assert!((samples.len() as f64 / 48000.0 - 11.0).abs() < 0.01, "{}", samples.len());
         let power = |from: f64, to: f64| {
             let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
-            part.iter()
-                .map(|s| (f64::from(*s) / 32768.0).powi(2))
-                .sum::<f64>()
-                / part.len() as f64
+            part.iter().map(|s| (f64::from(*s) / 32768.0).powi(2)).sum::<f64>() / part.len() as f64
         };
         // The 220 Hz voice is over at 9 s: the card has music (110 Hz) alone, and it fades out to nothing at the very end.
         assert!(power(9.2, 9.8) > 1e-5, "music over the card");
@@ -1424,14 +1313,7 @@ mod tests {
         assert!(mixed.bed.is_some() && without.bed.is_some());
         // Without a card nothing changes: 9 s.
         clip.recipe = None;
-        mix_for_export(
-            &clip,
-            &library,
-            &source,
-            &folder.join("nocard.wav"),
-            &Censor::none(),
-        )
-        .unwrap();
+        mix_for_export(&clip, &library, &source, &folder.join("nocard.wav"), &Censor::none()).unwrap();
         assert!((samples_of(&folder.join("nocard.wav")).len() as f64 / 48000.0 - 9.0).abs() < 0.01);
     }
 
@@ -1614,21 +1496,12 @@ mod tests {
     /// 3 s into the clip.
     fn leading() -> ClipFile {
         let mut clip = clip();
-        clip.kept = vec![Span {
-            start: 1.0,
-            end: 21.0,
-        }];
+        clip.kept = vec![Span { start: 1.0, end: 21.0 }];
         clip.cuts.clear();
         clip.parts[0].start = 1.0;
         clip.sounds.cues = vec![SoundCue::new(4.0, "impact", CueSource::Auto)];
-        clip.recipe = Some(
-            serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap(),
-        );
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: 8.0,
-            end: 14.0,
-            by: crate::clips::MomentBy::Manual,
-        });
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 8.0, end: 14.0, by: crate::clips::MomentBy::Manual });
         clip
     }
 
@@ -1645,8 +1518,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_of_the_sound_is_a_slice_of_the_clips_own_voice_in_front_of_it_and_the_join_makes_no_click(
-    ) {
+    fn the_lead_of_the_sound_is_a_slice_of_the_clips_own_voice_in_front_of_it_and_the_join_makes_no_click() {
         let folder = scratch("sounds-lead");
         let Some(source) = voice_file(&folder) else {
             return;
@@ -1660,53 +1532,25 @@ mod tests {
         mix(&clip, &library, &source, &without, &Censor::none()).unwrap();
         let (with, without) = (samples_of(&with), samples_of(&without));
         // 6 s longer, and everything after the lead is the clip's sound as it was (the level is the clip's).
-        assert!(
-            (with.len() as f64 / 48000.0 - 26.0).abs() < 0.01,
-            "{}",
-            with.len()
-        );
+        assert!((with.len() as f64 / 48000.0 - 26.0).abs() < 0.01, "{}", with.len());
         assert!((without.len() as f64 / 48000.0 - 20.0).abs() < 0.01);
         let shift = (6.0 * 48000.0) as usize;
-        assert!(with[shift..]
-            .iter()
-            .zip(&without)
-            .all(|(a, b)| (i32::from(*a) - i32::from(*b)).abs() <= 2));
+        assert!(with[shift..].iter().zip(&without).all(|(a, b)| (i32::from(*a) - i32::from(*b)).abs() <= 2));
         // The first 6 s are the clip's seconds 7.0 to 13.0, but for the 10 ms fades at each end.
         let slice = (7.0 * 48000.0) as usize;
         let lead = &with[..shift];
         let clip_part = &without[slice..slice + shift];
         let faded = (0.011 * 48000.0) as usize;
-        assert!(lead[faded..shift - faded]
-            .iter()
-            .zip(&clip_part[faded..shift - faded])
-            .all(|(a, b)| (i32::from(*a) - i32::from(*b)).abs() <= 2));
-        assert!(
-            lead[faded..shift - faded]
-                .iter()
-                .any(|sample| sample.abs() > 1000),
-            "the slice has something in it"
-        );
+        assert!(lead[faded..shift - faded].iter().zip(&clip_part[faded..shift - faded]).all(|(a, b)| (i32::from(*a) - i32::from(*b)).abs() <= 2));
+        assert!(lead[faded..shift - faded].iter().any(|sample| sample.abs() > 1000), "the slice has something in it");
         // It starts and ends on a fade, so that it does not click against the silence before it or the clip after it.
-        assert!(
-            lead[..10].iter().all(|sample| sample.abs() < 300)
-                && lead[shift - 10..].iter().all(|sample| sample.abs() < 300)
-        );
-        let steepest = |samples: &[i16]| {
-            samples
-                .windows(2)
-                .map(|pair| (i32::from(pair[1]) - i32::from(pair[0])).abs())
-                .max()
-                .unwrap()
-        };
-        assert!(
-            steepest(&with[shift - 480..shift + 480]) as f64
-                <= steepest(&without[..48000]) as f64 * 1.2 + 2.0
-        );
+        assert!(lead[..10].iter().all(|sample| sample.abs() < 300) && lead[shift - 10..].iter().all(|sample| sample.abs() < 300));
+        let steepest = |samples: &[i16]| samples.windows(2).map(|pair| (i32::from(pair[1]) - i32::from(pair[0])).abs()).max().unwrap();
+        assert!(steepest(&with[shift - 480..shift + 480]) as f64 <= steepest(&without[..48000]) as f64 * 1.2 + 2.0);
     }
 
     #[test]
-    fn a_moment_that_reaches_the_end_of_the_clip_is_not_faded_out_in_the_lead_but_the_clip_still_ends_on_its_fade(
-    ) {
+    fn a_moment_that_reaches_the_end_of_the_clip_is_not_faded_out_in_the_lead_but_the_clip_still_ends_on_its_fade() {
         let folder = scratch("sounds-lead-ending");
         let Some(source) = voice_file(&folder) else {
             return;
@@ -1714,17 +1558,8 @@ mod tests {
         // The moment is the clip's last 6 s (15.0 to 21.0 s of the source), and the style fades the sound out over 0.2 s at the end, as a gaming clip's does.
         let (mut clip, library) = (leading(), Library::starter().unwrap());
         clip.sounds.cues.clear();
-        clip.recipe = Some(
-            serde_json::from_value(
-                serde_json::json!({"name": "x", "best_first": true, "ending": {"audio_fade": 0.2}}),
-            )
-            .unwrap(),
-        );
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: 15.0,
-            end: 21.0,
-            by: crate::clips::MomentBy::Manual,
-        });
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true, "ending": {"audio_fade": 0.2}})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 15.0, end: 21.0, by: crate::clips::MomentBy::Manual });
         assert_eq!(lead_place(&clip), Some((14.0, 6.0)));
         let (with, plain) = (folder.join("with.wav"), folder.join("plain.wav"));
         mix(&clip, &library, &source, &with, &Censor::none()).unwrap();
@@ -1735,31 +1570,12 @@ mod tests {
         let rate = 48000.0;
         let shift = (6.0 * rate) as usize;
         // The lead's last stretch before its own short fade (5.82 to 5.90 s) is as loud as the clip is at the same place, the 14.0 + 5.82 s of the clip.
-        let loud = |samples: &[i16], from: f64, to: f64| {
-            samples[(from * rate) as usize..(to * rate) as usize]
-                .iter()
-                .map(|s| f64::from(*s).powi(2))
-                .sum::<f64>()
-                .sqrt()
-        };
-        let (in_lead, in_clip) = (
-            loud(&with, 5.82, 5.90),
-            loud(&plain, 14.0 + 5.82, 14.0 + 5.90),
-        );
-        assert!(
-            in_lead > 0.0 && in_lead > in_clip * 0.9 && in_lead < in_clip * 1.1,
-            "{in_lead} against {in_clip}"
-        );
+        let loud = |samples: &[i16], from: f64, to: f64| samples[(from * rate) as usize..(to * rate) as usize].iter().map(|s| f64::from(*s).powi(2)).sum::<f64>().sqrt();
+        let (in_lead, in_clip) = (loud(&with, 5.82, 5.90), loud(&plain, 14.0 + 5.82, 14.0 + 5.90));
+        assert!(in_lead > 0.0 && in_lead > in_clip * 0.9 && in_lead < in_clip * 1.1, "{in_lead} against {in_clip}");
         // The clip itself ends on the fade: its last 0.1 s is a fraction of what it is without one.
         let end = with.len();
-        let (closed, open) = (
-            loud(&with, end as f64 / rate - 0.1, end as f64 / rate - 0.02),
-            loud(
-                &plain,
-                plain.len() as f64 / rate - 0.1,
-                plain.len() as f64 / rate - 0.02,
-            ),
-        );
+        let (closed, open) = (loud(&with, end as f64 / rate - 0.1, end as f64 / rate - 0.02), loud(&plain, plain.len() as f64 / rate - 0.1, plain.len() as f64 / rate - 0.02));
         assert!(closed < open * 0.5, "{closed} against {open}");
         assert!(with.len() > shift);
     }
@@ -1773,49 +1589,14 @@ mod tests {
         assert_eq!(placed, 1);
         let frame = |seconds: f64| (seconds * f64::from(RATE)) as usize * 2;
         assert!(track[..frame(9.0)].iter().all(|sample| *sample == 0.0));
-        assert!(track[frame(9.0)..frame(9.3)]
-            .iter()
-            .any(|sample| *sample != 0.0));
-        assert_eq!(
-            track.len() / 2,
-            (26.0 * f64::from(RATE)).ceil() as usize + 1
-        );
+        assert!(track[frame(9.0)..frame(9.3)].iter().any(|sample| *sample != 0.0));
+        assert_eq!(track.len() / 2, (26.0 * f64::from(RATE)).ceil() as usize + 1);
         // The covered stretches of the clip, on the video's clock: those of the moment are in the lead too.
         let (at, seconds) = lead_place(&clip).unwrap();
         assert_eq!((at, seconds), (7.0, 6.0));
-        let covered = [
-            Span {
-                start: 6.0,
-                end: 6.5,
-            },
-            Span {
-                start: 7.5,
-                end: 8.0,
-            },
-            Span {
-                start: 9.0,
-                end: 9.8,
-            },
-        ];
-        let moved: Vec<(f64, f64)> = on_video(&covered, Some((at, seconds)))
-            .iter()
-            .map(|span| {
-                (
-                    (span.start * 1e6).round() / 1e6,
-                    (span.end * 1e6).round() / 1e6,
-                )
-            })
-            .collect();
-        assert_eq!(
-            moved,
-            [
-                (0.5, 1.0),
-                (2.0, 2.8),
-                (12.0, 12.5),
-                (13.5, 14.0),
-                (15.0, 15.8)
-            ]
-        );
+        let covered = [Span { start: 6.0, end: 6.5 }, Span { start: 7.5, end: 8.0 }, Span { start: 9.0, end: 9.8 }];
+        let moved: Vec<(f64, f64)> = on_video(&covered, Some((at, seconds))).iter().map(|span| ((span.start * 1e6).round() / 1e6, (span.end * 1e6).round() / 1e6)).collect();
+        assert_eq!(moved, [(0.5, 1.0), (2.0, 2.8), (12.0, 12.5), (13.5, 14.0), (15.0, 15.8)]);
         assert_eq!(on_video(&covered, None), covered);
     }
 
@@ -1830,72 +1611,34 @@ mod tests {
         clip.sounds.on = false;
         // The moment is 0.8 s before the word "was" and 6 s long, so the word is in it.
         let word = clip.words[3].clone();
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: word.start - 0.8,
-            end: word.start + 5.2,
-            by: crate::clips::MomentBy::Manual,
-        });
+        clip.best_moment = Some(crate::clips::BestMoment { start: word.start - 0.8, end: word.start + 5.2, by: crate::clips::MomentBy::Manual });
         assert!(clip.lead().is_some());
         let out = folder.join("bleep.wav");
-        mix_for_export(
-            &clip,
-            &library,
-            &source,
-            &out,
-            &Censor::new(SwearMode::StarBleep, vec!["was".into()]),
-        )
-        .unwrap();
+        mix_for_export(&clip, &library, &source, &out, &Censor::new(SwearMode::StarBleep, vec!["was".into()])).unwrap();
         let heard = wav_left(&out);
         let (in_lead, in_clip) = (0.8 + 0.02, 6.0 + (word.start - 1.0) + 0.02);
         let length = word.end - word.start - 0.04;
-        let part = |from: f64| {
-            heard[(from * 48000.0) as usize..((from + length) * 48000.0) as usize].to_vec()
-        };
+        let part = |from: f64| heard[(from * 48000.0) as usize..((from + length) * 48000.0) as usize].to_vec();
         for (place, from) in [("lead", in_lead), ("clip", in_clip)] {
             let tone = part(from);
-            let crossings = tone
-                .windows(2)
-                .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
-                .count() as f64;
-            assert!(
-                (crossings / length - 2000.0).abs() < 200.0,
-                "{place}: {crossings}"
-            );
+            let crossings = tone.windows(2).filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0)).count() as f64;
+            assert!((crossings / length - 2000.0).abs() < 200.0, "{place}: {crossings}");
             assert!(rms(&tone) > 0.05, "{place}");
         }
     }
 
     #[test]
-    fn a_song_runs_unbroken_under_the_lead_and_the_clip_and_starts_as_much_earlier_in_the_song_as_the_lead_is_long(
-    ) {
+    fn a_song_runs_unbroken_under_the_lead_and_the_clip_and_starts_as_much_earlier_in_the_song_as_the_lead_is_long() {
         let folder = scratch("sounds-lead-song");
         let Some(source) = voice_file(&folder) else {
             return;
         };
         // A steady voice and a song whose height rises with its time (a tone at 110 Hz, one twentieth of its time high): where it is is how high it is.
         let steady = folder.join("steady.wav");
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=330:duration=25",
-            "-af",
-            "volume=0.3",
-            "-ar",
-            "48000",
-            &text(&steady),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:duration=25", "-af", "volume=0.3", "-ar", "48000", &text(&steady)]).unwrap();
         drop(source);
         let song = folder.join("song.wav");
-        ffmpeg(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=0.05*t*sin(2*PI*110*t):d=30:s=48000:c=stereo",
-            &text(&song),
-        ])
-        .unwrap();
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.05*t*sin(2*PI*110*t):d=30:s=48000:c=stereo", &text(&song)]).unwrap();
         let (mut clip, library) = (leading(), Library::starter().unwrap());
         clip.sounds.cues.clear();
         let mut music = crate::clips::Music::new(song.to_string_lossy());
@@ -1906,38 +1649,19 @@ mod tests {
         clip.recipe.as_mut().unwrap().best_first = false;
         mix_for_export(&clip, &library, &steady, &without, &Censor::none()).unwrap();
         let (with, without) = (samples_of(&with), samples_of(&without));
-        assert!(
-            (with.len() as f64 / 48000.0 - 26.0).abs() < 0.01
-                && (without.len() as f64 / 48000.0 - 20.0).abs() < 0.01
-        );
+        assert!((with.len() as f64 / 48000.0 - 26.0).abs() < 0.01 && (without.len() as f64 / 48000.0 - 20.0).abs() < 0.01);
         // What plays at a moment of the clip is what played there without the lead: the song is at the same place in it (within a few percent).
         // (The two are not equally loud, since the lead is more voice for the level to be set against: a little over half a decibel here. What matters is that
         // it is the same everywhere: a song that started at the same place in the song, the lead's length too late, would be 14% too high at 3 s and 9% at 10 s.)
         let ratios: Vec<f64> = [3.0, 6.0, 10.0]
             .iter()
-            .map(|at| {
-                height_of(&with, 6.0 + at, 6.0 + at + 0.5, 110.0)
-                    / height_of(&without, *at, *at + 0.5, 110.0)
-            })
+            .map(|at| height_of(&with, 6.0 + at, 6.0 + at + 0.5, 110.0) / height_of(&without, *at, *at + 0.5, 110.0))
             .collect();
-        let (least, most) = (
-            ratios.iter().copied().fold(f64::MAX, f64::min),
-            ratios.iter().copied().fold(0.0, f64::max),
-        );
-        assert!(
-            most - least < 0.01 && (0.9..1.15).contains(&least),
-            "{ratios:?}"
-        );
+        let (least, most) = (ratios.iter().copied().fold(f64::MAX, f64::min), ratios.iter().copied().fold(0.0, f64::max));
+        assert!(most - least < 0.01 && (0.9..1.15).contains(&least), "{ratios:?}");
         // And it does not stop at the join: across it the song is as high as just before and just after, and rising.
-        let (before, across, after) = (
-            height_of(&with, 5.5, 5.9, 110.0),
-            height_of(&with, 5.8, 6.2, 110.0),
-            height_of(&with, 6.1, 6.5, 110.0),
-        );
-        assert!(
-            across > 0.8 * before.min(after) && before < after,
-            "{before} {across} {after}"
-        );
+        let (before, across, after) = (height_of(&with, 5.5, 5.9, 110.0), height_of(&with, 5.8, 6.2, 110.0), height_of(&with, 6.1, 6.5, 110.0));
+        assert!(across > 0.8 * before.min(after) && before < after, "{before} {across} {after}");
         // With a song that has less than the lead before the place it starts at, it starts at its beginning and comes up that late.
         let mut early = leading();
         early.sounds.cues.clear();

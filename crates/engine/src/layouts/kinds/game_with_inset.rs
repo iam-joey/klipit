@@ -10,9 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{
-    made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
-};
+use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 use super::facecam_above_gameplay::{game_crop_and_panel, trimmed};
 use crate::clips::Shape;
 
@@ -47,65 +45,35 @@ fn fit_inset(view: &View, layout: &dyn Layout, inset: Inset) -> Result<Fit, Reas
         return Err(Reason::TooSmall);
     }
     // With the padding of a card the pictures are as much narrower, and start that far down.
-    let (left, wide) = (
-        f64::from(view.settings.zones.inset),
-        picture_width(&view.settings.zones),
-    );
-    let (game_crop, game_panel) = game_crop_and_panel(
-        &camera,
-        view,
-        Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP),
-    );
+    let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+    let (game_crop, game_panel) = game_crop_and_panel(&camera, view, Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP));
     // What of the camera is shown, and how big it is on the frame.
     let (crop, size) = match inset {
         Inset::Box => {
-            let height = (INSET_WIDTH * border.height / border.width)
-                .min(INSET_TALLEST)
-                .round();
-            (
-                trimmed(&camera, height * border.width / INSET_WIDTH),
-                (INSET_WIDTH, height),
-            )
+            let height = (INSET_WIDTH * border.height / border.width).min(INSET_TALLEST).round();
+            (trimmed(&camera, height * border.width / INSET_WIDTH), (INSET_WIDTH, height))
         }
         Inset::Window => {
             let diameter = f64::from(view.settings.shapes.window.diameter);
-            (
-                window_crop(&camera, view.settings.shapes.window.face_share),
-                (diameter, diameter),
-            )
+            (window_crop(&camera, view.settings.shapes.window.face_share), (diameter, diameter))
         }
     };
     // On the side of the frame the camera is on in the source, in the bottom corner of the game; the game's own subtitles are at the bottom, so the
     // inset goes to the top corner instead when the clip has some.
     let at_left = border.centre().0 < view.width / 2.0;
     let place = Area::new(
-        if at_left {
-            game_panel.x + INSET_MARGIN
-        } else {
-            game_panel.right() - size.0 - INSET_MARGIN
-        },
-        if camera.subtitles.is_some() {
-            game_panel.y + INSET_MARGIN
-        } else {
-            game_panel.bottom() - size.1 - INSET_MARGIN
-        },
+        if at_left { game_panel.x + INSET_MARGIN } else { game_panel.right() - size.0 - INSET_MARGIN },
+        if camera.subtitles.is_some() { game_panel.y + INSET_MARGIN } else { game_panel.bottom() - size.1 - INSET_MARGIN },
         size.0,
         size.1,
     );
     let enlargement = (place.width / crop.width).max(wide / game_crop.width);
     let most = view.settings.facecam_above_gameplay.max_enlargement;
     if enlargement > most {
-        return Err(Reason::TooBig {
-            needed: enlargement,
-            most,
-        });
+        return Err(Reason::TooBig { needed: enlargement, most });
     }
     // The face as it lands on the frame (the title and the captions stay off it).
-    let clear = camera
-        .face
-        .map(|face| face.mapped(&crop, &place))
-        .into_iter()
-        .collect();
+    let clear = camera.face.map(|face| face.mapped(&crop, &place)).into_iter().collect();
     let piece = match inset {
         Inset::Box => "face",
         Inset::Window => "window",
@@ -130,12 +98,8 @@ fn window_crop(camera: &Camera, face_share: f64) -> Area {
     };
     let side = (side / 2.0).floor() * 2.0;
     Area::new(
-        (cx - side / 2.0)
-            .clamp(border.x, border.right() - side)
-            .floor(),
-        (cy - FACE_MIDDLE * side)
-            .clamp(border.y, border.bottom() - side)
-            .floor(),
+        (cx - side / 2.0).clamp(border.x, border.right() - side).floor(),
+        (cy - FACE_MIDDLE * side).clamp(border.y, border.bottom() - side).floor(),
         side,
         side,
     )
@@ -149,18 +113,8 @@ fn zones_of(fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
     let wide = CANVAS_WIDTH - 2.0 * side;
     let game = fit.placement["game"];
     Some(Zones {
-        title: Area::new(
-            side,
-            f64::from(zones.top),
-            wide,
-            game.y - f64::from(zones.top) - f64::from(zones.gap),
-        ),
-        captions: Area::new(
-            side,
-            game.bottom() + f64::from(zones.gap),
-            wide,
-            f64::from(settings.facecam_above_gameplay.captions_height),
-        ),
+        title: Area::new(side, f64::from(zones.top), wide, game.y - f64::from(zones.top) - f64::from(zones.gap)),
+        captions: Area::new(side, game.bottom() + f64::from(zones.gap), wide, f64::from(settings.facecam_above_gameplay.captions_height)),
     })
 }
 
@@ -228,8 +182,7 @@ mod tests {
             height: 1080.0,
             focus: None,
             partner: None,
-            third: None,
-            fourth: None,
+            third: None, fourth: None,
             camera,
             allow_zoom: false,
             settings,
@@ -239,24 +192,13 @@ mod tests {
     #[test]
     fn a_camera_taller_than_it_is_wide_is_cut_to_a_band_so_that_the_inset_stays_inside_the_frame() {
         let settings = settings();
-        let tall = Camera {
-            border: Area::new(0.0, 0.0, 200.0, 1000.0),
-            face: Some(Area::new(40.0, 500.0, 100.0, 120.0)),
-            subtitles: None,
-            cutout: false,
-        };
+        let tall = Camera { border: Area::new(0.0, 0.0, 200.0, 1000.0), face: Some(Area::new(40.0, 500.0, 100.0, 120.0)), subtitles: None, cutout: false };
         let fit = GameWithInset.fit(&view(&settings, Some(tall))).unwrap();
         let (inset, crop) = (fit.placement["face"], fit.crops["face"]);
         assert_eq!((inset.width, inset.height), (440.0, 330.0));
         assert!(inset.y >= fit.placement["game"].y, "{inset:?}");
-        assert!(
-            crop.height < tall.border.height && crop.y <= 500.0 && crop.bottom() >= 620.0,
-            "the band holds the face: {crop:?}"
-        );
-        assert!(
-            (crop.width / crop.height - 440.0 / 330.0).abs() < 0.01,
-            "{crop:?}"
-        );
+        assert!(crop.height < tall.border.height && crop.y <= 500.0 && crop.bottom() >= 620.0, "the band holds the face: {crop:?}");
+        assert!((crop.width / crop.height - 440.0 / 330.0).abs() < 0.01, "{crop:?}");
     }
 
     #[test]
@@ -311,8 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_round_window_shows_a_square_of_the_camera_round_the_face_and_sits_in_the_corner_on_the_camera_side(
-    ) {
+    fn the_round_window_shows_a_square_of_the_camera_round_the_face_and_sits_in_the_corner_on_the_camera_side() {
         let settings = settings();
         let camera = Camera {
             border: Area::new(0.0, 700.0, 480.0, 270.0),
@@ -324,10 +265,7 @@ mod tests {
         let (crop, window) = (fit.crops["window"], fit.placement["window"]);
         // Square, inside the camera, with the whole face in it: nothing is made up.
         assert_eq!(crop.width, crop.height);
-        assert!(
-            crop.x >= 0.0 && crop.right() <= 480.0 && crop.y >= 700.0 && crop.bottom() <= 970.0,
-            "{crop:?}"
-        );
+        assert!(crop.x >= 0.0 && crop.right() <= 480.0 && crop.y >= 700.0 && crop.bottom() <= 970.0, "{crop:?}");
         assert_eq!(crop.holds(&camera.face.unwrap()), 1.0);
         assert_eq!((window.width, window.height), (340.0, 340.0));
         assert_eq!(window.x, 24.0);
@@ -337,69 +275,35 @@ mod tests {
         // The face lands inside the window, which the title and captions stay off.
         assert!(window.holds(&fit.clear[0]) > 0.99);
         // The camera on the right puts the window on the right; one with no face seen is cropped round its middle.
-        let right = Camera {
-            border: Area::new(1440.0, 0.0, 480.0, 270.0),
-            face: None,
-            subtitles: None,
-            cutout: false,
-        };
+        let right = Camera { border: Area::new(1440.0, 0.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
         let fit = GameWithWindow.fit(&view(&settings, Some(right))).unwrap();
         assert_eq!(fit.placement["window"].right(), 1080.0 - 24.0);
         assert_eq!(fit.crops["window"], Area::new(1545.0, 0.0, 270.0, 270.0));
-        assert_eq!(
-            GameWithWindow.fit(&view(&settings, None)).unwrap_err(),
-            Reason::NoCamera
-        );
+        assert_eq!(GameWithWindow.fit(&view(&settings, None)).unwrap_err(), Reason::NoCamera);
     }
 
     #[test]
     fn with_padding_the_game_and_the_window_are_inside_the_card_and_a_square_frame_is_refused() {
-        let settings = settings().for_look(crate::layouts::settings::Tuning {
-            room: true,
-            ..crate::layouts::settings::Tuning::of(Shape::Tall)
-        });
-        let camera = Camera {
-            border: Area::new(0.0, 700.0, 480.0, 270.0),
-            face: None,
-            subtitles: None,
-            cutout: false,
-        };
+        let settings = settings().for_look(crate::layouts::settings::Tuning { room: true, ..crate::layouts::settings::Tuning::of(Shape::Tall) });
+        let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
         let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
         let game = fit.placement["game"];
         assert_eq!((game.x, game.width), (54.0, 1080.0 - 108.0));
         assert!(fit.placement["window"].x >= game.x);
         let square = settings.for_look(crate::layouts::settings::Tuning::of(Shape::Square));
-        assert_eq!(
-            GameWithWindow
-                .fit(&view(&square, Some(camera)))
-                .unwrap_err(),
-            Reason::OtherShape
-        );
-        assert_eq!(
-            GameWithInset.fit(&view(&square, Some(camera))).unwrap_err(),
-            Reason::OtherShape
-        );
+        assert_eq!(GameWithWindow.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
+        assert_eq!(GameWithInset.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
     }
 
     #[test]
-    fn with_the_games_own_subtitles_at_the_bottom_the_window_goes_to_the_top_corner_and_the_line_stays_whole(
-    ) {
+    fn with_the_games_own_subtitles_at_the_bottom_the_window_goes_to_the_top_corner_and_the_line_stays_whole() {
         let settings = settings();
-        let camera = Camera {
-            border: Area::new(0.0, 700.0, 480.0, 270.0),
-            face: None,
-            subtitles: Some((500.0, 1300.0)),
-            cutout: false,
-        };
+        let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: Some((500.0, 1300.0)), cutout: false };
         let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
         let (game, window) = (fit.placement["game"], fit.placement["window"]);
         assert_eq!(window.y, game.y + 24.0);
         // The line is in the crop, which is wider than the panel is tall for, so the panel is shorter.
-        assert!(
-            fit.crops["game"].x <= 500.0 && fit.crops["game"].right() >= 1300.0,
-            "{:?}",
-            fit.crops["game"]
-        );
+        assert!(fit.crops["game"].x <= 500.0 && fit.crops["game"].right() >= 1300.0, "{:?}", fit.crops["game"]);
         assert!(game.height < 1380.0);
     }
 }

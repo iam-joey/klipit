@@ -60,20 +60,12 @@ impl Area {
     /// The smallest area that holds both.
     pub fn union(self, other: Area) -> Area {
         let (x, y) = (self.x.min(other.x), self.y.min(other.y));
-        Area::new(
-            x,
-            y,
-            self.right().max(other.right()) - x,
-            self.bottom().max(other.bottom()) - y,
-        )
+        Area::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
     }
 
     /// Whether the two areas share any room (areas that only meet at an edge do not).
     pub fn overlaps(&self, other: &Area) -> bool {
-        self.x < other.right()
-            && other.x < self.right()
-            && self.y < other.bottom()
-            && other.y < self.bottom()
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
     }
 
     /// The share of `other` that lies inside this area, 0 to 1.
@@ -199,10 +191,7 @@ pub fn face_fits(rules: &settings::SpeakerFocus, crop: &Area, face: &Area) -> Re
 
 pub fn not_too_big(most: f64, scale: f64) -> Result<(), Reason> {
     if scale > most {
-        return Err(Reason::TooBig {
-            needed: scale,
-            most,
-        });
+        return Err(Reason::TooBig { needed: scale, most });
     }
     Ok(())
 }
@@ -215,12 +204,7 @@ pub fn not_too_small(rules: &settings::SpeakerFocus, landing: f64) -> Result<(),
 }
 
 /// All three, in that order, for a face shown in `crop` at `scale` times its size in the picture.
-pub fn face_crop_is_fine(
-    rules: &settings::SpeakerFocus,
-    crop: &Area,
-    face: &Area,
-    scale: f64,
-) -> Result<(), Reason> {
+pub fn face_crop_is_fine(rules: &settings::SpeakerFocus, crop: &Area, face: &Area, scale: f64) -> Result<(), Reason> {
     face_fits(rules, crop, face)?;
     not_too_big(rules.max_enlargement, scale)?;
     not_too_small(rules, face.height * scale)
@@ -335,32 +319,15 @@ pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reas
 
 /// The layouts that are frames of a gaming video in Style Studio and nothing else: the chat is not told their names (its list of tools is what it
 /// is for a podcast, and is held to a size), and they are not in the plain menu of layouts.
-pub const GAMING_FRAMES: [&str; 6] = [
-    "gameplay_above_facecam",
-    "game_with_inset",
-    "game_with_window",
-    "game_only",
-    "game_box_with_camera",
-    "camera_band",
-];
+pub const GAMING_FRAMES: [&str; 6] = ["gameplay_above_facecam", "game_with_inset", "game_with_window", "game_only", "game_box_with_camera", "camera_band"];
 
 /// Every layout the engine has.
 pub fn all() -> [&'static dyn Layout; 18] {
     use super::kinds::{
-        band_on_black::BandOnBlack,
-        boxes::{CameraBand, GameBoxWithCamera},
-        cards::{NewsCard, PostCard},
-        facecam_above_gameplay::FacecamAboveGameplay,
-        full_frame_on_blur::FullFrameOnBlur,
-        full_frame_on_dark::FullFrameOnDark,
-        game_only::GameOnly,
-        game_with_inset::{GameWithInset, GameWithWindow},
-        gameplay_above_facecam::GameplayAboveFacecam,
-        grid_of_four::GridOfFour,
-        picture_in_picture::PictureInPicture,
-        side_by_side::SideBySide,
-        speaker_focus::SpeakerFocus,
-        three_up::ThreeUp,
+        band_on_black::BandOnBlack, boxes::{CameraBand, GameBoxWithCamera}, cards::{NewsCard, PostCard}, facecam_above_gameplay::FacecamAboveGameplay,
+        full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
+        game_only::GameOnly, game_with_inset::{GameWithInset, GameWithWindow}, gameplay_above_facecam::GameplayAboveFacecam,
+        grid_of_four::GridOfFour, picture_in_picture::PictureInPicture, side_by_side::SideBySide, speaker_focus::SpeakerFocus, three_up::ThreeUp,
         two_up::TwoUp,
     };
     [
@@ -406,18 +373,13 @@ pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let picture = view
         .focus
         .unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
-    let scale =
-        (picture_width(zones) / picture.width).min((room - stack_extras(zones)) / picture.height);
+    let scale = (picture_width(zones) / picture.width).min((room - stack_extras(zones)) / picture.height);
     let (width, height) = (picture.width * scale, picture.height * scale);
     let stack = height + stack_extras(zones);
-    let mut top = f64::from(zones.top)
-        + (room - stack) / 2.0
-        + f64::from(zones.title_height)
-        + f64::from(zones.gap);
+    let mut top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
     if zones.bare {
         // Nothing is kept under the picture: it is in the middle of the frame, and the title sits above it where the blur is.
-        top = ((canvas_height(zones) - height) / 2.0)
-            .max(f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap));
+        top = ((canvas_height(zones) - height) / 2.0).max(f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap));
     }
     (
         picture,
@@ -458,8 +420,8 @@ pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
         f64::from(zones.gap),
     );
     let title_y = (shown.y - gap - title_height).max(f64::from(zones.top));
-    let captions_y = (shown.bottom() + gap)
-        .min(canvas_height(zones) - f64::from(zones.bottom) - captions_height);
+    let captions_y =
+        (shown.bottom() + gap).min(canvas_height(zones) - f64::from(zones.bottom) - captions_height);
     Zones {
         title: Area::new(side, title_y, wide, title_height),
         captions: Area::new(side, captions_y, wide, captions_height),

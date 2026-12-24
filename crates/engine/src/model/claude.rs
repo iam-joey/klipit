@@ -126,14 +126,7 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     let workdir = paths::private_dir(&paths::home().join("tmp/model"))?;
 
     let pictures = !options.images.is_empty();
-    let mut command = command(
-        &path,
-        &workdir,
-        schema,
-        options.system.as_deref(),
-        model,
-        pictures,
-    );
+    let mut command = command(&path, &workdir, schema, options.system.as_deref(), model, pictures);
     // With pictures the request is one message with the pictures in it (still no tools), and the program answers in lines of JSON, the
     // last of which is the result in the shape `--output-format json` prints.
     let message;
@@ -143,25 +136,15 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     } else {
         prompt
     };
-    let out = run_stoppable(
-        &mut command,
-        Some(input),
-        options.timeout,
-        options.stop.as_ref().map(crate::export::Cancel::flag),
-    )
-    .map_err(|error| match error.downcast_ref::<Problem>() {
-        Some(stopped) if stopped.code == Code::TookTooLong => {
-            Problem::took_too_long("Claude Code", ID)
-                .detail(&stopped.message)
-                .into()
+    let out = run_stoppable(&mut command, Some(input), options.timeout, options.stop.as_ref().map(crate::export::Cancel::flag)).map_err(|error| {
+        match error.downcast_ref::<Problem>() {
+            Some(stopped) if stopped.code == Code::TookTooLong => {
+                Problem::took_too_long("Claude Code", ID).detail(&stopped.message).into()
+            }
+            _ => error.context("Claude Code did not answer"),
         }
-        _ => error.context("Claude Code did not answer"),
     })?;
-    let stdout = if pictures {
-        std::borrow::Cow::Owned(result_line(&out.stdout))
-    } else {
-        std::borrow::Cow::Borrowed(out.stdout.as_str())
-    };
+    let stdout = if pictures { std::borrow::Cow::Owned(result_line(&out.stdout)) } else { std::borrow::Cow::Borrowed(out.stdout.as_str()) };
     log_limit_hints(&stdout);
     // A request costs what it used, whether or not the answer is any good.
     if let Some(usage) = parse_usage(&stdout, model, on_plan()) {
@@ -274,14 +257,7 @@ fn command(
 ) -> Command {
     let mut command = Command::new(path);
     if pictures {
-        command.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]);
+        command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
     } else {
         command.args(["-p", "--output-format", "json"]);
     }
@@ -314,21 +290,11 @@ fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16)
-            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
         out.push(ALPHABET[(n >> 18) as usize & 63] as char);
         out.push(ALPHABET[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHABET[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHABET[n as usize & 63] as char
-        } else {
-            '='
-        });
+        out.push(if chunk.len() > 1 { ALPHABET[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[n as usize & 63] as char } else { '=' });
     }
     out
 }
@@ -338,17 +304,9 @@ fn picture_message(prompt: &str, images: &[std::path::PathBuf]) -> Result<String
     let mut content: Vec<Value> = Vec::new();
     for file in images {
         let bytes = std::fs::read(file).map_err(|error| {
-            Problem::new(
-                Code::BadFile,
-                format!("The picture {} could not be read.", file.display()),
-            )
-            .detail(error.to_string())
+            Problem::new(Code::BadFile, format!("The picture {} could not be read.", file.display())).detail(error.to_string())
         })?;
-        let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-            "image/png"
-        } else {
-            "image/jpeg"
-        };
+        let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
         content.push(serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64(&bytes)}}));
     }
     content.push(serde_json::json!({"type": "text", "text": prompt}));
@@ -361,10 +319,7 @@ fn result_line(stdout: &str) -> String {
     stdout
         .lines()
         .rev()
-        .find(|line| {
-            serde_json::from_str::<Value>(line)
-                .is_ok_and(|value| value.get("type").and_then(Value::as_str) == Some("result"))
-        })
+        .find(|line| serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("type").and_then(Value::as_str) == Some("result")))
         .unwrap_or(stdout)
         .to_string()
 }
@@ -383,21 +338,17 @@ pub fn parse_envelope(stdout: &str) -> Result<Value> {
     {
         if is_usage_limit(&envelope, text) {
             let resets = limit_reset(text, crate::library::now());
-            return Err(Problem::plan_limit("Claude Code", ID, resets.as_deref())
-                .detail(text)
-                .into());
+            return Err(Problem::plan_limit("Claude Code", ID, resets.as_deref()).detail(text).into());
         }
         if is_overloaded(&envelope, text) {
             return Err(Problem::overloaded("Claude Code", ID).detail(text).into());
         }
         if is_signed_out(&envelope, text) {
-            return Err(
-                Problem::new(Code::NotSignedIn, "Claude Code is not signed in.")
-                    .fix("Sign in to Claude Code, then try again.")
-                    .about(ID)
-                    .detail(text)
-                    .into(),
-            );
+            return Err(Problem::new(Code::NotSignedIn, "Claude Code is not signed in.")
+                .fix("Sign in to Claude Code, then try again.")
+                .about(ID)
+                .detail(text)
+                .into());
         }
         let said = if text.is_empty() {
             "no details given"
@@ -445,25 +396,15 @@ fn is_overloaded(envelope: &Value, text: &str) -> bool {
 fn is_signed_out(envelope: &Value, text: &str) -> bool {
     let text = text.to_lowercase();
     envelope.get("api_error_status").and_then(Value::as_u64) == Some(401)
-        || [
-            "not logged in",
-            "please run /login",
-            "invalid api key",
-            "authentication_error",
-            "oauth token has expired",
-        ]
-        .iter()
-        .any(|phrase| text.contains(phrase))
+        || ["not logged in", "please run /login", "invalid api key", "authentication_error", "oauth token has expired"]
+            .iter()
+            .any(|phrase| text.contains(phrase))
 }
 
 /// When a plan's limit comes back, from what Claude Code said, as the end of "The limit resets …": "at 3pm", or "in about 2 hours"
 /// when it gave a Unix time (`…limit reached|1700000000`). `None` when it did not say.
 fn limit_reset(text: &str, now: i64) -> Option<String> {
-    if let Some(at) = text
-        .rsplit('|')
-        .next()
-        .and_then(|tail| tail.trim().parse::<i64>().ok())
-    {
+    if let Some(at) = text.rsplit('|').next().and_then(|tail| tail.trim().parse::<i64>().ok()) {
         let secs = at - now;
         return match secs {
             ..=0 => None,
@@ -473,11 +414,7 @@ fn limit_reset(text: &str, now: i64) -> Option<String> {
     }
     let lower = text.to_lowercase();
     let after = &text[lower.find("resets")? + "resets".len()..];
-    let when: String = after
-        .trim_start()
-        .chars()
-        .take_while(|c| !matches!(c, '·' | '|' | '\n' | '.'))
-        .collect();
+    let when: String = after.trim_start().chars().take_while(|c| !matches!(c, '·' | '|' | '\n' | '.')).collect();
     let when = when.trim();
     let when = when.strip_prefix("at ").unwrap_or(when).trim();
     (!when.is_empty() && when.len() <= 40).then(|| format!("at {when}"))
@@ -556,8 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn base64_pads_and_a_request_with_pictures_has_no_tools_and_one_message_with_the_pictures_first(
-    ) {
+    fn base64_pads_and_a_request_with_pictures_has_no_tools_and_one_message_with_the_pictures_first() {
         assert_eq!(base64(b""), "");
         assert_eq!(base64(b"f"), "Zg==");
         assert_eq!(base64(b"fo"), "Zm8=");
@@ -569,30 +505,13 @@ mod tests {
         let line = picture_message("what is it", &[file]).unwrap();
         assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
         let value: Value = serde_json::from_str(line.trim()).unwrap();
-        let content = value
-            .pointer("/message/content")
-            .unwrap()
-            .as_array()
-            .unwrap();
+        let content = value.pointer("/message/content").unwrap().as_array().unwrap();
         assert_eq!(content[0]["source"]["media_type"], "image/jpeg");
         assert_eq!(content[1]["text"], "what is it");
         assert!(picture_message("x", &[folder.join("missing.jpg")]).is_err());
-        let command = command(
-            Path::new("claude"),
-            Path::new("."),
-            &json!({}),
-            None,
-            "sonnet",
-            true,
-        );
-        let args: Vec<String> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            args.windows(2).any(|pair| pair == ["--tools", ""])
-                && args.contains(&"stream-json".to_string())
-        );
+        let command = command(Path::new("claude"), Path::new("."), &json!({}), None, "sonnet", true);
+        let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|pair| pair == ["--tools", ""]) && args.contains(&"stream-json".to_string()));
         let out = "{\"type\":\"system\"}\n{\"type\":\"result\",\"result\":\"{}\",\"structured_output\":{\"a\":1}}\n";
         assert_eq!(parse_envelope(&result_line(out)).unwrap()["a"], 1);
         // The last result wins, a stream that ends with no result is what was printed (and fails as a reply that cannot be read), and one with no
@@ -716,38 +635,18 @@ mod tests {
         }
         let said = |stdout: &str| Problem::of(&parse_envelope(stdout).unwrap_err());
         let plain = said(r#"{"is_error":true,"result":"You've hit your limit · resets 3pm"}"#);
-        assert_eq!(
-            plain.message,
-            "Your Claude Code plan has hit its usage limit."
-        );
+        assert_eq!(plain.message, "Your Claude Code plan has hit its usage limit.");
         assert!(plain.fix.unwrap().contains("resets at 3pm"));
-        assert!(
-            said(r#"{"is_error":true,"api_error_status":429,"result":"Too many"}"#)
-                .fix
-                .unwrap()
-                .contains("within hours")
-        );
+        assert!(said(r#"{"is_error":true,"api_error_status":429,"result":"Too many"}"#).fix.unwrap().contains("within hours"));
     }
 
     #[test]
     fn says_when_the_limit_comes_back_when_it_can_be_told() {
-        assert_eq!(
-            limit_reset("Claude AI usage limit reached|1700007200", 1_700_000_000).as_deref(),
-            Some("in about 2 hours")
-        );
-        assert_eq!(
-            limit_reset("limit reached|1700001000", 1_700_000_000).as_deref(),
-            Some("in about 17 minutes")
-        );
+        assert_eq!(limit_reset("Claude AI usage limit reached|1700007200", 1_700_000_000).as_deref(), Some("in about 2 hours"));
+        assert_eq!(limit_reset("limit reached|1700001000", 1_700_000_000).as_deref(), Some("in about 17 minutes"));
         assert_eq!(limit_reset("limit reached|1699999000", 1_700_000_000), None);
-        assert_eq!(
-            limit_reset("You've hit your limit · resets 3pm (Europe/London)", 0).as_deref(),
-            Some("at 3pm (Europe/London)")
-        );
-        assert_eq!(
-            limit_reset("You've hit your limit · resets at 11:30am", 0).as_deref(),
-            Some("at 11:30am")
-        );
+        assert_eq!(limit_reset("You've hit your limit · resets 3pm (Europe/London)", 0).as_deref(), Some("at 3pm (Europe/London)"));
+        assert_eq!(limit_reset("You've hit your limit · resets at 11:30am", 0).as_deref(), Some("at 11:30am"));
         assert_eq!(limit_reset("Too many requests", 0), None);
     }
 
@@ -755,10 +654,7 @@ mod tests {
     fn overloaded_and_signed_out_are_told_apart_from_a_refusal() {
         let said = |stdout: &str| Problem::of(&parse_envelope(stdout).unwrap_err());
         let busy = said(r#"{"is_error":true,"api_error_status":529,"result":"Overloaded"}"#);
-        assert_eq!(
-            (busy.code, busy.message.as_str()),
-            (Code::ServiceDown, "Claude Code is overloaded right now.")
-        );
+        assert_eq!((busy.code, busy.message.as_str()), (Code::ServiceDown, "Claude Code is overloaded right now."));
         for stdout in [
             r#"{"is_error":true,"result":"Invalid API key · Please run /login"}"#,
             r#"{"is_error":true,"api_error_status":401,"result":"x"}"#,

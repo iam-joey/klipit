@@ -458,12 +458,7 @@ impl ClipFile {
     }
 
     /// The places [`ClipFile::cut_range`] changes (the kept parts and the cuts between them), for an edit that makes more changes in the same step.
-    pub(crate) fn cut_places(
-        &self,
-        start: f64,
-        end: f64,
-        reason: CutReason,
-    ) -> Result<Vec<(String, Option<Value>)>> {
+    pub(crate) fn cut_places(&self, start: f64, end: f64, reason: CutReason) -> Result<Vec<(String, Option<Value>)>> {
         if !(start.is_finite() && end.is_finite()) || end <= start {
             return Err(bad("A cut must end after it starts."));
         }
@@ -631,20 +626,11 @@ mod tests {
             }
             effect
         };
-        for good in [
-            flash(None, None),
-            flash(Some(json!("fade")), None),
-            flash(Some(json!("cut")), Some(json!(2))),
-        ] {
+        for good in [flash(None, None), flash(Some(json!("fade")), None), flash(Some(json!("cut")), Some(json!(2)))] {
             clip.add_effect(good).unwrap();
             clip.undo().unwrap();
         }
-        for bad in [
-            flash(Some(json!("dissolve")), None),
-            flash(Some(json!("cut")), Some(json!(0))),
-            flash(Some(json!("cut")), Some(json!(9))),
-            flash(Some(json!("cut")), Some(json!(1.5))),
-        ] {
+        for bad in [flash(Some(json!("dissolve")), None), flash(Some(json!("cut")), Some(json!(0))), flash(Some(json!("cut")), Some(json!(9))), flash(Some(json!("cut")), Some(json!(1.5)))] {
             assert!(clip.add_effect(bad).is_err());
         }
         assert!(clip.effects.is_empty());

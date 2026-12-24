@@ -17,23 +17,12 @@ const PICTURES: [(&str, &[u8]); 1] = [(HEAD, include_bytes!("art/head.png"))];
 /// The file of the picture `name` in the home folder `home`, written there if it is not.
 pub fn file(home: &Path, name: &str) -> Result<PathBuf> {
     let path = home.join(FOLDER).join(name);
-    let bytes = PICTURES
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map(|(_, bytes)| *bytes)
-        .ok_or_else(|| anyhow::anyhow!("\"{name}\" is not a picture of the app's"))?;
-    if !path
-        .metadata()
-        .is_ok_and(|found| found.len() == bytes.len() as u64)
-    {
+    let bytes = PICTURES.iter().find(|(known, _)| *known == name).map(|(_, bytes)| *bytes).ok_or_else(|| anyhow::anyhow!("\"{name}\" is not a picture of the app's"))?;
+    if !path.metadata().is_ok_and(|found| found.len() == bytes.len() as u64) {
         std::fs::create_dir_all(home.join(FOLDER))?;
         // (Under a name of this call's own: two may want the picture at once.)
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let partial = path.with_extension(format!(
-            "{}-{}.part",
-            std::process::id(),
-            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let partial = path.with_extension(format!("{}-{}.part", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::write(&partial, bytes)?;
         std::fs::rename(&partial, &path)?;
     }
@@ -42,14 +31,8 @@ pub fn file(home: &Path, name: &str) -> Result<PathBuf> {
 
 /// Puts back the picture at `path` when it is one of the app's own (a file of that name in an `art` folder) and is not there. Any other path is left alone.
 pub fn restore(path: &Path) {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let in_art = path
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|folder| folder == FOLDER);
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let in_art = path.parent().and_then(Path::file_name).is_some_and(|folder| folder == FOLDER);
     if in_art && !path.is_file() {
         if let Some(home) = path.parent().and_then(Path::parent) {
             let _ = file(home, name);

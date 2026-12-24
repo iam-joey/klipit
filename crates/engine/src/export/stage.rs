@@ -46,16 +46,8 @@ pub const SHARPEN: &str = "unsharp=5:5:0.7:5:5:0.0";
 /// The filters that make a blurred background out of a copy of the whole picture, from the picture to the frame: the middle of the picture in
 /// the shape of the frame (`crop` is that shape as width and twice its height), made `shrunk` small, blurred, made `to` the frame's size again, and black
 /// under the picture from `plain_from` down (with `None` the blurred copy fills the whole frame). The caller labels the ends.
-pub fn blurred(
-    crop: (u32, u32),
-    shrunk: (u32, u32),
-    radius: u32,
-    to: (u32, u32),
-    plain_from: Option<u32>,
-) -> String {
-    let floor = plain_from
-        .map(|from| format!(",drawbox=x=0:y={from}:w=iw:h=ih-{from}:color=black:t=fill"))
-        .unwrap_or_default();
+pub fn blurred(crop: (u32, u32), shrunk: (u32, u32), radius: u32, to: (u32, u32), plain_from: Option<u32>) -> String {
+    let floor = plain_from.map(|from| format!(",drawbox=x=0:y={from}:w=iw:h=ih-{from}:color=black:t=fill")).unwrap_or_default();
     format!(
         "crop='min(iw,trunc(ih*{}/{})*2)':ih,scale={}:{}:flags=bilinear,boxblur={radius}:1,scale={}:{}:flags=bicubic{floor}",
         crop.0, crop.1, shrunk.0, shrunk.1, to.0, to.1
@@ -78,11 +70,7 @@ pub struct Frame<'a> {
 /// `0xrrggbb` for a colour written `#rgb` or `#rrggbb`, which is how ffmpeg is told it.
 fn colour(text: &str) -> String {
     let hex = text.trim_start_matches('#');
-    let full: String = if hex.len() == 3 {
-        hex.chars().flat_map(|c| [c, c]).collect()
-    } else {
-        hex.to_string()
-    };
+    let full: String = if hex.len() == 3 { hex.chars().flat_map(|c| [c, c]).collect() } else { hex.to_string() };
     format!("0x{full}")
 }
 
@@ -123,18 +111,9 @@ fn mask(label: &str, (w, h): (u32, u32), radius: u32, frame: &Frame) -> String {
 }
 
 /// The background, from nothing to `[{out}]`. `source` is the label of a copy of the whole picture for a blurred background.
-fn background(
-    out: &str,
-    behind: &Background,
-    blur: &Blur,
-    source: Option<&str>,
-    frame: &Frame,
-) -> Vec<String> {
+fn background(out: &str, behind: &Background, blur: &Blur, source: Option<&str>, frame: &Frame) -> Vec<String> {
     let (w, h) = (frame.width, frame.height);
-    let end = format!(
-        "{},setpts=PTS-STARTPTS,format=yuv420p,setsar=1",
-        end_frames(frame.frames)
-    );
+    let end = format!("{},setpts=PTS-STARTPTS,format=yuv420p,setsar=1", end_frames(frame.frames));
     match behind {
         Background::Black => vec![format!("color=c=black:s={w}x{h}:r={},{end}[{out}]", frame.fps_text)],
         Background::Colour { colour: text } => vec![format!("color=c={}:s={w}x{h}:r={},{end}[{out}]", colour(text), frame.fps_text)],
@@ -173,88 +152,37 @@ fn background(
 pub fn backdrop(out: &str, behind: &Background, frame: &Frame) -> Option<Vec<String>> {
     match behind {
         Background::Black | Background::Blur => None,
-        _ => Some(background(
-            out,
-            behind,
-            &Blur {
-                shrink: 1,
-                radius: 0,
-                plain_from: None,
-            },
-            None,
-            frame,
-        )),
+        _ => Some(background(out, behind, &Blur { shrink: 1, radius: 0, plain_from: None }, None, frame)),
     }
 }
 
 /// The filters that put `pieces` on `behind` (`blur` says how a blurred one is made), from the label `[{input}]` (the stretch's picture) to
 /// `[{output}]`. `n` makes the labels its own.
-pub fn compose(
-    n: usize,
-    input: &str,
-    output: &str,
-    pieces: &[Piece],
-    behind: &Background,
-    blur: &Blur,
-    frame: &Frame,
-) -> Vec<String> {
+pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &Background, blur: &Blur, frame: &Frame) -> Vec<String> {
     let blurs = matches!(behind, Background::Blur);
     let copies = pieces.len() + usize::from(blurs);
     let mut graph = Vec::new();
     let labels: Vec<String> = (0..copies).map(|k| format!("i{n}_{k}")).collect();
     // A picture is split once for the pieces that are cut from it: the stretch's own for most, another for the pieces that say so (the background is made from
     // that one when there is one: it is the picture with the 18+ parts blurred).
-    let background_from = pieces
-        .iter()
-        .find_map(|piece| piece.from.as_deref())
-        .unwrap_or(input);
-    let sources: Vec<&str> = pieces
-        .iter()
-        .map(|piece| piece.from.as_deref().unwrap_or(input))
-        .chain(blurs.then_some(background_from))
-        .collect();
+    let background_from = pieces.iter().find_map(|piece| piece.from.as_deref()).unwrap_or(input);
+    let sources: Vec<&str> = pieces.iter().map(|piece| piece.from.as_deref().unwrap_or(input)).chain(blurs.then_some(background_from)).collect();
     let mut seen: Vec<&str> = Vec::new();
     for source in &sources {
         if seen.contains(source) {
             continue;
         }
         seen.push(source);
-        let mine: Vec<&String> = sources
-            .iter()
-            .zip(&labels)
-            .filter(|(from, _)| *from == source)
-            .map(|(_, label)| label)
-            .collect();
-        graph.push(format!(
-            "[{source}]split={}{}",
-            mine.len(),
-            mine.iter()
-                .map(|label| format!("[{label}]"))
-                .collect::<String>()
-        ));
+        let mine: Vec<&String> = sources.iter().zip(&labels).filter(|(from, _)| *from == source).map(|(_, label)| label).collect();
+        graph.push(format!("[{source}]split={}{}", mine.len(), mine.iter().map(|label| format!("[{label}]")).collect::<String>()));
     }
     let canvas = format!("bg{n}");
-    graph.extend(background(
-        &canvas,
-        behind,
-        blur,
-        blurs.then(|| labels[pieces.len()].as_str()),
-        frame,
-    ));
+    graph.extend(background(&canvas, behind, blur, blurs.then(|| labels[pieces.len()].as_str()), frame));
     let mut under = canvas;
     for (k, piece) in pieces.iter().enumerate() {
         let (x, y, w, h) = piece.at;
         let shown = format!("p{n}_{k}");
-        let scaled = format!(
-            "{},scale={w}:{h}:flags={}{}",
-            piece.crop,
-            frame.resize,
-            if piece.sharpen {
-                format!(",{SHARPEN}")
-            } else {
-                String::new()
-            }
-        );
+        let scaled = format!("{},scale={w}:{h}:flags={}{}", piece.crop, frame.resize, if piece.sharpen { format!(",{SHARPEN}") } else { String::new() });
         if piece.radius == 0 {
             graph.push(format!("[{}]{scaled},setsar=1[{shown}]", labels[k]));
         } else {
@@ -265,12 +193,7 @@ pub fn compose(
         // A ring is a white disc a little bigger than the piece, under it.
         if piece.ring > 0 {
             let (rw, rh) = (w + 2 * piece.ring, h + 2 * piece.ring);
-            graph.push(mask(
-                &format!("rm{n}_{k}"),
-                (rw, rh),
-                piece.radius + piece.ring,
-                frame,
-            ));
+            graph.push(mask(&format!("rm{n}_{k}"), (rw, rh), piece.radius + piece.ring, frame));
             graph.push(format!(
                 "color=c=white:s={rw}x{rh}:r={},format=yuva420p,{},setpts=PTS-STARTPTS[rw{n}_{k}]",
                 frame.fps_text,
@@ -285,15 +208,8 @@ pub fn compose(
             under = format!("g{n}_{k}");
         }
         let last = k + 1 == pieces.len();
-        let onto = if last {
-            output.to_string()
-        } else {
-            format!("o{n}_{k}")
-        };
-        graph.push(format!(
-            "[{under}][{shown}]overlay={x}:{y}:format=yuv420{}[{onto}]",
-            if last { ",setsar=1" } else { "" }
-        ));
+        let onto = if last { output.to_string() } else { format!("o{n}_{k}") };
+        graph.push(format!("[{under}][{shown}]overlay={x}:{y}:format=yuv420{}[{onto}]", if last { ",setsar=1" } else { "" }));
         under = onto;
     }
     graph
@@ -309,20 +225,10 @@ pub fn readable(file: &str) -> bool {
 mod tests {
     use super::*;
 
-    const BLUR: Blur = Blur {
-        shrink: 10,
-        radius: 3,
-        plain_from: Some(1340),
-    };
+    const BLUR: Blur = Blur { shrink: 10, radius: 3, plain_from: Some(1340) };
 
     fn frame() -> Frame<'static> {
-        Frame {
-            width: 1080,
-            height: 1350,
-            fps_text: "25",
-            frames: 50,
-            resize: "bicubic",
-        }
+        Frame { width: 1080, height: 1350, fps_text: "25", frames: 50, resize: "bicubic" }
     }
 
     #[test]
@@ -338,81 +244,25 @@ mod tests {
 
     #[test]
     fn a_square_piece_goes_on_a_colour_and_a_rounded_one_is_cut_by_a_mask_worked_out_once() {
-        let piece = |radius| Piece {
-            crop: "crop=100:50:0:0".into(),
-            at: (54, 200, 972, 546),
-            radius,
-            ring: 0,
-            sharpen: false,
-            from: None,
-        };
-        let square = compose(
-            0,
-            "t0",
-            "s0",
-            &[piece(0)],
-            &Background::Colour {
-                colour: "#1f3a5f".into(),
-            },
-            &BLUR,
-            &frame(),
-        )
-        .join(";");
-        assert!(
-            square.contains("color=c=0x1f3a5f:s=1080x1350:r=25")
-                && square.contains("overlay=54:200")
-                && !square.contains("geq"),
-            "{square}"
-        );
-        let round = compose(
-            0,
-            "t0",
-            "s0",
-            &[piece(48)],
-            &Background::Black,
-            &BLUR,
-            &frame(),
-        )
-        .join(";");
-        assert!(
-            round.contains("geq=lum=")
-                && round.contains("loop=loop=-1:size=1")
-                && round.contains("alphamerge"),
-            "{round}"
-        );
+        let piece = |radius| Piece { crop: "crop=100:50:0:0".into(), at: (54, 200, 972, 546), radius, ring: 0, sharpen: false, from: None };
+        let square = compose(0, "t0", "s0", &[piece(0)], &Background::Colour { colour: "#1f3a5f".into() }, &BLUR, &frame()).join(";");
+        assert!(square.contains("color=c=0x1f3a5f:s=1080x1350:r=25") && square.contains("overlay=54:200") && !square.contains("geq"), "{square}");
+        let round = compose(0, "t0", "s0", &[piece(48)], &Background::Black, &BLUR, &frame()).join(";");
+        assert!(round.contains("geq=lum=") && round.contains("loop=loop=-1:size=1") && round.contains("alphamerge"), "{round}");
         assert!(round.ends_with("[s0]") || round.contains("[s0]"), "{round}");
     }
 
     #[test]
     fn a_window_has_a_ring_under_it_and_a_blurred_background_is_made_from_a_copy_of_the_picture() {
-        let window = Piece {
-            crop: "crop=300:300:0:0".into(),
-            at: (680, 1000, 340, 340),
-            radius: 170,
-            ring: 8,
-            sharpen: false,
-            from: None,
-        };
+        let window = Piece { crop: "crop=300:300:0:0".into(), at: (680, 1000, 340, 340), radius: 170, ring: 8, sharpen: false, from: None };
         let graph = compose(1, "t1", "s1", &[window], &Background::Blur, &BLUR, &frame()).join(";");
-        assert!(
-            graph.contains("split=2")
-                && graph.contains("boxblur=3:1")
-                && graph.contains("overlay=672:992"),
-            "{graph}"
-        );
+        assert!(graph.contains("split=2") && graph.contains("boxblur=3:1") && graph.contains("overlay=672:992"), "{graph}");
         assert!(graph.contains("color=c=white:s=356x356"), "{graph}");
     }
 
     #[test]
     fn a_blurred_background_is_made_the_way_it_always_was() {
-        let piece = Piece {
-            crop: "crop=1:1:0:0".into(),
-            at: (0, 0, 10, 10),
-            radius: 0,
-            ring: 0,
-            sharpen: false,
-            from: None,
-        };
+        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false, from: None };
         let graph = compose(0, "t0", "s0", &[piece], &Background::Blur, &BLUR, &frame());
         assert_eq!(
             graph[1],
@@ -422,52 +272,12 @@ mod tests {
 
     #[test]
     fn a_gradient_and_a_picture_of_the_persons_own_are_backgrounds_too() {
-        let piece = Piece {
-            crop: "crop=1:1:0:0".into(),
-            at: (0, 0, 10, 10),
-            radius: 0,
-            ring: 0,
-            sharpen: false,
-            from: None,
-        };
-        let gradient = compose(
-            0,
-            "t0",
-            "s0",
-            &[piece.clone()],
-            &Background::Gradient {
-                from: "#2b1055".into(),
-                to: "#7597de".into(),
-            },
-            &BLUR,
-            &frame(),
-        )
-        .join(";");
-        assert!(
-            gradient.contains("geq=r='43+(117-43)*(X*1080+Y*1350)/(1080*1080+1350*1350)'"),
-            "{gradient}"
-        );
-        let image = compose(
-            0,
-            "t0",
-            "s0",
-            &[piece],
-            &Background::Image {
-                file: "/my pics/a.jpg".into(),
-            },
-            &BLUR,
-            &frame(),
-        )
-        .join(";");
-        assert!(
-            image.contains("movie=filename=/my\\\\ pics/a.jpg")
-                && image.contains("force_original_aspect_ratio=increase,crop=1080:1350"),
-            "{image}"
-        );
+        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false, from: None };
+        let gradient = compose(0, "t0", "s0", &[piece.clone()], &Background::Gradient { from: "#2b1055".into(), to: "#7597de".into() }, &BLUR, &frame()).join(";");
+        assert!(gradient.contains("geq=r='43+(117-43)*(X*1080+Y*1350)/(1080*1080+1350*1350)'"), "{gradient}");
+        let image = compose(0, "t0", "s0", &[piece], &Background::Image { file: "/my pics/a.jpg".into() }, &BLUR, &frame()).join(";");
+        assert!(image.contains("movie=filename=/my\\\\ pics/a.jpg") && image.contains("force_original_aspect_ratio=increase,crop=1080:1350"), "{image}");
         // Scaled and cropped once, then repeated; not scaled again for every frame.
-        assert!(
-            image.find("crop=1080:1350").unwrap() < image.find("loop=loop=-1").unwrap(),
-            "{image}"
-        );
+        assert!(image.find("crop=1080:1350").unwrap() < image.find("loop=loop=-1").unwrap(), "{image}");
     }
 }

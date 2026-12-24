@@ -59,10 +59,7 @@ pub fn of_sentences(voices: &[Voice], sentences: &[super::Sentence]) -> Vec<Opti
     if voices.is_empty() {
         return Vec::new();
     }
-    sentences
-        .iter()
-        .map(|sentence| voice_at(voices, (sentence.start + sentence.end) / 2.0))
-        .collect()
+    sentences.iter().map(|sentence| voice_at(voices, (sentence.start + sentence.end) / 2.0)).collect()
 }
 
 /// Saves the voices in `folder`; nothing is saved when there are none, so that a file left by an earlier run does not outlive its transcript.

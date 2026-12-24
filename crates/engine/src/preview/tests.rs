@@ -99,11 +99,7 @@ fn names(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders {
-            x264: true,
-            videotoolbox: true,
-            hevc_videotoolbox: true,
-        },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -125,11 +121,7 @@ fn bases(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders {
-            x264: true,
-            videotoolbox: true,
-            hevc_videotoolbox: true,
-        },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -256,11 +248,7 @@ fn a_cut_leaves_the_pieces_before_it_and_the_picture_a_piece_is_cut_from_decides
             settings: &settings(),
             size: Size::P540,
             keyframes: &[0],
-            encoders: Encoders {
-                x264: true,
-                videotoolbox: true,
-                hevc_videotoolbox: true,
-            },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         })
         .unwrap()
         .into_iter()
@@ -290,11 +278,7 @@ fn the_effects_of_a_piece_are_on_its_own_clock_and_an_effect_elsewhere_is_not_in
         settings: &settings(),
         size: Size::P540,
         keyframes: &[0],
-        encoders: Encoders {
-            x264: true,
-            videotoolbox: true,
-            hevc_videotoolbox: true,
-        },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap();
     let graph = |piece: &Piece| {
@@ -692,11 +676,7 @@ fn without_x264_the_pieces_are_made_by_the_hardware_encoder_and_join_without_a_s
         settings: &settings,
         size: Size::P540,
         keyframes: &[0, 30],
-        encoders: Encoders {
-            x264: false,
-            videotoolbox: true,
-            hevc_videotoolbox: true,
-        },
+        encoders: Encoders { x264: false, videotoolbox: true, hevc_videotoolbox: true },
     };
     let hardware = match make_look(&material, &Cancel::default()) {
         Ok(made) => made,
@@ -930,12 +910,7 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
     let faded = sound_for(home, &voice, &softly, &picture, &work).unwrap();
     assert_ne!(faded.key, with.key);
     softly.recipe.as_mut().unwrap().ending.audio_fade = Some(0.2);
-    assert_ne!(
-        sound_for(home, &voice, &softly, &picture, &work)
-            .unwrap()
-            .key,
-        faded.key
-    );
+    assert_ne!(sound_for(home, &voice, &softly, &picture, &work).unwrap().key, faded.key);
 
     let settings = settings();
     let material = Material {
@@ -1031,17 +1006,10 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
 /// source: a lead of 150 frames, from frame 225.
 fn leading() -> ClipFile {
     let mut clip = clip();
-    clip.kept = vec![clips::Span {
-        start: 10.0,
-        end: 30.0,
-    }];
+    clip.kept = vec![clips::Span { start: 10.0, end: 30.0 }];
     clip.cuts.clear();
     clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
-    clip.best_moment = Some(clips::BestMoment {
-        start: 18.0,
-        end: 24.0,
-        by: clips::MomentBy::Manual,
-    });
+    clip.best_moment = Some(clips::BestMoment { start: 18.0, end: 24.0, by: clips::MomentBy::Manual });
     clip
 }
 
@@ -1058,11 +1026,7 @@ fn pieces_of(clip: &ClipFile, folder: &Path, list: &CaptionList) -> Vec<(Window,
         settings: &settings(),
         size: Size::P540,
         keyframes: &[0],
-        encoders: Encoders {
-            x264: true,
-            videotoolbox: true,
-            hevc_videotoolbox: true,
-        },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -1077,11 +1041,7 @@ fn the_pieces_of_a_look_with_a_lead_are_the_lead_cut_alone_and_then_the_clip_and
     let on = pieces_of(&leading(), &folder, &list);
     // The lead is its own pieces, from frame 0 to 150; the clip's follow from there to the end, without a gap.
     let (lead, clip): (Vec<_>, Vec<_>) = on.iter().partition(|(window, _, _)| window.from < 150);
-    assert!(
-        lead.len() >= 2 && lead[0].0.from == 0 && lead.last().unwrap().0.to == 150,
-        "{:?}",
-        lead.iter().map(|piece| piece.0).collect::<Vec<_>>()
-    );
+    assert!(lead.len() >= 2 && lead[0].0.from == 0 && lead.last().unwrap().0.to == 150, "{:?}", lead.iter().map(|piece| piece.0).collect::<Vec<_>>());
     assert!(clip[0].0.from == 150 && clip.last().unwrap().0.to == 150 + 500);
     assert!(on.windows(2).all(|pair| pair[0].0.to == pair[1].0.from));
     // The pictures of the clip's pieces are those they were without the lead (the same grid, the same crops, the same file), and the lead's are new:
@@ -1089,23 +1049,11 @@ fn the_pieces_of_a_look_with_a_lead_are_the_lead_cut_alone_and_then_the_clip_and
     let mut off = leading();
     off.recipe.as_mut().unwrap().best_first = false;
     let before = pieces_of(&off, &folder, &list);
-    assert_eq!(
-        clip.iter().map(|piece| piece.1.clone()).collect::<Vec<_>>(),
-        before
-            .iter()
-            .map(|piece| piece.1.clone())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(clip.iter().map(|piece| piece.1.clone()).collect::<Vec<_>>(), before.iter().map(|piece| piece.1.clone()).collect::<Vec<_>>());
     assert_eq!(pieces_of(&off, &folder, &list), before);
     // The video is the lead's frames longer.
-    assert_eq!(
-        video_frames(&leading(), &picture(Path::new("/none/section.mp4"))),
-        150 + 500
-    );
-    assert_eq!(
-        video_frames(&off, &picture(Path::new("/none/section.mp4"))),
-        500
-    );
+    assert_eq!(video_frames(&leading(), &picture(Path::new("/none/section.mp4"))), 150 + 500);
+    assert_eq!(video_frames(&off, &picture(Path::new("/none/section.mp4"))), 500);
 }
 
 #[test]
@@ -1114,10 +1062,7 @@ fn the_opening_is_held_by_the_lead_and_a_vertical_open_is_left_out_of_a_look_wit
     let list = captions(&folder, 540);
     let opened = |kind: serde_json::Value| {
         let mut clip = leading();
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "best_first": true, "opening": kind}))
-                .unwrap(),
-        );
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "opening": kind})).unwrap());
         pieces_of(&clip, &folder, &list)
     };
     // A fade up (21 frames) is drawn on the lead's first piece; the clip's first piece does not hold it.
@@ -1126,10 +1071,7 @@ fn the_opening_is_held_by_the_lead_and_a_vertical_open_is_left_out_of_a_look_wit
     // A vertical open of a few seconds would need two pieces of the lead (or all of it) held: it is left out, so the pieces are the plain ones.
     let vertical = opened(json!({"kind": "vertical_open", "seconds": 2.0, "start_height": 0.05}));
     let plain = pieces_of(&leading(), &folder, &list);
-    assert_eq!(
-        vertical.iter().map(|piece| piece.0).collect::<Vec<_>>(),
-        plain.iter().map(|piece| piece.0).collect::<Vec<_>>()
-    );
+    assert_eq!(vertical.iter().map(|piece| piece.0).collect::<Vec<_>>(), plain.iter().map(|piece| piece.0).collect::<Vec<_>>());
 }
 
 #[test]
@@ -1138,21 +1080,8 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     let video = folder.join("section.mp4");
     let sound_file = folder.join("sound.m4a");
     // 24 seconds of picture (9 to 33 s of the source), and 26 seconds of sound for the video: the lead (6 s) and the clip (20 s).
-    if !ffmpeg_ok(&[
-        "-f",
-        "lavfi",
-        "-i",
-        "testsrc2=size=1920x1080:rate=25:duration=24",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-g",
-        "30",
-        "-pix_fmt",
-        "yuv420p",
-        video.to_str().unwrap(),
-    ]) || !tone_of(&folder, &sound_file, 26.0)
+    if !ffmpeg_ok(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=24", "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", video.to_str().unwrap()])
+        || !tone_of(&folder, &sound_file, 26.0)
     {
         return;
     }
@@ -1161,30 +1090,16 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     // Real (transparent) pictures, so that overlaying them is real: a bar of colour in the lower third and a clear one.
     for n in 0..8 {
         let colour = if n % 2 == 0 { "red@0.6" } else { "black@0.0" };
-        assert!(ffmpeg_ok(&[
-            "-f",
-            "lavfi",
-            "-i",
-            &format!("color=c={colour}:s=540x120,format=rgba,pad=540:960:0:700:color=black@0.0"),
-            "-frames:v",
-            "1",
-            captions_folder.join(format!("{n}.png")).to_str().unwrap()
-        ]));
+        assert!(ffmpeg_ok(&["-f", "lavfi", "-i", &format!("color=c={colour}:s=540x120,format=rgba,pad=540:960:0:700:color=black@0.0"), "-frames:v", "1", captions_folder.join(format!("{n}.png")).to_str().unwrap()]));
     }
     let listed = json!({"width": 540, "frames": list.frames.iter().map(|frame| json!({"start": frame.start, "end": frame.end, "file": frame.file})).collect::<Vec<_>>()});
     std::fs::write(captions_folder.join("list.json"), listed.to_string()).unwrap();
     let mut clip = leading();
-    clip.add_effect(Effect::new(EffectKind::ProgressBar, 10.0, 30.0))
-        .unwrap();
+    clip.add_effect(Effect::new(EffectKind::ProgressBar, 10.0, 30.0)).unwrap();
     let picture = probe(&video, 9.0).unwrap();
     let (settings, work) = (settings(), folder.join("work"));
     std::fs::create_dir_all(&work).unwrap();
-    let sound = Sound {
-        file: sound_file.clone(),
-        key: "sound".into(),
-        kept: true,
-        took: Duration::ZERO,
-    };
+    let sound = Sound { file: sound_file.clone(), key: "sound".into(), kept: true, took: Duration::ZERO };
     let material = Material {
         clip: &clip,
         picture: &picture,
@@ -1201,40 +1116,17 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     let first = make_look(&material, &Cancel::default()).unwrap();
     let counted = |file: &Path| {
         let out = Command::new(crate::intake::media::tool("ffprobe").unwrap())
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-count_frames",
-                "-show_entries",
-                "stream=nb_read_frames,width,height",
-                "-of",
-                "csv=p=0",
-            ])
+            .args(["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,width,height", "-of", "csv=p=0"])
             .arg(file)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    assert_eq!(
-        counted(&first.file),
-        "540,960,650",
-        "the lead's 150 frames and the clip's 500"
-    );
+    assert_eq!(counted(&first.file), "540,960,650", "the lead's 150 frames and the clip's 500");
     let one_pass = folder.join("one-pass.mp4");
     crate::export::render(
         Path::new("/no/such/home"),
-        &crate::export::Inputs {
-            clip: &clip,
-            picture: &picture,
-            captions: Some(&captions_folder),
-            matte: None,
-            sound: &sound_file,
-            out: &one_pass,
-            mode: Mode::Draft,
-            size: Size::P540,
-        },
+        &crate::export::Inputs { clip: &clip, picture: &picture, captions: Some(&captions_folder), matte: None, sound: &sound_file, out: &one_pass, mode: Mode::Draft, size: Size::P540 },
         &Cancel::default(),
         &mut |_| {},
     )
@@ -1245,10 +1137,7 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
         let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
         let db = psnr(&first.file, &one_pass, &trim).expect("ffmpeg measures the two");
         eprintln!("lead: pieces against one pass at {at} s: {db:.1} dB");
-        assert!(
-            db > 40.0,
-            "at {at} s the pieces and the one pass differ: {db} dB"
-        );
+        assert!(db > 40.0, "at {at} s the pieces and the one pass differ: {db} dB");
     }
     // The lead shows what the clip shows at the moment: with the captions and the bar off (they are over the picture and are not the same there), the
     // frames at 0.3 s and at the moment, 8 s into the clip and 6 s into the video, are the same picture.
@@ -1256,16 +1145,7 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     let plain = leading();
     crate::export::render(
         Path::new("/no/such/home"),
-        &crate::export::Inputs {
-            clip: &plain,
-            picture: &picture,
-            captions: None,
-            matte: None,
-            sound: &sound_file,
-            out: &bare,
-            mode: Mode::Draft,
-            size: Size::P540,
-        },
+        &crate::export::Inputs { clip: &plain, picture: &picture, captions: None, matte: None, sound: &sound_file, out: &bare, mode: Mode::Draft, size: Size::P540 },
         &Cancel::default(),
         &mut |_| {},
     )
@@ -1275,9 +1155,6 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
         let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={moment}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
         let db = psnr(&bare, &bare, &trim).expect("ffmpeg measures the two");
         eprintln!("lead against the clip at the moment, {at} s in: {db:.1} dB");
-        assert!(
-            db > 40.0,
-            "the lead is not the moment of the clip at {at} s: {db} dB"
-        );
+        assert!(db > 40.0, "the lead is not the moment of the clip at {at} s: {db} dB");
     }
 }

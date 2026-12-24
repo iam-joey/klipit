@@ -76,12 +76,7 @@ pub fn layout_choices() -> Vec<Choice> {
         id: AUTO.into(),
         label: "Automatic".into(),
     })
-    .chain(
-        slot::all()
-            .iter()
-            .filter(|layout| layout.listed())
-            .map(|layout| choice(layout.name())),
-    )
+    .chain(slot::all().iter().filter(|layout| layout.listed()).map(|layout| choice(layout.name())))
     .collect()
 }
 
@@ -208,14 +203,9 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
         }
     }
     // A frame with the streamer's face in it is not made up for a clip of a stream that has no camera (the clip would be shown whole instead).
-    if built
-        .as_ref()
-        .and_then(|built| built.layout.as_deref())
-        .is_some_and(|layout| CAMERA_LAYOUTS.contains(&layout))
+    if built.as_ref().and_then(|built| built.layout.as_deref()).is_some_and(|layout| CAMERA_LAYOUTS.contains(&layout))
         && crate::gaming::camera::saved(folder).is_some_and(|stream| stream.none)
-        && files
-            .iter()
-            .any(|file| clips::load(file).is_ok_and(|clip| confirmed_camera(&clip).is_none()))
+        && files.iter().any(|file| clips::load(file).is_ok_and(|clip| confirmed_camera(&clip).is_none()))
     {
         return Err(bad(
             "This stream has no streamer camera in it, so a frame with the face in it is not possible.",
@@ -573,18 +563,10 @@ mod tests {
         let home = scratch("adjust-no-camera-home");
         let mut choice = StyleChoice::defaults("gaming");
         choice.set("music", "none");
-        let studio = |choice: &StyleChoice| Restyle {
-            studio: Some(choice.clone()),
-            ..Default::default()
-        };
+        let studio = |choice: &StyleChoice| Restyle { studio: Some(choice.clone()), ..Default::default() };
         // A stream whose camera was looked for and is not there.
         let none = crate::gaming::camera::StreamCamera {
-            camera: crate::gaming::visual::Camera {
-                x: 0.0,
-                y: 0.0,
-                width: 0.2,
-                height: 0.2,
-            },
+            camera: crate::gaming::visual::Camera { x: 0.0, y: 0.0, width: 0.2, height: 0.2 },
             votes: 0,
             probes: 3,
             none: true,
@@ -596,20 +578,11 @@ mod tests {
         let before = clips::load(&file).unwrap();
         for frame in ["split", "flip", "pip"] {
             choice.set("frame", frame);
-            let problem =
-                Problem::of(&restyle(&folder, &home, &studio(&choice), "gaming").unwrap_err());
-            assert!(
-                problem.message.contains("no streamer camera"),
-                "{frame}: {}",
-                problem.message
-            );
+            let problem = Problem::of(&restyle(&folder, &home, &studio(&choice), "gaming").unwrap_err());
+            assert!(problem.message.contains("no streamer camera"), "{frame}: {}", problem.message);
             assert!(problem.fix.unwrap().contains("Game only"));
         }
-        assert_eq!(
-            clips::load(&file).unwrap(),
-            before,
-            "a clip is not touched when the look is refused"
-        );
+        assert_eq!(clips::load(&file).unwrap(), before, "a clip is not touched when the look is refused");
         // The frames that need no camera are fine.
         for frame in ["solo", "centered", "wide"] {
             choice.set("frame", frame);
@@ -665,20 +638,12 @@ mod tests {
         let waiting = studio::catalog()
             .groups()
             .flat_map(|group| group.options.iter().map(move |option| (group, option)))
-            .find(|(_, option)| {
-                !option.is_ready() && option.applies.iter().any(|kind| kind == "podcast")
-            });
+            .find(|(_, option)| !option.is_ready() && option.applies.iter().any(|kind| kind == "podcast"));
         if let Some((group, option)) = waiting {
             let mut waiting = choice.clone();
             waiting.set(&group.id, &option.id);
-            let problem = Problem::of(
-                &restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err(),
-            );
-            assert!(
-                problem.message.starts_with("Not ready yet: "),
-                "{}",
-                problem.message
-            );
+            let problem = Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
+            assert!(problem.message.starts_with("Not ready yet: "), "{}", problem.message);
         }
         assert!(restyle(&folder, &home, &studio(&choice, None), "gaming").is_err());
         let with_layout = Restyle {
@@ -883,24 +848,12 @@ mod tests {
 
     #[cfg(feature = "private-music")]
     #[test]
-    fn music_on_gives_each_clip_with_none_a_song_of_the_folder_and_music_off_takes_them_off_and_the_same_again_changes_nothing(
-    ) {
+    fn music_on_gives_each_clip_with_none_a_song_of_the_folder_and_music_off_takes_them_off_and_the_same_again_changes_nothing() {
         let (folder, files) = folder_with_two_clips("adjust-music");
         let home = scratch("adjust-music-home");
-        crate::music::testing::own_songs(
-            &home,
-            "adjust-music-songs",
-            &[
-                ("one", "One", Some("Ann"), "funny"),
-                ("two", "Two", Some("Bo"), "funny"),
-            ],
-        );
+        crate::music::testing::own_songs(&home, "adjust-music-songs", &[("one", "One", Some("Ann"), "funny"), ("two", "Two", Some("Bo"), "funny")]);
         let beds = || files.clone().map(|file| clips::load(&file).unwrap().music);
-        let written = || {
-            files
-                .clone()
-                .map(|file| std::fs::read_to_string(file).unwrap())
-        };
+        let written = || files.clone().map(|file| std::fs::read_to_string(file).unwrap());
         // Off for clips that have no song: nothing is written.
         let bare = written();
         restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
@@ -910,17 +863,10 @@ mod tests {
             clip: Some("2-other".into()),
             ..music_switch(true)
         };
-        assert_eq!(
-            restyle(&folder, &home, &one, "podcast").unwrap(),
-            None,
-            "the layouts stay as they are"
-        );
+        assert_eq!(restyle(&folder, &home, &one, "podcast").unwrap(), None, "the layouts stay as they are");
         let [first, second] = beds();
         let second = second.unwrap();
-        assert_eq!(
-            (first, second.mood, second.level),
-            (None, Some(music::Mood::Funny), music::Mood::Funny.level())
-        );
+        assert_eq!((first, second.mood, second.level), (None, Some(music::Mood::Funny), music::Mood::Funny.level()));
         // On for all: the clip that has a song keeps it, the other gets the song the video has not used yet.
         restyle(&folder, &home, &music_switch(true), "podcast").unwrap();
         let [first, kept] = beds();
@@ -950,11 +896,7 @@ mod tests {
         let mut first = clips::load(&files[0]).unwrap();
         first.set_music(Music::new("old-song")).unwrap();
         clips::save(&files[0], &first).unwrap();
-        let written = || {
-            files
-                .clone()
-                .map(|file| std::fs::read_to_string(file).unwrap())
-        };
+        let written = || files.clone().map(|file| std::fs::read_to_string(file).unwrap());
         let before = written();
         let with_swears = Restyle {
             swears: Some(SwearMode::StarBleep),
@@ -962,10 +904,7 @@ mod tests {
         };
         let problem = Problem::of(&restyle(&folder, &home, &with_swears, "podcast").unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
-        assert_eq!(
-            problem.message,
-            "There is no song to choose from: no music folder is set, or it has no songs."
-        );
+        assert_eq!(problem.message, "There is no song to choose from: no music folder is set, or it has no songs.");
         assert_eq!(written(), before, "the swear words are not changed either");
         // The clip that has its song already asks for none: on for it alone is done, and changes nothing.
         let one = Restyle {
@@ -981,16 +920,11 @@ mod tests {
 
     #[cfg(feature = "private-music")]
     #[test]
-    fn a_song_given_back_is_as_the_clips_look_had_it_and_a_look_and_the_music_switch_together_are_refused(
-    ) {
+    fn a_song_given_back_is_as_the_clips_look_had_it_and_a_look_and_the_music_switch_together_are_refused() {
         // A look is put on with the songs of the home in use.
         crate::process::with_home("adjust-music-look", || {
             let home = crate::paths::home();
-            crate::music::testing::own_songs(
-                &home,
-                "adjust-music-look-songs",
-                &[("one", "One", Some("Ann"), "funny")],
-            );
+            crate::music::testing::own_songs(&home, "adjust-music-look-songs", &[("one", "One", Some("Ann"), "funny")]);
             let (folder, file) = folder_with_clip("adjust-music-look-video");
             let mut choice = StyleChoice::default();
             choice.set("music", "rise");
@@ -1006,10 +940,7 @@ mod tests {
             restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
             let off = clips::load(&file).unwrap();
             assert!(off.music.is_none());
-            assert_eq!(
-                (&off.recipe, &off.effects, &off.captions),
-                (&styled.recipe, &styled.effects, &styled.captions)
-            );
+            assert_eq!((&off.recipe, &off.effects, &off.captions), (&styled.recipe, &styled.effects, &styled.captions));
             restyle(&folder, &home, &music_switch(true), "podcast").unwrap();
             assert_eq!(clips::load(&file).unwrap().music, Some(bed));
             // Both in one change: the look says the music itself, so it is refused and nothing is written.
@@ -1019,10 +950,7 @@ mod tests {
                 ..look
             };
             let problem = Problem::of(&restyle(&folder, &home, &both, "podcast").unwrap_err());
-            assert_eq!(
-                problem.message,
-                "A look from Style Studio already says whether the clips have music."
-            );
+            assert_eq!(problem.message, "A look from Style Studio already says whether the clips have music.");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
         });
     }
@@ -1036,18 +964,10 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_switch_puts_best_moment_first_on_every_clip_or_takes_it_off_every_clip_and_undo_takes_it_back(
-    ) {
+    fn the_hook_switch_puts_best_moment_first_on_every_clip_or_takes_it_off_every_clip_and_undo_takes_it_back() {
         let (folder, files) = folder_with_two_clips("adjust-hook");
         let home = scratch("adjust-hook-home");
-        let hooks = || {
-            files.clone().map(|file| {
-                clips::load(&file)
-                    .unwrap()
-                    .recipe
-                    .is_some_and(|recipe| recipe.best_first)
-            })
-        };
+        let hooks = || files.clone().map(|file| clips::load(&file).unwrap().recipe.is_some_and(|recipe| recipe.best_first));
         assert_eq!(hooks(), [false, false]);
         // On for every clip, without asking the model: the moment each clip has stays, and a clip with none gets the one the rules choose.
         let mut first = clips::load(&files[0]).unwrap();
@@ -1056,21 +976,11 @@ mod tests {
         clips::save(&files[0], &first).unwrap();
         restyle(&folder, &home, &hook_switch(true), "gaming").unwrap();
         assert_eq!(hooks(), [true, true]);
-        let (one, two) = (
-            clips::load(&files[0]).unwrap(),
-            clips::load(&files[1]).unwrap(),
-        );
-        assert_eq!(
-            one.best_moment.map(|moment| moment.by),
-            Some(clips::MomentBy::Rules)
-        );
+        let (one, two) = (clips::load(&files[0]).unwrap(), clips::load(&files[1]).unwrap());
+        assert_eq!(one.best_moment.map(|moment| moment.by), Some(clips::MomentBy::Rules));
         assert_eq!(two.best_moment, moment);
         // The same again changes nothing: no new step.
-        let steps = || {
-            files
-                .clone()
-                .map(|file| clips::load(&file).unwrap().steps.len())
-        };
+        let steps = || files.clone().map(|file| clips::load(&file).unwrap().steps.len());
         let after_on = steps();
         restyle(&folder, &home, &hook_switch(true), "gaming").unwrap();
         assert_eq!(steps(), after_on);
@@ -1088,9 +998,7 @@ mod tests {
         assert!(undone.recipe.is_some_and(|recipe| recipe.best_first));
         // Only the clip asked for, when one is.
         let one_clip = Restyle {
-            clip: files[0]
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned()),
+            clip: files[0].file_stem().map(|stem| stem.to_string_lossy().into_owned()),
             ..hook_switch(true)
         };
         restyle(&folder, &home, &one_clip, "gaming").unwrap();
@@ -1102,39 +1010,23 @@ mod tests {
             ..hook_switch(false)
         };
         let problem = Problem::of(&restyle(&folder, &home, &both, "gaming").unwrap_err());
-        assert_eq!(
-            problem.message,
-            "A look from Style Studio already says how the clips start."
-        );
+        assert_eq!(problem.message, "A look from Style Studio already says how the clips start.");
         assert_eq!(std::fs::read_to_string(&files[1]).unwrap(), before);
     }
 
     #[test]
-    fn the_blur_switch_turns_the_blur_of_the_18_plus_parts_off_and_on_for_every_clip_that_has_some_and_touches_no_other(
-    ) {
+    fn the_blur_switch_turns_the_blur_of_the_18_plus_parts_off_and_on_for_every_clip_that_has_some_and_touches_no_other() {
         let (folder, files) = folder_with_two_clips("adjust-blur");
         let home = scratch("adjust-blur-home");
         // Only the first clip has 18+ parts.
         let mut first = clips::load(&files[0]).unwrap();
-        first.mature = vec![clips::Mature {
-            start: 10.0,
-            end: 11.0,
-            kind: "nudity".into(),
-            reason: "bare".into(),
-        }];
+        first.mature = vec![clips::Mature { start: 10.0, end: 11.0, kind: "nudity".into(), reason: "bare".into() }];
         clips::save(&files[0], &first).unwrap();
-        let blurs = || {
-            files
-                .clone()
-                .map(|file| clips::load(&file).unwrap().blurs_mature())
-        };
+        let blurs = || files.clone().map(|file| clips::load(&file).unwrap().blurs_mature());
         let written = |file: &PathBuf| std::fs::read_to_string(file).unwrap();
         assert_eq!(blurs(), [true, false]);
         let other = written(&files[1]);
-        let switch = |on: bool| Restyle {
-            blur_mature: Some(on),
-            ..Default::default()
-        };
+        let switch = |on: bool| Restyle { blur_mature: Some(on), ..Default::default() };
         restyle(&folder, &home, &switch(false), "gaming").unwrap();
         assert_eq!(blurs(), [false, false]);
         assert_eq!(clips::load(&files[0]).unwrap().blur_mature, Some(false));
@@ -1152,17 +1044,10 @@ mod tests {
         assert!(undone.undo().unwrap().is_some());
         assert!(undone.blurs_mature());
         // A look from Style Studio does not say whether the 18+ parts are blurred, so both can be given together and the look leaves the blur as it is.
-        let both = Restyle {
-            studio: Some(StyleChoice::defaults("gaming")),
-            blur_mature: Some(true),
-            ..Default::default()
-        };
+        let both = Restyle { studio: Some(StyleChoice::defaults("gaming")), blur_mature: Some(true), ..Default::default() };
         restyle(&folder, &home, &both, "gaming").unwrap();
         assert!(clips::load(&files[0]).unwrap().blurs_mature());
-        let studio_only = Restyle {
-            studio: Some(StyleChoice::defaults("gaming")),
-            ..Default::default()
-        };
+        let studio_only = Restyle { studio: Some(StyleChoice::defaults("gaming")), ..Default::default() };
         restyle(&folder, &home, &switch(false), "gaming").unwrap();
         restyle(&folder, &home, &studio_only, "gaming").unwrap();
         assert_eq!(clips::load(&files[0]).unwrap().blur_mature, Some(false));
@@ -1256,10 +1141,7 @@ mod tests {
     fn the_layout_menu_leaves_out_the_frames_of_a_gaming_video() {
         let choices = layout_choices();
         for name in crate::layouts::slot::GAMING_FRAMES {
-            assert!(
-                !choices.iter().any(|choice| choice.id == name),
-                "{name} is in the plain menu of layouts"
-            );
+            assert!(!choices.iter().any(|choice| choice.id == name), "{name} is in the plain menu of layouts");
         }
     }
 }

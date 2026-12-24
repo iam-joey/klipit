@@ -13,9 +13,8 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 use super::{
-    age_restricted, blocked, download_failed, geo_blocked, gone, kick, link_key, media,
-    no_internet, not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader,
-    Kind, Progress, Step, VideoInfo, Want,
+    age_restricted, blocked, download_failed, geo_blocked, gone, link_key, media, no_internet,
+    kick, not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_cancellable, run_watched, stall, Output};
@@ -40,11 +39,7 @@ const RELEASE: (&str, &str) = ("yt-dlp_linux.zip", "yt-dlp_linux");
 const ARCHIVE: &str = RELEASE.0;
 const ARCHIVE_PROGRAM: &str = RELEASE.1;
 /// The program's file name in its folder: `yt-dlp`, and on Windows `yt-dlp.exe` (a program there is a file with that ending).
-const PROGRAM_FILE: &str = if cfg!(windows) {
-    "yt-dlp.exe"
-} else {
-    "yt-dlp"
-};
+const PROGRAM_FILE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// A site's media links stop working after a few hours, so saved details are
 /// only reused while they are fresh.
@@ -362,19 +357,14 @@ fn add_site_facts(value: &mut Value) -> Result<()> {
     let id = value["id"].as_str().unwrap_or_default().to_string();
     let facts = match value["extractor_key"].as_str() {
         Some("TwitchVod") => twitch::facts(id.strip_prefix('v').unwrap_or(&id)),
-        Some("KickVOD") => value["channel_id"]
-            .as_str()
-            .and_then(|channel| kick::facts(channel, &id)),
+        Some("KickVOD") => value["channel_id"].as_str().and_then(|channel| kick::facts(channel, &id)),
         _ => None,
     };
     let Some((still_on, language)) = facts else {
         return Ok(());
     };
     if still_on {
-        return Err(twitch::live_stream(
-            "This stream is still on, and live streams aren't supported yet.",
-        )
-        .into());
+        return Err(twitch::live_stream("This stream is still on, and live streams aren't supported yet.").into());
     }
     if value["language"].is_null() {
         if let Some(language) = language {
@@ -430,14 +420,7 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
     }
     let mut command = base_command()?;
     command
-        .args([
-            "--no-warnings",
-            "--skip-download",
-            "--write-subs",
-            "--sub-langs",
-            "live_chat",
-            "-o",
-        ])
+        .args(["--no-warnings", "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o"])
         .arg(folder.join("chat"))
         .args(["--"])
         .arg(url);
@@ -535,10 +518,7 @@ fn base_command() -> Result<Command> {
 /// and an old copy stops working. When the app itself is newer than the copy kept here, the app's wins.
 fn binary() -> Result<PathBuf> {
     // A yt-dlp the person names (`CLIPKIT_YTDLP`: a container that has its own, a Linux install from a package) is used as it is, never refreshed.
-    if let Some(named) = std::env::var_os(tools::variable_for(PROGRAM))
-        .map(PathBuf::from)
-        .filter(|named| named.is_file())
-    {
+    if let Some(named) = std::env::var_os(tools::variable_for(PROGRAM)).map(PathBuf::from).filter(|named| named.is_file()) {
         return Ok(named);
     }
     // Parts are downloaded several at a time, and each starts here: only one at a time may set the copy up or refresh it.
@@ -805,9 +785,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     // Timestamps typed into the description by the creator are chapters too, when the site did not read them as such.
     let duration = value["duration"].as_f64().unwrap_or(0.0);
     let chapters = if chapters.is_empty() {
-        value["description"].as_str().map_or_else(Vec::new, |said| {
-            super::chapters::from_description(said, duration)
-        })
+        value["description"].as_str().map_or_else(Vec::new, |said| super::chapters::from_description(said, duration))
     } else {
         chapters
     };
@@ -896,11 +874,7 @@ pub fn classify(stderr: &str) -> Problem {
         gone("Twitch")
     } else if has("not a bot") {
         blocked(&site_name(error.unwrap_or_default()))
-    } else if has("rate-limited")
-        || has("rate limited")
-        || has("too many requests")
-        || has("http error 429")
-    {
+    } else if has("rate-limited") || has("rate limited") || has("too many requests") || has("http error 429") {
         rate_limited(&site_name(error.unwrap_or_default()))
     } else if has("available in your country")
         || has("geo restrict")
@@ -961,22 +935,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn a_chat_replay_that_is_kept_is_given_back_and_a_video_known_to_have_none_is_not_asked_again()
-    {
+    fn a_chat_replay_that_is_kept_is_given_back_and_a_video_known_to_have_none_is_not_asked_again() {
         let folder = scratch("ytdlp-live-chat");
         let never = AtomicBool::new(false);
         // The site said this video has no chat replay: nothing is run, there is none.
         std::fs::write(folder.join(NO_CHAT), "").unwrap();
-        assert_eq!(
-            live_chat("https://youtu.be/x", &folder, &never).unwrap(),
-            None
-        );
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), None);
         // A replay on disk is the replay, whatever was noted before.
         std::fs::write(folder.join("live_chat.json"), "{}").unwrap();
-        assert_eq!(
-            live_chat("https://youtu.be/x", &folder, &never).unwrap(),
-            Some(folder.join("live_chat.json"))
-        );
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), Some(folder.join("live_chat.json")));
         // What is not a link is refused before anything else.
         assert!(live_chat("/Users/you/video.mp4", &folder, &never).is_err());
     }
@@ -989,18 +956,10 @@ mod tests {
         std::fs::write(folder.join(CHAT_FAILED), "").unwrap();
         assert!(chat_failed_lately(&folder));
         // Nothing is run: there is no replay for now, and no error either.
-        assert_eq!(
-            live_chat("https://youtu.be/x", &folder, &never).unwrap(),
-            None
-        );
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), None);
         // A note from two days ago is old.
         let old = SystemTime::now() - Duration::from_secs(2 * 24 * 3600);
-        std::fs::File::options()
-            .write(true)
-            .open(folder.join(CHAT_FAILED))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        std::fs::File::options().write(true).open(folder.join(CHAT_FAILED)).unwrap().set_modified(old).unwrap();
         assert!(!chat_failed_lately(&folder));
     }
 
@@ -1221,38 +1180,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn chapters_typed_into_the_description_are_read_when_the_site_gave_none_and_the_sites_own_win()
-    {
+    fn chapters_typed_into_the_description_are_read_when_the_site_gave_none_and_the_sites_own_win() {
         let typed = json!({
             "id": "abc", "extractor_key": "Youtube", "title": "T", "duration": 900,
             "description": "In this one:\n00:00 - Intro\n05:03 - Why Tigers Are Gentlemen\n08:14 - Tiger vs Lion"
         });
         let info = parse_info(&typed, "https://youtu.be/abc").unwrap();
-        let seen: Vec<(f64, f64, &str)> = info
-            .chapters
-            .iter()
-            .map(|c| (c.start, c.end, c.title.as_str()))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                (0.0, 303.0, "Intro"),
-                (303.0, 494.0, "Why Tigers Are Gentlemen"),
-                (494.0, 900.0, "Tiger vs Lion")
-            ]
-        );
+        let seen: Vec<(f64, f64, &str)> = info.chapters.iter().map(|c| (c.start, c.end, c.title.as_str())).collect();
+        assert_eq!(seen, [(0.0, 303.0, "Intro"), (303.0, 494.0, "Why Tigers Are Gentlemen"), (494.0, 900.0, "Tiger vs Lion")]);
         let given = json!({
             "id": "abc", "extractor_key": "Youtube", "title": "T", "duration": 900,
             "chapters": [{"start_time": 0.0, "end_time": 900.0, "title": "All of it"}],
             "description": "00:00 - Intro\n05:03 - Two\n08:14 - Three"
         });
-        assert_eq!(
-            parse_info(&given, "https://youtu.be/abc")
-                .unwrap()
-                .chapters
-                .len(),
-            1
-        );
+        assert_eq!(parse_info(&given, "https://youtu.be/abc").unwrap().chapters.len(), 1);
     }
 
     #[test]

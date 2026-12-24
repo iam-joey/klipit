@@ -64,9 +64,7 @@ fn pick(song: &Listed, start: f64) -> Pick {
 pub fn for_clip(home: &Path, clip: &ClipFile) -> Option<Card> {
     let music = clip.music.as_ref()?;
     let library = Library::open(home).ok()?;
-    let song = library
-        .mine()
-        .find(|listed| listed.track.id == music.track)?;
+    let song = library.mine().find(|listed| listed.track.id == music.track)?;
     let mood = music
         .mood
         .or_else(|| song.track.moods.first().copied())
@@ -79,9 +77,7 @@ pub fn for_clip(home: &Path, clip: &ClipFile) -> Option<Card> {
     let song_pick = pick(song, (music.offset - lead).max(0.0));
     let backup = super::select::backup_for(&library, song, mood, &clip.id).map(|other| {
         let found = analysis(home, &other.path).ok();
-        let start = found.map_or(0.0, |found| {
-            super::select::offset_for(&found, seconds, peak_of(clip))
-        });
+        let start = found.map_or(0.0, |found| super::select::offset_for(&found, seconds, peak_of(clip)));
         pick(other, (start - lead).max(0.0))
     });
     let peak = clock(peak_seconds);
@@ -107,10 +103,7 @@ fn name(pick: &Pick) -> String {
 }
 
 fn start_line(song_pick: &Pick, drop: Option<f64>, peak: f64) -> String {
-    let (about, start) = (
-        if song_pick.exact { "" } else { "about " },
-        &song_pick.start,
-    );
+    let (about, start) = (if song_pick.exact { "" } else { "about " }, &song_pick.start);
     // Where in the clip the song's big moment plays when it is started there. Within a second of the peak is "on" it; a song cannot start
     // before its start (or so late that it ends before the clip), so its big moment can be too early or too late, which is said plainly.
     let lands = drop.map(|drop| drop - song_pick.start_seconds);
@@ -177,18 +170,9 @@ mod tests {
 
     #[test]
     fn a_big_moment_that_cannot_reach_the_strongest_line_is_said_plainly() {
-        let pick = |start: f64| Pick {
-            title: "T".into(),
-            artist: "A".into(),
-            start: clock(start),
-            start_seconds: start,
-            exact: true,
-        };
+        let pick = |start: f64| Pick { title: "T".into(), artist: "A".into(), start: clock(start), start_seconds: start, exact: true };
         // No drop: just the start.
-        assert_eq!(
-            start_line(&pick(3.0), None, 10.0),
-            "Start the song at 0:03."
-        );
+        assert_eq!(start_line(&pick(3.0), None, 10.0), "Start the song at 0:03.");
         // The drop at 5 s cannot be later than the song's start: it plays at 5 s of a clip whose strongest line is at 34 s.
         let early = start_line(&pick(0.0), Some(5.0), 34.0);
         assert!(early.contains("Start the song at 0:00. Its big moment then lands at 0:05 into the clip, before your strongest line (0:34)."), "{early}");
@@ -197,10 +181,7 @@ mod tests {
         assert!(on.contains("so its big moment lands on your strongest line (0:05 into the clip)"));
         // A drop that would come after the line (the song ends too soon to start earlier).
         let late = start_line(&pick(20.0), Some(40.0), 10.0);
-        assert!(
-            late.contains("lands at 0:20 into the clip, after your strongest line (0:10)."),
-            "{late}"
-        );
+        assert!(late.contains("lands at 0:20 into the clip, after your strongest line (0:10)."), "{late}");
         // A start that is only close to where Instagram has it is "about".
         let mut near = pick(65.0);
         near.exact = false;
@@ -221,74 +202,35 @@ mod tests {
             ],
         );
         let card = for_clip(&home, &clip_with("one", 0.5, -7.0, 12.0)).unwrap();
-        assert_eq!(
-            (
-                card.song.title.as_str(),
-                card.song.artist.as_str(),
-                card.song.start.as_str()
-            ),
-            ("First Song", "Ann", "0:12")
-        );
+        assert_eq!((card.song.title.as_str(), card.song.artist.as_str(), card.song.start.as_str()), ("First Song", "Ann", "0:12"));
         // The backup is another song of the mood by another artist.
         assert_eq!(card.backup.as_ref().unwrap().title, "Third Song");
         assert_eq!(card.volume, 45);
-        assert!(card
-            .text
-            .starts_with("Song: First Song - Ann\nBackup: Third Song - Bo (start at "));
-        assert!(card
-            .text
-            .ends_with("Music volume: about 45%. Keep the original audio at 100%."));
+        assert!(card.text.starts_with("Song: First Song - Ann\nBackup: Third Song - Bo (start at "));
+        assert!(card.text.ends_with("Music volume: about 45%. Keep the original audio at 100%."));
         assert_eq!(card.text.lines().count(), 4);
         // A song with no artist is named by its title; a folder with no other song for it has no backup.
         let alone = for_clip(&home, &clip_with("slow", 0.3, -6.0, 0.0)).unwrap();
         assert!(alone.text.starts_with("Song: Slow One\n"));
         // Nothing else is chill, so the backup comes from the nearest moods, and then any song.
-        assert!(["First Song", "Second Song", "Third Song"]
-            .contains(&alone.backup.as_ref().unwrap().title.as_str()));
+        assert!(["First Song", "Second Song", "Third Song"].contains(&alone.backup.as_ref().unwrap().title.as_str()));
     }
 
     #[test]
-    fn a_clip_that_opens_with_its_best_moment_starts_its_song_that_much_earlier_and_has_its_strongest_line_that_much_later(
-    ) {
+    fn a_clip_that_opens_with_its_best_moment_starts_its_song_that_much_earlier_and_has_its_strongest_line_that_much_later() {
         let home = scratch("card-lead-home");
-        own_songs(
-            &home,
-            "card-lead",
-            &[
-                ("one", "First Song", Some("Ann"), "hype"),
-                ("two", "Second Song", Some("Bo"), "hype"),
-            ],
-        );
+        own_songs(&home, "card-lead", &[("one", "First Song", Some("Ann"), "hype"), ("two", "Second Song", Some("Bo"), "hype")]);
         let mut clip = clip_with("one", 0.5, -7.0, 12.0);
-        clip.kept = vec![crate::clips::Span {
-            start: 10.0,
-            end: 30.0,
-        }];
+        clip.kept = vec![crate::clips::Span { start: 10.0, end: 30.0 }];
         clip.cuts.clear();
         clip.parts[0].start = 10.0;
         let plain = for_clip(&home, &clip).unwrap();
-        assert_eq!(
-            (plain.song.start.as_str(), plain.peak.as_str()),
-            ("0:12", "0:10")
-        );
-        clip.recipe = Some(
-            serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap(),
-        );
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: 20.0,
-            end: 26.0,
-            by: crate::clips::MomentBy::Manual,
-        });
+        assert_eq!((plain.song.start.as_str(), plain.peak.as_str()), ("0:12", "0:10"));
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 26.0, by: crate::clips::MomentBy::Manual });
         let leading = for_clip(&home, &clip).unwrap();
         // The video starts 6 s before the clip: the song starts at 6 s and the strongest line (10 s into the clip) is at 16 s of the video.
-        assert_eq!(
-            (
-                leading.song.start.as_str(),
-                leading.song.start_seconds,
-                leading.peak.as_str()
-            ),
-            ("0:06", 6.0, "0:16")
-        );
+        assert_eq!((leading.song.start.as_str(), leading.song.start_seconds, leading.peak.as_str()), ("0:06", 6.0, "0:16"));
         // A song that is to start less than the lead into the song starts at its beginning.
         clip.music.as_mut().unwrap().offset = 1.0;
         assert_eq!(for_clip(&home, &clip).unwrap().song.start_seconds, 0.0);

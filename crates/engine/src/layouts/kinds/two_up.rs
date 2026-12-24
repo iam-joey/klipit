@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
 use super::super::slot::{
-    above_and_below, canvas_height, face_crop_is_fine, face_fits, not_too_big, picture_width,
-    stack_extras, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH,
+    above_and_below, canvas_height, face_crop_is_fine, face_fits, not_too_big, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
+    Zones, CANVAS_WIDTH,
 };
 
 pub struct TwoUp;
@@ -45,28 +45,14 @@ impl Layout for TwoUp {
 }
 
 /// People one above the other, each in a band of their own: `faces` are shown top to bottom as `names`.
-pub(super) fn stacked_fit(
-    view: &View,
-    faces: &[Area],
-    names: &[&'static str],
-) -> Result<Fit, Reason> {
-    cells_fit(
-        view,
-        faces,
-        names,
-        &bands(&view.settings.zones, faces.len()),
-    )
+pub(super) fn stacked_fit(view: &View, faces: &[Area], names: &[&'static str]) -> Result<Fit, Reason> {
+    cells_fit(view, faces, names, &bands(&view.settings.zones, faces.len()))
 }
 
 /// Each of `faces` cut out of the picture and shown in its cell of the frame (`names` are the pieces). A plan for people cut out of a wide shot
 /// (`Layouts::cutout`) holds to the limits of `Layouts::several`: a face too small for its cell at the most a cut-out is enlarged is shown smaller in it, and
 /// only one that would still land tiny is refused.
-pub(super) fn cells_fit(
-    view: &View,
-    faces: &[Area],
-    names: &[&'static str],
-    cells: &[Area],
-) -> Result<Fit, Reason> {
+pub(super) fn cells_fit(view: &View, faces: &[Area], names: &[&'static str], cells: &[Area]) -> Result<Fit, Reason> {
     let rules = &view.settings.speaker_focus;
     let several = view.settings.cutout.then_some(&view.settings.several);
     let mut crops = BTreeMap::new();
@@ -74,18 +60,8 @@ pub(super) fn cells_fit(
     let mut clear = Vec::new();
     let mut enlargement: f64 = 0.0;
     for ((piece, face), cell) in names.iter().zip(faces).zip(cells) {
-        let aim = if fills(&view.settings.zones) {
-            (FILL_FACE_SHARE, FILL_FACE_MIDDLE)
-        } else {
-            (FACE_SHARE, FACE_MIDDLE)
-        };
-        let crop = crop_for(
-            face,
-            cell,
-            (view.width, view.height),
-            several.map(|limits| limits.max_enlargement),
-            aim,
-        );
+        let aim = if fills(&view.settings.zones) { (FILL_FACE_SHARE, FILL_FACE_MIDDLE) } else { (FACE_SHARE, FACE_MIDDLE) };
+        let crop = crop_for(face, cell, (view.width, view.height), several.map(|limits| limits.max_enlargement), aim);
         let scale = cell.width / crop.width;
         match several {
             Some(limits) => {
@@ -93,9 +69,7 @@ pub(super) fn cells_fit(
                 // The crop is whole pixels, so it can be a hair past the most.
                 not_too_big(limits.max_enlargement * 1.01, scale)?;
                 if face.height * scale < limits.smallest_face {
-                    return Err(Reason::FaceSmall {
-                        landing: face.height * scale,
-                    });
+                    return Err(Reason::FaceSmall { landing: face.height * scale });
                 }
             }
             None => face_crop_is_fine(rules, &crop, face, scale)?,
@@ -127,19 +101,9 @@ pub(super) fn cells_zones(shown: &Area, seams: &[f64], settings: &Layouts) -> Zo
     let (Some(first), Some(last), true) = (seams.first(), seams.last(), fills(zones)) else {
         return above_and_below(shown, zones);
     };
-    let (side, wide) = (
-        f64::from(zones.side),
-        CANVAS_WIDTH - 2.0 * f64::from(zones.side),
-    );
-    let (title_height, captions_height) = (
-        f64::from(zones.title_height),
-        f64::from(zones.captions_height),
-    );
-    let captions_y = if seams.len() > 1 {
-        last - captions_height / 2.0
-    } else {
-        shown.bottom() - f64::from(zones.bottom) - captions_height
-    };
+    let (side, wide) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side));
+    let (title_height, captions_height) = (f64::from(zones.title_height), f64::from(zones.captions_height));
+    let captions_y = if seams.len() > 1 { last - captions_height / 2.0 } else { shown.bottom() - f64::from(zones.bottom) - captions_height };
     Zones {
         title: Area::new(side, first - title_height / 2.0, wide, title_height),
         captions: Area::new(side, captions_y, wide, captions_height),
@@ -148,17 +112,10 @@ pub(super) fn cells_zones(shown: &Area, seams: &[f64], settings: &Layouts) -> Zo
 
 /// The title above a stack of bands and the captions below it (over the seams of a stack that fills the frame).
 pub(super) fn stack_zones(fit: &Fit, names: &[&str], settings: &Layouts) -> Option<Zones> {
-    let placed: Vec<&Area> = names
-        .iter()
-        .map(|name| fit.placement.get(name))
-        .collect::<Option<_>>()?;
+    let placed: Vec<&Area> = names.iter().map(|name| fit.placement.get(name)).collect::<Option<_>>()?;
     let (top, bottom) = (placed.first()?, placed.last()?);
     let both = Area::new(top.x, top.y, top.width, bottom.bottom() - top.y);
-    let seams: Vec<f64> = placed
-        .iter()
-        .skip(1)
-        .map(|band| band.y - BAND_GAP / 2.0)
-        .collect();
+    let seams: Vec<f64> = placed.iter().skip(1).map(|band| band.y - BAND_GAP / 2.0).collect();
     Some(cells_zones(&both, &seams, settings))
 }
 
@@ -170,10 +127,7 @@ pub(super) fn room(zones: &settings::Zones) -> (f64, f64) {
         return (inset, canvas_height(zones) - 2.0 * inset);
     }
     let room = canvas_height(zones) - f64::from(zones.top) - f64::from(zones.bottom);
-    (
-        f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap),
-        room - stack_extras(zones),
-    )
+    (f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap), room - stack_extras(zones))
 }
 
 /// Where the `count` bands are on the frame: one above the other, as tall as the title above and two lines of captions below leave room for (the whole
@@ -191,13 +145,7 @@ fn bands(zones: &settings::Zones, count: usize) -> Vec<Area> {
 
 /// The part of the picture shown in a cell: the cell's shape, as tall as makes the face `share` of its height (its middle at `middle`) and no more than `FACE_WIDE` of its width,
 /// no closer than `most` enlarges it (when given; otherwise the caller checks), centred on the face, and inside the picture.
-fn crop_for(
-    face: &Area,
-    cell: &Area,
-    (width, height): (f64, f64),
-    most: Option<f64>,
-    (share, middle): (f64, f64),
-) -> Area {
+fn crop_for(face: &Area, cell: &Area, (width, height): (f64, f64), most: Option<f64>, (share, middle): (f64, f64)) -> Area {
     let shape = cell.width / cell.height;
     let mut tall = (face.height / share).max(face.width / FACE_WIDE / shape);
     if let Some(most) = most {
@@ -208,11 +156,7 @@ fn crop_for(
     }
     tall = tall.min(height);
     // Whole even pixels: rounded up where the crop is at its closest, so that it is never a hair past the most it may be enlarged.
-    let wide = if most.is_some() {
-        ((tall * shape / 2.0).ceil() * 2.0).min((width / 2.0).floor() * 2.0)
-    } else {
-        (tall * shape / 2.0).floor() * 2.0
-    };
+    let wide = if most.is_some() { ((tall * shape / 2.0).ceil() * 2.0).min((width / 2.0).floor() * 2.0) } else { (tall * shape / 2.0).floor() * 2.0 };
     let tall = (wide / shape).floor().min(height);
     let (cx, cy) = face.centre();
     Area::new(

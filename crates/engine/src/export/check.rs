@@ -109,10 +109,7 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
         problems: Vec::new(),
     };
     let mut wrong = |text: String| report.problems.push(text);
-    let (width, height) = (
-        expected.size.width(),
-        expected.size.frame_height(expected.shape),
-    );
+    let (width, height) = (expected.size.width(), expected.size.frame_height(expected.shape));
     if (report.width, report.height) != (width, height) {
         wrong(format!(
             "The picture is {} x {}, not {width} x {height}.",

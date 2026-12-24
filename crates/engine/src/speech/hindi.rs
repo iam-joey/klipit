@@ -57,22 +57,18 @@ const GAP_SHARE: f64 = 0.2;
 /// The Hindi words that are not also English ones, as Hinglish is typed in Latin letters. All lower case. The ones that
 /// are words of English too ("to", "me", "main", "the") are left out on purpose.
 const ROMAN_WORDS: &[&str] = &[
-    "hai", "hain", "nahi", "nahin", "nhi", "kya", "kyun", "kyunki", "kaise", "kaisa", "kahan",
-    "kab", "kaun", "kitna", "aur", "toh", "ko", "ke", "ki", "ka", "ek", "bhi", "yeh", "ye", "woh",
-    "wo", "vo", "mein", "se", "par", "lekin", "magar", "kuch", "bahut", "bohot", "bhai", "yaar",
-    "matlab", "accha", "achha", "acha", "theek", "thik", "abhi", "jab", "tab", "hum", "tum", "aap",
-    "mera", "meri", "mere", "tera", "teri", "tere", "humara", "hamara", "apna", "apni", "apne",
-    "raha", "rahi", "rahe", "tha", "thi", "hota", "hoti", "hote", "karna", "karte", "karta",
-    "karti", "kiya", "gaya", "gayi", "bola", "bolte", "dekho", "dekh", "suno", "samajh", "sab",
-    "log", "zindagi", "paisa", "paise", "kaam", "baat", "waqt", "ghar", "lagta", "lagti",
+    "hai", "hain", "nahi", "nahin", "nhi", "kya", "kyun", "kyunki", "kaise", "kaisa", "kahan", "kab", "kaun", "kitna", "aur",
+    "toh", "ko", "ke", "ki", "ka", "ek", "bhi", "yeh", "ye", "woh", "wo", "vo", "mein", "se", "par", "lekin", "magar", "kuch",
+    "bahut", "bohot", "bhai", "yaar", "matlab", "accha", "achha", "acha", "theek", "thik", "abhi", "jab", "tab", "hum", "tum",
+    "aap", "mera", "meri", "mere", "tera", "teri", "tere", "humara", "hamara", "apna", "apni", "apne", "raha", "rahi", "rahe",
+    "tha", "thi", "hota", "hoti", "hote", "karna", "karte", "karta", "karti", "kiya", "gaya", "gayi", "bola", "bolte", "dekho",
+    "dekh", "suno", "samajh", "sab", "log", "zindagi", "paisa", "paise", "kaam", "baat", "waqt", "ghar", "lagta", "lagti",
     "chahiye", "sakta", "sakte", "bilkul", "isliye",
 ];
 
 /// Hindi words that are English words too, which [`ROMAN_WORDS`] leaves out because they say nothing about a language, but which are
 /// still Hindi where Hindi is spoken: nobody should "correct" them.
-const HOMOGRAPHS: &[&str] = &[
-    "main", "to", "me", "ho", "hi", "do", "mat", "bas", "par", "din",
-];
+const HOMOGRAPHS: &[&str] = &["main", "to", "me", "ho", "hi", "do", "mat", "bas", "par", "din"];
 
 /// Whether `word` (lower case, no punctuation) is a Hindi word as Hinglish is typed in Latin letters: one of the words that give
 /// Hinglish away, a common one, or a Hindi word that is an English word as well.
@@ -107,10 +103,7 @@ pub fn hindi_share(words: &[Word]) -> f64 {
 /// Whether words heard by a model that keeps every language (Hindi in Devanagari, English in Latin letters) have Hindi in
 /// them: Hindi spoken in between the English, or all of it. A model told the speech is English drops those words instead.
 pub fn has_hindi_in_it(words: &[Word]) -> bool {
-    let hindi = words
-        .iter()
-        .filter(|word| has_devanagari(&word.text))
-        .count();
+    let hindi = words.iter().filter(|word| has_devanagari(&word.text)).count();
     hindi >= MIXED_AT_LEAST && hindi as f64 >= MIXED_SHARE * words.len() as f64
 }
 
@@ -155,19 +148,14 @@ pub fn unheard_stretches(words: &[Word], loudness: &[f32]) -> Vec<(f64, f64)> {
             *count += 1;
         }
     }
-    let total =
-        |counts: &[usize], from: usize| counts[from..from + GAP_WINDOW].iter().sum::<usize>();
-    let loud: Vec<usize> = loudness
-        .iter()
-        .map(|rank| usize::from(*rank >= GAP_LOUD_RANK))
-        .collect();
+    let total = |counts: &[usize], from: usize| counts[from..from + GAP_WINDOW].iter().sum::<usize>();
+    let loud: Vec<usize> = loudness.iter().map(|rank| usize::from(*rank >= GAP_LOUD_RANK)).collect();
     // The windows that are talked through with too few words, as (start, words in it).
     let mut flagged: Vec<(usize, usize)> = Vec::new();
     for from in (0..=seconds - GAP_WINDOW).step_by(GAP_STRIDE) {
         let count = total(&said, from);
         if (count as f64) < GAP_WORDS_PER_SECOND * GAP_WINDOW as f64
-            && loud[from..from + GAP_WINDOW].iter().sum::<usize>() as f64
-                >= GAP_LOUD_SHARE * GAP_WINDOW as f64
+            && loud[from..from + GAP_WINDOW].iter().sum::<usize>() as f64 >= GAP_LOUD_SHARE * GAP_WINDOW as f64
         {
             flagged.push((from, count));
         }
@@ -186,25 +174,15 @@ pub fn unheard_stretches(words: &[Word], loudness: &[f32]) -> Vec<(f64, f64)> {
     // Pieces of at most `GAP_LONGEST`, the emptiest first, as long as they are worth the listening.
     let mut pieces: Vec<(f64, f64, usize)> = Vec::new();
     for (from, until, count) in stretches {
-        let (from, until) = (
-            (from as f64 - GAP_PAD).max(0.0),
-            (until as f64 + GAP_PAD).min(seconds as f64),
-        );
+        let (from, until) = ((from as f64 - GAP_PAD).max(0.0), (until as f64 + GAP_PAD).min(seconds as f64));
         let parts = ((until - from) / GAP_LONGEST).ceil().max(1.0);
         let length = (until - from) / parts;
         for part in 0..parts as usize {
-            pieces.push((
-                from + length * part as f64,
-                from + length * (part + 1) as f64,
-                count,
-            ));
+            pieces.push((from + length * part as f64, from + length * (part + 1) as f64, count));
         }
     }
     pieces.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.total_cmp(&b.0)));
-    let (mut left, mut kept) = (
-        (GAP_MOST_SHARE * seconds as f64).clamp(GAP_LEAST_SECONDS, GAP_MOST_SECONDS),
-        Vec::new(),
-    );
+    let (mut left, mut kept) = ((GAP_MOST_SHARE * seconds as f64).clamp(GAP_LEAST_SECONDS, GAP_MOST_SECONDS), Vec::new());
     for (from, until, _) in pieces {
         if kept.len() == GAP_MOST_PIECES || until - from > left {
             continue;
@@ -219,10 +197,7 @@ pub fn unheard_stretches(words: &[Word], loudness: &[f32]) -> Vec<(f64, f64)> {
 /// Whether the words a stretch was listened to again with have Hindi in them (Devanagari words): then they take the place of what
 /// was heard there. A listen that finds only English or nothing changes nothing.
 pub fn found_hindi(words: &[Word]) -> bool {
-    let hindi = words
-        .iter()
-        .filter(|word| has_devanagari(&word.text))
-        .count();
+    let hindi = words.iter().filter(|word| has_devanagari(&word.text)).count();
     hindi >= GAP_AT_LEAST && hindi as f64 >= GAP_SHARE * words.len() as f64
 }
 
@@ -234,19 +209,11 @@ const EDGE_KEPT: f64 = 0.8;
 /// within [`EDGE_KEPT`] of the edge stays when no new word is said over it, since the new listen only had part of it.
 pub fn replace_between(words: Vec<Word>, found: Vec<Word>, (from, until): (f64, f64)) -> Vec<Word> {
     let middle = |word: &Word| (word.start + word.end) / 2.0;
-    let found: Vec<Word> = found
-        .into_iter()
-        .filter(|word| (from..until).contains(&middle(word)))
-        .collect();
-    let covered = |word: &Word| {
-        found
-            .iter()
-            .any(|new| new.start < word.end && word.start < new.end)
-    };
+    let found: Vec<Word> = found.into_iter().filter(|word| (from..until).contains(&middle(word))).collect();
+    let covered = |word: &Word| found.iter().any(|new| new.start < word.end && word.start < new.end);
     let replaced = |word: &Word| {
         let at = middle(word);
-        (from..until).contains(&at)
-            && (at >= from + EDGE_KEPT && at < until - EDGE_KEPT || covered(word))
+        (from..until).contains(&at) && (at >= from + EDGE_KEPT && at < until - EDGE_KEPT || covered(word))
     };
     let mut merged: Vec<Word> = words.into_iter().filter(|word| !replaced(word)).collect();
     merged.extend(found);
@@ -321,10 +288,7 @@ mod tests {
         assert!(has_hindi_in_it(&said(&mixed)));
         // Four words, or a share this small of a long talk, are a name or a greeting, not Hindi.
         assert!(!has_hindi_in_it(&said(&format!("{english} नमस्ते आप सब को"))));
-        assert!(!has_hindi_in_it(&said(&format!(
-            "{} नमस्ते आप सब को और",
-            english.repeat(3)
-        ))));
+        assert!(!has_hindi_in_it(&said(&format!("{} नमस्ते आप सब को और", english.repeat(3)))));
         assert!(has_hindi_in_it(&said("यह बहुत important है और हम सब को")));
     }
 
@@ -333,9 +297,7 @@ mod tests {
         assert!(is_hindi(&said(
             "yeh bahut important hai kyunki aap log ko samajh nahi aata ki paisa kaise kamate hain"
         )));
-        assert!(is_hindi(&said(
-            "यह बहुत important है और हम सब को इसे समझना चाहिए ना"
-        )));
+        assert!(is_hindi(&said("यह बहुत important है और हम सब को इसे समझना चाहिए ना")));
         assert!(!is_hindi(&said(
             "the main thing to me is that we make the show for people who like to listen to it"
         )));
@@ -347,22 +309,15 @@ mod tests {
     fn a_transcript_that_is_far_too_thin_for_its_sound_has_lost_its_speech() {
         // One word for 23 seconds, as the model found for a Hinglish reel; two to three words a second is talking.
         assert!(!is_thin(&said("Yes"), 8.0), "a few seconds are not judged");
-        assert!(
-            is_thin(&said("Yes"), 23.0),
-            "the reel with one word for 23 seconds"
-        );
+        assert!(is_thin(&said("Yes"), 23.0), "the reel with one word for 23 seconds");
         assert!(!is_thin(&said("Yes. Yes. Yes. Yes. Yes."), 23.0));
         assert!(!is_thin(&said(&"word ".repeat(80)), 33.0));
     }
 
     #[test]
     fn a_language_is_doubted_when_it_is_urdu_or_the_words_are_hindi_or_there_are_hardly_any() {
-        let hinglish = said(
-            "yeh bahut important hai kyunki aap log ko samajh nahi aata ki paisa kaise kamate hain",
-        );
-        let english = said(
-            "the main thing to me is that we make the show for people who like to listen to it",
-        );
+        let hinglish = said("yeh bahut important hai kyunki aap log ko samajh nahi aata ki paisa kaise kamate hain");
+        let english = said("the main thing to me is that we make the show for people who like to listen to it");
         assert!(worth_hearing_as_hindi("en", &hinglish, Some(20.0)));
         assert!(worth_hearing_as_hindi("ur", &english, Some(20.0)));
         assert!(worth_hearing_as_hindi("en", &said("Yes"), Some(40.0)));
@@ -375,14 +330,8 @@ mod tests {
     #[test]
     fn the_forced_hindi_transcript_is_kept_unless_it_lost_many_words() {
         assert!(keep_forced(&said("Yes"), &said(&"word ".repeat(57))));
-        assert!(keep_forced(
-            &said(&"word ".repeat(100)),
-            &said(&"word ".repeat(90))
-        ));
-        assert!(!keep_forced(
-            &said(&"word ".repeat(100)),
-            &said(&"word ".repeat(60))
-        ));
+        assert!(keep_forced(&said(&"word ".repeat(100)), &said(&"word ".repeat(90))));
+        assert!(!keep_forced(&said(&"word ".repeat(100)), &said(&"word ".repeat(60))));
         assert!(!keep_forced(&said("Yes"), &[]));
     }
 
@@ -391,37 +340,19 @@ mod tests {
         assert_eq!(listening_windows(40.0), [(0.0, 30.0)]);
         let long = listening_windows(3600.0);
         assert_eq!(long.len(), 3);
-        assert!(long
-            .windows(2)
-            .all(|pair| pair[0].0 + pair[0].1 <= pair[1].0));
+        assert!(long.windows(2).all(|pair| pair[0].0 + pair[0].1 <= pair[1].0));
         // The last listen never runs past the end.
-        assert!(listening_windows(100.0)
-            .iter()
-            .all(|(start, length)| start + length <= 100.0));
+        assert!(listening_windows(100.0).iter().all(|(start, length)| start + length <= 100.0));
     }
 
     #[test]
     fn the_language_most_listens_found_wins_and_hindi_wins_a_tie() {
-        let votes = |codes: &[&str]| {
-            codes
-                .iter()
-                .map(|code| code.to_string())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            pick_language(&votes(&["en", "en", "hi"])).as_deref(),
-            Some("en")
-        );
-        assert_eq!(
-            pick_language(&votes(&["en", "hi", "hi"])).as_deref(),
-            Some("hi")
-        );
+        let votes = |codes: &[&str]| codes.iter().map(|code| code.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_language(&votes(&["en", "en", "hi"])).as_deref(), Some("en"));
+        assert_eq!(pick_language(&votes(&["en", "hi", "hi"])).as_deref(), Some("hi"));
         assert_eq!(pick_language(&votes(&["en", "hi"])).as_deref(), Some("hi"));
         // Urdu, which is what Hindi speech is often taken for, counts for Hindi.
-        assert_eq!(
-            pick_language(&votes(&["en", "ur", "hi"])).as_deref(),
-            Some("hi")
-        );
+        assert_eq!(pick_language(&votes(&["en", "ur", "hi"])).as_deref(), Some("hi"));
         assert_eq!(pick_language(&votes(&["es"])).as_deref(), Some("es"));
         assert_eq!(pick_language(&[]), None);
     }
@@ -430,40 +361,24 @@ mod tests {
     fn at_seconds(starts: &[f64], text: &str) -> Vec<Word> {
         starts
             .iter()
-            .map(|start| Word {
-                text: text.to_string(),
-                start: *start,
-                end: start + 0.5,
-                confidence: 0.9,
-            })
+            .map(|start| Word { text: text.to_string(), start: *start, end: start + 0.5, confidence: 0.9 })
             .collect()
     }
 
     #[test]
-    fn talk_with_hardly_a_word_for_it_is_a_stretch_to_listen_to_again_and_talk_with_its_words_is_not(
-    ) {
+    fn talk_with_hardly_a_word_for_it_is_a_stretch_to_listen_to_again_and_talk_with_its_words_is_not() {
         // 100 seconds, all loud. Three words a second to second 40, a handful in the 40 to 60 (a sentence in Hindi was left out),
         // three words a second again after.
         let loud = vec![0.7f32; 100];
-        let mut starts: Vec<f64> = (0..40)
-            .flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6])
-            .collect();
+        let mut starts: Vec<f64> = (0..40).flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6]).collect();
         starts.extend([45.0, 52.0]);
         starts.extend((60..100).flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6]));
         let stretches = unheard_stretches(&at_seconds(&starts, "word"), &loud);
         assert_eq!(stretches.len(), 1, "{stretches:?}");
         // The gap, a second more either side, and nothing outside it.
-        assert!(
-            stretches[0].0 >= 33.0
-                && stretches[0].0 <= 40.0
-                && stretches[0].1 >= 60.0
-                && stretches[0].1 <= 67.0,
-            "{stretches:?}"
-        );
+        assert!(stretches[0].0 >= 33.0 && stretches[0].0 <= 40.0 && stretches[0].1 >= 60.0 && stretches[0].1 <= 67.0, "{stretches:?}");
         // Words all the way: nothing.
-        let all: Vec<f64> = (0..100)
-            .flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6])
-            .collect();
+        let all: Vec<f64> = (0..100).flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6]).collect();
         assert!(unheard_stretches(&at_seconds(&all, "word"), &loud).is_empty());
     }
 
@@ -473,10 +388,7 @@ mod tests {
         for quiet in &mut loudness[30..60] {
             *quiet = 0.05;
         }
-        let starts: Vec<f64> = (0..30)
-            .chain(60..100)
-            .flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6])
-            .collect();
+        let starts: Vec<f64> = (0..30).chain(60..100).flat_map(|s| [s as f64, s as f64 + 0.3, s as f64 + 0.6]).collect();
         assert!(unheard_stretches(&at_seconds(&starts, "word"), &loudness).is_empty());
         // A recording shorter than a window says nothing.
         assert!(unheard_stretches(&[], &[0.9; 5]).is_empty());
@@ -489,9 +401,7 @@ mod tests {
         let stretches = unheard_stretches(&[], &loud);
         let total: f64 = stretches.iter().map(|(from, until)| until - from).sum();
         assert!(total <= 150.0 + 1e-6 && total > 100.0, "{total}");
-        assert!(stretches
-            .iter()
-            .all(|(from, until)| until - from <= 40.0 + 1e-6));
+        assert!(stretches.iter().all(|(from, until)| until - from <= 40.0 + 1e-6));
         assert!(stretches.windows(2).all(|pair| pair[0].0 <= pair[1].0));
         assert!(stretches.len() <= 20);
     }
@@ -499,34 +409,15 @@ mod tests {
     #[test]
     fn a_listen_again_is_taken_up_only_when_it_has_hindi_and_replaces_what_was_there() {
         assert!(found_hindi(&said("तो मैं यह बात कहूंगा that is the point")));
-        assert!(!found_hindi(&said(
-            "so that is the point of all this talk here"
-        )));
-        assert!(!found_hindi(&said(
-            "नमस्ते and then a long english sentence follows it all the way through"
-        )));
+        assert!(!found_hindi(&said("so that is the point of all this talk here")));
+        assert!(!found_hindi(&said("नमस्ते and then a long english sentence follows it all the way through")));
         assert!(!found_hindi(&[]));
         let heard = said("a b c d e f");
         let again = vec![
-            Word {
-                text: "यह".into(),
-                start: 2.1,
-                end: 2.4,
-                confidence: 0.9,
-            },
-            Word {
-                text: "बात".into(),
-                start: 3.0,
-                end: 3.4,
-                confidence: 0.9,
-            },
+            Word { text: "यह".into(), start: 2.1, end: 2.4, confidence: 0.9 },
+            Word { text: "बात".into(), start: 3.0, end: 3.4, confidence: 0.9 },
             // Outside the range it was heard for: not used.
-            Word {
-                text: "बाहर".into(),
-                start: 9.0,
-                end: 9.4,
-                confidence: 0.9,
-            },
+            Word { text: "बाहर".into(), start: 9.0, end: 9.4, confidence: 0.9 },
         ];
         // A longer range, so that what is inside it is not near an edge.
         let merged = replace_between(heard.clone(), again.clone(), (1.0, 5.0));
@@ -536,22 +427,7 @@ mod tests {
         assert_eq!(texts, ["a", "b", "यह", "बात", "e", "f"]);
         assert!(merged.windows(2).all(|pair| pair[0].start <= pair[1].start));
         // At the edge: "a" is replaced because a new word is said over it, "b" is inside, and "c" is near the end and kept.
-        let at_edge = replace_between(
-            said("a b c"),
-            vec![Word {
-                text: "यह".into(),
-                start: 0.1,
-                end: 0.4,
-                confidence: 0.9,
-            }],
-            (0.0, 2.6),
-        );
-        assert_eq!(
-            at_edge
-                .iter()
-                .map(|word| word.text.as_str())
-                .collect::<Vec<_>>(),
-            ["यह", "c"]
-        );
+        let at_edge = replace_between(said("a b c"), vec![Word { text: "यह".into(), start: 0.1, end: 0.4, confidence: 0.9 }], (0.0, 2.6));
+        assert_eq!(at_edge.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["यह", "c"]);
     }
 }

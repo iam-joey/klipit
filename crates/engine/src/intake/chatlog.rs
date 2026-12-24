@@ -56,10 +56,7 @@ fn fetch_messages(url: &str, cancel: &AtomicBool) -> Result<Option<Messages>> {
     let details = ytdlp::details(url)?;
     let seconds = details["duration"].as_f64().unwrap_or(0.0);
     if ytdlp::site_tag_of(url) == "twitch" {
-        let id = details["id"]
-            .as_str()
-            .map(|id| id.strip_prefix('v').unwrap_or(id).to_string())
-            .or_else(|| twitch::video_id(url));
+        let id = details["id"].as_str().map(|id| id.strip_prefix('v').unwrap_or(id).to_string()).or_else(|| twitch::video_id(url));
         return match id {
             Some(id) => twitch::chat(&id, seconds, cancel),
             None => Ok(None),
@@ -67,10 +64,7 @@ fn fetch_messages(url: &str, cancel: &AtomicBool) -> Result<Option<Messages>> {
     }
     // Kick: the chat is the channel's, from the moment the stream started.
     let started = details["timestamp"].as_i64();
-    let channel = details["channel_id"]
-        .as_str()
-        .map(str::to_string)
-        .or_else(|| kick::channel_id(url));
+    let channel = details["channel_id"].as_str().map(str::to_string).or_else(|| kick::channel_id(url));
     match (channel, started) {
         (Some(channel), Some(started)) => kick::chat(&channel, started, seconds, cancel),
         _ => Ok(None),
@@ -97,19 +91,8 @@ mod tests {
     fn a_saved_replay_is_one_json_line_a_message() {
         let folder = scratch("chatlog-write");
         let file = folder.join(FILE);
-        write(
-            &file,
-            &vec![
-                (12.0, "KEKW".to_string()),
-                (13.5, "w \"streamer\"".to_string()),
-            ],
-        )
-        .unwrap();
-        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&file)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        write(&file, &vec![(12.0, "KEKW".to_string()), (13.5, "w \"streamer\"".to_string())]).unwrap();
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&file).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1]["at"], 13.5);
         assert_eq!(lines[1]["text"], "w \"streamer\"");
@@ -124,22 +107,11 @@ mod tests {
         assert_eq!(fetch(url, &folder, &never).unwrap(), None);
         std::fs::remove_file(folder.join("live_chat.none")).unwrap();
         std::fs::write(folder.join(FILE), "").unwrap();
-        assert_eq!(
-            fetch(url, &folder, &never).unwrap(),
-            Some(folder.join(FILE))
-        );
+        assert_eq!(fetch(url, &folder, &never).unwrap(), Some(folder.join(FILE)));
         // A fetch that failed a moment ago is not made again at once.
         std::fs::remove_file(folder.join(FILE)).unwrap();
         std::fs::write(folder.join("live_chat.failed"), "").unwrap();
-        assert_eq!(
-            fetch(
-                "https://kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c",
-                &folder,
-                &never
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(fetch("https://kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c", &folder, &never).unwrap(), None);
     }
 
     #[test]

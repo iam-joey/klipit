@@ -7,11 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, CardShows, Mapping, Status};
-use crate::clips::{
-    is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Several, Shape, Template,
-    Title, TitlePlace, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST,
-    QUESTION_LONGEST, SUB_LINE_LONGEST,
-};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Several, Shape, Template, Title, TitlePlace, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -37,12 +33,7 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 ///
 /// `bestFirst` is how the clip starts: with its best moment, or from its beginning. A choice saved before it existed reads as the kind's default (off for a podcast, on for gaming); the choice recorded on a clip says what the clip itself has (see `StyleChoice::as_on`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    remote = "Self",
-    default,
-    rename_all = "camelCase",
-    deny_unknown_fields
-)]
+#[serde(remote = "Self", default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct StyleChoice {
     pub frame: String,
     pub frame2: String,
@@ -109,21 +100,10 @@ impl<'de> Deserialize<'de> for StyleChoice {
         let value = serde_json::Value::deserialize(deserializer)?;
         let before = value.is_object() && value.get("frame2").is_none();
         // (Told by the endings that are no more, not by a key that is missing: a choice written now may leave any key out.)
-        let before_marks = value
-            .get("ending")
-            .and_then(|ending| ending.as_str())
-            .is_some_and(|ending| ["logo", "glow", "fadecard"].contains(&ending));
+        let before_marks = value.get("ending").and_then(|ending| ending.as_str()).is_some_and(|ending| ["logo", "glow", "fadecard"].contains(&ending));
         let choice = Self::deserialize(value).map_err(serde::de::Error::custom)?;
-        let choice = if before {
-            choice.from_before_groups()
-        } else {
-            choice
-        };
-        Ok(if before_marks {
-            choice.from_before_marks()
-        } else {
-            choice
-        })
+        let choice = if before { choice.from_before_groups() } else { choice };
+        Ok(if before_marks { choice.from_before_marks() } else { choice })
     }
 }
 
@@ -255,30 +235,13 @@ pub(super) fn resolve<'a>(mapping: &'a Mapping, kind: &str) -> &'a Mapping {
 
 /// The mapping of the frame in `mappings` (the options chosen, in the order of the list: the frame is the first to name a layout).
 fn frame_mapping<'a>(mappings: &[&'a Mapping]) -> Option<&'a Mapping> {
-    mappings
-        .iter()
-        .copied()
-        .find(|mapping| mapping.layout.is_some())
+    mappings.iter().copied().find(|mapping| mapping.layout.is_some())
 }
 
 /// The layout the frame of the choice means: the one for a blurred background when the choice blurs it and the frame has one.
 fn frame_layout(mappings: &[&Mapping]) -> Option<String> {
-    let blur = mappings
-        .iter()
-        .any(|mapping| mapping.background == Some(Background::Blur));
-    mappings
-        .iter()
-        .find_map(|mapping| {
-            if blur {
-                mapping
-                    .layout_with_blur
-                    .as_ref()
-                    .or(mapping.layout.as_ref())
-            } else {
-                mapping.layout.as_ref()
-            }
-        })
-        .cloned()
+    let blur = mappings.iter().any(|mapping| mapping.background == Some(Background::Blur));
+    mappings.iter().find_map(|mapping| if blur { mapping.layout_with_blur.as_ref().or(mapping.layout.as_ref()) } else { mapping.layout.as_ref() }).cloned()
 }
 
 /// Whether the frame with that id shows the speaker in a window in the middle of the tall frame.
@@ -333,11 +296,7 @@ impl Keep {
     }
 
     /// The recipe made for a clip with the kept parts as the clip had them.
-    pub fn on(
-        self,
-        mut recipe: crate::clips::Recipe,
-        had: Option<&crate::clips::Recipe>,
-    ) -> crate::clips::Recipe {
+    pub fn on(self, mut recipe: crate::clips::Recipe, had: Option<&crate::clips::Recipe>) -> crate::clips::Recipe {
         if self.opening {
             recipe.opening = had.and_then(|had| had.opening.clone());
         }
@@ -380,8 +339,7 @@ impl StyleChoice {
             SOLO | "tall" | "square" => (self.frame.as_str(), SPEAKER, SPEAKER, SPEAKER),
             other => (other, WHOLE, WHOLE, WHOLE),
         };
-        (self.frame, self.frame2, self.frame3, self.frame4) =
-            (frame.to_string(), two.into(), three.into(), four.into());
+        (self.frame, self.frame2, self.frame3, self.frame4) = (frame.to_string(), two.into(), three.into(), four.into());
         self
     }
 
@@ -389,10 +347,7 @@ impl StyleChoice {
     /// (top right, and the clip just stopped); the glow card and the fade to the card were endings of their own, each the handle's card coming in its own way.
     fn from_before_marks(mut self) -> Self {
         match self.ending.as_str() {
-            "logo" => {
-                (self.ending, self.watermark, self.mark_pos) =
-                    ("stop".into(), "logo".into(), "tr".into())
-            }
+            "logo" => (self.ending, self.watermark, self.mark_pos) = ("stop".into(), "logo".into(), "tr".into()),
             "glow" => (self.ending, self.card_in) = (HANDLE.into(), "glow".into()),
             "fadecard" => (self.ending, self.card_in) = (HANDLE.into(), "fade".into()),
             _ => {}
@@ -501,16 +456,10 @@ impl StyleChoice {
                 Some(CardShows::Handle) => {
                     let handle = typed(&self.handle);
                     if handle.is_empty() {
-                        return Err(bad(
-                            format!("The handle {what} needs your handle."),
-                            "Type your handle, for example @yourname.",
-                        ));
+                        return Err(bad(format!("The handle {what} needs your handle."), "Type your handle, for example @yourname."));
                     }
                     if !one_line_within(handle, HANDLE_LONGEST) {
-                        return Err(bad(
-                            format!("That handle is too long for the {what}."),
-                            format!("Use at most {HANDLE_LONGEST} letters on one line."),
-                        ));
+                        return Err(bad(format!("That handle is too long for the {what}."), format!("Use at most {HANDLE_LONGEST} letters on one line.")));
                     }
                 }
                 Some(CardShows::Logo) => {
@@ -522,31 +471,19 @@ impl StyleChoice {
                         ));
                     }
                     if !crate::clips::is_picture_path(logo) {
-                        return Err(bad(
-                            "That logo is not a picture Clipkit can put on the clip.",
-                            "Pick a PNG, JPEG or WebP file.",
-                        ));
+                        return Err(bad("That logo is not a picture Clipkit can put on the clip.", "Pick a PNG, JPEG or WebP file."));
                     }
                 }
                 None => {}
             }
         }
-        if mappings.iter().any(|mapping| {
-            mapping
-                .music
-                .as_ref()
-                .is_some_and(|music| music.rise.is_some())
-        }) && self.music_peak <= self.music_volume
-        {
+        if mappings.iter().any(|mapping| mapping.music.as_ref().is_some_and(|music| music.rise.is_some())) && self.music_peak <= self.music_volume {
             return Err(bad(
                 "The music has to rise to louder than it sits under the voice.",
                 "Pick a higher peak, or a lower volume.",
             ));
         }
-        if mappings
-            .iter()
-            .any(|mapping| matches!(mapping.title, Some(Title::Sub { .. })))
-        {
+        if mappings.iter().any(|mapping| matches!(mapping.title, Some(Title::Sub { .. }))) {
             let line = typed(&self.sub_line);
             if line.is_empty() {
                 return Err(bad(
@@ -574,197 +511,86 @@ impl StyleChoice {
         self.conflict_in(kind, &self.mappings(kind))
     }
 
-    fn conflict_in(
-        &self,
-        kind: &str,
-        mappings: &[&Mapping],
-    ) -> Option<(&'static str, String, String)> {
-        let templates: Vec<&Template> = mappings
-            .iter()
-            .filter_map(|mapping| mapping.template.as_ref())
-            .collect();
+    fn conflict_in(&self, kind: &str, mappings: &[&Mapping]) -> Option<(&'static str, String, String)> {
+        let templates: Vec<&Template> = mappings.iter().filter_map(|mapping| mapping.template.as_ref()).collect();
         let card = templates.iter().any(|template| template.is_card());
         let sticker = templates.iter().any(|template| !template.is_card());
-        let conflict =
-            |group, message: &str, fix: &str| Some((group, message.to_string(), fix.to_string()));
+        let conflict = |group, message: &str, fix: &str| Some((group, message.to_string(), fix.to_string()));
         // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
-        let made_for_the_size = Shape::from_label(&self.size).is_none_or(|shape| {
-            templates
-                .iter()
-                .filter_map(|template| template.layout())
-                .filter_map(slot::find)
-                .all(|layout| layout.shapes().contains(&shape))
-        });
+        let made_for_the_size = Shape::from_label(&self.size).is_none_or(|shape| templates.iter().filter_map(|template| template.layout()).filter_map(slot::find).all(|layout| layout.shapes().contains(&shape)));
         if !made_for_the_size {
-            return conflict(
-                "size",
-                "The post card and the news card are made for the tall 9:16 frame.",
-                "Pick 9:16 for the size, or no card.",
-            );
+            return conflict("size", "The post card and the news card are made for the tall 9:16 frame.", "Pick 9:16 for the size, or no card.");
         }
         // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
         if is_window(&self.frame) && self.size != TALL_SIZE {
-            return conflict(
-                "size",
-                "The window frames are made for the tall 9:16 frame.",
-                "Pick 9:16 for the size, or another frame.",
-            );
+            return conflict("size", "The window frames are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
-            return conflict(
-                "frame",
-                "A post card or news card needs the Whole shot frame.",
-                "Pick Whole shot for the frame, or no card.",
-            );
+            return conflict("frame", "A post card or news card needs the Whole shot frame.", "Pick Whole shot for the frame, or no card.");
         }
         if sticker && self.frame != SOLO {
-            return conflict(
-                "frame",
-                "A hook box, poll or comment needs the Full screen frame.",
-                "Pick Full screen for the frame, or no sticker.",
-            );
+            return conflict("frame", "A hook box, poll or comment needs the Full screen frame.", "Pick Full screen for the frame, or no sticker.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture, in every shot: people cut out into pieces would be dropped.
         if card || sticker {
             let wanted = if card { WHOLE } else { SPEAKER };
-            if let Some(group) = GROUPS
-                .into_iter()
-                .find(|group| self.get(group).is_some_and(|value| value != wanted))
-            {
+            if let Some(group) = GROUPS.into_iter().find(|group| self.get(group).is_some_and(|value| value != wanted)) {
                 return if card {
-                    conflict(
-                        group,
-                        "A post card or news card shows the whole shot in its window.",
-                        "Pick Whole shot for the shots with several people, or no card.",
-                    )
+                    conflict(group, "A post card or news card shows the whole shot in its window.", "Pick Whole shot for the shots with several people, or no card.")
                 } else {
-                    conflict(
-                        group,
-                        "A hook box, poll or comment goes over one full-screen picture.",
-                        "Pick Speaker only for the shots with several people, or no sticker.",
-                    )
+                    conflict(group, "A hook box, poll or comment goes over one full-screen picture.", "Pick Speaker only for the shots with several people, or no sticker.")
                 };
             }
         }
         // The captions of a card are on its page under the picture, and a frame with several pictures has them under the pictures: "over" and "middle" would be dropped.
         if self.cap_pos != BELOW && card {
-            return conflict(
-                "capPos",
-                "A post card or news card keeps its captions under the picture.",
-                "Pick Below for the captions, or no card.",
-            );
+            return conflict("capPos", "A post card or news card keeps its captions under the picture.", "Pick Below for the captions, or no card.");
         }
         // A card is on a page of its own that covers the frame but for the picture's window: padding round the picture and a background behind it would not show.
-        if card
-            && mappings
-                .iter()
-                .any(|mapping| mapping.pad.is_some_and(|pad| pad != Pad::None))
-        {
+        if card && mappings.iter().any(|mapping| mapping.pad.is_some_and(|pad| pad != Pad::None)) {
             return conflict("pad", "A post card or news card has a page of its own, so padding round the picture would not show.", "Pick Edge to edge for the video card, or no card.");
         }
-        if card
-            && mappings.iter().any(|mapping| {
-                mapping
-                    .background
-                    .is_some_and(|background| background != Background::Black)
-            })
-        {
+        if card && mappings.iter().any(|mapping| mapping.background.is_some_and(|background| background != Background::Black)) {
             return conflict("bg", "A post card or news card has a page of its own, so a background behind the picture would not show.", "Pick Black for the background, or no card.");
         }
         // A frame that is a layout of its own is made for some frames of video only: the gaming ones are numbers on the tall one.
         let frame = frame_mapping(mappings);
-        let layout = frame
-            .and_then(|mapping| mapping.layout.as_deref())
-            .and_then(slot::find);
-        if Shape::from_label(&self.size)
-            .is_some_and(|shape| layout.is_some_and(|layout| !layout.shapes().contains(&shape)))
-        {
-            return conflict(
-                "size",
-                "This frame is made for the tall 9:16 size only.",
-                "Pick 9:16 for the size, or another frame.",
-            );
+        let layout = frame.and_then(|mapping| mapping.layout.as_deref()).and_then(slot::find);
+        if Shape::from_label(&self.size).is_some_and(|shape| layout.is_some_and(|layout| !layout.shapes().contains(&shape))) {
+            return conflict("size", "This frame is made for the tall 9:16 size only.", "Pick 9:16 for the size, or another frame.");
         }
         // A blurred copy of the video behind the picture is a frame of its own (the Centred and Wide ones): another gaming frame has none, and the choice would be quietly dropped.
-        if kind == GAMING
-            && mappings
-                .iter()
-                .any(|mapping| mapping.background == Some(Background::Blur))
-            && frame.is_some_and(|mapping| mapping.layout_with_blur.is_none())
-        {
-            return conflict(
-                "bg",
-                "A blurred background goes with the Centred and Wide clip frames only.",
-                "Pick Black for the background, or Centred or Wide clip for the frame.",
-            );
+        if kind == GAMING && mappings.iter().any(|mapping| mapping.background == Some(Background::Blur)) && frame.is_some_and(|mapping| mapping.layout_with_blur.is_none()) {
+            return conflict("bg", "A blurred background goes with the Centred and Wide clip frames only.", "Pick Black for the background, or Centred or Wide clip for the frame.");
         }
         // The drawn head has a dark box where the head window's picture and its small word go: behind any other frame the box would be in the wrong place.
         if self.bg == HEAD && self.frame != HEAD {
-            return conflict(
-                "bg",
-                "The line-drawn head is made for the Head window frame.",
-                "Pick Head window for the frame, or another background.",
-            );
+            return conflict("bg", "The line-drawn head is made for the Head window frame.", "Pick Head window for the frame, or another background.");
         }
         // A card's picture sits in its window on a page: a line round the speaker would be cut by the window's edge.
         let lined = mappings.iter().any(|mapping| mapping.cutout.is_some());
         if card && lined {
-            return conflict(
-                "cutout",
-                "A post card or news card shows the picture as filmed.",
-                "Pick None for the speaker, or no card.",
-            );
+            return conflict("cutout", "A post card or news card shows the picture as filmed.", "Pick None for the speaker, or no card.");
         }
         // The speaker is put back over the words (and over their line) as a square piece of the picture: a round window and rounded corners would show
         // it past their edge.
-        let cut_by = |wanted: crate::clips::Group| {
-            mappings
-                .iter()
-                .any(|mapping| [mapping.two, mapping.three, mapping.four].contains(&Some(wanted)))
-        };
+        let cut_by = |wanted: crate::clips::Group| mappings.iter().any(|mapping| [mapping.two, mapping.three, mapping.four].contains(&Some(wanted)));
         if lined && cut_by(crate::clips::Group::Pip) {
-            return conflict(
-                "cutout",
-                "A line round the speaker does not go with the round window of picture in picture.",
-                "Pick another frame for two people, or None for the speaker.",
-            );
+            return conflict("cutout", "A line round the speaker does not go with the round window of picture in picture.", "Pick another frame for two people, or None for the speaker.");
         }
-        if lined
-            && mappings
-                .iter()
-                .any(|mapping| mapping.pad.is_some_and(Pad::is_round))
-        {
-            return conflict(
-                "cutout",
-                "A line round the speaker needs a picture with square corners.",
-                "Pick None or Padding for the edges, or None for the speaker.",
-            );
+        if lined && mappings.iter().any(|mapping| mapping.pad.is_some_and(Pad::is_round)) {
+            return conflict("cutout", "A line round the speaker needs a picture with square corners.", "Pick None or Padding for the edges, or None for the speaker.");
         }
         // Words behind the speaker are very big words across one picture: a frame of several pictures (and a card's page) would cut them into pieces.
-        let behind = mappings
-            .iter()
-            .any(|mapping| mapping.caption_place == Some(crate::clips::CaptionPlace::Behind))
-            && !mappings.iter().any(|mapping| mapping.captions_off);
-        if behind
-            && (card
-                || cut_by(crate::clips::Group::Stacked)
-                || cut_by(crate::clips::Group::Grid)
-                || cut_by(crate::clips::Group::Pip))
-        {
+        let behind = mappings.iter().any(|mapping| mapping.caption_place == Some(crate::clips::CaptionPlace::Behind)) && !mappings.iter().any(|mapping| mapping.captions_off);
+        if behind && (card || cut_by(crate::clips::Group::Stacked) || cut_by(crate::clips::Group::Grid) || cut_by(crate::clips::Group::Pip)) {
             return conflict("capPos", "Words behind the speaker need one picture.", "Pick Whole shot or Speaker only for the shots with several people, or another place for the captions.");
         }
         // The glowing line is the captions of the clip's big moments, written over the picture: with no captions, or with a card (whose captions are on its page), there would be none.
-        if mappings
-            .iter()
-            .any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull)))
-        {
+        if mappings.iter().any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull))) {
             if mappings.iter().any(|mapping| mapping.captions_off) {
-                return conflict(
-                    "emph",
-                    "The glowing line is made of the captions, and the captions are off.",
-                    "Pick a look for the captions, or another emphasis.",
-                );
+                return conflict("emph", "The glowing line is made of the captions, and the captions are off.", "Pick a look for the captions, or another emphasis.");
             }
             if card {
                 return conflict("emph", "A post card or news card keeps its captions on its page, so the glowing line would not show.", "Pick another emphasis, or no card.");
@@ -772,54 +598,26 @@ impl StyleChoice {
         }
         // A watermark at the top is where the news card has its banner, and where the headline sits on the square and portrait frames and the frames with
         // several pictures. (Anywhere else it moves along its edge to keep clear of what is there.)
-        let place = mappings
-            .iter()
-            .find_map(|mapping| mapping.watermark_place)
-            .unwrap_or_default();
+        let place = mappings.iter().find_map(|mapping| mapping.watermark_place).unwrap_or_default();
         if mappings.iter().any(|mapping| mapping.watermark.is_some()) && place.is_top() {
-            if templates
-                .iter()
-                .any(|template| matches!(template, Template::News))
-            {
-                return conflict(
-                    "markPos",
-                    "The news card has its banner where the watermark would go.",
-                    "Pick a place at the bottom for the watermark, or another card.",
-                );
+            if templates.iter().any(|template| matches!(template, Template::News)) {
+                return conflict("markPos", "The news card has its banner where the watermark would go.", "Pick a place at the bottom for the watermark, or another card.");
             }
             // (A sticker takes the title's place at the top, wherever the title was put.)
-            if (self.size != TALL_SIZE || self.cuts_out_above())
-                && self.has_title(mappings)
-                && (!templates.is_empty()
-                    || matches!(self.title_place(mappings), None | Some(TitlePlace::Top)))
-            {
-                return conflict(
-                    "markPos",
-                    "The title sits where the watermark would go on this frame.",
-                    "Pick a place at the bottom for the watermark, or turn the title off.",
-                );
+            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && (!templates.is_empty() || matches!(self.title_place(mappings), None | Some(TitlePlace::Top))) {
+                return conflict("markPos", "The title sits where the watermark would go on this frame.", "Pick a place at the bottom for the watermark, or turn the title off.");
             }
         }
         // Side by side is a band with the captions under it: any other place for them would be quietly dropped in those shots.
-        if self.frame2 == SIDE
-            && self.cap_pos != BELOW
-            && !mappings.iter().any(|mapping| mapping.captions_off)
-        {
-            return conflict(
-                "capPos",
-                "Side by side keeps the captions under the two pictures.",
-                "Pick Below for the captions, or another frame for two people.",
-            );
+        if self.frame2 == SIDE && self.cap_pos != BELOW && !mappings.iter().any(|mapping| mapping.captions_off) {
+            return conflict("capPos", "Side by side keeps the captions under the two pictures.", "Pick Below for the captions, or another frame for two people.");
         }
         None
     }
 
     /// Whether the choice has a title (a card or sticker takes its place, which the caller looks at).
     fn has_title(&self, mappings: &[&Mapping]) -> bool {
-        mappings
-            .iter()
-            .find_map(|mapping| mapping.title.as_ref())
-            .is_some_and(|title| *title != Title::Off)
+        mappings.iter().find_map(|mapping| mapping.title.as_ref()).is_some_and(|title| *title != Title::Off)
     }
 
     /// The place of its own the title of the choice has; none when it is left where it always was.
@@ -830,10 +628,7 @@ impl StyleChoice {
     /// Whether some shots have people cut out between a headline above them and the captions below (stacked, side by side, the grid), or a round window
     /// (picture in picture): the headline is then at the top of the frame, where a logo would go.
     fn cuts_out_above(&self) -> bool {
-        GROUPS
-            .into_iter()
-            .filter_map(|group| self.get(group))
-            .any(|option| [STACKED, SIDE, "pip", "grid"].contains(&option))
+        GROUPS.into_iter().filter_map(|group| self.get(group)).any(|option| [STACKED, SIDE, "pip", "grid"].contains(&option))
     }
 
     /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
@@ -842,12 +637,7 @@ impl StyleChoice {
     pub fn with_pick(&self, kind: &str, group: &str, option: &str) -> Self {
         let mut next = self.clone();
         next.set(group, option);
-        let template = (group == "template")
-            .then(|| catalog().group(group))
-            .flatten()
-            .and_then(|found| found.option(option))
-            .and_then(|found| found.maps_to.as_ref())
-            .and_then(|mapping| mapping.template.as_ref());
+        let template = (group == "template").then(|| catalog().group(group)).flatten().and_then(|found| found.option(option)).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| mapping.template.as_ref());
         let all = |next: &mut Self, value: &str| {
             for group in GROUPS {
                 next.set(group, value);
@@ -855,8 +645,7 @@ impl StyleChoice {
         };
         match template {
             Some(template) if template.is_card() => {
-                (next.frame, next.size, next.cap_pos) =
-                    (CENTRED.into(), TALL_SIZE.into(), BELOW.into());
+                (next.frame, next.size, next.cap_pos) = (CENTRED.into(), TALL_SIZE.into(), BELOW.into());
                 all(&mut next, WHOLE);
             }
             Some(_) => {
@@ -864,24 +653,15 @@ impl StyleChoice {
                 all(&mut next, SPEAKER);
             }
             // The head window and the drawn head go together: its box is made for that window.
-            None if group == "frame" && option == HEAD => {
-                (next.size, next.bg) = (TALL_SIZE.into(), HEAD.into())
-            }
-            None if group == "bg" && option == HEAD => {
-                (next.size, next.frame) = (TALL_SIZE.into(), HEAD.into())
-            }
+            None if group == "frame" && option == HEAD => (next.size, next.bg) = (TALL_SIZE.into(), HEAD.into()),
+            None if group == "bg" && option == HEAD => (next.size, next.frame) = (TALL_SIZE.into(), HEAD.into()),
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
         }
         // A frame that is made for the tall size only goes with it.
         if group == "frame" {
-            let tall_only = catalog()
-                .option(group, option)
-                .and_then(|found| found.maps_to.as_ref())
-                .and_then(|mapping| resolve(mapping, kind).layout.as_deref())
-                .and_then(slot::find)
-                .is_some_and(|layout| layout.shapes().len() < Shape::ALL.len());
+            let tall_only = catalog().option(group, option).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| resolve(mapping, kind).layout.as_deref()).and_then(slot::find).is_some_and(|layout| layout.shapes().len() < Shape::ALL.len());
             if tall_only {
                 next.size = Shape::Tall.label().into();
             }
@@ -896,35 +676,15 @@ impl StyleChoice {
         let blank = Self::blank();
         catalog
             .groups()
-            .flat_map(|group| {
-                group
-                    .options
-                    .iter()
-                    .filter(|option| {
-                        option.is_ready() && option.applies.iter().any(|applies| applies == kind)
-                    })
-                    .map(move |option| (group, option))
-            })
+            .flat_map(|group| group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)).map(move |option| (group, option)))
             .filter_map(|(group, option)| {
                 let picked = blank.with_pick(kind, &group.id, &option.id);
                 let set: BTreeMap<String, String> = catalog
                     .groups()
                     .filter(|other| other.id != group.id)
-                    .filter_map(|other| {
-                        Some((
-                            other.id.clone(),
-                            picked
-                                .get(&other.id)
-                                .filter(|value| !value.is_empty())?
-                                .to_string(),
-                        ))
-                    })
+                    .filter_map(|other| Some((other.id.clone(), picked.get(&other.id).filter(|value| !value.is_empty())?.to_string())))
                     .collect();
-                (!set.is_empty()).then(|| Pick {
-                    group: group.id.clone(),
-                    option: option.id.clone(),
-                    set,
-                })
+                (!set.is_empty()).then(|| Pick { group: group.id.clone(), option: option.id.clone(), set })
             })
             .collect()
     }
@@ -943,20 +703,10 @@ impl StyleChoice {
                 group
                     .options
                     .iter()
-                    .filter(|option| {
-                        option.is_ready()
-                            && option.applies.iter().any(|applies| applies == kind)
-                            && self.get(&group.id) != Some(option.id.as_str())
-                    })
+                    .filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind) && self.get(&group.id) != Some(option.id.as_str()))
                     .filter_map(|option| {
-                        let (_, message, fix) =
-                            self.with_pick(kind, &group.id, &option.id).conflict(kind)?;
-                        Some(Blocked {
-                            group: group.id.clone(),
-                            option: option.id.clone(),
-                            reason: message,
-                            fix,
-                        })
+                        let (_, message, fix) = self.with_pick(kind, &group.id, &option.id).conflict(kind)?;
+                        Some(Blocked { group: group.id.clone(), option: option.id.clone(), reason: message, fix })
                     })
                     .collect::<Vec<_>>()
             })
@@ -966,10 +716,7 @@ impl StyleChoice {
     /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
     fn check_template_words(&self, mappings: &[&Mapping]) -> Result<()> {
         let long = |value: &str, most: usize| !one_line_within(value, most);
-        for template in mappings
-            .iter()
-            .filter_map(|mapping| mapping.template.as_ref())
-        {
+        for template in mappings.iter().filter_map(|mapping| mapping.template.as_ref()) {
             match template {
                 Template::Post { .. } => {
                     let (name, handle) = (typed(&self.name), typed(&self.handle));
@@ -993,26 +740,17 @@ impl StyleChoice {
                         (&self.poll_b, ANSWER_LONGEST, "second answer"),
                     ] {
                         if long(typed(value), most) {
-                            return Err(bad(
-                                format!("The poll's {what} is too long."),
-                                format!("Use at most {most} letters on one line."),
-                            ));
+                            return Err(bad(format!("The poll's {what} is too long."), format!("Use at most {most} letters on one line.")));
                         }
                     }
                 }
                 Template::Comment { .. } => {
                     let comment = typed(&self.comment_text);
                     if comment.is_empty() {
-                        return Err(bad(
-                            "The comment sticker needs the comment.",
-                            "Type the comment the clip answers.",
-                        ));
+                        return Err(bad("The comment sticker needs the comment.", "Type the comment the clip answers."));
                     }
                     if long(comment, COMMENT_LONGEST) {
-                        return Err(bad(
-                            "That comment is too long for the sticker.",
-                            format!("Use at most {COMMENT_LONGEST} letters."),
-                        ));
+                        return Err(bad("That comment is too long for the sticker.", format!("Use at most {COMMENT_LONGEST} letters.")));
                     }
                 }
                 Template::News | Template::Hook => {}
@@ -1060,41 +798,24 @@ impl StyleChoice {
                         "Pick a PNG, JPEG or WebP file.",
                     ));
                 }
-                Some(Behind::Image {
-                    file: file.to_string(),
-                })
+                Some(Behind::Image { file: file.to_string() })
             }
             // A picture of the app's own, put in the Clipkit home folder the first time it is needed.
-            Background::Head => Some(Behind::Image {
-                file: super::art::file(&crate::paths::home(), super::art::HEAD)?
-                    .display()
-                    .to_string(),
-            }),
+            Background::Head => Some(Behind::Image { file: super::art::file(&crate::paths::home(), super::art::HEAD)?.display().to_string() }),
         })
     }
 
     /// The template the choice makes, with the person's own words in it.
     fn template(&self, template: &Template) -> Template {
-        let own = |value: &Option<String>, usual: &str| {
-            Some(typed(value))
-                .filter(|text| !text.is_empty())
-                .unwrap_or(usual)
-                .to_string()
-        };
+        let own = |value: &Option<String>, usual: &str| Some(typed(value)).filter(|text| !text.is_empty()).unwrap_or(usual).to_string();
         match template {
-            Template::Post { dark, .. } => Template::Post {
-                dark: *dark,
-                name: typed(&self.name).into(),
-                handle: typed(&self.handle).into(),
-            },
+            Template::Post { dark, .. } => Template::Post { dark: *dark, name: typed(&self.name).into(), handle: typed(&self.handle).into() },
             Template::Poll { .. } => Template::Poll {
                 question: own(&self.poll_question, POLL_QUESTION),
                 a: own(&self.poll_a, POLL_A),
                 b: own(&self.poll_b, POLL_B),
             },
-            Template::Comment { .. } => Template::Comment {
-                text: typed(&self.comment_text).into(),
-            },
+            Template::Comment { .. } => Template::Comment { text: typed(&self.comment_text).into() },
             other => other.clone(),
         }
     }
@@ -1120,14 +841,9 @@ impl StyleChoice {
         let mappings = self.mappings(kind);
         let shows = mappings.iter().find_map(|mapping| mapping.card);
         let mark = mappings.iter().find_map(|mapping| mapping.watermark);
-        if let Some(logo) = Some(typed(&self.logo))
-            .filter(|_| shows == Some(CardShows::Logo) || mark == Some(CardShows::Logo))
-        {
+        if let Some(logo) = Some(typed(&self.logo)).filter(|_| shows == Some(CardShows::Logo) || mark == Some(CardShows::Logo)) {
             if !std::path::Path::new(logo).is_file() {
-                return Err(bad(
-                    "Your logo is not where it was.",
-                    "Pick the picture of your logo again.",
-                ));
+                return Err(bad("Your logo is not where it was.", "Pick the picture of your logo again."));
             }
         }
         let first = |pick: fn(&Mapping) -> Option<&String>| {
@@ -1136,20 +852,10 @@ impl StyleChoice {
         // A template decides the frame it needs (the whole picture in a card's window, the full-frame picture for a sticker), over the frame's own.
         let template = mappings.iter().find(|mapping| mapping.template.is_some());
         let layout = template
-            .and_then(|mapping| {
-                mapping
-                    .template
-                    .as_ref()
-                    .and_then(Template::layout)
-                    .map(String::from)
-                    .or_else(|| mapping.layout.clone())
-            })
+            .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
             .or_else(|| frame_layout(&mappings));
         // How the card comes in is the choice of its own group, and counts only when the ending has a card.
-        let end_card = mappings
-            .iter()
-            .find_map(|mapping| mapping.end_card.as_ref())
-            .filter(|_| shows.is_some());
+        let end_card = mappings.iter().find_map(|mapping| mapping.end_card.as_ref()).filter(|_| shows.is_some());
         let title_place = self.title_place(&mappings);
         let preset = Preset {
             name: "studio".into(),
@@ -1171,10 +877,7 @@ impl StyleChoice {
                 .iter()
                 .find_map(|mapping| mapping.title.clone())
                 .map(|title| match title {
-                    Title::Sub { .. } => Title::Sub {
-                        text: typed(&self.sub_line).to_string(),
-                        place: None,
-                    },
+                    Title::Sub { .. } => Title::Sub { text: typed(&self.sub_line).to_string(), place: None },
                     other => other,
                 })
                 .map(|title| title.at(title_place)),
@@ -1190,9 +893,7 @@ impl StyleChoice {
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {
-                fade_out: end_card
-                    .map(|card| card.picture_fade)
-                    .filter(|seconds| *seconds > 0.0),
+                fade_out: end_card.map(|card| card.picture_fade).filter(|seconds| *seconds > 0.0),
                 // A gaming clip's own sound fades out over a fifth of a second at the end, as the clip was made.
                 audio_fade: (kind == GAMING).then_some(GAMING_FADE),
                 card: end_card.map(|card| Card {
@@ -1209,69 +910,39 @@ impl StyleChoice {
                 follow: mappings.iter().find_map(|mapping| mapping.follow.clone()),
                 watermark: mark == Some(CardShows::Logo),
                 watermark_text: mark == Some(CardShows::Handle),
-                watermark_place: mark
-                    .and(mappings.iter().find_map(|mapping| mapping.watermark_place)),
+                watermark_place: mark.and(mappings.iter().find_map(|mapping| mapping.watermark_place)),
             },
             effects: mappings
                 .iter()
                 .filter_map(|mapping| mapping.effect.clone())
                 .collect(),
-            music: mappings
-                .iter()
-                .find_map(|mapping| mapping.music.clone())
-                .map(|mut music| {
-                    // The volume is the most the bed may sit under the voice (the mood and language can put it lower); a rise ends where the choice says.
-                    music.level = music.level.min(self.music_volume);
-                    if let Some(rise) = &mut music.rise {
-                        (rise.peak, rise.seconds) = (self.music_peak, self.music_rise);
-                    }
-                    music
-                }),
+            music: mappings.iter().find_map(|mapping| mapping.music.clone()).map(|mut music| {
+                // The volume is the most the bed may sit under the voice (the mood and language can put it lower); a rise ends where the choice says.
+                music.level = music.level.min(self.music_volume);
+                if let Some(rise) = &mut music.rise {
+                    (rise.peak, rise.seconds) = (self.music_peak, self.music_rise);
+                }
+                music
+            }),
             steady_music: mappings.iter().any(|mapping| mapping.steady_music),
-            template: template
-                .and_then(|mapping| mapping.template.as_ref())
-                .map(|template| self.template(template)),
+            template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
             emph: mappings.iter().find_map(|mapping| mapping.emph),
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
             quiet: kind == GAMING,
             cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
             // The hook is for gaming videos only: a choice saved for a podcast with it on (before it was taken off) builds without it.
-            best_first: kind == GAMING
-                && mappings
-                    .iter()
-                    .find_map(|mapping| mapping.best_first)
-                    .unwrap_or(false),
+            best_first: kind == GAMING && mappings.iter().find_map(|mapping| mapping.best_first).unwrap_or(false),
         };
         Ok(Built {
             layout,
             preset,
-            handle: self
-                .handle
-                .as_deref()
-                .filter(|_| end_card.is_some() && shows == Some(CardShows::Handle))
-                .map(|handle| handle.trim().to_string()),
-            card_logo: self
-                .logo
-                .as_deref()
-                .filter(|_| end_card.is_some() && shows == Some(CardShows::Logo))
-                .map(|logo| std::path::PathBuf::from(logo.trim())),
-            watermark: self
-                .logo
-                .as_deref()
-                .filter(|_| mark == Some(CardShows::Logo))
-                .map(|logo| std::path::PathBuf::from(logo.trim())),
-            mark_text: self
-                .handle
-                .as_deref()
-                .filter(|_| mark == Some(CardShows::Handle))
-                .map(|handle| handle.trim().to_string()),
+            handle: self.handle.as_deref().filter(|_| end_card.is_some() && shows == Some(CardShows::Handle)).map(|handle| handle.trim().to_string()),
+            card_logo: self.logo.as_deref().filter(|_| end_card.is_some() && shows == Some(CardShows::Logo)).map(|logo| std::path::PathBuf::from(logo.trim())),
+            watermark: self.logo.as_deref().filter(|_| mark == Some(CardShows::Logo)).map(|logo| std::path::PathBuf::from(logo.trim())),
+            mark_text: self.handle.as_deref().filter(|_| mark == Some(CardShows::Handle)).map(|handle| handle.trim().to_string()),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
             gaming: kind == GAMING,
-            keep: Keep {
-                opening: self.opening == KEEP,
-                emph: self.emph == KEEP,
-                cuts: self.cuts == KEEP,
-            },
+            keep: Keep { opening: self.opening == KEEP, emph: self.emph == KEEP, cuts: self.cuts == KEEP },
         })
     }
 }

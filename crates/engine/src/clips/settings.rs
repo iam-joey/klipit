@@ -41,10 +41,8 @@ struct SettingsFile {
 pub(super) fn best_first() -> &'static super::best_first::Numbers {
     static NUMBERS: std::sync::OnceLock<super::best_first::Numbers> = std::sync::OnceLock::new();
     NUMBERS.get_or_init(|| {
-        let file: SettingsFile = serde_json::from_str(BUILT_IN_SETTINGS)
-            .expect("the built-in clip settings are valid JSON");
-        file.best_first
-            .expect("the built-in clip settings have the numbers of best moment first")
+        let file: SettingsFile = serde_json::from_str(BUILT_IN_SETTINGS).expect("the built-in clip settings are valid JSON");
+        file.best_first.expect("the built-in clip settings have the numbers of best moment first")
     })
 }
 
@@ -275,22 +273,12 @@ mod tests {
     }
 
     #[test]
-    fn hindi_cuts_the_sounds_people_make_while_thinking_and_keeps_words_that_only_look_like_fillers(
-    ) {
+    fn hindi_cuts_the_sounds_people_make_while_thinking_and_keeps_words_that_only_look_like_fillers() {
         let rules = Rules::load(&scratch("clip-settings-hindi"), "hi", "podcast").unwrap();
         assert!(rules.is_filler("Umm,") && rules.is_filler("hmm") && rules.is_filler("aaa"));
         // Words of Hinglish that are often called fillers are real words (a clip cut of "toh" or "na" no longer reads as a sentence);
         // they are only cut off the very start of a clip, as lead-in.
-        for word in [
-            "matlab",
-            "toh",
-            "na",
-            "yaar",
-            "aur",
-            "like",
-            "basically",
-            "actually",
-        ] {
+        for word in ["matlab", "toh", "na", "yaar", "aur", "like", "basically", "actually"] {
             assert!(!rules.is_filler(word), "{word}");
             assert!(rules.lead_in.contains(&word.to_string()), "{word}");
         }

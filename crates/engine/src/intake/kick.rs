@@ -48,52 +48,27 @@ pub enum Link {
 }
 
 fn path_of(url: &str) -> Option<Vec<String>> {
-    let rest = url
-        .trim()
-        .strip_prefix("https://")
-        .or_else(|| url.trim().strip_prefix("http://"))?;
+    let rest = url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://"))?;
     let (host, tail) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let host = host.split(':').next().unwrap_or_default().to_ascii_lowercase();
     if host != "kick.com" && host != "www.kick.com" {
         return None;
     }
     let path = tail.split(['?', '#']).next().unwrap_or_default();
-    Some(
-        path.split('/')
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+    Some(path.split('/').filter(|part| !part.is_empty()).map(str::to_string).collect())
 }
 
 /// What `url` points at, or `None` when it is not a link to something on Kick that this knows.
 pub fn parse(url: &str) -> Option<Link> {
     let segments = path_of(url)?;
-    let query_clip = url.split_once('?').is_some_and(|(_, query)| {
-        query
-            .split('&')
-            .any(|pair| pair.starts_with("clip=") && pair.len() > 5)
-    });
-    match segments
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    let query_clip = url.split_once('?').is_some_and(|(_, query)| query.split('&').any(|pair| pair.starts_with("clip=") && pair.len() > 5));
+    match segments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["video", _] | [_, "videos", _] => Some(Link::Video),
         [_, "clips", _] => Some(Link::Clip),
-        [_, "videos" | "clips" | "about" | "schedule" | "chatroom"] | ["videos"] => {
-            Some(Link::Listing)
-        }
+        [_, "videos" | "clips" | "about" | "schedule" | "chatroom"] | ["videos"] => Some(Link::Listing),
         [_] if query_clip => Some(Link::Clip),
         // The pages of the site itself are not channels.
-        ["categories" | "browse" | "search" | "following" | "dashboard" | "clips"
-        | "terms-of-service"]
-        | [] => None,
+        ["categories" | "browse" | "search" | "following" | "dashboard" | "clips" | "terms-of-service"] | [] => None,
         [_] => Some(Link::Channel),
         _ => None,
     }
@@ -102,12 +77,7 @@ pub fn parse(url: &str) -> Option<Link> {
 /// The id of the stream a video link names.
 pub fn video_id(url: &str) -> Option<String> {
     let segments = path_of(url)?;
-    match segments
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    match segments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["video", id] | [_, "videos", id] => Some((*id).to_string()),
         _ => None,
     }
@@ -116,12 +86,7 @@ pub fn video_id(url: &str) -> Option<String> {
 /// The channel's name a video link is under (`kick.com/<channel>/videos/<id>`).
 fn channel_of(url: &str) -> Option<String> {
     let segments = path_of(url)?;
-    match segments
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    match segments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [channel, "videos", _] if *channel != "video" => Some((*channel).to_string()),
         _ => None,
     }
@@ -129,9 +94,7 @@ fn channel_of(url: &str) -> Option<String> {
 
 /// Whether `id` is the time-ordered kind (a UUID of version 7) that Kick has used since July 2026.
 pub fn is_current_id(id: &str) -> bool {
-    id.split('-')
-        .nth(2)
-        .is_some_and(|group| group.starts_with('7'))
+    id.split('-').nth(2).is_some_and(|group| group.starts_with('7'))
 }
 
 /// The problem with `url` when it is a Kick link that cannot be clipped.
@@ -145,14 +108,7 @@ pub fn refuse(url: &str) -> Option<Problem> {
 
 /// The key that names a Kick video's work folder.
 pub fn key(extractor: &str, id: &str) -> String {
-    super::link_key(
-        if extractor == "KickClip" {
-            "kick-clip"
-        } else {
-            "kick"
-        },
-        id,
-    )
+    super::link_key(if extractor == "KickClip" { "kick-clip" } else { "kick" }, id)
 }
 
 fn agent() -> ureq::Agent {
@@ -171,9 +127,7 @@ fn streams(agent: &ureq::Agent, channel_id: &str) -> Result<Vec<Value>> {
 
 /// The listed stream called `id` (the one yt-dlp knows) among `streams`.
 fn find<'a>(streams: &'a [Value], id: &str) -> Option<&'a Value> {
-    streams
-        .iter()
-        .find(|stream| stream["id"].as_str() == Some(id))
+    streams.iter().find(|stream| stream["id"].as_str() == Some(id))
 }
 
 /// What Kick says about a stream beyond what yt-dlp gives: whether it is still on and the language set for it. `None` when Kick cannot be asked.
@@ -181,12 +135,7 @@ pub fn facts(channel_id: &str, id: &str) -> Option<(bool, Option<String>)> {
     let list = streams(&agent(), channel_id).ok()?;
     let stream = find(&list, id)?;
     let live = stream["is_live"].as_bool() == Some(true);
-    let language = stream["language"]
-        .as_str()
-        .map(str::to_lowercase)
-        .filter(|code| {
-            (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase())
-        });
+    let language = stream["language"].as_str().map(str::to_lowercase).filter(|code| (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase()));
     Some((live, language))
 }
 
@@ -199,20 +148,10 @@ pub fn current_link(url: &str) -> Option<String> {
     let channel = video["livestream"]["channel_id"].as_u64()?.to_string();
     let started = parse_time(video["livestream"]["start_time"].as_str()?)?;
     let list = streams(&agent, &channel).ok()?;
-    let stream = list.iter().find(|stream| {
-        stream["start_time"]
-            .as_str()
-            .and_then(parse_time)
-            .is_some_and(|time| (time - started).abs() <= 90)
-    })?;
+    let stream = list.iter().find(|stream| stream["start_time"].as_str().and_then(parse_time).is_some_and(|time| (time - started).abs() <= 90))?;
     let (slug, id) = (stream["channel"]["slug"].as_str()?, stream["id"].as_str()?);
     // Only what a slug and an id are made of goes into the link.
-    let plain = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    };
+    let plain = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     (plain(slug) && plain(id)).then(|| format!("https://kick.com/{slug}/videos/{id}"))
 }
 
@@ -240,10 +179,7 @@ pub fn parse_history(reply: &Value) -> Vec<(i64, String)> {
         .flatten()
         .filter_map(|message| {
             // Only what a person wrote: Kick's own lines (a sub, a gift, a raid) have another type.
-            if message["type"]
-                .as_str()
-                .is_some_and(|kind| kind != "message" && kind != "reply")
-            {
+            if message["type"].as_str().is_some_and(|kind| kind != "message" && kind != "reply") {
                 return None;
             }
             let at = parse_time(message["created_at"].as_str()?)?;
@@ -279,12 +215,7 @@ fn plain(content: &str) -> String {
 /// The chat replay of a stream: `channel_id`'s chat from `started` (seconds since 1970, the stream's start) for `seconds` seconds, each
 /// message at its second of the stream. Kick answers for a few seconds at a time, so the stream is asked for window by window, a few at
 /// once. `Ok(None)` when the stream has no chat.
-pub fn chat(
-    channel_id: &str,
-    started: i64,
-    seconds: f64,
-    cancel: &AtomicBool,
-) -> Result<Option<Messages>> {
+pub fn chat(channel_id: &str, started: i64, seconds: f64, cancel: &AtomicBool) -> Result<Option<Messages>> {
     let agent = agent();
     let began = Instant::now();
     let windows = (seconds.max(1.0) as u64).div_ceil(WINDOW);
@@ -303,14 +234,10 @@ pub fn chat(
                             return Err(Problem::cancelled().into());
                         }
                         if began.elapsed() > CHAT_MOST {
-                            return Err(anyhow!(
-                                "Kick's chat replay took more than {} minutes",
-                                CHAT_MOST.as_secs() / 60
-                            ));
+                            return Err(anyhow!("Kick's chat replay took more than {} minutes", CHAT_MOST.as_secs() / 60));
                         }
                         let moment = started + (window * WINDOW) as i64;
-                        let url =
-                            format!("{HISTORY}/{channel_id}/history?start_time={}", iso(moment));
+                        let url = format!("{HISTORY}/{channel_id}/history?start_time={}", iso(moment));
                         let mut last = anyhow!("no try was made");
                         let mut reply = None;
                         for attempt in 0..4u64 {
@@ -321,52 +248,29 @@ pub fn chat(
                                 }
                                 Err(error) => {
                                     last = error;
-                                    std::thread::sleep(Duration::from_millis(
-                                        700 * (attempt + 1) * (attempt + 1),
-                                    ));
+                                    std::thread::sleep(Duration::from_millis(700 * (attempt + 1) * (attempt + 1)));
                                 }
                             }
                         }
                         let reply = reply.ok_or(last)?;
                         let found = parse_history(&reply);
                         if found.len() >= FULL_WINDOW {
-                            tracing::warn!(
-                                window,
-                                messages = found.len(),
-                                "kick: a chat window came back full; it may have more"
-                            );
+                            tracing::warn!(window, messages = found.len(), "kick: a chat window came back full; it may have more");
                         }
                         // Only what was written inside the window: the answer can run on into the next one.
-                        got.extend(
-                            found
-                                .into_iter()
-                                .filter(|(at, _)| (moment..moment + WINDOW as i64).contains(at)),
-                        );
+                        got.extend(found.into_iter().filter(|(at, _)| (moment..moment + WINDOW as i64).contains(at)));
                     }
                 })
             })
             .collect();
-        jobs.into_iter()
-            .map(|job| {
-                job.join()
-                    .unwrap_or_else(|_| Err(anyhow!("a chat reader stopped")))
-            })
-            .collect()
+        jobs.into_iter().map(|job| job.join().unwrap_or_else(|_| Err(anyhow!("a chat reader stopped")))).collect()
     });
     let mut messages: Vec<(f64, String)> = Vec::new();
     for part in walked {
-        messages.extend(
-            part?
-                .into_iter()
-                .map(|(at, text)| ((at - started) as f64, text)),
-        );
+        messages.extend(part?.into_iter().map(|(at, text)| ((at - started) as f64, text)));
     }
     messages.sort_by(|a, b| a.0.total_cmp(&b.0));
-    tracing::info!(
-        messages = messages.len(),
-        seconds = began.elapsed().as_secs(),
-        "kick: the chat replay is read"
-    );
+    tracing::info!(messages = messages.len(), seconds = began.elapsed().as_secs(), "kick: the chat replay is read");
     Ok((!messages.is_empty()).then_some(messages))
 }
 
@@ -384,12 +288,7 @@ fn iso(seconds: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 /// The numeric id of the channel a video link is under, asked of Kick by the channel's name. Only for a link whose details did not say.
@@ -406,18 +305,9 @@ mod tests {
     #[test]
     fn tells_what_a_kick_link_points_at() {
         let cases = [
-            (
-                "https://kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c",
-                Some(Link::Video),
-            ),
-            (
-                "https://www.kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c?t=60",
-                Some(Link::Video),
-            ),
-            (
-                "https://kick.com/video/899a4f52-3f16-4942-b38f-0e8e89458611",
-                Some(Link::Video),
-            ),
+            ("https://kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c", Some(Link::Video)),
+            ("https://www.kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c?t=60", Some(Link::Video)),
+            ("https://kick.com/video/899a4f52-3f16-4942-b38f-0e8e89458611", Some(Link::Video)),
             ("https://kick.com/ogl/clips/clip_01JXYZ", Some(Link::Clip)),
             ("https://kick.com/ogl?clip=clip_01JXYZ", Some(Link::Clip)),
             ("https://kick.com/ogl", Some(Link::Channel)),
@@ -439,37 +329,22 @@ mod tests {
     fn a_channel_is_a_live_stream_and_a_listing_is_not_one_video() {
         let live = refuse("https://kick.com/xqc").unwrap();
         assert_eq!(live.code, Code::LiveStream);
-        assert!(
-            live.message.contains("live streams aren't supported yet"),
-            "{}",
-            live.message
-        );
-        assert_eq!(
-            refuse("https://kick.com/xqc/videos").unwrap().code,
-            Code::NotAVideo
-        );
-        assert!(
-            refuse("https://kick.com/xqc/videos/01a22504-a880-7c28-9a6f-7f694a267e3c").is_none()
-        );
+        assert!(live.message.contains("live streams aren't supported yet"), "{}", live.message);
+        assert_eq!(refuse("https://kick.com/xqc/videos").unwrap().code, Code::NotAVideo);
+        assert!(refuse("https://kick.com/xqc/videos/01a22504-a880-7c28-9a6f-7f694a267e3c").is_none());
         assert!(refuse("https://youtu.be/abc").is_none());
     }
 
     #[test]
     fn the_id_of_a_stream_and_its_kind_are_read_from_the_link() {
         let url = "https://kick.com/ogl/videos/01a22504-a880-7c28-9a6f-7f694a267e3c";
-        assert_eq!(
-            video_id(url).as_deref(),
-            Some("01a22504-a880-7c28-9a6f-7f694a267e3c")
-        );
+        assert_eq!(video_id(url).as_deref(), Some("01a22504-a880-7c28-9a6f-7f694a267e3c"));
         assert_eq!(channel_of(url).as_deref(), Some("ogl"));
         assert!(is_current_id("01a22504-a880-7c28-9a6f-7f694a267e3c"));
         // The earlier random ids (version 4) are not the ones yt-dlp knows now.
         assert!(!is_current_id("899a4f52-3f16-4942-b38f-0e8e89458611"));
         assert_eq!(video_id("https://kick.com/ogl"), None);
-        assert_eq!(
-            key("KickVOD", "01a22504-a880-7c28-9a6f-7f694a267e3c"),
-            "kick-01a22504-a880-7c28-9a6f-7f694a267e3c"
-        );
+        assert_eq!(key("KickVOD", "01a22504-a880-7c28-9a6f-7f694a267e3c"), "kick-01a22504-a880-7c28-9a6f-7f694a267e3c");
         assert_eq!(key("KickClip", "clip_01J"), "kick-clip-clip_01J");
     }
 
@@ -479,17 +354,13 @@ mod tests {
         assert_eq!(parse_time("2026-11-29T01:56:32+00:00"), Some(1_795_917_392));
         assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(iso(1_795_917_392), "2026-11-29T01:56:32.000Z");
-        assert_eq!(
-            iso(parse_time("2024-02-29T23:59:59Z").unwrap()),
-            "2024-02-29T23:59:59.000Z"
-        );
+        assert_eq!(iso(parse_time("2024-02-29T23:59:59Z").unwrap()), "2024-02-29T23:59:59.000Z");
         assert_eq!(parse_time("not a time"), None);
     }
 
     #[test]
     fn a_saved_history_reply_gives_its_messages_with_the_time_they_were_written() {
-        let reply: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/kick_history.json")).unwrap();
+        let reply: Value = serde_json::from_str(include_str!("../../tests/fixtures/kick_history.json")).unwrap();
         let messages = parse_history(&reply);
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0], (1_795_921_200, "1".to_string()));
@@ -499,10 +370,7 @@ mod tests {
 
     #[test]
     fn an_emote_in_a_message_is_its_name_and_odd_replies_give_nothing() {
-        assert_eq!(
-            plain("Jake found it [emote:134237:oglDub] https://x.com/a"),
-            "Jake found it oglDub https://x.com/a"
-        );
+        assert_eq!(plain("Jake found it [emote:134237:oglDub] https://x.com/a"), "Jake found it oglDub https://x.com/a");
         assert_eq!(plain("[emote:1:KEKW][emote:2:LUL]"), "KEKWLUL");
         assert_eq!(plain("a [emote:broken"), "a [emote:broken");
         assert!(parse_history(&serde_json::json!({"data": {"messages": []}})).is_empty());
@@ -513,9 +381,6 @@ mod tests {
             {"type": "reply", "content": "yo", "created_at": "2026-11-29T03:00:01Z"},
             {"type": "sub", "content": "x subscribed", "created_at": "2026-11-29T03:00:02Z"}]}});
         assert_eq!(parse_history(&lines).len(), 2);
-        assert!(
-            parse_history(&serde_json::json!({"data": {"messages": [{"content": "x"}]}}))
-                .is_empty()
-        );
+        assert!(parse_history(&serde_json::json!({"data": {"messages": [{"content": "x"}]}})).is_empty());
     }
 }

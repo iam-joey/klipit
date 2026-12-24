@@ -114,29 +114,19 @@ pub struct Held {
 
 impl Held {
     pub fn standing(&self) -> Standing<'_> {
-        Standing {
-            file: &self.file,
-            width: self.facts.width,
-            height: self.facts.height,
-            poor: &self.facts.poor,
-        }
+        Standing { file: &self.file, width: self.facts.width, height: self.facts.height, poor: &self.facts.poor }
     }
 
     /// What tells this matte from another, for whatever keeps something made with it: the caption pictures (where the words go depends on its poor
     /// stretches), an exported file, a piece of a draft.
     pub fn print(&self) -> String {
-        format!(
-            "{}|{}",
-            self.facts.made_from,
-            crate::export::batch::file_stamp(&self.file)
-        )
+        format!("{}|{}", self.facts.made_from, crate::export::batch::file_stamp(&self.file))
     }
 
     /// Whether the matte has a frame for each frame of the clip as `picture` gives them. A picture of another frame rate (a 4K download, a low fallback) has
     /// other frames, and a matte even one frame off would put the words on the speaker's face: such a matte is not drawn with.
     pub fn fits(&self, clip: &ClipFile, picture: &Picture) -> bool {
-        (self.facts.fps - picture.fps_value()).abs() < 0.01
-            && self.facts.frames == total_frames(&frame_spans(clip, picture))
+        (self.facts.fps - picture.fps_value()).abs() < 0.01 && self.facts.frames == total_frames(&frame_spans(clip, picture))
     }
 }
 
@@ -207,43 +197,19 @@ pub fn remove(folder: &Path, id: &str) {
 /// What a matte is made from, boiled down: the video and the stretches of it the clip keeps. Not the clip's look, and not which download of the picture
 /// it was read from (one with other frames is found out when it is drawn with: [`Held::fits`]).
 fn made_from(clip: &ClipFile) -> String {
-    let kept: Vec<(i64, i64)> = clip
-        .kept
-        .iter()
-        .map(|span| {
-            (
-                (span.start * 1000.0).round() as i64,
-                (span.end * 1000.0).round() as i64,
-            )
-        })
-        .collect();
-    format!(
-        "{:016x}",
-        fnv1a(
-            json!({"v": VERSION, "video": clip.video.key, "kept": kept})
-                .to_string()
-                .as_bytes()
-        )
-    )
+    let kept: Vec<(i64, i64)> = clip.kept.iter().map(|span| ((span.start * 1000.0).round() as i64, (span.end * 1000.0).round() as i64)).collect();
+    format!("{:016x}", fnv1a(json!({"v": VERSION, "video": clip.video.key, "kept": kept}).to_string().as_bytes()))
 }
 
 /// Where `clip` stands with its matte: the one place that says whether its style draws with one ([`crate::clips::Recipe::draws_with_matte`]) and reads what is kept.
 pub fn of(folder: &Path, clip: &ClipFile) -> State {
-    if !clip
-        .recipe
-        .as_ref()
-        .is_some_and(crate::clips::Recipe::draws_with_matte)
-    {
+    if !clip.recipe.as_ref().is_some_and(crate::clips::Recipe::draws_with_matte) {
         return State::NotNeeded;
     }
     let made = file(folder, &clip.id);
     paths::read_json::<Facts>(&facts_file(folder, &clip.id))
-        .filter(|facts| {
-            facts.made_from == made_from(clip) && made.metadata().is_ok_and(|found| found.len() > 0)
-        })
-        .map_or(State::Missing, |facts| {
-            State::Held(Held { file: made, facts })
-        })
+        .filter(|facts| facts.made_from == made_from(clip) && made.metadata().is_ok_and(|found| found.len() > 0))
+        .map_or(State::Missing, |facts| State::Held(Held { file: made, facts }))
 }
 
 /// Who waits for a matte: they can stop it, and are told how many of the clip's frames are done.
@@ -264,28 +230,16 @@ impl Watch<'_> {
 /// The matte of `clip`, made now when the clip's style draws with one and it has none. A matte that cannot be made (no Vision, the picture is not on this
 /// Mac) is no reason to stop: the looks fall back, the reason is logged, and it is tried again the next time the clip is drawn. Only being stopped by
 /// the one who waits is an error.
-pub fn ensure(
-    folder: &Path,
-    manifest: &Manifest,
-    clip: &ClipFile,
-    watch: &mut Watch,
-) -> Result<State> {
+pub fn ensure(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) -> Result<State> {
     let state = of(folder, clip);
     if state != State::Missing {
         return Ok(state);
     }
     match make(folder, manifest, clip, watch) {
-        Ok(facts) => Ok(State::Held(Held {
-            file: file(folder, &clip.id),
-            facts,
-        })),
+        Ok(facts) => Ok(State::Held(Held { file: file(folder, &clip.id), facts })),
         Err(error) if crate::problem::Problem::is_cancelled(&error) => Err(error),
         Err(error) => {
-            tracing::warn!(
-                clip = clip.id,
-                error = format!("{error:#}"),
-                "the speaker could not be cut out of this clip, so its look is drawn without"
-            );
+            tracing::warn!(clip = clip.id, error = format!("{error:#}"), "the speaker could not be cut out of this clip, so its look is drawn without");
             Ok(State::Missing)
         }
     }
@@ -297,46 +251,19 @@ fn size_for(width: u32, height: u32) -> (usize, usize) {
 }
 
 /// The filter that brings the frames of `spans` out of the picture, one after the other, at `width` x `height`, cut where the export cuts them (`reading`).
-fn frames_filter(
-    spans: &[FrameSpan],
-    reading: &Reading,
-    picture: &Picture,
-    (width, height): (usize, usize),
-    format: &str,
-) -> String {
+fn frames_filter(spans: &[FrameSpan], reading: &Reading, picture: &Picture, (width, height): (usize, usize), format: &str) -> String {
     let fps = picture.fps_value();
     let mut graph = Vec::new();
     if spans.len() > 1 {
-        graph.push(format!(
-            "[0:v]split={}{}",
-            spans.len(),
-            (0..spans.len())
-                .map(|n| format!("[v{n}]"))
-                .collect::<String>()
-        ));
+        graph.push(format!("[0:v]split={}{}", spans.len(), (0..spans.len()).map(|n| format!("[v{n}]")).collect::<String>()));
     }
     for (n, span) in spans.iter().enumerate() {
-        let from = if spans.len() > 1 {
-            format!("[v{n}]")
-        } else {
-            "[0:v]".to_string()
-        };
-        graph.push(format!(
-            "{from}trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS[t{n}]",
-            reading.edge(span.first, fps),
-            reading.edge(span.first + span.count, fps)
-        ));
+        let from = if spans.len() > 1 { format!("[v{n}]") } else { "[0:v]".to_string() };
+        graph.push(format!("{from}trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS[t{n}]", reading.edge(span.first, fps), reading.edge(span.first + span.count, fps)));
     }
     let joined: String = (0..spans.len()).map(|n| format!("[t{n}]")).collect();
-    let join = if spans.len() > 1 {
-        format!("concat=n={}:v=1:a=0,", spans.len())
-    } else {
-        String::new()
-    };
-    graph.push(format!(
-        "{joined}{join}fps={},scale={width}:{height}:flags=bicubic,format={format}[out]",
-        picture.fps_text()
-    ));
+    let join = if spans.len() > 1 { format!("concat=n={}:v=1:a=0,", spans.len()) } else { String::new() };
+    graph.push(format!("{joined}{join}fps={},scale={width}:{height}:flags=bicubic,format={format}[out]", picture.fps_text()));
     graph.join(";")
 }
 
@@ -360,30 +287,16 @@ fn judge(matte: &[u8]) -> (f64, f64, f64) {
         }
     }
     let all = matte.len().max(1) as f64;
-    (
-        sum as f64 / 255.0 / all,
-        if found == 0 {
-            0.0
-        } else {
-            unsure as f64 / found as f64
-        },
-        unsure as f64 / all,
-    )
+    (sum as f64 / 255.0 / all, if found == 0 { 0.0 } else { unsure as f64 / found as f64 }, unsure as f64 / all)
 }
 
 /// The small grey picture of a frame (blue, green, red and a spare byte for each pixel) that the camera-cut finder reads ([`cuts::find`]), added to `thumbs`.
 fn glance(bgra: &[u8], width: usize, height: usize, thumbs: &mut Vec<u8>) {
     for row in 0..cuts::THUMB_HEIGHT {
         for column in 0..cuts::THUMB_WIDTH {
-            let (x, y) = (
-                (column * 2 + 1) * width / (cuts::THUMB_WIDTH * 2),
-                (row * 2 + 1) * height / (cuts::THUMB_HEIGHT * 2),
-            );
+            let (x, y) = ((column * 2 + 1) * width / (cuts::THUMB_WIDTH * 2), (row * 2 + 1) * height / (cuts::THUMB_HEIGHT * 2));
             let at = (y.min(height - 1) * width + x.min(width - 1)) * 4;
-            thumbs.push(
-                ((u32::from(bgra[at]) + 2 * u32::from(bgra[at + 1]) + u32::from(bgra[at + 2])) / 4)
-                    as u8,
-            );
+            thumbs.push(((u32::from(bgra[at]) + 2 * u32::from(bgra[at + 1]) + u32::from(bgra[at + 2])) / 4) as u8);
         }
     }
 }
@@ -392,11 +305,7 @@ fn glance(bgra: &[u8], width: usize, height: usize, thumbs: &mut Vec<u8>) {
 /// look never changes in the middle of a shot. Poor shots that follow each other are one stretch.
 fn poor_stretches(poor: &[bool], starts: &[usize], fps: f64) -> Vec<(f64, f64)> {
     let mut found: Vec<(f64, f64)> = Vec::new();
-    let mut edges: Vec<usize> = starts
-        .iter()
-        .copied()
-        .filter(|at| *at > 0 && *at < poor.len())
-        .collect();
+    let mut edges: Vec<usize> = starts.iter().copied().filter(|at| *at > 0 && *at < poor.len()).collect();
     edges.insert(0, 0);
     edges.push(poor.len());
     edges.dedup();
@@ -419,9 +328,7 @@ fn poor_stretches(poor: &[bool], starts: &[usize], fps: f64) -> Vec<(f64, f64)> 
 fn encoder_args() -> Result<Vec<&'static str>> {
     let found = encode::encoders()?;
     Ok(if found.x264 {
-        vec![
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", "25",
-        ]
+        vec!["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", "25"]
     } else if found.videotoolbox {
         vec!["-c:v", "h264_videotoolbox", "-b:v", "2500k", "-g", "25"]
     } else {
@@ -433,24 +340,14 @@ fn encoder_args() -> Result<Vec<&'static str>> {
 /// own before it is given its name.
 fn part_name(file: &Path, extension: &str) -> PathBuf {
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    file.with_extension(format!(
-        "{}-{}.part.{extension}",
-        std::process::id(),
-        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ))
+    file.with_extension(format!("{}-{}.part.{extension}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// Makes the matte of `clip`: reads the frames it keeps, asks the cut-out about each, and writes the grey video and its facts.
 fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) -> Result<Facts> {
     let began = Instant::now();
     let (from, to) = reach(clip, manifest.info.duration);
-    let part = part_for(
-        folder,
-        manifest,
-        from,
-        to,
-        crate::export::Size::default().width(),
-    )?;
+    let part = part_for(folder, manifest, from, to, crate::export::Size::default().width())?;
     let picture = probe(&part.file, part.source_start)?;
     let spans = frame_spans(clip, &picture);
     let frames = total_frames(&spans);
@@ -461,37 +358,15 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     let (width, height) = size_for(picture.width, picture.height);
     // The cut-out first: when it cannot start, nothing has been started that would have to be stopped.
     let segmenter = segmenter(backend::backend(), width, height)?;
-    let (first, last) = (
-        spans[0].first,
-        spans
-            .iter()
-            .map(|span| span.first + span.count)
-            .max()
-            .unwrap_or(0),
-    );
+    let (first, last) = (spans[0].first, spans.iter().map(|span| span.first + span.count).max().unwrap_or(0));
     let reading = Reading::new(first, fps);
-    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"]
-        .map(String::from)
-        .to_vec();
+    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
     if let Some(seek) = reading.seek {
         args.extend(["-ss".into(), format!("{seek:.6}")]);
     }
-    args.extend([
-        "-t".into(),
-        format!("{:.6}", (last - first + 2) as f64 / fps),
-        "-i".into(),
-        picture.file.display().to_string(),
-    ]);
+    args.extend(["-t".into(), format!("{:.6}", (last - first + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
     let mut args = guard_inputs(&args);
-    args.extend([
-        "-filter_complex".into(),
-        frames_filter(&spans, &reading, &picture, (width, height), "bgra"),
-        "-map".into(),
-        "[out]".into(),
-        "-f".into(),
-        "rawvideo".into(),
-        "pipe:1".into(),
-    ]);
+    args.extend(["-filter_complex".into(), frames_filter(&spans, &reading, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
     let mut reader = Command::new(tool("ffmpeg")?);
     reader.args(&args);
 
@@ -499,32 +374,9 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     std::fs::create_dir_all(folder.join(FOLDER))?;
     let partial = part_name(&out, "mp4");
     let mut writer = Command::new(tool("ffmpeg")?)
-        .args([
-            "-hide_banner",
-            "-nostdin",
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "-s",
-            &format!("{width}x{height}"),
-            "-r",
-            &picture.fps_text(),
-            "-i",
-            "pipe:0",
-        ])
+        .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-r", &picture.fps_text(), "-i", "pipe:0"])
         .args(encoder_args()?)
-        .args([
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-        ])
+        .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"])
         .arg(&partial)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -535,14 +387,7 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     let mut matte = vec![0u8; width * height];
     let mut poor: Vec<bool> = Vec::with_capacity(frames as usize);
     // Where each camera shot begins: where the clip jumps over something cut out of it, and where the picture changes from one frame to the next.
-    let mut starts: Vec<usize> = spans
-        .iter()
-        .scan(0usize, |before, span| {
-            let at = *before;
-            *before += span.count as usize;
-            Some(at)
-        })
-        .collect();
+    let mut starts: Vec<usize> = spans.iter().scan(0usize, |before, span| { let at = *before; *before += span.count as usize; Some(at) }).collect();
     // (Found by the finder the layouts use, from a small grey picture of each frame.)
     let mut thumbs: Vec<u8> = Vec::with_capacity(frames as usize * cuts::THUMB_LEN);
     let mut covered = 0.0;
@@ -586,22 +431,14 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     };
     let read = read.map_err(failed)?;
     if !read.success || !held {
-        return Err(failed(anyhow!(
-            "the picture gave {} of the clip's {frames} frames: {}",
-            poor.len() as i64 - short.max(0),
-            read.last_error_line()
-        )));
+        return Err(failed(anyhow!("the picture gave {} of the clip's {frames} frames: {}", poor.len() as i64 - short.max(0), read.last_error_line())));
     }
     if !written.is_ok_and(|status| status.success()) {
         return Err(failed(anyhow!("the matte could not be written")));
     }
     let times: Vec<f64> = (0..poor.len()).map(|frame| frame as f64 / fps).collect();
     let rules = crate::layouts::settings::Settings::load(&paths::home())?.scan;
-    starts.extend(
-        cuts::find(&thumbs, &times, &rules)
-            .into_iter()
-            .map(|at| (at * fps).round() as usize),
-    );
+    starts.extend(cuts::find(&thumbs, &times, &rules).into_iter().map(|at| (at * fps).round() as usize));
     starts.sort_unstable();
     starts.dedup();
     let facts = Facts {
@@ -616,21 +453,8 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     };
     // The video under its name, then its facts: a matte is only taken for one when both are there and the facts name the clip as it is.
     std::fs::rename(&partial, &out).map_err(|error| failed(error.into()))?;
-    paths::write_atomic(
-        &facts_file(folder, &clip.id),
-        &serde_json::to_string_pretty(&facts)?,
-    )?;
-    tracing::info!(
-        clip = clip.id,
-        frames,
-        shots = starts.len(),
-        secs = crate::logging::secs(began.elapsed()),
-        vision_secs = crate::logging::secs(segmenter.asked()),
-        poor = facts.poor_share(),
-        half_seen = crate::layouts::frames::median(&mut greys),
-        half_seen_most = greys.iter().copied().fold(0.0, f64::max),
-        "the speaker cut out of a clip"
-    );
+    paths::write_atomic(&facts_file(folder, &clip.id), &serde_json::to_string_pretty(&facts)?)?;
+    tracing::info!(clip = clip.id, frames, shots = starts.len(), secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), half_seen = crate::layouts::frames::median(&mut greys), half_seen_most = greys.iter().copied().fold(0.0, f64::max), "the speaker cut out of a clip");
     Ok(facts)
 }
 
@@ -658,41 +482,14 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
         let partial = part_name(&out, "png");
         let mut writer = Command::new(tool("ffmpeg")?)
             // White, see-through where there is nobody: a window can lay it on a picture without reading its pixels.
-            .args([
-                "-hide_banner",
-                "-nostdin",
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "gray",
-                "-s",
-                &format!("{width}x{height}"),
-                "-i",
-                "pipe:0",
-            ])
-            .args([
-                "-filter_complex",
-                "[0:v]format=gray,split[a][b];[a]lutyuv=y=255[w];[w][b]alphamerge[out]",
-                "-map",
-                "[out]",
-                "-frames:v",
-                "1",
-                "-f",
-                "image2",
-            ])
+            .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-i", "pipe:0"])
+            .args(["-filter_complex", "[0:v]format=gray,split[a][b];[a]lutyuv=y=255[w];[w][b]alphamerge[out]", "-map", "[out]", "-frames:v", "1", "-f", "image2"])
             .arg(&partial)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        let fed = writer
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(&matte);
+        let fed = writer.stdin.take().expect("stdin is piped").write_all(&matte);
         if !writer.wait().is_ok_and(|status| status.success()) || fed.is_err() {
             let _ = std::fs::remove_file(&partial);
             return Err(anyhow!("the still's matte could not be written"));
@@ -708,44 +505,21 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
 }
 
 /// The matte of one still picture, cut out by `which`: its width, its height and a byte for each pixel (how much of it is a person). `shape` is as for [`still`].
-pub fn cut_out_still(
-    picture: &Path,
-    shape: (u32, u32),
-    which: Backend,
-) -> Result<(usize, usize, Vec<u8>)> {
+pub fn cut_out_still(picture: &Path, shape: (u32, u32), which: Backend) -> Result<(usize, usize, Vec<u8>)> {
     let (width, height) = size_for(shape.0, shape.1);
     let mut reader = Command::new(tool("ffmpeg")?);
-    reader
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-i"])
-        .arg(picture)
-        .args([
-            "-frames:v",
-            "1",
-            "-vf",
-            &format!("scale={width}:{height}:flags=bicubic,format=bgra"),
-            "-f",
-            "rawvideo",
-            "pipe:1",
-        ]);
+    reader.args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(picture).args(["-frames:v", "1", "-vf", &format!("scale={width}:{height}:flags=bicubic,format=bgra"), "-f", "rawvideo", "pipe:1"]);
     let mut matte = vec![0u8; width * height];
     let mut seen = false;
-    let read = stream_chunks(
-        &mut reader,
-        width * height * 4,
-        Duration::from_secs(60),
-        |frame| {
-            if !seen {
-                segmenter(which, width, height)?.matte(frame, &mut matte)?;
-                seen = true;
-            }
-            Ok(())
-        },
-    )?;
+    let read = stream_chunks(&mut reader, width * height * 4, Duration::from_secs(60), |frame| {
+        if !seen {
+            segmenter(which, width, height)?.matte(frame, &mut matte)?;
+            seen = true;
+        }
+        Ok(())
+    })?;
     if !read.success || !seen {
-        return Err(anyhow!(
-            "the still could not be read: {}",
-            read.last_error_line()
-        ));
+        return Err(anyhow!("the still could not be read: {}", read.last_error_line()));
     }
     Ok((width, height, matte))
 }

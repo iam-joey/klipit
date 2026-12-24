@@ -228,12 +228,7 @@ const BUBBLE_CROP: f64 = 0.9;
 /// apart, with the steady face at `at` in each and `face` pixels tall. The game behind the bubble moves and the rim does not, so
 /// the rim is where a step in brightness is in most of the frames: a circle of such pixels, with the face in it, is the bubble. A rim
 /// that is only partly there (a bubble with a faint border on a dark game) is found where at least [`RIM_FOUND`] of its angles are.
-pub fn round_bubble(
-    frames: &[u8],
-    size: usize,
-    face: f64,
-    at: (f64, f64),
-) -> Option<(f64, f64, f64)> {
+pub fn round_bubble(frames: &[u8], size: usize, face: f64, at: (f64, f64)) -> Option<(f64, f64, f64)> {
     let area = size * size;
     let count = frames.len() / area.max(1);
     if count < 4 || size < 32 || face < 8.0 {
@@ -245,9 +240,7 @@ pub fn round_bubble(
         for y in 1..size - 1 {
             for x in 1..size - 1 {
                 let at = |xx: usize, yy: usize| i32::from(frame[yy * size + xx]);
-                if (at(x + 1, y) - at(x - 1, y)).abs() > RIM_STEP
-                    || (at(x, y + 1) - at(x, y - 1)).abs() > RIM_STEP
-                {
+                if (at(x + 1, y) - at(x - 1, y)).abs() > RIM_STEP || (at(x, y + 1) - at(x, y - 1)).abs() > RIM_STEP {
                     hits[y * size + x] += 1;
                 }
             }
@@ -263,11 +256,7 @@ pub fn round_bubble(
             let (dx, dy) = (angle.cos(), angle.sin());
             let near = (-2..=2).any(|d| {
                 let (px, py) = (cx + dx * (r + f64::from(d)), cy + dy * (r + f64::from(d)));
-                px >= 1.0
-                    && py >= 1.0
-                    && (px as usize) < size - 1
-                    && (py as usize) < size - 1
-                    && still[py as usize * size + px as usize]
+                px >= 1.0 && py >= 1.0 && (px as usize) < size - 1 && (py as usize) < size - 1 && still[py as usize * size + px as usize]
             });
             if near {
                 on += 1;
@@ -284,11 +273,7 @@ pub fn round_bubble(
             for sy in -reach..=reach {
                 let (cx, cy) = (at.0 + f64::from(sx) * 4.0, at.1 + f64::from(sy) * 4.0);
                 // The whole circle has to be inside the picture that was cut.
-                if cx - r < 2.0
-                    || cy - r < 2.0
-                    || cx + r > size as f64 - 2.0
-                    || cy + r > size as f64 - 2.0
-                {
+                if cx - r < 2.0 || cy - r < 2.0 || cx + r > size as f64 - 2.0 || cy + r > size as f64 - 2.0 {
                     continue;
                 }
                 let score = ring(cx, cy, r);
@@ -358,22 +343,13 @@ pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels)
     for frame in frames.chunks_exact(size) {
         for cx in 1..width - 1 {
             let hits = (row_from..row_to.min(height))
-                .filter(|ry| {
-                    (i32::from(frame[ry * width + cx + 1]) - i32::from(frame[ry * width + cx - 1]))
-                        .abs()
-                        > EDGE_STEP
-                })
+                .filter(|ry| (i32::from(frame[ry * width + cx + 1]) - i32::from(frame[ry * width + cx - 1])).abs() > EDGE_STEP)
                 .count();
             column[cx] += hits as f32 / (row_to - row_from).max(1) as f32;
         }
         for ry in 1..height - 1 {
             let hits = (col_from..col_to.min(width))
-                .filter(|cx| {
-                    (i32::from(frame[(ry + 1) * width + cx])
-                        - i32::from(frame[(ry - 1) * width + cx]))
-                    .abs()
-                        > EDGE_STEP
-                })
+                .filter(|cx| (i32::from(frame[(ry + 1) * width + cx]) - i32::from(frame[(ry - 1) * width + cx])).abs() > EDGE_STEP)
                 .count();
             row[ry] += hits as f32 / (col_to - col_from).max(1) as f32;
         }
@@ -384,28 +360,19 @@ pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels)
     // line further in (the room behind the streamer has edges that stay still too) is not the border however strong it is. Of two lines
     // equally near the stronger one.
     let nearest = |profile: &[f32], at: usize, reach: usize| -> Option<usize> {
-        let (low, high) = (
-            at.saturating_sub(reach),
-            (at + reach).min(profile.len() - 1),
-        );
+        let (low, high) = (at.saturating_sub(reach), (at + reach).min(profile.len() - 1));
         (low..=high)
             .filter(|i| profile[*i] >= EDGE_SHARE)
-            .min_by(|a, b| {
-                a.abs_diff(at)
-                    .cmp(&b.abs_diff(at))
-                    .then(profile[*b].total_cmp(&profile[*a]))
-            })
+            .min_by(|a, b| a.abs_diff(at).cmp(&b.abs_diff(at)).then(profile[*b].total_cmp(&profile[*a])))
     };
     let (reach_x, reach_y) = (
         ((w as f64 * EDGE_REACH) as usize).max(EDGE_LEAST),
         ((h as f64 * EDGE_REACH) as usize).max(EDGE_LEAST),
     );
     let left = nearest(&column, x, reach_x).map_or(x, |edge| edge + EDGE_INSET);
-    let right =
-        nearest(&column, x + w, reach_x).map_or(x + w, |edge| edge.saturating_sub(EDGE_INSET));
+    let right = nearest(&column, x + w, reach_x).map_or(x + w, |edge| edge.saturating_sub(EDGE_INSET));
     let top = nearest(&row, y, reach_y).map_or(y, |edge| edge + EDGE_INSET);
-    let bottom =
-        nearest(&row, y + h, reach_y).map_or(y + h, |edge| edge.saturating_sub(EDGE_INSET));
+    let bottom = nearest(&row, y + h, reach_y).map_or(y + h, |edge| edge.saturating_sub(EDGE_INSET));
     if right <= left + w / 2 || bottom <= top + h / 2 {
         return camera;
     }
@@ -414,11 +381,7 @@ pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels)
 
 /// The camera of the stream moved onto its picture, from frames of `parts` (the stream's downloaded parts, each as the file and the second
 /// in it to read from): `camera` itself when a part cannot be read. Frames are read at full size, a few from each part.
-pub fn refine(
-    parts: &[(std::path::PathBuf, f64)],
-    camera: Camera,
-    cancel: &AtomicBool,
-) -> Result<Camera> {
+pub fn refine(parts: &[(std::path::PathBuf, f64)], camera: Camera, cancel: &AtomicBool) -> Result<Camera> {
     use crate::intake::media;
     // The crop of the frame the edges are looked for in: the camera and a margin round it, and where the camera is inside it.
     type Crop = (usize, usize, usize, usize, Pixels, (usize, usize));
@@ -437,18 +400,8 @@ pub fn refine(
         let margin = |side: usize| ((side as f64 * EDGE_REACH) as usize).max(EDGE_LEAST) + 4;
         let (mx, my) = (margin(pixels.2), margin(pixels.3));
         let (cx, cy) = (pixels.0.saturating_sub(mx), pixels.1.saturating_sub(my));
-        let (cw, ch) = (
-            (pixels.2 + 2 * mx).min(fw.saturating_sub(cx)) & !1,
-            (pixels.3 + 2 * my).min(fh.saturating_sub(cy)) & !1,
-        );
-        let this: Crop = (
-            cx,
-            cy,
-            cw,
-            ch,
-            (pixels.0 - cx, pixels.1 - cy, pixels.2, pixels.3),
-            (fw, fh),
-        );
+        let (cw, ch) = ((pixels.2 + 2 * mx).min(fw.saturating_sub(cx)) & !1, (pixels.3 + 2 * my).min(fh.saturating_sub(cy)) & !1);
+        let this: Crop = (cx, cy, cw, ch, (pixels.0 - cx, pixels.1 - cy, pixels.2, pixels.3), (fw, fh));
         if cw < 32 || ch < 32 || geometry.is_some_and(|g| (g.2, g.3) != (cw, ch)) {
             continue;
         }
@@ -456,38 +409,13 @@ pub fn refine(
         let mut command = std::process::Command::new(media::tool("ffmpeg")?);
         command
             .args(media::OPEN_ONLY)
-            .args([
-                "-v",
-                "error",
-                "-ss",
-                &format!("{:.3}", from.max(0.0)),
-                "-t",
-                "40",
-                "-i",
-            ])
+            .args(["-v", "error", "-ss", &format!("{:.3}", from.max(0.0)), "-t", "40", "-i"])
             .arg(file)
-            .args([
-                "-an",
-                "-sn",
-                "-vf",
-                &format!("fps=0.25,crop={cw}:{ch}:{cx}:{cy},format=gray"),
-                "-frames:v",
-                &EDGE_FRAMES.to_string(),
-                "-pix_fmt",
-                "gray",
-                "-f",
-                "rawvideo",
-                "-",
-            ]);
-        crate::process::stream_chunks(
-            &mut command,
-            cw * ch,
-            std::time::Duration::from_secs(120),
-            |chunk| {
-                grey.extend_from_slice(chunk);
-                Ok(())
-            },
-        )?;
+            .args(["-an", "-sn", "-vf", &format!("fps=0.25,crop={cw}:{ch}:{cx}:{cy},format=gray"), "-frames:v", &EDGE_FRAMES.to_string(), "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+        crate::process::stream_chunks(&mut command, cw * ch, std::time::Duration::from_secs(120), |chunk| {
+            grey.extend_from_slice(chunk);
+            Ok(())
+        })?;
     }
     let Some((cx, cy, cw, ch, inside, (fw, fh))) = geometry else {
         return Ok(camera);
@@ -546,22 +474,13 @@ pub fn avoid_text(camera: &Camera, face: Option<FaceShare>, words: &[Words]) -> 
                 };
                 // The face, with hair above and neck below, inside: the head's top is half a face above its middle and the chin as far below.
                 let head = (cy - face_height * 0.85, cy + face_height * 0.8);
-                let sides = (
-                    cx - face_height * PANEL * 0.9,
-                    cx + face_height * PANEL * 0.9,
-                );
-                if candidate.y > head.0
-                    || candidate.y + candidate.height < head.1
-                    || candidate.x > sides.0
-                    || candidate.x + candidate.width < sides.1
-                {
+                let sides = (cx - face_height * PANEL * 0.9, cx + face_height * PANEL * 0.9);
+                if candidate.y > head.0 || candidate.y + candidate.height < head.1 || candidate.x > sides.0 || candidate.x + candidate.width < sides.1 {
                     continue;
                 }
                 let text = covered(&candidate, words);
                 let better = best.as_ref().is_none_or(|(least, area, _)| {
-                    text < *least - 0.002
-                        || ((text - *least).abs() <= 0.002
-                            && candidate.width * candidate.height > *area)
+                    text < *least - 0.002 || ((text - *least).abs() <= 0.002 && candidate.width * candidate.height > *area)
                 });
                 if better {
                     best = Some((text, candidate.width * candidate.height, candidate));
@@ -569,26 +488,16 @@ pub fn avoid_text(camera: &Camera, face: Option<FaceShare>, words: &[Words]) -> 
             }
         }
     }
-    best.filter(|(text, _, _)| *text < covered(camera, words) - 0.003)
-        .map(|(_, _, crop)| crop)
+    best.filter(|(text, _, _)| *text < covered(camera, words) - 0.003).map(|(_, _, crop)| crop)
 }
 
 /// The face a crop of [`camera_round`] was made round, when the crop was not moved or cut to fit the picture (it touches no edge of it and has
 /// neither the least nor the most height): `None` otherwise.
 fn face_in(camera: &Camera) -> Option<FaceShare> {
     const EDGE: f64 = 1e-6;
-    let loose = camera.x > EDGE
-        && camera.y > EDGE
-        && camera.x + camera.width < 1.0 - EDGE
-        && camera.y + camera.height < 1.0 - EDGE;
+    let loose = camera.x > EDGE && camera.y > EDGE && camera.x + camera.width < 1.0 - EDGE && camera.y + camera.height < 1.0 - EDGE;
     let sized = camera.height > 0.2 + EDGE && camera.height < 0.7 - EDGE;
-    (loose && sized).then(|| {
-        (
-            camera.x + camera.width / 2.0,
-            camera.y + camera.height * 0.36,
-            camera.height / 2.7,
-        )
-    })
+    (loose && sized).then(|| (camera.x + camera.width / 2.0, camera.y + camera.height * 0.36, camera.height / 2.7))
 }
 
 /// Frames taken from each probe for the rim of a round camera, and how long a stretch of it they are spread over.
@@ -606,32 +515,20 @@ fn agreed_circle(found: &[Circle], looked: usize) -> Option<Circle> {
     // of its height), diameters within a sixth.
     let same = |a: &Circle, b: &Circle| {
         let size = a.2.max(b.2);
-        ((a.0 - b.0) * 16.0 / 9.0).abs() < size / 4.0
-            && (a.1 - b.1).abs() < size / 4.0
-            && (a.2 - b.2).abs() < size / 6.0
+        ((a.0 - b.0) * 16.0 / 9.0).abs() < size / 4.0 && (a.1 - b.1).abs() < size / 4.0 && (a.2 - b.2).abs() < size / 6.0
     };
-    let best = found
-        .iter()
-        .max_by_key(|one| found.iter().filter(|other| same(one, other)).count())?;
+    let best = found.iter().max_by_key(|one| found.iter().filter(|other| same(one, other)).count())?;
     let votes: Vec<&Circle> = found.iter().filter(|other| same(best, other)).collect();
     if (votes.len() < 2 && looked > 1) || votes.len() * 2 < looked {
         return None;
     }
-    let mean = |key: fn(&Circle) -> f64| {
-        votes.iter().map(|vote| key(vote)).sum::<f64>() / votes.len() as f64
-    };
+    let mean = |key: fn(&Circle) -> f64| votes.iter().map(|vote| key(vote)).sum::<f64>() / votes.len() as f64;
     Some((mean(|c| c.0), mean(|c| c.1), mean(|c| c.2)))
 }
 
 /// The crop of a round camera bubble round `face` (see [`round_bubble`]), looked for in the picture of each of the probes on its own: `None`
 /// when the face is not in a circle that stays put in most of them (see [`agreed_circle`]).
-fn bubble_of(
-    folder: &Path,
-    manifest: &Manifest,
-    windows: &[(f64, f64)],
-    face: FaceShare,
-    cancel: &AtomicBool,
-) -> Result<Option<Camera>> {
+fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: FaceShare, cancel: &AtomicBool) -> Result<Option<Camera>> {
     use crate::intake::media;
     let mut circles: Vec<Circle> = Vec::new();
     let mut looked = 0;
@@ -648,66 +545,23 @@ fn bubble_of(
         if side < 64 || side > fw.min(fh) {
             continue;
         }
-        let x0 =
-            ((face.0 * fw as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fw - side);
-        let y0 =
-            ((face.1 * fh as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fh - side);
+        let x0 = ((face.0 * fw as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fw - side);
+        let y0 = ((face.1 * fh as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fh - side);
         let mut grey: Vec<u8> = Vec::new();
         let mut command = std::process::Command::new(media::tool("ffmpeg")?);
         command
             .args(media::OPEN_ONLY)
-            .args([
-                "-v",
-                "error",
-                "-ss",
-                &format!("{:.3}", part.file_from.max(0.0) + 1.0),
-                "-t",
-                &format!("{RIM_SECONDS}"),
-                "-i",
-            ])
+            .args(["-v", "error", "-ss", &format!("{:.3}", part.file_from.max(0.0) + 1.0), "-t", &format!("{RIM_SECONDS}"), "-i"])
             .arg(&part.file)
-            .args([
-                "-an",
-                "-sn",
-                "-vf",
-                &format!(
-                    "fps={},crop={side}:{side}:{x0}:{y0},format=gray",
-                    RIM_FRAMES as f64 / RIM_SECONDS
-                ),
-                "-frames:v",
-                &RIM_FRAMES.to_string(),
-                "-pix_fmt",
-                "gray",
-                "-f",
-                "rawvideo",
-                "-",
-            ]);
-        crate::process::stream_chunks(
-            &mut command,
-            side * side,
-            std::time::Duration::from_secs(120),
-            |chunk| {
-                grey.extend_from_slice(chunk);
-                Ok(())
-            },
-        )?;
+            .args(["-an", "-sn", "-vf", &format!("fps={},crop={side}:{side}:{x0}:{y0},format=gray", RIM_FRAMES as f64 / RIM_SECONDS), "-frames:v", &RIM_FRAMES.to_string(), "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+        crate::process::stream_chunks(&mut command, side * side, std::time::Duration::from_secs(120), |chunk| {
+            grey.extend_from_slice(chunk);
+            Ok(())
+        })?;
         looked += 1;
-        let at = (
-            face.0 * fw as f64 - x0 as f64,
-            face.1 * fh as f64 - y0 as f64,
-        );
-        let circle = round_bubble(&grey, side, face_px, at).map(|(cx, cy, diameter)| {
-            (
-                (x0 as f64 + cx) / fw as f64,
-                (y0 as f64 + cy) / fh as f64,
-                diameter / fh as f64,
-            )
-        });
-        tracing::info!(
-            from = from.round(),
-            found = circle.is_some(),
-            "gaming: a round camera looked for in a part of the stream"
-        );
+        let at = (face.0 * fw as f64 - x0 as f64, face.1 * fh as f64 - y0 as f64);
+        let circle = round_bubble(&grey, side, face_px, at).map(|(cx, cy, diameter)| ((x0 as f64 + cx) / fw as f64, (y0 as f64 + cy) / fh as f64, diameter / fh as f64));
+        tracing::info!(from = from.round(), found = circle.is_some(), "gaming: a round camera looked for in a part of the stream");
         circles.extend(circle);
     }
     Ok(agreed_circle(&circles, looked).map(|(x, y, diameter)| bubble_camera((x, y), diameter)))
@@ -857,14 +711,8 @@ mod tests {
                                 250
                             } else if d < r {
                                 // Inside: a dark picture with a lighter blob that moves from frame to frame.
-                                let blob = ((x as f64 - cx - 10.0 * (n as f64).sin()).powi(2)
-                                    + (y as f64 - cy).powi(2))
-                                .sqrt();
-                                if blob < r * 0.5 {
-                                    150
-                                } else {
-                                    60
-                                }
+                                let blob = ((x as f64 - cx - 10.0 * (n as f64).sin()).powi(2) + (y as f64 - cy).powi(2)).sqrt();
+                                if blob < r * 0.5 { 150 } else { 60 }
                             } else {
                                 game
                             }
@@ -879,26 +727,16 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_is_the_circle_most_parts_agree_on_and_parts_that_show_something_else_do_not_hide_it(
-    ) {
+    fn the_bubble_is_the_circle_most_parts_agree_on_and_parts_that_show_something_else_do_not_hide_it() {
         let bubble = (0.878, 0.281, 0.316);
         // Four parts were looked at; the bubble is in two (the others are an intro and a cutaway with no bubble): it is the camera.
         let found = [bubble, (0.880, 0.279, 0.318)];
         let agreed = agreed_circle(&found, 4).unwrap();
-        assert!(
-            (agreed.0 - 0.879).abs() < 1e-9
-                && (agreed.1 - 0.280).abs() < 1e-9
-                && (agreed.2 - 0.317).abs() < 1e-9,
-            "{agreed:?}"
-        );
+        assert!((agreed.0 - 0.879).abs() < 1e-9 && (agreed.1 - 0.280).abs() < 1e-9 && (agreed.2 - 0.317).abs() < 1e-9, "{agreed:?}");
         // One part of four is not most of them, and two that found circles in other places do not agree.
         assert_eq!(agreed_circle(&[bubble], 4), None);
         assert_eq!(agreed_circle(&[bubble, (0.2, 0.7, 0.3)], 2), None);
-        assert_eq!(
-            agreed_circle(&[bubble, (0.878, 0.281, 0.45)], 2),
-            None,
-            "another size is another circle"
-        );
+        assert_eq!(agreed_circle(&[bubble, (0.878, 0.281, 0.45)], 2), None, "another size is another circle");
         // Two of five are under half; three of five are the bubble, whatever a fourth found.
         assert_eq!(agreed_circle(&found, 5), None);
         assert!(agreed_circle(&[bubble, (0.2, 0.7, 0.3), found[1], bubble], 5).is_some());
@@ -912,21 +750,9 @@ mod tests {
         let size = 240;
         let frames = frames_with_bubble(size, 6, Some((130.0, 110.0, 60.0)));
         // The face is where the bubble is, 70 pixels tall.
-        let (cx, cy, diameter) =
-            round_bubble(&frames, size, 70.0, (124.0, 110.0)).expect("the bubble");
-        assert!(
-            (cx - 130.0).abs() <= 4.0
-                && (cy - 110.0).abs() <= 4.0
-                && (diameter - 120.0).abs() <= 6.0,
-            "{cx} {cy} {diameter}"
-        );
-        assert!(round_bubble(
-            &frames_with_bubble(size, 6, None),
-            size,
-            70.0,
-            (124.0, 110.0)
-        )
-        .is_none());
+        let (cx, cy, diameter) = round_bubble(&frames, size, 70.0, (124.0, 110.0)).expect("the bubble");
+        assert!((cx - 130.0).abs() <= 4.0 && (cy - 110.0).abs() <= 4.0 && (diameter - 120.0).abs() <= 6.0, "{cx} {cy} {diameter}");
+        assert!(round_bubble(&frames_with_bubble(size, 6, None), size, 70.0, (124.0, 110.0)).is_none());
         // Too few frames to say what stays put.
         assert!(round_bubble(&frames[..2 * size * size], size, 70.0, (124.0, 110.0)).is_none());
     }
@@ -1019,8 +845,7 @@ mod tests {
                 for x in 0..w {
                     let inside = x >= 20 && x < 100 && y >= 15 && y < 75;
                     let outline = x >= 17 && x < 103 && y >= 12 && y < 78;
-                    frame[y * w + x] = if inside && stripe.is_some_and(|at| x == at || x == at + 1)
-                    {
+                    frame[y * w + x] = if inside && stripe.is_some_and(|at| x == at || x == at + 1) {
                         255
                     } else if inside {
                         // A picture that is different in every look.
@@ -1046,51 +871,29 @@ mod tests {
         // The border's own lines are the static edges; the picture is inside them (a pixel is lost to the line itself).
         let (x, y, w, h) = found;
         assert!(x >= 17 && x <= 22 && y >= 12 && y <= 17, "{found:?}");
-        assert!(
-            x + w >= 98 && x + w <= 103 && y + h >= 73 && y + h <= 78,
-            "{found:?}"
-        );
+        assert!(x + w >= 98 && x + w <= 103 && y + h >= 73 && y + h <= 78, "{found:?}");
         // No static edge near any side: the rectangle stays.
-        let moving: Vec<u8> = (0..12usize)
-            .flat_map(|look| (0..120 * 90).map(move |i| (((i * 7 + look * 61) % 97) as u8) + 60))
-            .collect();
-        assert_eq!(
-            snap_to_edges(&moving, 120, 90, (15, 10, 88, 66)),
-            (15, 10, 88, 66)
-        );
+        let moving: Vec<u8> = (0..12usize).flat_map(|look| (0..120 * 90).map(move |i| (((i * 7 + look * 61) % 97) as u8) + 60)).collect();
+        assert_eq!(snap_to_edges(&moving, 120, 90, (15, 10, 88, 66)), (15, 10, 88, 66));
         // Too few frames to say anything.
-        assert_eq!(
-            snap_to_edges(&frames[..120 * 90 * 2], 120, 90, (15, 10, 88, 66)),
-            (15, 10, 88, 66)
-        );
+        assert_eq!(snap_to_edges(&frames[..120 * 90 * 2], 120, 90, (15, 10, 88, 66)), (15, 10, 88, 66));
     }
 
     #[test]
-    fn a_cut_out_streamers_crop_moves_and_tightens_off_text_that_runs_behind_them_and_stays_when_there_is_none(
-    ) {
+    fn a_cut_out_streamers_crop_moves_and_tightens_off_text_that_runs_behind_them_and_stays_when_there_is_none() {
         // Carry's: the streamer at the bottom left, the face a little left of the middle of the crop.
         let face_height = 0.12;
         let (cx, cy) = (0.30, 0.76);
         let height = face_height * 2.7;
         let width = height * PANEL;
-        let camera = Camera {
-            x: cx - width / 2.0,
-            y: cy - height * 0.36,
-            width,
-            height,
-        };
+        let camera = Camera { x: cx - width / 2.0, y: cy - height * 0.36, width, height };
         // No text: nothing to do. A subtitle line along the bottom right of the crop and into it: avoided.
         assert!(avoid_text(&camera, None, &[]).is_none());
         let line: Words = (cx + 0.02, cy + 0.10, cx + 0.40, cy + 0.14);
         let moved = avoid_text(&camera, None, &[line]).expect("the line is in the crop");
-        assert!(
-            covered(&moved, &[line]) < covered(&camera, &[line]) * 0.8,
-            "{moved:?}"
-        );
+        assert!(covered(&moved, &[line]) < covered(&camera, &[line]) * 0.8, "{moved:?}");
         // Still holds the face with room for the hair, and is the panel's shape.
-        assert!(
-            moved.y <= cy - face_height * 0.85 && moved.y + moved.height >= cy + face_height * 0.8
-        );
+        assert!(moved.y <= cy - face_height * 0.85 && moved.y + moved.height >= cy + face_height * 0.8);
         assert!(moved.x <= cx && moved.x + moved.width >= cx);
         assert!((moved.width / moved.height - PANEL).abs() < 1e-6);
         // Text far away from the crop is no reason to change it.
@@ -1110,19 +913,13 @@ mod tests {
     fn a_crop_that_was_moved_to_fit_the_picture_keeps_the_real_face_when_text_is_avoided() {
         // A streamer low in the picture and one at its left side: `camera_round` moves the crop up and right, so the face is not where the crop's
         // proportions say. The subtitle line runs through the bottom of each crop.
-        for (face, line) in [
-            ((0.5, 0.86, 0.18), (0.2, 0.90, 0.8, 0.95)),
-            ((0.15, 0.82, 0.14), (0.0, 0.88, 0.6, 0.93)),
-        ] {
+        for (face, line) in [((0.5, 0.86, 0.18), (0.2, 0.90, 0.8, 0.95)), ((0.15, 0.82, 0.14), (0.0, 0.88, 0.6, 0.93))] {
             let camera = camera_round(face);
             let moved = avoid_text(&camera, Some(face), &[line]);
             // The head, as the function means it: half a face above the middle to four fifths of a face below, as wide as the crop of a face is.
             let (top, bottom) = (face.1 - face.2 * 0.85, face.1 + face.2 * 0.8);
             if let Some(moved) = moved {
-                assert!(
-                    moved.y <= top && moved.y + moved.height >= bottom.min(1.0),
-                    "{face:?}: {moved:?} cuts the face"
-                );
+                assert!(moved.y <= top && moved.y + moved.height >= bottom.min(1.0), "{face:?}: {moved:?} cuts the face");
             }
             // Told only by the crop, which touches the picture's edge, there is nothing it can be trusted to move by.
             assert_eq!(avoid_text(&camera, None, &[line]), None, "{face:?}");
@@ -1130,8 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_none_of_whose_parts_could_be_looked_at_is_not_saved_as_having_no_camera_and_a_stop_ends_the_look(
-    ) {
+    fn a_stream_none_of_whose_parts_could_be_looked_at_is_not_saved_as_having_no_camera_and_a_stop_ends_the_look() {
         let folder = crate::process::scratch("camera-no-probes");
         let manifest: Manifest = serde_json::from_value(serde_json::json!({
             "info": {"key": "x", "kind": "link", "origin": "https://example.com/x", "title": "x", "channel": null, "duration": 20.0,
@@ -1148,11 +944,7 @@ mod tests {
         // Stopped: the first part is not looked at.
         let stopped = AtomicBool::new(true);
         let error = find(&folder, &manifest, &[(0.0, 10.0)], &settings, &stopped).unwrap_err();
-        assert_eq!(
-            crate::problem::Problem::of(&error).code,
-            crate::problem::Code::Cancelled,
-            "{error:#}"
-        );
+        assert_eq!(crate::problem::Problem::of(&error).code, crate::problem::Code::Cancelled, "{error:#}");
         assert!(saved(&folder).is_none());
     }
 
@@ -1166,49 +958,17 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_gets_the_camera_of_the_stretch_it_is_from_and_the_streams_where_no_stretch_has_its_own(
-    ) {
+    fn a_clip_gets_the_camera_of_the_stretch_it_is_from_and_the_streams_where_no_stretch_has_its_own() {
         let folder = crate::process::scratch("camera-at");
-        let camera = |x: f64, none: bool| StreamCamera {
-            camera: cam(x, 0.5, 0.2, 0.3),
-            votes: 3,
-            probes: 4,
-            none,
-            cutout: false,
-            face: None,
-            round: false,
-        };
+        let camera = |x: f64, none: bool| StreamCamera { camera: cam(x, 0.5, 0.2, 0.3), votes: 3, probes: 4, none, cutout: false, face: None, round: false };
         save(&folder, &camera(0.0, false)).unwrap();
-        assert_eq!(
-            saved_at(&folder, 500.0).unwrap().camera.x,
-            0.0,
-            "no stretch has its own"
-        );
-        let own = vec![
-            SegmentCamera {
-                start: 1000.0,
-                end: 2000.0,
-                camera: camera(0.7, false),
-            },
-            SegmentCamera {
-                start: 3000.0,
-                end: 4000.0,
-                camera: camera(0.0, true),
-            },
-        ];
-        paths::write_atomic(
-            &folder.join(SEGMENTS_FILE),
-            &serde_json::to_string(&own).unwrap(),
-        )
-        .unwrap();
+        assert_eq!(saved_at(&folder, 500.0).unwrap().camera.x, 0.0, "no stretch has its own");
+        let own = vec![SegmentCamera { start: 1000.0, end: 2000.0, camera: camera(0.7, false) }, SegmentCamera { start: 3000.0, end: 4000.0, camera: camera(0.0, true) }];
+        paths::write_atomic(&folder.join(SEGMENTS_FILE), &serde_json::to_string(&own).unwrap()).unwrap();
         assert_eq!(saved_at(&folder, 1500.0).unwrap().camera.x, 0.7);
         assert_eq!(saved_at(&folder, 500.0).unwrap().camera.x, 0.0);
         // A stretch where the camera is hidden says so: its clips have none.
         assert!(saved_at(&folder, 3500.0).unwrap().none);
-        assert_eq!(
-            saved_at(&folder, 2000.0).unwrap().camera.x,
-            0.0,
-            "the end of a stretch is not in it"
-        );
+        assert_eq!(saved_at(&folder, 2000.0).unwrap().camera.x, 0.0, "the end of a stretch is not in it");
     }
 }

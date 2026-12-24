@@ -117,9 +117,7 @@ pub struct Preview {
 /// How many frames the finished look has: the lead when the clip opens with its best moment, the clip, and its end card.
 fn video_frames(clip: &ClipFile, picture: &Picture) -> i64 {
     let lead = lead_span(clip, picture).map_or(0, |lead| lead.span.count);
-    total_frames(&frame_spans(clip, picture))
-        + lead
-        + plan::recipe_frames(clip, picture.fps_value()).card
+    total_frames(&frame_spans(clip, picture)) + lead + plan::recipe_frames(clip, picture.fps_value()).card
 }
 
 /// One look of a clip is made at a time: two made side by side (the chat and a button, say) would write the same files.
@@ -209,14 +207,7 @@ pub fn render(
     options: &Options,
     cancel: &Cancel,
 ) -> Result<Preview> {
-    render_file(
-        home,
-        folder,
-        manifest,
-        &one_clip(folder, clip)?,
-        options,
-        cancel,
-    )
+    render_file(home, folder, manifest, &one_clip(folder, clip)?, options, cancel)
 }
 
 /// The same for the clip file `file` (one of the video's, as the chat editor has it open).
@@ -258,17 +249,10 @@ pub fn render_file(
         let (picture_ref, work_ref) = (&picture, &work);
         let sound = scope.spawn(move || {
             let _offline = offline.enter();
-            sound_for(
-                home,
-                &source_audio(folder, manifest),
-                clip,
-                picture_ref,
-                work_ref,
-            )
+            sound_for(home, &source_audio(folder, manifest), clip, picture_ref, work_ref)
         });
         let began = Instant::now();
-        let (captions_dir, redrawn) =
-            ensure_captions(home, folder, file, clip, size, fps_whole, cancel)?;
+        let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole, cancel)?;
         if redrawn {
             timings.captions = secs(began.elapsed());
         }
@@ -424,30 +408,20 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
     // piece of its own.
     // A dissolve or a slide at a cut is drawn from the frames on both sides of it: the piece before such a cut runs on until the move is over.
     let (cut_frames, cut_reach) = plan::held_cuts(clip, &spans, fps);
-    let clip_windows = pieces::hold_cuts(
-        pieces::split(&spans, lengths, material.keyframes),
-        &cut_frames,
-        cut_reach,
-    );
+    let clip_windows = pieces::hold_cuts(pieces::split(&spans, lengths, material.keyframes), &cut_frames, cut_reach);
     // With a lead the video's first frames are the lead's, and its pieces are cut from the lead alone: no piece holds both the lead and the clip's start,
     // which are far apart in the picture file. The opening is drawn on the lead's first piece; the clip's pieces are as they would be without a lead,
     // moved by its length (so what a piece shows, and its name, do not depend on it).
     let mut windows = match lead {
         None => pieces::hold_end(pieces::hold_start(clip_windows, held.opening), held.closing),
-        Some(lead) => pieces::hold_start(
-            pieces::split(&[lead.span], lengths, material.keyframes),
-            held.opening,
-        )
-        .into_iter()
-        .chain(
-            pieces::hold_end(clip_windows, held.closing)
-                .into_iter()
-                .map(|window| Window {
-                    from: window.from + lead_frames,
-                    to: window.to + lead_frames,
-                }),
-        )
-        .collect(),
+        Some(lead) => pieces::hold_start(pieces::split(&[lead.span], lengths, material.keyframes), held.opening)
+            .into_iter()
+            .chain(
+                pieces::hold_end(clip_windows, held.closing)
+                    .into_iter()
+                    .map(|window| Window { from: window.from + lead_frames, to: window.to + lead_frames }),
+            )
+            .collect(),
     };
     if held.card > 0 {
         windows.push(Window {
@@ -498,11 +472,7 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
             let job = plan::build(&wanted(Stage::Finish, Some(Path::new(BASE))), settings)?;
             let shown = plan::captions_in(list, fps, window);
             // (A piece drawn with the clip's matte is another piece when the matte is another.)
-            let drawn_with = format!(
-                "{}{}",
-                hashes.runs(&shown, fps),
-                matte.map_or_else(String::new, |matte| format!(";matte{}", matte.print()))
-            );
+            let drawn_with = format!("{}{}", hashes.runs(&shown, fps), matte.map_or_else(String::new, |matte| format!(";matte{}", matte.print())));
             let key = pieces::key(VERSION, &job.args, &drawn_with, &base_key);
             Ok(Piece {
                 window,
@@ -717,11 +687,7 @@ fn sound_for(
         made_from["lead"] = json!([lead.start, lead.end]);
     }
     // How long the sound fades out at the end is the style's to say (a gaming clip's soft landing): a track made with another is another track.
-    if let Some(fade) = clip
-        .recipe
-        .as_ref()
-        .and_then(|recipe| recipe.ending.audio_fade)
-    {
+    if let Some(fade) = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade) {
         made_from["closing"] = json!(fade);
     }
     let key = format!("{:016x}", fnv1a(made_from.to_string().as_bytes()));
@@ -864,9 +830,7 @@ fn make_job(
     if let Some(text) = &job.behind {
         std::fs::write(&behind, text)?;
     }
-    let behind_name = plan::behind_listing(Path::new(LISTING))
-        .display()
-        .to_string();
+    let behind_name = plan::behind_listing(Path::new(LISTING)).display().to_string();
     let args: Vec<String> = job
         .args
         .iter()

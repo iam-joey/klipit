@@ -102,14 +102,9 @@ fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
     let asked = mood_arg(args)?;
     let current: Vec<String> = old.iter().flat_map(Music::used).collect();
     if let Some(id) = args.get("song").and_then(Value::as_str) {
-        let song = library
-            .mine()
-            .find(|listed| listed.track.id == id)
-            .ok_or_else(|| {
-                bad(format!(
-                    "\"{id}\" is not one of the songs. list_music has them."
-                ))
-            })?;
+        let song = library.mine().find(|listed| listed.track.id == id).ok_or_else(|| {
+            bad(format!("\"{id}\" is not one of the songs. list_music has them."))
+        })?;
         // The same song again keeps the settings it had.
         if let Some(old) = old.as_ref().filter(|old| old.track == id) {
             return Ok(old.clone());
@@ -132,8 +127,7 @@ fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
     let mood = asked
         .or(old.as_ref().and_then(|old| old.mood))
         .unwrap_or_else(|| select::mood_of(chat.clip()));
-    let mut music = select::bed_for(&home, &library, chat.clip(), mood, &current)
-        .ok_or_else(select::no_song)?;
+    let mut music = select::bed_for(&home, &library, chat.clip(), mood, &current).ok_or_else(select::no_song)?;
     if current.iter().any(|used| *used == music.track) {
         return Err(bad(format!(
             "That is the only song for the mood {}: try another mood, or name a song.",
@@ -190,16 +184,8 @@ fn run_list_music(_: &mut ClipChat, args: &Map<String, Value>) -> Result<String>
                 "{}: {}{} ({})",
                 track.id,
                 track.title,
-                track
-                    .artist
-                    .as_ref()
-                    .map_or(String::new(), |artist| format!(" - {artist}")),
-                track
-                    .moods
-                    .iter()
-                    .map(|mood| mood.name())
-                    .collect::<Vec<_>>()
-                    .join("/")
+                track.artist.as_ref().map_or(String::new(), |artist| format!(" - {artist}")),
+                track.moods.iter().map(|mood| mood.name()).collect::<Vec<_>>().join("/")
             )
         })
         .collect();
@@ -283,8 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mood_picks_a_song_of_it_at_its_level_and_changing_the_song_stays_in_the_mood_and_keeps_the_level(
-    ) {
+    fn a_mood_picks_a_song_of_it_at_its_level_and_changing_the_song_stays_in_the_mood_and_keeps_the_level() {
         use super::super::session::tests::chat;
         crate::process::with_home("music-mood", || {
             crate::music::testing::own_songs(
@@ -304,10 +289,7 @@ mod tests {
                 chat.clip().music.clone().unwrap()
             };
             let first = set(&mut chat, json!({"mood": "emotional"}));
-            assert_eq!(
-                (first.mood, first.level),
-                (Some(Mood::Emotional), Mood::Emotional.level())
-            );
+            assert_eq!((first.mood, first.level), (Some(Mood::Emotional), Mood::Emotional.level()));
             assert!(first.track.starts_with("sad-"));
             // "Change the song": another song of the same mood, at the level the clip has.
             let quieter = set(&mut chat, json!({"level": -14}));
@@ -317,38 +299,23 @@ mod tests {
             assert_eq!((second.mood, second.level), (Some(Mood::Emotional), -14.0));
             // "More hype": the song of the new mood at the mood's level; a track named wins over a mood.
             let hype = set(&mut chat, json!({"mood": "hype"}));
-            assert_eq!(
-                (hype.mood, hype.level, hype.track.as_str()),
-                (Some(Mood::Hype), -6.0, "fast-1")
-            );
+            assert_eq!((hype.mood, hype.level, hype.track.as_str()), (Some(Mood::Hype), -6.0, "fast-1"));
             let named = set(&mut chat, json!({"track": "dance-floor", "mood": "hype"}));
             assert_eq!((named.track.as_str(), named.mood), ("dance-floor", None));
             // The card follows: another song of the mood is another card, a song named is that card, and no music is no card.
-            let song_of = |chat: &ClipChat| {
-                card::for_clip(&paths::home(), chat.clip()).map(|card| card.song.title)
-            };
-            assert!(
-                song_of(&chat).is_none(),
-                "a bed named by id is not a song to name"
-            );
+            let song_of = |chat: &ClipChat| card::for_clip(&paths::home(), chat.clip()).map(|card| card.song.title);
+            assert!(song_of(&chat).is_none(), "a bed named by id is not a song to name");
             set(&mut chat, json!({"mood": "serious"}));
             let first = song_of(&chat).unwrap();
             set(&mut chat, json!({}));
             assert_ne!(song_of(&chat).unwrap(), first);
             let named = set(&mut chat, json!({"song": "sad-1"}));
             assert_eq!(song_of(&chat).as_deref(), Some("Sad One"));
-            assert_eq!(
-                (named.track.as_str(), named.mood),
-                ("sad-1", Some(Mood::Emotional))
-            );
-            let said =
-                run_set_music(&mut chat, json!({"song": "sad-1"}).as_object().unwrap()).unwrap();
+            assert_eq!((named.track.as_str(), named.mood), ("sad-1", Some(Mood::Emotional)));
+            let said = run_set_music(&mut chat, json!({"song": "sad-1"}).as_object().unwrap()).unwrap();
             assert!(said.contains("Song: Sad One - Ann") && said.contains("Music volume"));
-            assert!(
-                run_set_music(&mut chat, json!({"song": "nope"}).as_object().unwrap()).is_err()
-            );
-            let listed =
-                run_list_music(&mut chat, json!({"mood": "serious"}).as_object().unwrap()).unwrap();
+            assert!(run_set_music(&mut chat, json!({"song": "nope"}).as_object().unwrap()).is_err());
+            let listed = run_list_music(&mut chat, json!({"mood": "serious"}).as_object().unwrap()).unwrap();
             assert!(listed.contains("dark: Dark - Di") && !listed.contains("sad-1"));
             run_clear_music(&mut chat, &Map::new()).unwrap();
             assert!(song_of(&chat).is_none());
@@ -360,19 +327,10 @@ mod tests {
         use super::super::session::tests::chat;
         crate::process::with_home("music-none", || {
             let mut chat = chat("music-none");
-            let problem = Problem::of(
-                &run_set_music(&mut chat, json!({"mood": "hype"}).as_object().unwrap())
-                    .unwrap_err(),
-            );
-            assert!(
-                problem.message.contains("no music folder"),
-                "{}",
-                problem.message
-            );
+            let problem = Problem::of(&run_set_music(&mut chat, json!({"mood": "hype"}).as_object().unwrap()).unwrap_err());
+            assert!(problem.message.contains("no music folder"), "{}", problem.message);
             assert!(chat.clip().music.is_none());
-            assert!(run_list_music(&mut chat, &Map::new())
-                .unwrap()
-                .contains("no music folder"));
+            assert!(run_list_music(&mut chat, &Map::new()).unwrap().contains("no music folder"));
         });
     }
 

@@ -15,45 +15,25 @@ use clipkit_engine::speech::Transcript;
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let folder = PathBuf::from(args.next().ok_or_else(|| {
-        anyhow::anyhow!("usage: frames_replay <video folder> [--picks 3,7] [--out file]")
-    })?);
+    let folder = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("usage: frames_replay <video folder> [--picks 3,7] [--out file]"))?);
     let (mut wanted, mut out) = ((1..=18usize).collect::<Vec<_>>(), None::<PathBuf>);
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"))?;
+        let value = args.next().ok_or_else(|| anyhow::anyhow!("{flag} needs a value"))?;
         match flag.as_str() {
-            "--picks" => {
-                wanted = value
-                    .split(',')
-                    .map(|n| n.trim().parse())
-                    .collect::<Result<_, _>>()?
-            }
+            "--picks" => wanted = value.split(',').map(|n| n.trim().parse()).collect::<Result<_, _>>()?,
             "--out" => out = Some(PathBuf::from(value)),
             _ => anyhow::bail!("unknown option {flag}"),
         }
     }
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(folder.join("picks.json"))?)?;
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("picks.json"))?)?;
     let picks: Vec<Pick> = serde_json::from_value(saved["picks"].clone())?;
-    let transcript: Transcript =
-        serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json"))?)?;
-    let signals = clipkit_engine::gaming::saved(&folder)
-        .ok_or_else(|| anyhow::anyhow!("no gaming signals saved"))?;
+    let transcript: Transcript = serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json"))?)?;
+    let signals = clipkit_engine::gaming::saved(&folder).ok_or_else(|| anyhow::anyhow!("no gaming signals saved"))?;
     let manifest = clipkit_engine::intake::open(&folder)?;
     let provider = model::default_provider()?;
-    anyhow::ensure!(
-        provider.sees_pictures(),
-        "the model {} cannot be shown pictures",
-        provider.label()
-    );
+    anyhow::ensure!(provider.sees_pictures(), "the model {} cannot be shown pictures", provider.label());
     let frames_dir = folder.join("vision-replay");
-    let hint = format!(
-        " \"{}\" on channel \"{}\"",
-        manifest.info.title,
-        manifest.info.channel.clone().unwrap_or_default()
-    );
+    let hint = format!(" \"{}\" on channel \"{}\"", manifest.info.title, manifest.info.channel.clone().unwrap_or_default());
     let mut all = Vec::new();
     for (batch_number, batch) in wanted.chunks(3).enumerate() {
         let mut images = Vec::new();
@@ -62,30 +42,15 @@ fn main() -> anyhow::Result<()> {
         let mut shown_at: Vec<Vec<f64>> = Vec::new();
         for &number in batch {
             let pick = &picks[number - 1];
-            let found = vision::frames(
-                &folder,
-                &manifest,
-                pick.start,
-                pick.end,
-                &frames_dir,
-                &format!("r{batch_number}-{number}"),
-            )?;
-            let lines = transcript
-                .sentences
-                .iter()
-                .filter(|s| s.end > pick.start && s.start < pick.end)
-                .map(|s| ((s.start - pick.start).max(0.0), s.text.clone()))
-                .collect();
+            let found = vision::frames(&folder, &manifest, pick.start, pick.end, &frames_dir, &format!("r{batch_number}-{number}"))?;
+            let lines = transcript.sentences.iter().filter(|s| s.end > pick.start && s.start < pick.end).map(|s| ((s.start - pick.start).max(0.0), s.text.clone())).collect();
             let (_, seen) = signals.reasons(pick.start as usize, pick.end as usize + 1);
             subjects.push(vision::Subject {
                 id: numbered.len() + 1,
                 title: &pick.title,
                 lines,
                 seen,
-                joke: pick
-                    .joke
-                    .as_ref()
-                    .map(|joke| (joke.line.as_str(), joke.why.as_str())),
+                joke: pick.joke.as_ref().map(|joke| (joke.line.as_str(), joke.why.as_str())),
                 frames: found.iter().map(|(at, _)| *at).collect(),
             });
             shown_at.push(found.iter().map(|(at, _)| *at).collect());
@@ -105,47 +70,14 @@ fn main() -> anyhow::Result<()> {
             answer.shown_at.clone_from(&shown_at[answer.id - 1]);
             let pick = &picks[number - 1];
             let mature = if answer.unsafe_for_instagram.is_mature() {
-                clipkit_engine::clips::mature_ranges(
-                    answer.unsafe_for_instagram.word(),
-                    &answer.unsafe_reason,
-                    &answer.unsafe_pictures,
-                    &answer.shown_at,
-                    pick.start,
-                    pick.end,
-                )
+                clipkit_engine::clips::mature_ranges(answer.unsafe_for_instagram.word(), &answer.unsafe_reason, &answer.unsafe_pictures, &answer.shown_at, pick.start, pick.end)
             } else {
                 Vec::new()
             };
             let dropped = vision::unsafe_drop(&answer);
-            println!(
-                "pick {number:>2}  unsafe_for_instagram: {:<6} keep: {:<5}  {}  | {}",
-                answer.unsafe_for_instagram.word(),
-                answer.keep,
-                if dropped.is_some() {
-                    "DROPPED"
-                } else {
-                    "kept   "
-                },
-                answer.unsafe_reason
-            );
-            println!(
-                "          pictures at {:?} s; flagged pictures {:?}; 18+ stretches {:?}",
-                answer
-                    .shown_at
-                    .iter()
-                    .map(|at| (at * 10.0).round() / 10.0)
-                    .collect::<Vec<_>>(),
-                answer.unsafe_pictures,
-                mature
-                    .iter()
-                    .map(|range| (range.start, range.end))
-                    .collect::<Vec<_>>()
-            );
-            println!(
-                "          stream alert over the game in pictures {:?} (of {})",
-                answer.alert_pictures,
-                answer.shown_at.len()
-            );
+            println!("pick {number:>2}  unsafe_for_instagram: {:<6} keep: {:<5}  {}  | {}", answer.unsafe_for_instagram.word(), answer.keep, if dropped.is_some() { "DROPPED" } else { "kept   " }, answer.unsafe_reason);
+            println!("          pictures at {:?} s; flagged pictures {:?}; 18+ stretches {:?}", answer.shown_at.iter().map(|at| (at * 10.0).round() / 10.0).collect::<Vec<_>>(), answer.unsafe_pictures, mature.iter().map(|range| (range.start, range.end)).collect::<Vec<_>>());
+            println!("          stream alert over the game in pictures {:?} (of {})", answer.alert_pictures, answer.shown_at.len());
             println!("          on screen: {}", answer.on_screen);
             all.push(serde_json::json!({"pick": number, "title": picks[number - 1].title, "unsafe_for_instagram": answer.unsafe_for_instagram.word(), "unsafe_reason": answer.unsafe_reason, "unsafe_pictures": answer.unsafe_pictures, "pictures_at": answer.shown_at, "mature": mature, "keep": answer.keep, "dead_screen": answer.dead_screen, "alert_pictures": answer.alert_pictures, "on_screen": answer.on_screen}));
         }

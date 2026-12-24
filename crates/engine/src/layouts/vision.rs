@@ -67,8 +67,7 @@ impl Finder {
                     &NSDictionary::new(),
                 )
             };
-            let request: Retained<VNRequest> =
-                Retained::into_super(Retained::into_super(self.text.clone()));
+            let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(self.text.clone()));
             handler
                 .performRequests_error(&NSArray::from_retained_slice(&[request]))
                 .map_err(|error| anyhow!("Vision could not read the picture: {error:?}"))?;

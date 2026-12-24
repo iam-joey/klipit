@@ -36,13 +36,7 @@ struct Candidate {
 pub fn plan(clip: &ClipFile, library: &Library, rules: &Rules) -> Vec<SoundCue> {
     // A gaming clip keeps the stream's own sound alone: only what a person put on it themselves.
     if crate::gaming::is_gaming_clip(clip) {
-        return clip
-            .sounds
-            .cues
-            .iter()
-            .filter(|cue| cue.by == CueSource::Manual)
-            .cloned()
-            .collect();
+        return clip.sounds.cues.iter().filter(|cue| cue.by == CueSource::Manual).cloned().collect();
     }
     let timeline = Timeline::new(clip);
     let mut found: Vec<Candidate> = Vec::new();

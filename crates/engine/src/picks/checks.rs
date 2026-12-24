@@ -5,9 +5,7 @@
 use super::chapters::Chapters;
 use super::endings;
 use super::settings::{Lean, Opening, Weights};
-use super::tags::{
-    best_words_in, joke_in, keywords_in, punchlines_in, story_in, BestWords, Joke, Punchline, Story,
-};
+use super::tags::{best_words_in, joke_in, keywords_in, punchlines_in, story_in, BestWords, Joke, Punchline, Story};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
@@ -150,17 +148,7 @@ pub fn refine(
     opening: Option<&Opening>,
     dropped: &mut Dropped,
 ) -> Vec<Draft> {
-    refine_with(
-        clips,
-        numbers,
-        sentences,
-        words,
-        &[],
-        settled,
-        opening,
-        &Chapters::default(),
-        dropped,
-    )
+    refine_with(clips, numbers, sentences, words, &[], settled, opening, &Chapters::default(), dropped)
 }
 
 /// [`refine`] with who says each sentence (`talkers`, by sentence number minus one; empty when the voices were not told apart): a
@@ -191,17 +179,12 @@ pub fn refine_with(
             dropped.category += 1;
         } else {
             // A change of chapter is a change of topic: a clip that spills a little over it is cut back to its own chapter.
-            let (inside, chapter_note) =
-                stay_in_chapter(chapters, sentences, (clip.first, clip.last), shortest);
+            let (inside, chapter_note) = stay_in_chapter(chapters, sentences, (clip.first, clip.last), shortest);
             let trimmed;
             let clip = if inside == (clip.first, clip.last) {
                 clip
             } else {
-                trimmed = Candidate {
-                    first: inside.0,
-                    last: inside.1,
-                    ..clip.clone()
-                };
+                trimmed = Candidate { first: inside.0, last: inside.1, ..clip.clone() };
                 &trimmed
             };
             // What the clip may be moved over: its own chapter (all of the window when the video has none).
@@ -268,23 +251,10 @@ pub fn refine_with(
                 _ => longest,
             };
             // A gaming moment the model told a little too long is not thrown away with its payoff: its setup gives way until it fits.
-            let fitted = (settled.content_type == "gaming")
-                .then(|| {
-                    start_that_fits(
-                        first,
-                        last,
-                        clip.story.as_ref().map(|story| story.payoff),
-                        sentences,
-                        most,
-                    )
-                })
-                .flatten();
+            let fitted = (settled.content_type == "gaming").then(|| start_that_fits(first, last, clip.story.as_ref().map(|story| story.payoff), sentences, most)).flatten();
             let fit_note = fitted.map(|later| format!("the model's clip was {:.0} s long: it starts {} sentence{} later to fit {most:.0} s", sentences[last - 1].end - sentences[first - 1].start, later - first, plural(later - first)));
             let first = fitted.unwrap_or(first);
-            let note = [chapter_note, start_note, end_note, fit_note]
-                .into_iter()
-                .flatten()
-                .reduce(|all, next| format!("{all}; {next}"));
+            let note = [chapter_note, start_note, end_note, fit_note].into_iter().flatten().reduce(|all, next| format!("{all}; {next}"));
             let length = sentences[last - 1].end - sentences[first - 1].start;
             if length < shortest || length > most {
                 dropped.length += 1;
@@ -296,15 +266,7 @@ pub fn refine_with(
                 .unwrap_or_default();
             // A gaming clip is picked for being funny, so the model must name the joke: its line has to be said in the clip, and it has to
             // say why it is funny. A clip with none that it can name is dropped.
-            let joke = joke_in(
-                clip.joke.as_ref(),
-                said,
-                if settled.content_type == "gaming" {
-                    crate::gaming::limits::reaction_laugh()
-                } else {
-                    super::tags::REACTION_LAUGH
-                },
-            );
+            let joke = joke_in(clip.joke.as_ref(), said, if settled.content_type == "gaming" { crate::gaming::limits::reaction_laugh() } else { super::tags::REACTION_LAUGH });
             if settled.content_type == "gaming" && joke.is_none() {
                 dropped.no_joke += 1;
                 continue;
@@ -367,13 +329,8 @@ fn fenced(
     sentences: &[Sentence],
     (first, last): (usize, usize),
 ) -> std::ops::RangeInclusive<usize> {
-    match (
-        chapters.fence(sentences, first),
-        chapters.fence(sentences, last),
-    ) {
-        (Some((low, _)), Some((_, high))) => {
-            (*numbers.start()).max(low)..=(*numbers.end()).min(high)
-        }
+    match (chapters.fence(sentences, first), chapters.fence(sentences, last)) {
+        (Some((low, _)), Some((_, high))) => (*numbers.start()).max(low)..=(*numbers.end()).min(high),
         _ => numbers.clone(),
     }
 }
@@ -381,50 +338,23 @@ fn fenced(
 /// Where a clip on sentences `(first, last)` stays inside its chapter: when it runs over the change into the next chapter by a few
 /// seconds it ends before it (or starts after it, when the few seconds are at its start) as long as the rest is long enough; a clip
 /// with a lot on both sides is one thought running across, and is left. The note says what was done.
-fn stay_in_chapter(
-    chapters: &Chapters,
-    sentences: &[Sentence],
-    (first, last): (usize, usize),
-    shortest: f64,
-) -> ((usize, usize), Option<String>) {
-    let (Some(at), Some(later)) = (
-        chapters.of_sentence(&sentences[first - 1]),
-        chapters.of_sentence(&sentences[last - 1]),
-    ) else {
+fn stay_in_chapter(chapters: &Chapters, sentences: &[Sentence], (first, last): (usize, usize), shortest: f64) -> ((usize, usize), Option<String>) {
+    let (Some(at), Some(later)) = (chapters.of_sentence(&sentences[first - 1]), chapters.of_sentence(&sentences[last - 1])) else {
         return ((first, last), None);
     };
-    let Some(change) = (at < later).then(|| chapters.start_of(at + 1)).flatten() else {
-        return ((first, last), None);
-    };
-    let (before, after) = (
-        change - sentences[first - 1].start,
-        sentences[last - 1].end - change,
-    );
+    let Some(change) = (at < later).then(|| chapters.start_of(at + 1)).flatten() else { return ((first, last), None) };
+    let (before, after) = (change - sentences[first - 1].start, sentences[last - 1].end - change);
     if before.min(after) > MOST_SPILL {
         return ((first, last), None);
     }
-    let name = chapters
-        .title(if after <= before { at } else { at + 1 })
-        .unwrap_or_default();
+    let name = chapters.title(if after <= before { at } else { at + 1 }).unwrap_or_default();
     if after <= before {
-        let end = (first..=last)
-            .rev()
-            .find(|number| sentences[number - 1].start < change)
-            .unwrap_or(first);
+        let end = (first..=last).rev().find(|number| sentences[number - 1].start < change).unwrap_or(first);
         if sentences[end - 1].end - sentences[first - 1].start >= shortest {
-            return (
-                (first, end),
-                Some(format!(
-                    "the end was moved {} sentence{} earlier to stay inside the chapter \"{name}\"",
-                    last - end,
-                    plural(last - end)
-                )),
-            );
+            return ((first, end), Some(format!("the end was moved {} sentence{} earlier to stay inside the chapter \"{name}\"", last - end, plural(last - end))));
         }
     } else {
-        let start = (first..=last)
-            .find(|number| sentences[number - 1].start >= change)
-            .unwrap_or(last);
+        let start = (first..=last).find(|number| sentences[number - 1].start >= change).unwrap_or(last);
         if sentences[last - 1].end - sentences[start - 1].start >= shortest {
             return ((start, last), Some(format!("the start was moved {} sentence{} later to start inside the chapter \"{name}\"", start - first, plural(start - first))));
         }
@@ -663,11 +593,7 @@ fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String>
             return Some("ends on a question".into());
         }
         // "Goa,." is a person cut off by the other voice: the full stop is the transcript's, not the speaker's.
-        if text.ends_with("...")
-            || text.ends_with('…')
-            || text.ends_with(",.")
-            || !text.ends_with(['.', '!', '?'])
-        {
+        if text.ends_with("...") || text.ends_with('…') || text.ends_with(",.") || !text.ends_with(['.', '!', '?']) {
             return Some("stops in the middle of a thought".into());
         }
     }
@@ -677,8 +603,7 @@ fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String>
         .map(spoken)
         .unwrap_or_default();
     // Some words end a fragment ("Insaan ki.") but are a natural last word of a whole sentence: "...abhi paanch saal mein.", "...woh bahar se aaye the.".
-    let in_a_fragment = text.split_whitespace().count() <= FRAGMENT_WORDS
-        && rules.dangling_fragment.contains(&last);
+    let in_a_fragment = text.split_whitespace().count() <= FRAGMENT_WORDS && rules.dangling_fragment.contains(&last);
     (rules.dangling_end.contains(&last) || in_a_fragment).then(|| format!("ends on \"{last}\""))
 }
 
@@ -688,17 +613,7 @@ const FRAGMENT_WORDS: usize = 4;
 /// Words a host calls a guest by ("sir"), at the end of a short line.
 const ADDRESS: &[&str] = &["sir", "sahab", "sahib", "madam", "maam", "ma'am"];
 /// What a host's line starts with when it steers the talk back or on ("back to the story", "chalo agla sawal").
-const STEERING: &[&str] = &[
-    "back to",
-    "coming back to",
-    "going back to",
-    "chalo",
-    "moving on",
-    "next question",
-    "agla sawal",
-    "let's move on",
-    "let me ask you",
-];
+const STEERING: &[&str] = &["back to", "coming back to", "going back to", "chalo", "moving on", "next question", "agla sawal", "let's move on", "let me ask you"];
 /// The most words of such a line.
 const HOST_LINE_WORDS: usize = 7;
 /// A line that is not the clip's voice: at most this many words, and the other voice at most this share of the clip's time.
@@ -714,23 +629,13 @@ fn is_host_line(text: &str) -> bool {
     let words = spoken_words(text);
     let plain = words.join(" ");
     words.len() >= 2
-        && (words
-            .last()
-            .is_some_and(|last| ADDRESS.contains(&last.as_str()))
-            || STEERING
-                .iter()
-                .any(|start| plain == *start || plain.starts_with(&format!("{start} "))))
+        && (words.last().is_some_and(|last| ADDRESS.contains(&last.as_str()))
+            || STEERING.iter().any(|start| plain == *start || plain.starts_with(&format!("{start} "))))
 }
 
 /// What is wrong with ending on `text`, sentence `number`, when it is the host's: a line to the guest or to steer the talk, or a short line
 /// of another voice than the clip's own.
-fn host_fault(
-    text: &str,
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    first: usize,
-    number: usize,
-) -> Option<String> {
+fn host_fault(text: &str, sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> Option<String> {
     let text = text.trim_end_matches(['"', '”', '’', ')', ' ']);
     if is_host_line(text) {
         return Some("ends on a line the host says to the guest, not the point".into());
@@ -740,20 +645,13 @@ fn host_fault(
 
 /// The voice that talks most of the clip's time before sentence `number` (the clip starts on sentence `first`), with the share of that
 /// time each voice has. `None` when the voices are not known.
-fn voices_before(
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    first: usize,
-    number: usize,
-) -> Option<(u32, Vec<(u32, f64)>)> {
+fn voices_before(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> Option<(u32, Vec<(u32, f64)>)> {
     if number <= first || talkers.len() < sentences.len() {
         return None;
     }
     let mut time: Vec<(u32, f64)> = Vec::new();
     for at in first..number {
-        let Some(talker) = talkers[at - 1] else {
-            continue;
-        };
+        let Some(talker) = talkers[at - 1] else { continue };
         let seconds = sentences[at - 1].end - sentences[at - 1].start;
         match time.iter_mut().find(|(who, _)| *who == talker) {
             Some((_, total)) => *total += seconds,
@@ -766,25 +664,15 @@ fn voices_before(
 
 /// Whether sentence `number`, the end of a clip that starts on sentence `first`, is a short line of another voice than the clip's own
 /// (the voice that talks most of the clip's time): the host cutting in, or a listener's word. `None` when the voices are not known.
-fn cut_in(
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    first: usize,
-    number: usize,
-) -> Option<String> {
+fn cut_in(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> Option<String> {
     let (main, time) = voices_before(sentences, talkers, first, number)?;
     let last = (*talkers.get(number - 1)?)?;
     if sentences[number - 1].text.split_whitespace().count() > CUT_IN_WORDS {
         return None;
     }
     let all: f64 = time.iter().map(|(_, seconds)| seconds).sum();
-    let others: f64 = time
-        .iter()
-        .filter(|(who, _)| *who == last)
-        .map(|(_, seconds)| seconds)
-        .sum();
-    (last != main && all > 0.0 && others / all <= CUT_IN_SHARE)
-        .then(|| "ends on a short line of the other voice cutting in".into())
+    let others: f64 = time.iter().filter(|(who, _)| *who == last).map(|(_, seconds)| seconds).sum();
+    (last != main && all > 0.0 && others / all <= CUT_IN_SHARE).then(|| "ends on a short line of the other voice cutting in".into())
 }
 
 /// A question of at least this many words is the speaker making a point, not a prompt ("Kya?", "Why is that?").
@@ -794,12 +682,7 @@ const RHETORICAL_WORDS: usize = 6;
 /// in Hindi most of all): whether that voice goes straight on to answer it. A question nobody answers (a listener's "Mhmm", the host,
 /// a new topic after a pause) is a finished end; moving the end back before it would drop the point. `None` when it is not such a question
 /// or the voices are not known.
-fn own_question_answered(
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    first: usize,
-    last: usize,
-) -> Option<bool> {
+fn own_question_answered(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, last: usize) -> Option<bool> {
     let text = &sentences[last - 1].text;
     if !asks_something(text) || text.split_whitespace().count() < RHETORICAL_WORDS {
         return None;
@@ -807,9 +690,7 @@ fn own_question_answered(
     let (main, _) = voices_before(sentences, talkers, first, last)?;
     (talkers[last - 1] == Some(main)).then(|| {
         sentences.get(last).is_some_and(|next| {
-            talkers[last] == Some(main)
-                && next.start - sentences[last - 1].end <= NEAR
-                && next.text.split_whitespace().count() > REPLY_WORDS
+            talkers[last] == Some(main) && next.start - sentences[last - 1].end <= NEAR && next.text.split_whitespace().count() > REPLY_WORDS
         })
     })
 }
@@ -837,16 +718,7 @@ pub(super) fn end_fault(
 ) -> Option<(Kind, String)> {
     ending_fault(rules, &sentences[number - 1].text, punctuated)
         .map(|why| (Kind::Text, why))
-        .or_else(|| {
-            host_fault(
-                &sentences[number - 1].text,
-                sentences,
-                talkers,
-                first,
-                number,
-            )
-            .map(|why| (Kind::Host, why))
-        })
+        .or_else(|| host_fault(&sentences[number - 1].text, sentences, talkers, first, number).map(|why| (Kind::Host, why)))
         .or_else(|| {
             endings::unfinished(sentences, number).map(|(cut, why)| {
                 let kind = match cut {
@@ -898,8 +770,7 @@ fn better_end(
     (shortest, longest, stretch): (f64, f64, Option<f64>),
     punctuated: bool,
 ) -> End {
-    let Some((kind, fault)) = end_fault(rules, sentences, (talkers, first), last, punctuated)
-    else {
+    let Some((kind, fault)) = end_fault(rules, sentences, (talkers, first), last, punctuated) else {
         return End::kept(last);
     };
     let start = sentences[first - 1].start;
@@ -912,11 +783,10 @@ fn better_end(
     }
     // A sentence that finishes it. When the clip is only cut off in the speaker's flow, only a clean end will do; when it stops on a
     // question, a reply or in the middle of a point, an end that the speaker merely runs on from is good enough.
-    let mended =
-        |number: usize| match end_fault(rules, sentences, (talkers, first), number, punctuated) {
-            None => true,
-            Some((found, _)) => found == Kind::Flowing && kind != Kind::Flowing,
-        };
+    let mended = |number: usize| match end_fault(rules, sentences, (talkers, first), number, punctuated) {
+        None => true,
+        Some((found, _)) => found == Kind::Flowing && kind != Kind::Flowing,
+    };
     // A reply with no payoff is never finished by more talk: the clip goes back to the line before it.
     let dead_end = is_reply(rules, &sentences[last - 1].text);
     // On to the sentence that completes the thought, if it is near and the clip stays within `limit` seconds.
@@ -1341,21 +1211,13 @@ const GAMING_SPARE: f64 = 30.0;
 /// The first sentence for a gaming clip of sentences `first` to `last` that the model made longer than `most` seconds (by no more than
 /// [`GAMING_SPARE`]): the earliest sentence from which it fits, when that is not after the sentence its payoff lands in (`payoff`; the
 /// clip's last sentence when the model did not say). `None` when the clip fits as it is, is far too long, or cannot keep its payoff.
-fn start_that_fits(
-    first: usize,
-    last: usize,
-    payoff: Option<usize>,
-    sentences: &[Sentence],
-    most: f64,
-) -> Option<usize> {
+fn start_that_fits(first: usize, last: usize, payoff: Option<usize>, sentences: &[Sentence], most: f64) -> Option<usize> {
     let end = sentences[last - 1].end;
     let length = end - sentences[first - 1].start;
     if length <= most || length > most + GAMING_SPARE {
         return None;
     }
-    let latest = payoff
-        .filter(|number| (first..=last).contains(number))
-        .unwrap_or(last);
+    let latest = payoff.filter(|number| (first..=last).contains(number)).unwrap_or(last);
     (first + 1..=latest).find(|number| end - sentences[number - 1].start <= most)
 }
 
@@ -1366,14 +1228,8 @@ const SHORT_TITLE_WORDS: usize = 6;
 /// The short title as it is kept: trimmed, and dropped (empty) when it is not one short line of words, so that the headline falls back to the full title.
 fn short_title(given: &str) -> String {
     let text = given.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fits = text.chars().count() <= SHORT_TITLE_LETTERS
-        && text.split(' ').count() <= SHORT_TITLE_WORDS
-        && !text.chars().any(char::is_control);
-    if fits {
-        text
-    } else {
-        String::new()
-    }
+    let fits = text.chars().count() <= SHORT_TITLE_LETTERS && text.split(' ').count() <= SHORT_TITLE_WORDS && !text.chars().any(char::is_control);
+    if fits { text } else { String::new() }
 }
 
 /// The clips ranked best first by their total.
@@ -1421,33 +1277,18 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
 }
 
 /// Whether sentence `number` is said by the voice that talks most of the clip that starts on sentence `first` (true when the voices are not known).
-pub(super) fn same_voice(
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    first: usize,
-    number: usize,
-) -> bool {
-    voices_before(sentences, talkers, first, number)
-        .is_none_or(|(main, _)| talkers[number - 1].is_none_or(|who| who == main))
+pub(super) fn same_voice(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> bool {
+    voices_before(sentences, talkers, first, number).is_none_or(|(main, _)| talkers[number - 1].is_none_or(|who| who == main))
 }
 
 /// Whether the thought is over after sentence `number`, not merely paused: the speaker stops for a moment, the next sentence is a question
 /// or said by someone else, or the chapter ends there. A clip is grown only to such an end.
-pub(super) fn thought_ends_after(
-    sentences: &[Sentence],
-    talkers: &[Option<u32>],
-    number: usize,
-    chapter_end: usize,
-) -> bool {
-    let Some(next) = sentences.get(number) else {
-        return true;
-    };
+pub(super) fn thought_ends_after(sentences: &[Sentence], talkers: &[Option<u32>], number: usize, chapter_end: usize) -> bool {
+    let Some(next) = sentences.get(number) else { return true };
     number >= chapter_end
         || next.start - sentences[number - 1].end >= THOUGHT_PAUSE
         || asks(&next.text)
-        || (talkers.len() >= sentences.len()
-            && talkers[number].is_some()
-            && talkers[number] != talkers[number - 1])
+        || (talkers.len() >= sentences.len() && talkers[number].is_some() && talkers[number] != talkers[number - 1])
 }
 
 /// A pause this long, in seconds, after a sentence ends a thought.
@@ -1475,10 +1316,7 @@ pub fn shorts_that_land(
     chapters: &Chapters,
     dropped: &mut Dropped,
 ) -> Vec<Draft> {
-    let (Some(rules), true) = (
-        opening.filter(|_| settled.content_type == "podcast"),
-        settled.lengths.contains(&LengthKind::Long),
-    ) else {
+    let (Some(rules), true) = (opening.filter(|_| settled.content_type == "podcast"), settled.lengths.contains(&LengthKind::Long)) else {
         return drafts;
     };
     let punctuated = punctuated(sentences);
@@ -1491,21 +1329,12 @@ pub fn shorts_that_land(
                 return Some(draft);
             }
             let ends = sentences[draft.last - 1].end;
-            if !draft.dangling_end
-                && !draft.ends_on_reply
-                && draft
-                    .punchlines
-                    .iter()
-                    .any(|punch| punch.end >= ends - PUNCH_TAIL)
-            {
+            if !draft.dangling_end && !draft.ends_on_reply && draft.punchlines.iter().any(|punch| punch.end >= ends - PUNCH_TAIL) {
                 return Some(draft);
             }
             // Grow it to the first finished end that makes a long clip, without leaving its chapter or a pause of more than `NEAR` seconds.
-            let fence = chapters
-                .fence(sentences, draft.last)
-                .map_or(sentences.len(), |(_, last)| last);
-            let grown = (draft.last + 1
-                ..=(draft.last + MOST_GROWN).min(fence).min(sentences.len()))
+            let fence = chapters.fence(sentences, draft.last).map_or(sentences.len(), |(_, last)| last);
+            let grown = (draft.last + 1..=(draft.last + MOST_GROWN).min(fence).min(sentences.len()))
                 .take_while(|number| {
                     sentences[number - 1].start - sentences[number - 2].end <= NEAR
                         && sentences[number - 1].end - start <= longest
@@ -1513,28 +1342,13 @@ pub fn shorts_that_land(
                 })
                 .find(|number| {
                     sentences[number - 1].end - start >= shortest
-                        && end_fault(
-                            rules,
-                            sentences,
-                            (talkers, draft.first),
-                            *number,
-                            punctuated,
-                        )
-                        .is_none()
+                        && end_fault(rules, sentences, (talkers, draft.first), *number, punctuated).is_none()
                         && thought_ends_after(sentences, talkers, *number, fence)
                 });
             match grown {
                 Some(number) => {
-                    let note = format!(
-                        "the clip was grown {} sentences to {:.0} seconds to finish its thought",
-                        number - draft.last,
-                        sentences[number - 1].end - start
-                    );
-                    draft.note = Some(
-                        draft
-                            .note
-                            .map_or(note.clone(), |said| format!("{said}; {note}")),
-                    );
+                    let note = format!("the clip was grown {} sentences to {:.0} seconds to finish its thought", number - draft.last, sentences[number - 1].end - start);
+                    draft.note = Some(draft.note.map_or(note.clone(), |said| format!("{said}; {note}")));
                     draft.last = number;
                     draft.length_kind = Some(LengthKind::Long);
                     draft.dangling_end = false;
@@ -1585,36 +1399,17 @@ pub fn best_first(picks: Vec<Pick>, settled: &Settled) -> (Vec<Pick>, usize) {
 fn spread_over_chapters(picks: Vec<Pick>, settled: &Settled) -> (Vec<Pick>, usize) {
     // The places to fill: one for each kind looked for (a clip of no kind has none), or all together.
     let kinds = settled.lengths.len() >= 2;
-    let mut room: Vec<usize> = if kinds {
-        LengthKind::ALL
-            .iter()
-            .map(|kind| settled.quota(*kind))
-            .collect()
-    } else {
-        vec![settled.count]
-    };
-    let slot = |pick: &Pick| {
-        if kinds {
-            pick.length_kind.map(|kind| kind as usize)
-        } else {
-            Some(0)
-        }
-    };
+    let mut room: Vec<usize> = if kinds { LengthKind::ALL.iter().map(|kind| settled.quota(*kind)).collect() } else { vec![settled.count] };
+    let slot = |pick: &Pick| if kinds { pick.length_kind.map(|kind| kind as usize) } else { Some(0) };
     let mut chosen: Vec<usize> = Vec::new();
     let mut crowded: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     loop {
         let next = picks
             .iter()
             .enumerate()
-            .filter(|(at, pick)| {
-                !chosen.contains(at) && slot(pick).is_some_and(|slot| room[slot] > 0)
-            })
+            .filter(|(at, pick)| !chosen.contains(at) && slot(pick).is_some_and(|slot| room[slot] > 0))
             .map(|(at, pick)| {
-                let held = pick
-                    .chapter
-                    .and_then(|chapter| crowded.get(&chapter))
-                    .copied()
-                    .unwrap_or(0);
+                let held = pick.chapter.and_then(|chapter| crowded.get(&chapter)).copied().unwrap_or(0);
                 (at, pick.total - SAME_CHAPTER_COST * held as f32)
             })
             .reduce(|best, found| if found.1 > best.1 { found } else { best });
@@ -1627,14 +1422,8 @@ fn spread_over_chapters(picks: Vec<Pick>, settled: &Settled) -> (Vec<Pick>, usiz
     }
     chosen.sort_unstable();
     let count = chosen.len();
-    let (best, rest): (Vec<_>, Vec<_>) = picks
-        .into_iter()
-        .enumerate()
-        .partition(|(at, _)| chosen.binary_search(at).is_ok());
-    (
-        best.into_iter().chain(rest).map(|(_, pick)| pick).collect(),
-        count,
-    )
+    let (best, rest): (Vec<_>, Vec<_>) = picks.into_iter().enumerate().partition(|(at, _)| chosen.binary_search(at).is_ok());
+    (best.into_iter().chain(rest).map(|(_, pick)| pick).collect(), count)
 }
 
 #[cfg(test)]
@@ -1727,220 +1516,59 @@ mod tests {
     }
 
     #[test]
-    fn a_gaming_clip_the_model_made_a_little_too_long_starts_later_to_fit_and_a_podcast_clip_is_thrown_out_as_before(
-    ) {
+    fn a_gaming_clip_the_model_made_a_little_too_long_starts_later_to_fit_and_a_podcast_clip_is_thrown_out_as_before() {
         // Twenty sentences of five seconds. The model names sentences 2 to 16 (75 s) with the payoff in sentence 10: over the 60 s a clip may be.
         let sentences = said(&["x."; 20]);
-        let story = |payoff: usize| {
-            Some(crate::picks::Story {
-                setup: "He warns them.".into(),
-                payoff,
-                outcome: "Five stars.".into(),
-                ..Default::default()
-            })
-        };
-        let long = Candidate {
-            story: story(10),
-            ..clip(2, 16)
-        };
+        let story = |payoff: usize| Some(crate::picks::Story { setup: "He warns them.".into(), payoff, outcome: "Five stars.".into(), ..Default::default() });
+        let long = Candidate { story: story(10), ..clip(2, 16) };
         let mut dropped = Dropped::default();
-        let drafts = refine(
-            std::slice::from_ref(&long),
-            1..=20,
-            &sentences,
-            &[],
-            &settled(10.0, 60.0),
-            None,
-            &mut dropped,
-        );
+        let drafts = refine(std::slice::from_ref(&long), 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped);
         // It starts three sentences later (sentence 5, at 20 s), ends where it did, and says so; its story starts there too.
-        assert_eq!(
-            (drafts[0].first, drafts[0].last, dropped.length),
-            (5, 16, 0)
-        );
-        assert!(
-            drafts[0]
-                .note
-                .as_deref()
-                .unwrap()
-                .contains("was 75 s long: it starts 3 sentences later to fit 60 s"),
-            "{:?}",
-            drafts[0].note
-        );
-        assert_eq!(
-            drafts[0]
-                .story
-                .as_ref()
-                .map(|story| (story.from, story.until)),
-            Some((20.0, 80.0))
-        );
+        assert_eq!((drafts[0].first, drafts[0].last, dropped.length), (5, 16, 0));
+        assert!(drafts[0].note.as_deref().unwrap().contains("was 75 s long: it starts 3 sentences later to fit 60 s"), "{:?}", drafts[0].note);
+        assert_eq!(drafts[0].story.as_ref().map(|story| (story.from, story.until)), Some((20.0, 80.0)));
         // A payoff in the part that would have to go, or a clip far too long, cannot be mended: thrown out for its length.
-        for bad in [
-            Candidate {
-                story: story(3),
-                ..clip(2, 16)
-            },
-            Candidate {
-                story: story(18),
-                ..clip(1, 20)
-            },
-        ] {
+        for bad in [Candidate { story: story(3), ..clip(2, 16) }, Candidate { story: story(18), ..clip(1, 20) }] {
             let mut dropped = Dropped::default();
-            assert!(refine(
-                &[bad],
-                1..=20,
-                &sentences,
-                &[],
-                &settled(10.0, 60.0),
-                None,
-                &mut dropped
-            )
-            .is_empty());
+            assert!(refine(&[bad], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
             assert_eq!(dropped.length, 1);
         }
         // A podcast clip that is too long is thrown out, as it always was.
         let mut dropped = Dropped::default();
-        let podcast = Settled {
-            content_type: "podcast".into(),
-            ..settled(10.0, 60.0)
-        };
-        assert!(refine(
-            &[Candidate {
-                joke: None,
-                story: None,
-                ..clip(2, 16)
-            }],
-            1..=20,
-            &sentences,
-            &[],
-            &podcast,
-            None,
-            &mut dropped
-        )
-        .is_empty());
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        assert!(refine(&[Candidate { joke: None, story: None, ..clip(2, 16) }], 1..=20, &sentences, &[], &podcast, None, &mut dropped).is_empty());
         assert_eq!(dropped.length, 1);
         // A gaming clip that fits is not touched.
         assert_eq!(start_that_fits(2, 12, Some(10), &sentences, 60.0), None);
     }
 
     #[test]
-    fn a_gaming_clip_whose_joke_the_model_could_not_name_is_dropped_and_a_podcast_clip_needs_none()
-    {
+    fn a_gaming_clip_whose_joke_the_model_could_not_name_is_dropped_and_a_podcast_clip_needs_none() {
         let sentences = said(&["x."; 20]);
-        let nameless = [
-            Candidate {
-                joke: None,
-                ..clip(2, 8)
-            },
-            Candidate {
-                joke: Some(Joke {
-                    kind: crate::picks::JokeKind::None,
-                    ..clip(2, 8).joke.unwrap()
-                }),
-                ..clip(10, 16)
-            },
-        ];
+        let nameless = [Candidate { joke: None, ..clip(2, 8) }, Candidate { joke: Some(Joke { kind: crate::picks::JokeKind::None, ..clip(2, 8).joke.unwrap() }), ..clip(10, 16) }];
         let mut dropped = Dropped::default();
-        assert!(refine(
-            &nameless,
-            1..=20,
-            &sentences,
-            &[],
-            &settled(10.0, 60.0),
-            None,
-            &mut dropped
-        )
-        .is_empty());
+        assert!(refine(&nameless, 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
         assert_eq!((dropped.no_joke, dropped.length), (2, 0));
         // With its joke named it is kept; and a podcast clip is not asked for one.
         let mut dropped = Dropped::default();
-        assert_eq!(
-            refine(
-                &[clip(2, 8)],
-                1..=20,
-                &sentences,
-                &[],
-                &settled(10.0, 60.0),
-                None,
-                &mut dropped
-            )
-            .len(),
-            1
-        );
-        let podcast = Settled {
-            content_type: "podcast".into(),
-            ..settled(10.0, 60.0)
-        };
-        assert_eq!(
-            refine(
-                &nameless[..1],
-                1..=20,
-                &sentences,
-                &[],
-                &podcast,
-                None,
-                &mut dropped
-            )
-            .len(),
-            1
-        );
+        assert_eq!(refine(&[clip(2, 8)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).len(), 1);
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        assert_eq!(refine(&nameless[..1], 1..=20, &sentences, &[], &podcast, None, &mut dropped).len(), 1);
         assert_eq!(dropped.no_joke, 0);
     }
 
     #[test]
     fn a_gaming_reaction_rated_five_is_kept_and_a_podcast_is_held_to_the_number_it_had() {
         let sentences = said(&["x."; 20]);
-        let reaction = |laugh: u8| Candidate {
-            joke: Some(Joke {
-                kind: crate::picks::JokeKind::Reaction,
-                laugh,
-                ..clip(2, 8).joke.unwrap()
-            }),
-            ..clip(2, 8)
-        };
+        let reaction = |laugh: u8| Candidate { joke: Some(Joke { kind: crate::picks::JokeKind::Reaction, laugh, ..clip(2, 8).joke.unwrap() }), ..clip(2, 8) };
         let mut dropped = Dropped::default();
-        assert_eq!(
-            refine(
-                &[reaction(5)],
-                1..=20,
-                &sentences,
-                &[],
-                &settled(10.0, 60.0),
-                None,
-                &mut dropped
-            )
-            .len(),
-            1
-        );
-        assert!(refine(
-            &[reaction(4)],
-            1..=20,
-            &sentences,
-            &[],
-            &settled(10.0, 60.0),
-            None,
-            &mut dropped
-        )
-        .is_empty());
+        assert_eq!(refine(&[reaction(5)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).len(), 1);
+        assert!(refine(&[reaction(4)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
         assert_eq!(dropped.no_joke, 1);
         // A podcast clip is not dropped for its joke at all, and the joke it keeps is the reaction rated 7 or more as before.
-        let podcast = Settled {
-            content_type: "podcast".into(),
-            ..settled(10.0, 60.0)
-        };
-        let kept = refine(
-            &[reaction(5)],
-            1..=20,
-            &sentences,
-            &[],
-            &podcast,
-            None,
-            &mut dropped,
-        );
-        assert_eq!(
-            (kept.len(), kept[0].joke.is_none(), dropped.no_joke),
-            (1, true, 1)
-        );
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        let kept = refine(&[reaction(5)], 1..=20, &sentences, &[], &podcast, None, &mut dropped);
+        assert_eq!((kept.len(), kept[0].joke.is_none(), dropped.no_joke), (1, true, 1));
     }
 
     fn clip(first: usize, last: usize) -> Candidate {
@@ -1959,15 +1587,7 @@ mod tests {
             mood: None,
             punchlines: Vec::new(),
             best_moment: None,
-            joke: Some(Joke {
-                kind: crate::picks::JokeKind::Joke,
-                line: "x".into(),
-                why: "it is funny".into(),
-                laugh: 6,
-                on_screen: String::new(),
-                start: 0.0,
-                end: 0.0,
-            }),
+            joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, on_screen: String::new(), start: 0.0, end: 0.0 }),
             story: None,
             keywords: Vec::new(),
             sponsor_or_intro: false,
@@ -3109,84 +2729,33 @@ mod tests {
 
     /// The built-in opening rules for Hinglish, as the engine uses them.
     fn hinglish_rules() -> Opening {
-        crate::picks::settings::opening(&crate::process::scratch("checks-hinglish"), "hi")
-            .unwrap()
-            .expect("a list for Hindi")
+        crate::picks::settings::opening(&crate::process::scratch("checks-hinglish"), "hi").unwrap().expect("a list for Hindi")
     }
 
-    fn mended_hinglish(
-        clip: Candidate,
-        sentences: &[Sentence],
-        talkers: &[Option<u32>],
-        settled: &Settled,
-    ) -> Vec<Draft> {
-        refine_with(
-            &[clip],
-            1..=sentences.len(),
-            sentences,
-            &[],
-            talkers,
-            settled,
-            Some(&hinglish_rules()),
-            &Chapters::default(),
-            &mut Dropped::default(),
-        )
+    fn mended_hinglish(clip: Candidate, sentences: &[Sentence], talkers: &[Option<u32>], settled: &Settled) -> Vec<Draft> {
+        refine_with(&[clip], 1..=sentences.len(), sentences, &[], talkers, settled, Some(&hinglish_rules()), &Chapters::default(), &mut Dropped::default())
     }
 
     #[test]
     fn a_hinglish_clip_does_not_end_on_a_listeners_hmm_or_a_got_it() {
-        for backchannel in [
-            "Mhmm.",
-            "Mhmm, got it.",
-            "Hmmm.",
-            "Achha achha.",
-            "Haan ji.",
-        ] {
-            let sentences = said(&[
-                "Yeh poora system ek jaal hai.",
-                "Jo bhi isme fasta hai woh nikal nahi pata.",
-                "Aur isliye log darte hain.",
-                backchannel,
-                "Phir aage kya hua.",
-            ]);
+        for backchannel in ["Mhmm.", "Mhmm, got it.", "Hmmm.", "Achha achha.", "Haan ji."] {
+            let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", backchannel, "Phir aage kya hua."]);
             let drafts = mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0));
             assert_eq!(drafts[0].last, 3, "{backchannel}");
-            assert!(
-                drafts[0].note.as_deref().unwrap().contains("reply"),
-                "{backchannel}"
-            );
+            assert!(drafts[0].note.as_deref().unwrap().contains("reply"), "{backchannel}");
         }
     }
 
     #[test]
     fn a_hinglish_clip_does_not_end_on_the_host_steering_the_talk_or_calling_the_guest_sir() {
-        for host in [
-            "Back to storyline sir.",
-            "Chalo agla sawal.",
-            "Coming back to Nvidia.",
-            "Yes sir.",
-        ] {
-            let sentences = said(&[
-                "Yeh poora system ek jaal hai.",
-                "Jo bhi isme fasta hai woh nikal nahi pata.",
-                "Aur isliye log darte hain.",
-                host,
-                "Yeh AI ki baatein ho rahi hain.",
-            ]);
+        for host in ["Back to storyline sir.", "Chalo agla sawal.", "Coming back to Nvidia.", "Yes sir."] {
+            let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", host, "Yeh AI ki baatein ho rahi hain."]);
             let drafts = mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0));
             assert_eq!(drafts[0].last, 3, "{host}");
         }
         // A long sentence that only ends on "sir" is the guest's own words.
-        let sentences = said(&[
-            "Yeh poora system ek jaal hai.",
-            "Jo bhi isme fasta hai woh nikal nahi pata.",
-            "Maine apne kutte ko theek kar liya usne kaha sir.",
-            "Woh baat alag hai.",
-        ]);
-        assert_eq!(
-            mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last,
-            3
-        );
+        let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Maine apne kutte ko theek kar liya usne kaha sir.", "Woh baat alag hai."]);
+        assert_eq!(mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last, 3);
     }
 
     #[test]
@@ -3196,38 +2765,19 @@ mod tests {
             "Isme sabse badi dikkat jo hai woh jise.",
             "Hum us din ek aise insaan se mile jinke.",
         ] {
-            let sentences = said(&[
-                "Aap ekdum taza dikhna padega.",
-                "Yeh poora system ek jaal hai.",
-                unfinished,
-                "Chaitanya matlab?",
-            ]);
+            let sentences = said(&["Aap ekdum taza dikhna padega.", "Yeh poora system ek jaal hai.", unfinished, "Chaitanya matlab?"]);
             let drafts = mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0));
             assert_eq!(drafts[0].last, 2, "{unfinished}: {:?}", drafts[0].note);
         }
         // "US" the country, "yeh" and "woh" can finish a sentence.
-        for finished in [
-            "Wahan sabse zyada log US.",
-            "Atom bomb se bhi zabardast cheez hai yeh.",
-            "Bhai main sunkar ekdum hansta hoon woh.",
-        ] {
-            let sentences = said(&[
-                "Aap ekdum taza dikhna padega.",
-                "Yeh poora system ek jaal hai.",
-                finished,
-                "Chaitanya matlab?",
-            ]);
-            assert_eq!(
-                mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last,
-                3,
-                "{finished}"
-            );
+        for finished in ["Wahan sabse zyada log US.", "Atom bomb se bhi zabardast cheez hai yeh.", "Bhai main sunkar ekdum hansta hoon woh."] {
+            let sentences = said(&["Aap ekdum taza dikhna padega.", "Yeh poora system ek jaal hai.", finished, "Chaitanya matlab?"]);
+            assert_eq!(mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last, 3, "{finished}");
         }
     }
 
     #[test]
-    fn a_whole_hindi_sentence_may_end_on_a_postposition_or_the_word_for_were_but_a_fragment_may_not(
-    ) {
+    fn a_whole_hindi_sentence_may_end_on_a_postposition_or_the_word_for_were_but_a_fragment_may_not() {
         // "mein", "ko", "the" (were), "bade bade" and "se" are natural last words of a Hindi sentence.
         for finished in [
             "Matlab jis duniya ko hum jaante hain woh sab badlega abhi paanch saal mein.",
@@ -3242,12 +2792,7 @@ mod tests {
         }
         // The same words on a fragment: the speaker was cut off.
         for fragment in ["Insaan ki.", "Woh bahar se.", "Hamare yahan mein."] {
-            let sentences = said(&[
-                "Aap ekdum taza dikhna padega.",
-                "Yeh poora system ek jaal hai.",
-                fragment,
-                "Chaitanya matlab?",
-            ]);
+            let sentences = said(&["Aap ekdum taza dikhna padega.", "Yeh poora system ek jaal hai.", fragment, "Chaitanya matlab?"]);
             let drafts = mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0));
             assert_eq!(drafts[0].last, 2, "{fragment}: {:?}", drafts[0].note);
         }
@@ -3255,12 +2800,7 @@ mod tests {
 
     #[test]
     fn a_sentence_the_transcript_closed_with_a_comma_and_a_full_stop_is_a_person_cut_off() {
-        let sentences = said(&[
-            "That's what all of Delhi does today, runs away to Goa.",
-            "I mean, I keep telling people in Goa,.",
-            "You've got the sea air.",
-            "Next topic.",
-        ]);
+        let sentences = said(&["That's what all of Delhi does today, runs away to Goa.", "I mean, I keep telling people in Goa,.", "You've got the sea air.", "Next topic."]);
         let drafts = mended(clip(1, 2), &sentences, &podcast(5.0, 60.0));
         assert_eq!(drafts[0].last, 3, "{:?}", drafts[0].note);
     }
@@ -3271,106 +2811,34 @@ mod tests {
         let sentences = said(&["Ek bachcha jo mental problems face kar raha hai, usko ab ek aisa companion mil gaya hai.", "Woh uski har haan mein haan karta hai.", rhetorical, "Mhmm mhmm.", "Aur phir aage yeh hota hai."]);
         let (guest, host) = (Some(1), Some(0));
         let kept = |talkers: &[Option<u32>], rules: &Opening| {
-            refine_with(
-                &[clip(1, 3)],
-                1..=5,
-                &sentences,
-                &[],
-                talkers,
-                &podcast(5.0, 60.0),
-                Some(rules),
-                &Chapters::default(),
-                &mut Dropped::default(),
-            )
+            refine_with(&[clip(1, 3)], 1..=5, &sentences, &[], talkers, &podcast(5.0, 60.0), Some(rules), &Chapters::default(), &mut Dropped::default())
         };
         // The guest asks it and the host only says "mhmm": the question is the point, and the end stays on it.
         let drafts = kept(&[guest, guest, guest, host, guest], &hinglish_rules());
-        assert_eq!(
-            (
-                drafts[0].last,
-                drafts[0].dangling_end,
-                drafts[0].note.as_deref()
-            ),
-            (3, false, None)
-        );
+        assert_eq!((drafts[0].last, drafts[0].dangling_end, drafts[0].note.as_deref()), (3, false, None));
         // Without the voices, or in a language whose rules do not say so, a question is moved back before it as ever.
         assert_ne!(kept(&[], &hinglish_rules())[0].last, 3);
-        assert_ne!(
-            kept(
-                &[guest, guest, guest, host, guest],
-                &Opening {
-                    ends_on_own_question: false,
-                    ..hinglish_rules()
-                }
-            )[0]
-            .last,
-            3
-        );
+        assert_ne!(kept(&[guest, guest, guest, host, guest], &Opening { ends_on_own_question: false, ..hinglish_rules() })[0].last, 3);
         // A short prompt ("Kya?") says nothing, and a question the voice goes on to answer is run on to its answer.
-        let sentences = said(&[
-            "Yeh poora system ek jaal hai.",
-            "Jo bhi isme fasta hai woh nikal nahi pata.",
-            "Kya hota hai phir isme jab koi fas jata hai?",
-            "Uska poora paisa jata hai aur izzat bhi jati hai.",
-        ]);
-        let drafts = refine_with(
-            &[clip(1, 3)],
-            1..=4,
-            &sentences,
-            &[],
-            &[guest; 4],
-            &podcast(5.0, 60.0),
-            Some(&hinglish_rules()),
-            &Chapters::default(),
-            &mut Dropped::default(),
-        );
+        let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Kya hota hai phir isme jab koi fas jata hai?", "Uska poora paisa jata hai aur izzat bhi jati hai."]);
+        let drafts = refine_with(&[clip(1, 3)], 1..=4, &sentences, &[], &[guest; 4], &podcast(5.0, 60.0), Some(&hinglish_rules()), &Chapters::default(), &mut Dropped::default());
         assert_eq!(drafts[0].last, 4, "{:?}", drafts[0].note);
     }
 
     #[test]
-    fn a_clip_does_not_end_on_a_short_line_of_another_voice_than_its_own_when_the_voices_are_known()
-    {
-        let sentences = said(&[
-            "Yeh poora system ek jaal hai.",
-            "Jo bhi isme fasta hai woh nikal nahi pata.",
-            "Aur isliye log darte hain.",
-            "Aisa hi hota hai.",
-        ]);
+    fn a_clip_does_not_end_on_a_short_line_of_another_voice_than_its_own_when_the_voices_are_known() {
+        let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", "Aisa hi hota hai."]);
         let guest = Some(1);
         let host = Some(0);
         // The host's four words at the end: the clip goes back before them.
-        let drafts = mended_hinglish(
-            clip(1, 4),
-            &sentences,
-            &[guest, guest, guest, host],
-            &podcast(10.0, 60.0),
-        );
+        let drafts = mended_hinglish(clip(1, 4), &sentences, &[guest, guest, guest, host], &podcast(10.0, 60.0));
         assert_eq!(drafts[0].last, 3);
-        assert!(
-            drafts[0].note.as_deref().unwrap().contains("other voice"),
-            "{:?}",
-            drafts[0].note
-        );
+        assert!(drafts[0].note.as_deref().unwrap().contains("other voice"), "{:?}", drafts[0].note);
         // The same line by the clip's own voice is no fault, and neither is it when the voices are not known.
-        assert_eq!(
-            mended_hinglish(clip(1, 4), &sentences, &[guest; 4], &podcast(10.0, 60.0))[0].last,
-            4
-        );
-        assert_eq!(
-            mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0))[0].last,
-            4
-        );
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[guest; 4], &podcast(10.0, 60.0))[0].last, 4);
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0))[0].last, 4);
         // A voice that talks a good part of the clip is part of it: a back and forth is not cut in on.
-        assert_eq!(
-            mended_hinglish(
-                clip(1, 4),
-                &sentences,
-                &[guest, host, host, host],
-                &podcast(10.0, 60.0)
-            )[0]
-            .last,
-            4
-        );
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[guest, host, host, host], &podcast(10.0, 60.0))[0].last, 4);
     }
 
     #[test]
@@ -3531,17 +2999,12 @@ mod tests {
         let sentences = said(&["Kai said it.", "Right?", "Then Kai left."]);
         let drafts = mended(clip(1, 1), &sentences, &podcast(1.0, 60.0));
         assert_eq!(drafts[0].last, 3);
-        assert!(drafts[0]
-            .note
-            .as_deref()
-            .unwrap()
-            .contains("own \"Right?\""));
+        assert!(drafts[0].note.as_deref().unwrap().contains("own \"Right?\""));
         assert!(!drafts[0].dangling_end);
     }
 
     #[test]
-    fn a_short_runs_up_to_five_seconds_past_its_length_to_finish_its_point_and_a_set_range_does_not(
-    ) {
+    fn a_short_runs_up_to_five_seconds_past_its_length_to_finish_its_point_and_a_set_range_does_not() {
         // Six sentences make 30 seconds; "Because ..." makes 35.
         let texts = [
             "Kai ran away.",
@@ -3592,8 +3055,7 @@ mod tests {
     }
 
     #[test]
-    fn the_clip_that_stopped_on_understand_it_before_the_tag_and_the_conclusion_now_ends_on_the_conclusion(
-    ) {
+    fn the_clip_that_stopped_on_understand_it_before_the_tag_and_the_conclusion_now_ends_on_the_conclusion() {
         // Sentences 277 to 288 of a real podcast, with their real times: the clip that ended on "...you'll understand it." at 741.8
         // and left "Right?" (said in the same breath) and "So they do it really well." out.
         let lines = [
@@ -3604,11 +3066,7 @@ mod tests {
             ("Yes.", 735.2, 735.4),
             ("Like, it's...", 735.4, 736.6),
             ("So you would just read new ingredients.", 736.6, 738.6),
-            (
-                "You go to US, they'll give some fancy name, and you'll understand it.",
-                738.6,
-                741.8,
-            ),
+            ("You go to US, they'll give some fancy name, and you'll understand it.", 738.6, 741.8),
             ("Right?", 741.8, 741.9),
             ("So they do it really well.", 743.0, 744.7),
             ("Mhmm.", 744.7, 745.1),
@@ -3633,54 +3091,23 @@ mod tests {
             ..clip(1, 8)
         };
         let drafts = mended(candidate, &sentences, &short);
-        assert_eq!(
-            sentences[drafts[0].last - 1].text,
-            "So they do it really well."
-        );
+        assert_eq!(sentences[drafts[0].last - 1].text, "So they do it really well.");
         assert!(!drafts[0].dangling_end);
     }
 
     /// Two chapters, [0, 100) "Tigers" and [100, 200) "Lions", and a sentence every five seconds with its own five seconds.
     fn two_chapters() -> Chapters {
-        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter {
-            start,
-            end,
-            title: title.into(),
-        };
+        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter { start, end, title: title.into() };
         Chapters::new(&[at(0.0, 100.0, "Tigers"), at(100.0, 200.0, "Lions")])
     }
 
     fn podcast_talk(count: usize) -> Vec<Sentence> {
-        said(
-            &(0..count)
-                .map(|at| {
-                    [
-                        "Tigers hunt alone at night.",
-                        "Lions hunt together in the day.",
-                    ][at / 20 % 2]
-                })
-                .collect::<Vec<_>>(),
-        )
+        said(&(0..count).map(|at| ["Tigers hunt alone at night.", "Lions hunt together in the day."][at / 20 % 2]).collect::<Vec<_>>())
     }
 
-    fn refined_in(
-        chapters: &Chapters,
-        sentences: &[Sentence],
-        clip: Candidate,
-        shortest: f64,
-    ) -> Vec<Draft> {
+    fn refined_in(chapters: &Chapters, sentences: &[Sentence], clip: Candidate, shortest: f64) -> Vec<Draft> {
         let mut dropped = Dropped::default();
-        let drafts = refine_with(
-            &[clip],
-            1..=sentences.len(),
-            sentences,
-            &[],
-            &[],
-            &podcast(shortest, 60.0),
-            Some(&rules()),
-            chapters,
-            &mut dropped,
-        );
+        let drafts = refine_with(&[clip], 1..=sentences.len(), sentences, &[], &[], &podcast(shortest, 60.0), Some(&rules()), chapters, &mut dropped);
         assert!(!drafts.is_empty(), "{dropped:?}");
         drafts
     }
@@ -3691,45 +3118,19 @@ mod tests {
         let chapters = two_chapters();
         // Sentence n runs from 5(n-1) to 5n, so the change is at sentence 21. 14-22 has 35 s in Tigers and 8 s in Lions.
         let drafts = refined_in(&chapters, &sentences, clip(14, 22), 10.0);
-        assert_eq!(
-            (drafts[0].first, drafts[0].last, drafts[0].chapter),
-            (14, 20, Some(1))
-        );
-        assert!(
-            drafts[0]
-                .note
-                .as_deref()
-                .unwrap()
-                .contains("to stay inside the chapter \"Tigers\""),
-            "{:?}",
-            drafts[0].note
-        );
+        assert_eq!((drafts[0].first, drafts[0].last, drafts[0].chapter), (14, 20, Some(1)));
+        assert!(drafts[0].note.as_deref().unwrap().contains("to stay inside the chapter \"Tigers\""), "{:?}", drafts[0].note);
         // The few seconds at the start of a clip lie in the chapter before: it starts after the change.
         let drafts = refined_in(&chapters, &sentences, clip(19, 30), 10.0);
-        assert_eq!(
-            (drafts[0].first, drafts[0].last, drafts[0].chapter),
-            (21, 30, Some(2))
-        );
-        assert!(
-            drafts[0]
-                .note
-                .as_deref()
-                .unwrap()
-                .contains("to start inside the chapter \"Lions\""),
-            "{:?}",
-            drafts[0].note
-        );
+        assert_eq!((drafts[0].first, drafts[0].last, drafts[0].chapter), (21, 30, Some(2)));
+        assert!(drafts[0].note.as_deref().unwrap().contains("to start inside the chapter \"Lions\""), "{:?}", drafts[0].note);
     }
 
     #[test]
-    fn a_clip_with_a_lot_on_both_sides_of_a_chapter_change_is_one_thought_running_across_and_stays()
-    {
+    fn a_clip_with_a_lot_on_both_sides_of_a_chapter_change_is_one_thought_running_across_and_stays() {
         let sentences = podcast_talk(40);
         let drafts = refined_in(&two_chapters(), &sentences, clip(16, 26), 10.0);
-        assert_eq!(
-            (drafts[0].first, drafts[0].last, drafts[0].chapter),
-            (16, 26, Some(1))
-        );
+        assert_eq!((drafts[0].first, drafts[0].last, drafts[0].chapter), (16, 26, Some(1)));
         // A clip that would be too short without the part across is left too.
         let drafts = refined_in(&two_chapters(), &sentences, clip(19, 22), 20.0);
         assert_eq!((drafts[0].first, drafts[0].last), (19, 22));
@@ -3740,11 +3141,7 @@ mod tests {
         // "They rename it." is followed, past the chapter change, by the "Because" that explains it.
         let mut texts = vec!["Tigers hunt alone at night."; 20];
         texts[19] = "They rename it.";
-        texts.extend([
-            "Because they can sell it back.",
-            "Lions hunt together in the day.",
-            "Lions sleep a lot.",
-        ]);
+        texts.extend(["Because they can sell it back.", "Lions hunt together in the day.", "Lions sleep a lot."]);
         let sentences = said(&texts);
         let found = |chapters: &Chapters| refined_in(chapters, &sentences, clip(10, 20), 10.0);
         // Without chapters the clip runs on to the reason. With them, the reason is in another chapter: the clip ends where it did or earlier.
@@ -3753,16 +3150,9 @@ mod tests {
     }
 
     fn pick_of(total: f32, chapter: Option<usize>, kind: Option<LengthKind>) -> Pick {
-        let draft = Draft {
-            chapter,
-            length_kind: kind,
-            ..draft_of(None, 3)
-        };
+        let draft = Draft { chapter, length_kind: kind, ..draft_of(None, 3) };
         let sentences = per_second(10);
-        Pick {
-            total,
-            ..rank(vec![draft], &sentences, &weights()).remove(0)
-        }
+        Pick { total, ..rank(vec![draft], &sentences, &weights()).remove(0) }
     }
 
     #[test]
@@ -3773,48 +3163,24 @@ mod tests {
             pick_of(6.8, Some(2), None),
             pick_of(5.0, Some(3), None),
         ];
-        let one = |count: usize| Settled {
-            count,
-            ..settled(10.0, 60.0)
-        };
+        let one = |count: usize| Settled { count, ..settled(10.0, 60.0) };
         // The second best is from the chapter that already has the best, within 0.3 of the third, which is from another: the third is taken.
         let (ordered, chosen) = best_first(picks.clone(), &one(2));
         assert_eq!(chosen, 2);
-        assert_eq!(
-            ordered.iter().map(|pick| pick.total).collect::<Vec<_>>(),
-            [7.0, 6.8, 6.9, 5.0]
-        );
+        assert_eq!(ordered.iter().map(|pick| pick.total).collect::<Vec<_>>(), [7.0, 6.8, 6.9, 5.0]);
         // A clearly better clip of the same chapter is still taken, and a clip far down is never lifted.
         let mut far = picks.clone();
         far[2].total = 5.5;
-        assert_eq!(
-            best_first(far, &one(2))
-                .0
-                .iter()
-                .take(2)
-                .map(|pick| pick.total)
-                .collect::<Vec<_>>(),
-            [7.0, 6.9]
-        );
+        assert_eq!(best_first(far, &one(2)).0.iter().take(2).map(|pick| pick.total).collect::<Vec<_>>(), [7.0, 6.9]);
         // Without chapters the order and the count are as they were.
-        let plain: Vec<Pick> = picks
-            .iter()
-            .cloned()
-            .map(|pick| Pick {
-                chapter: None,
-                ..pick
-            })
-            .collect();
+        let plain: Vec<Pick> = picks.iter().cloned().map(|pick| Pick { chapter: None, ..pick }).collect();
         let (ordered, chosen) = best_first(plain.clone(), &one(2));
         assert_eq!((chosen, ordered), (2, plain));
     }
 
     #[test]
     fn each_kind_keeps_its_share_when_the_best_are_spread_over_chapters() {
-        let kinds = Settled {
-            count: 4,
-            ..kinds()
-        };
+        let kinds = Settled { count: 4, ..kinds() };
         let picks = vec![
             pick_of(7.0, Some(1), Some(LengthKind::Long)),
             pick_of(6.9, Some(1), Some(LengthKind::Long)),
@@ -3824,11 +3190,7 @@ mod tests {
         ];
         let (ordered, chosen) = best_first(picks, &kinds);
         assert_eq!(chosen, 4);
-        let longs = ordered
-            .iter()
-            .take(chosen)
-            .filter(|pick| pick.length_kind == Some(LengthKind::Long))
-            .count();
+        let longs = ordered.iter().take(chosen).filter(|pick| pick.length_kind == Some(LengthKind::Long)).count();
         assert_eq!(longs, kinds.quota(LengthKind::Long));
     }
 
@@ -3837,228 +3199,77 @@ mod tests {
         (1..=14)
             .map(|at| {
                 let start = 5.0 * (at - 1) as f64 + if at > 6 { 1.0 } else { 0.0 };
-                Sentence {
-                    text: "Tigers hunt alone at night.".into(),
-                    start,
-                    end: start + 5.0,
-                    first_word: 0,
-                    word_count: 1,
-                }
+                Sentence { text: "Tigers hunt alone at night.".into(), start, end: start + 5.0, first_word: 0, word_count: 1 }
             })
             .collect()
     }
 
     fn short_of(last: usize, punch_at: Option<f64>) -> Draft {
-        let punch = |at: f64| Punchline {
-            kind: crate::picks::TagKind::Punchline,
-            words: "x".into(),
-            start: at - 1.0,
-            end: at,
-        };
-        Draft {
-            length_kind: Some(LengthKind::Short),
-            punchlines: punch_at.map(punch).into_iter().collect(),
-            ..draft_of(None, last)
-        }
+        let punch = |at: f64| Punchline { kind: crate::picks::TagKind::Punchline, words: "x".into(), start: at - 1.0, end: at };
+        Draft { length_kind: Some(LengthKind::Short), punchlines: punch_at.map(punch).into_iter().collect(), ..draft_of(None, last) }
     }
 
-    fn kept_shorts(
-        drafts: Vec<Draft>,
-        sentences: &[Sentence],
-        settled: &Settled,
-        chapters: &Chapters,
-    ) -> (Vec<Draft>, Dropped) {
+    fn kept_shorts(drafts: Vec<Draft>, sentences: &[Sentence], settled: &Settled, chapters: &Chapters) -> (Vec<Draft>, Dropped) {
         let mut dropped = Dropped::default();
-        (
-            shorts_that_land(
-                drafts,
-                sentences,
-                &[],
-                settled,
-                Some(&rules()),
-                chapters,
-                &mut dropped,
-            ),
-            dropped,
-        )
+        (shorts_that_land(drafts, sentences, &[], settled, Some(&rules()), chapters, &mut dropped), dropped)
     }
 
     #[test]
-    fn a_clip_under_25_seconds_is_kept_when_it_ends_on_its_punch_and_grown_to_finish_its_thought_when_it_does_not(
-    ) {
+    fn a_clip_under_25_seconds_is_kept_when_it_ends_on_its_punch_and_grown_to_finish_its_thought_when_it_does_not() {
         let sentences = story();
-        let settled = Settled {
-            count: 6,
-            ..kinds()
-        };
+        let settled = Settled { count: 6, ..kinds() };
         // 1-4 is 20 s. A punchline in its last seconds: kept as it is.
-        let (kept, _) = kept_shorts(
-            vec![short_of(4, Some(18.0))],
-            &sentences,
-            &settled,
-            &Chapters::default(),
-        );
-        assert_eq!(
-            (kept[0].last, kept[0].length_kind, kept[0].note.as_deref()),
-            (4, Some(LengthKind::Short), None)
-        );
+        let (kept, _) = kept_shorts(vec![short_of(4, Some(18.0))], &sentences, &settled, &Chapters::default());
+        assert_eq!((kept[0].last, kept[0].length_kind, kept[0].note.as_deref()), (4, Some(LengthKind::Short), None));
         // A punchline early in it is not where it ends: it is grown to the first sentence that makes it 30 s, as a long clip.
-        let (kept, _) = kept_shorts(
-            vec![short_of(4, Some(6.0))],
-            &sentences,
-            &settled,
-            &Chapters::default(),
-        );
-        assert_eq!(
-            (kept[0].last, kept[0].length_kind),
-            (6, Some(LengthKind::Long))
-        );
-        assert!(
-            kept[0]
-                .note
-                .as_deref()
-                .unwrap()
-                .contains("grown 2 sentences to 30 seconds"),
-            "{:?}",
-            kept[0].note
-        );
+        let (kept, _) = kept_shorts(vec![short_of(4, Some(6.0))], &sentences, &settled, &Chapters::default());
+        assert_eq!((kept[0].last, kept[0].length_kind), (6, Some(LengthKind::Long)));
+        assert!(kept[0].note.as_deref().unwrap().contains("grown 2 sentences to 30 seconds"), "{:?}", kept[0].note);
         // The same with no punchline marked at all, and a clip of 25 s or more is let be.
-        assert_eq!(
-            kept_shorts(
-                vec![short_of(4, None)],
-                &sentences,
-                &settled,
-                &Chapters::default()
-            )
-            .0[0]
-                .last,
-            6
-        );
-        assert_eq!(
-            kept_shorts(
-                vec![short_of(5, None)],
-                &sentences,
-                &settled,
-                &Chapters::default()
-            )
-            .0[0]
-                .last,
-            5
-        );
+        assert_eq!(kept_shorts(vec![short_of(4, None)], &sentences, &settled, &Chapters::default()).0[0].last, 6);
+        assert_eq!(kept_shorts(vec![short_of(5, None)], &sentences, &settled, &Chapters::default()).0[0].last, 5);
     }
 
     #[test]
-    fn a_short_that_cannot_be_grown_to_a_finished_end_is_dropped_and_a_person_who_asked_for_shorts_keeps_them(
-    ) {
+    fn a_short_that_cannot_be_grown_to_a_finished_end_is_dropped_and_a_person_who_asked_for_shorts_keeps_them() {
         // The only sentences after it are a question and a pause: nothing finished within a long clip's length.
         let mut texts = vec!["Tigers hunt alone at night."; 4];
         texts.extend(["Why would they do that?"; 3]);
         let sentences = said(&texts);
-        let settled = Settled {
-            count: 6,
-            ..kinds()
-        };
-        let (kept, dropped) = kept_shorts(
-            vec![short_of(4, None)],
-            &sentences,
-            &settled,
-            &Chapters::default(),
-        );
+        let settled = Settled { count: 6, ..kinds() };
+        let (kept, dropped) = kept_shorts(vec![short_of(4, None)], &sentences, &settled, &Chapters::default());
         assert!(kept.is_empty());
         assert_eq!(dropped.unfinished_short, 1);
         // Shorts only, or a range of the person's own, are not held to it.
-        let shorts_only = Settled {
-            lengths: vec![LengthKind::Short],
-            ..settled.clone()
-        };
-        assert_eq!(
-            kept_shorts(
-                vec![short_of(4, None)],
-                &sentences,
-                &shorts_only,
-                &Chapters::default()
-            )
-            .0
-            .len(),
-            1
-        );
-        assert_eq!(
-            kept_shorts(
-                vec![short_of(4, None)],
-                &sentences,
-                &Settled {
-                    lengths: Vec::new(),
-                    ..settled
-                },
-                &Chapters::default()
-            )
-            .0
-            .len(),
-            1
-        );
+        let shorts_only = Settled { lengths: vec![LengthKind::Short], ..settled.clone() };
+        assert_eq!(kept_shorts(vec![short_of(4, None)], &sentences, &shorts_only, &Chapters::default()).0.len(), 1);
+        assert_eq!(kept_shorts(vec![short_of(4, None)], &sentences, &Settled { lengths: Vec::new(), ..settled }, &Chapters::default()).0.len(), 1);
     }
 
     #[test]
-    fn a_short_is_grown_only_to_where_the_thought_ends_with_a_pause_a_new_question_or_another_voice(
-    ) {
+    fn a_short_is_grown_only_to_where_the_thought_ends_with_a_pause_a_new_question_or_another_voice() {
         // Fourteen statements with no pause between them: nothing ends a thought, so the short that is not on its punch goes.
         let running = said(&["Tigers hunt alone at night."; 14]);
-        let settled = Settled {
-            count: 6,
-            ..kinds()
-        };
-        let (kept, dropped) = kept_shorts(
-            vec![short_of(4, None)],
-            &running,
-            &settled,
-            &Chapters::default(),
-        );
+        let settled = Settled { count: 6, ..kinds() };
+        let (kept, dropped) = kept_shorts(vec![short_of(4, None)], &running, &settled, &Chapters::default());
         assert!(kept.is_empty() && dropped.unfinished_short == 1);
         // The same with the other voice taking over after the sixth: it is grown to there, and never across into the other voice.
         let (guest, host) = (Some(1), Some(0));
-        let talkers = [
-            guest, guest, guest, guest, guest, guest, host, host, host, host, host, host, host,
-            host,
-        ];
+        let talkers = [guest, guest, guest, guest, guest, guest, host, host, host, host, host, host, host, host];
         let mut dropped = Dropped::default();
-        let kept = shorts_that_land(
-            vec![short_of(4, None)],
-            &running,
-            &talkers,
-            &settled,
-            Some(&rules()),
-            &Chapters::default(),
-            &mut dropped,
-        );
+        let kept = shorts_that_land(vec![short_of(4, None)], &running, &talkers, &settled, Some(&rules()), &Chapters::default(), &mut dropped);
         assert_eq!(kept[0].last, 6);
-        let talkers = [
-            guest, guest, guest, guest, host, host, host, host, host, host, host, host, host, host,
-        ];
-        let kept = shorts_that_land(
-            vec![short_of(4, None)],
-            &running,
-            &talkers,
-            &settled,
-            Some(&rules()),
-            &Chapters::default(),
-            &mut dropped,
-        );
+        let talkers = [guest, guest, guest, guest, host, host, host, host, host, host, host, host, host, host];
+        let kept = shorts_that_land(vec![short_of(4, None)], &running, &talkers, &settled, Some(&rules()), &Chapters::default(), &mut dropped);
         assert!(kept.is_empty());
     }
 
     #[test]
     fn a_short_is_not_grown_into_the_next_chapter() {
         let sentences = story();
-        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter {
-            start,
-            end,
-            title: title.into(),
-        };
+        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter { start, end, title: title.into() };
         let chapters = Chapters::new(&[at(0.0, 25.0, "Tigers"), at(25.0, 100.0, "Lions")]);
-        let settled = Settled {
-            count: 6,
-            ..kinds()
-        };
+        let settled = Settled { count: 6, ..kinds() };
         // 1-4 is 20 s and its chapter ends at 25 s: it cannot reach 30 s inside it.
         let (kept, dropped) = kept_shorts(vec![short_of(4, None)], &sentences, &settled, &chapters);
         assert!(kept.is_empty() && dropped.unfinished_short == 1);
@@ -4067,20 +3278,9 @@ mod tests {
     #[test]
     fn a_short_title_is_kept_when_it_is_one_short_line_of_words_and_dropped_when_it_is_not() {
         assert_eq!(short_title("  Peak male   activity "), "Peak male activity");
-        assert_eq!(
-            short_title("Day drinking > night drinking"),
-            "Day drinking > night drinking"
-        );
+        assert_eq!(short_title("Day drinking > night drinking"), "Day drinking > night drinking");
         assert_eq!(short_title(""), "");
-        assert_eq!(
-            short_title("one two three four five six seven"),
-            "",
-            "too many words"
-        );
-        assert_eq!(
-            short_title(&"x".repeat(41)),
-            "",
-            "too long for one small line"
-        );
+        assert_eq!(short_title("one two three four five six seven"), "", "too many words");
+        assert_eq!(short_title(&"x".repeat(41)), "", "too long for one small line");
     }
 }

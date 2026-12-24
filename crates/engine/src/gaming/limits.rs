@@ -112,28 +112,10 @@ mod tests {
     #[test]
     fn the_data_file_holds_sane_limits_and_the_pickers_range_follows_it() {
         let limits = Limits::built_in();
-        assert!(
-            limits.shortest_kept <= limits.shortest
-                && limits.shortest <= limits.short_needs_punch
-                && limits.short_needs_punch < limits.normal_longest
-                && limits.normal_longest < limits.longest
-        );
-        assert!(
-            limits.menu_starts >= 4
-                && limits.menu_ends >= 4
-                && limits.clips_per_request >= 1
-                && limits.most_clips >= 3
-        );
+        assert!(limits.shortest_kept <= limits.shortest && limits.shortest <= limits.short_needs_punch && limits.short_needs_punch < limits.normal_longest && limits.normal_longest < limits.longest);
+        assert!(limits.menu_starts >= 4 && limits.menu_ends >= 4 && limits.clips_per_request >= 1 && limits.most_clips >= 3);
         // The founder's lengths: quick moments and ones of up to a minute, never longer, and enough of the stream round a pick to reach its setup.
-        assert_eq!(
-            (
-                limits.shortest,
-                limits.normal_longest,
-                limits.longest,
-                limits.shortest_kept
-            ),
-            (20.0, 45.0, 60.0, 15.0)
-        );
+        assert_eq!((limits.shortest, limits.normal_longest, limits.longest, limits.shortest_kept), (20.0, 45.0, 60.0, 15.0));
         assert!(limits.context >= 45.0);
         // Nothing is dropped for what the frames show: nudity and sexual content are kept and blurred, gore is kept and marked (the setting stays, to drop again).
         assert!(unsafe_drops().is_empty());

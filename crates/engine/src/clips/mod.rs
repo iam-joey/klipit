@@ -43,21 +43,12 @@ use crate::speech::{in_order, plain, Transcript, Word};
 pub use best_first::{choose as choose_best_moment, BestMoment, MomentBy, NoLead};
 pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step, STUDIO_CHOICE};
+pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
-pub use extend::{
-    around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST,
-    MOST_PER_EDGE as EXTEND_MOST,
-};
 pub use mature::{ranges as mature_ranges, Mature};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
 pub(crate) use recipe::is_zero;
-pub use recipe::{
-    is_picture_path, one_line_within, Background, CaptionAnim, CaptionMode, CaptionPlace,
-    CaptionPlan, CardLook, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group,
-    MarkPlace, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title,
-    TitleLook, TitlePlace, Watermark, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST,
-    NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST,
-};
+pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitlePlace, TitleLook, MarkPlace, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
@@ -676,9 +667,7 @@ pub fn from_pick(
             share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             mood: pick.mood,
             peak_at: pick.peak_at,
-            striking_at: pick
-                .striking_at
-                .filter(|at| *at > pick.start && *at < pick.end),
+            striking_at: pick.striking_at.filter(|at| *at > pick.start && *at < pick.end),
             adjustments: pick.adjustments.clone(),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
@@ -697,18 +686,8 @@ pub fn from_pick(
     // The best moment is chosen for every clip, whether or not its style shows it first. A podcast pick may carry the words the model named for it (a stretch
     // of the video, checked against the clip's words when it was picked), which are used when they still lie in the clip; a gaming pick says which sentence
     // its payoff lands in. A pick with neither (an older one) has the moment chosen by the rules.
-    let named = pick.best_moment.as_ref().map(|found| Span {
-        start: found.start,
-        end: found.end,
-    });
-    let payoff = pick
-        .story
-        .as_ref()
-        .filter(|story| story.payoff_to > story.payoff_from)
-        .map(|story| Span {
-            start: story.payoff_from,
-            end: story.payoff_to,
-        });
+    let named = pick.best_moment.as_ref().map(|found| Span { start: found.start, end: found.end });
+    let payoff = pick.story.as_ref().filter(|story| story.payoff_to > story.payoff_from).map(|story| Span { start: story.payoff_from, end: story.payoff_to });
     clip.best_moment = best_first::choose(&clip, named, payoff);
     // A gaming clip is shown with its best moment first, and the video is a minute at most with it: the clip's beginning gives way for the lead, so that the ending stays whole.
     if content_type == "gaming" {
@@ -992,38 +971,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_18_plus_parts_of_a_pick_go_to_its_clip_which_blurs_them_until_the_blur_is_turned_off_in_an_edit_that_undo_takes_back(
-    ) {
+    fn the_18_plus_parts_of_a_pick_go_to_its_clip_which_blurs_them_until_the_blur_is_turned_off_in_an_edit_that_undo_takes_back() {
         let mut pick = pick();
-        let range = Mature {
-            start: 11.0,
-            end: 12.0,
-            kind: "nudity".into(),
-            reason: "bare".into(),
-        };
+        let range = Mature { start: 11.0, end: 12.0, kind: "nudity".into(), reason: "bare".into() };
         pick.mature = vec![range.clone()];
-        let mut clip = from_pick(3, &pick, &info(), &transcript(), &rules(), "gaming")
-            .unwrap()
-            .clip;
+        let mut clip = from_pick(3, &pick, &info(), &transcript(), &rules(), "gaming").unwrap().clip;
         assert_eq!(clip.mature, vec![range]);
         // The blur is on by default for a clip that has parts, and the file does not say so.
         assert!(clip.blurs_mature() && clip.blur_mature.is_none());
-        assert_eq!(
-            clip.blurred_spans(),
-            vec![Span {
-                start: 11.0,
-                end: 12.0
-            }]
-        );
+        assert_eq!(clip.blurred_spans(), vec![Span { start: 11.0, end: 12.0 }]);
         assert!(clip.is_blurred_at(11.5) && !clip.is_blurred_at(12.5));
-        assert!(!serde_json::to_string(&clip)
-            .unwrap()
-            .contains("blur_mature"));
+        assert!(!serde_json::to_string(&clip).unwrap().contains("blur_mature"));
         // Off and on are edits, the same again changes nothing, and undo gives the old state back.
         assert!(clip.set_blur_mature(false).unwrap());
-        assert!(
-            !clip.blurs_mature() && clip.blurred_spans().is_empty() && !clip.is_blurred_at(11.5)
-        );
+        assert!(!clip.blurs_mature() && clip.blurred_spans().is_empty() && !clip.is_blurred_at(11.5));
         assert!(!clip.set_blur_mature(false).unwrap());
         assert!(clip.set_blur_mature(true).unwrap());
         assert_eq!((clip.blurs_mature(), clip.steps.len()), (true, 2));
@@ -1034,21 +995,12 @@ pub(crate) mod tests {
         assert_eq!(back, clip);
         let mut plain = made();
         assert!(plain.mature.is_empty() && !plain.blurs_mature());
-        assert!(
-            !plain.set_blur_mature(true).unwrap()
-                && !plain.set_blur_mature(false).unwrap()
-                && plain.steps.is_empty()
-        );
+        assert!(!plain.set_blur_mature(true).unwrap() && !plain.set_blur_mature(false).unwrap() && plain.steps.is_empty());
         // A range outside the video or with no length breaks the clip.
         let mut broken = clip.clone();
         broken.mature[0].end = broken.mature[0].start;
         assert!(check(&broken).is_err());
-        broken.mature[0] = Mature {
-            start: 5.0,
-            end: broken.video.duration + 1.0,
-            kind: "nudity".into(),
-            reason: String::new(),
-        };
+        broken.mature[0] = Mature { start: 5.0, end: broken.video.duration + 1.0, kind: "nudity".into(), reason: String::new() };
         assert!(check(&broken).is_err());
     }
 
@@ -1229,156 +1181,45 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_words_the_model_named_as_the_best_moment_are_the_clip_s_and_a_pick_without_them_or_with_words_not_in_the_clip_has_the_rules_choose(
-    ) {
+    fn the_words_the_model_named_as_the_best_moment_are_the_clip_s_and_a_pick_without_them_or_with_words_not_in_the_clip_has_the_rules_choose() {
         // A talk of 24 seconds in one kept part (the made clip's parts are all under five seconds, too short for a lead): "w0 w1 ..." from second 10, each 0.3 s.
-        let words: Vec<Word> = (0..60)
-            .map(|index| Word {
-                text: format!("w{index}"),
-                start: 10.0 + 0.4 * f64::from(index),
-                end: 10.3 + 0.4 * f64::from(index),
-                confidence: 0.9,
-            })
-            .collect();
-        let sentences = vec![Sentence {
-            text: "w0 w1 w2".into(),
-            start: 10.0,
-            end: 33.9,
-            first_word: 0,
-            word_count: 60,
-        }];
-        let talk = Transcript {
-            language: "en".into(),
-            model: "test".into(),
-            words,
-            sentences,
-        };
-        let long = Pick {
-            first: 1,
-            last: 1,
-            start: 10.0,
-            end: 33.9,
-            punchlines: Vec::new(),
-            keywords: Vec::new(),
-            ..pick()
-        };
-        let said = |start: f64, end: f64| {
-            Some(crate::picks::BestWords {
-                words: "w20 w21 w22 w23".into(),
-                start,
-                end,
-            })
-        };
+        let words: Vec<Word> = (0..60).map(|index| Word { text: format!("w{index}"), start: 10.0 + 0.4 * f64::from(index), end: 10.3 + 0.4 * f64::from(index), confidence: 0.9 }).collect();
+        let sentences = vec![Sentence { text: "w0 w1 w2".into(), start: 10.0, end: 33.9, first_word: 0, word_count: 60 }];
+        let talk = Transcript { language: "en".into(), model: "test".into(), words, sentences };
+        let long = Pick { first: 1, last: 1, start: 10.0, end: 33.9, punchlines: Vec::new(), keywords: Vec::new(), ..pick() };
+        let said = |start: f64, end: f64| Some(crate::picks::BestWords { words: "w20 w21 w22 w23".into(), start, end });
         // The model's words, as picking found them in the clip: fitted to five seconds or more on word edges, and it says who chose.
-        let named = from_pick(
-            1,
-            &Pick {
-                best_moment: said(18.0, 19.5),
-                ..long.clone()
-            },
-            &info(),
-            &talk,
-            &rules(),
-            "podcast",
-        )
-        .unwrap()
-        .clip;
+        let named = from_pick(1, &Pick { best_moment: said(18.0, 19.5), ..long.clone() }, &info(), &talk, &rules(), "podcast").unwrap().clip;
         let moment = named.best_moment.unwrap();
         assert_eq!(moment.by, MomentBy::Model);
-        assert!(
-            moment.start <= 18.0
-                && moment.end >= 19.5
-                && moment.end - moment.start >= 5.0 - 1e-6
-                && moment.end - moment.start <= 7.0,
-            "{moment:?}"
-        );
+        assert!(moment.start <= 18.0 && moment.end >= 19.5 && moment.end - moment.start >= 5.0 - 1e-6 && moment.end - moment.start <= 7.0, "{moment:?}");
         // Words that are not inside the clip (a later cut took them out) are no moment of it: the rules go on from what picking said (where it peaks).
-        let lost = from_pick(
-            1,
-            &Pick {
-                best_moment: said(60.0, 61.5),
-                ..long.clone()
-            },
-            &info(),
-            &talk,
-            &rules(),
-            "podcast",
-        )
-        .unwrap()
-        .clip;
-        assert_eq!(
-            lost.best_moment.map(|found| found.by),
-            Some(MomentBy::Rules)
-        );
+        let lost = from_pick(1, &Pick { best_moment: said(60.0, 61.5), ..long.clone() }, &info(), &talk, &rules(), "podcast").unwrap().clip;
+        assert_eq!(lost.best_moment.map(|found| found.by), Some(MomentBy::Rules));
         // An older pick has none, and gets the rules' as before.
-        let older = from_pick(1, &long, &info(), &talk, &rules(), "podcast")
-            .unwrap()
-            .clip;
-        assert_eq!(
-            older.best_moment.map(|found| found.by),
-            Some(MomentBy::Rules)
-        );
+        let older = from_pick(1, &long, &info(), &talk, &rules(), "podcast").unwrap().clip;
+        assert_eq!(older.best_moment.map(|found| found.by), Some(MomentBy::Rules));
         // On a clip whose kept parts are all under five seconds the model's words give a moment shorter than a lead may be: the rules' goes on in its place, and the
         // clip says there is no room.
-        let short = from_pick(
-            1,
-            &Pick {
-                best_moment: Some(crate::picks::BestWords {
-                    words: "that was fucking wild".into(),
-                    start: 11.0,
-                    end: 12.5,
-                }),
-                ..pick()
-            },
-            &info(),
-            &transcript(),
-            &rules(),
-            "podcast",
-        )
-        .unwrap()
-        .clip;
-        assert_eq!(
-            short.best_moment.map(|found| found.by),
-            Some(MomentBy::Rules)
-        );
+        let short = from_pick(1, &Pick { best_moment: Some(crate::picks::BestWords { words: "that was fucking wild".into(), start: 11.0, end: 12.5 }), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(short.best_moment.map(|found| found.by), Some(MomentBy::Rules));
         // The clip file reads back as it was written, whoever chose the moment.
-        assert_eq!(
-            serde_json::from_value::<ClipFile>(serde_json::to_value(&named).unwrap()).unwrap(),
-            named
-        );
+        assert_eq!(serde_json::from_value::<ClipFile>(serde_json::to_value(&named).unwrap()).unwrap(), named);
     }
 
     #[test]
-    fn a_pick_with_a_short_title_gives_the_clip_one_and_a_clip_file_without_it_reads_and_is_written_as_before(
-    ) {
-        let plain = from_pick(1, &pick(), &info(), &transcript(), &rules(), "podcast")
-            .unwrap()
-            .clip;
+    fn a_pick_with_a_short_title_gives_the_clip_one_and_a_clip_file_without_it_reads_and_is_written_as_before() {
+        let plain = from_pick(1, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip;
         assert_eq!(plain.hook.short, None);
         let written = serde_json::to_value(&plain).unwrap();
-        assert!(
-            written["hook"].get("short").is_none(),
-            "{}",
-            written["hook"]
-        );
+        assert!(written["hook"].get("short").is_none(), "{}", written["hook"]);
         assert_eq!(serde_json::from_value::<ClipFile>(written).unwrap(), plain);
-        let short = Pick {
-            short_title: "Wild, honestly".into(),
-            ..pick()
-        };
-        let titled = from_pick(1, &short, &info(), &transcript(), &rules(), "podcast")
-            .unwrap()
-            .clip;
+        let short = Pick { short_title: "Wild, honestly".into(), ..pick() };
+        let titled = from_pick(1, &short, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
         assert_eq!(titled.hook.short.as_deref(), Some("Wild, honestly"));
         // The full title, and so the clip's name, is as it was.
-        assert_eq!(
-            (&titled.hook.lines, &titled.id),
-            (&plain.hook.lines, &plain.id)
-        );
-        assert_eq!(
-            serde_json::from_value::<ClipFile>(serde_json::to_value(&titled).unwrap()).unwrap(),
-            titled
-        );
+        assert_eq!((&titled.hook.lines, &titled.id), (&plain.hook.lines, &plain.id));
+        assert_eq!(serde_json::from_value::<ClipFile>(serde_json::to_value(&titled).unwrap()).unwrap(), titled);
     }
 
     #[test]

@@ -15,10 +15,7 @@ pub enum Backend {
 
 /// The backend for a request (`CLIPKIT_VISION`) on a system that has Apple's Vision or not.
 pub fn resolve(requested: Option<&str>, has_vision: bool) -> Backend {
-    match requested
-        .map(|name| name.trim().to_ascii_lowercase())
-        .as_deref()
-    {
+    match requested.map(|name| name.trim().to_ascii_lowercase()).as_deref() {
         Some("onnx") => Backend::Onnx,
         _ if has_vision => Backend::Vision,
         _ => Backend::Onnx,
@@ -27,10 +24,7 @@ pub fn resolve(requested: Option<&str>, has_vision: bool) -> Backend {
 
 /// The backend in use now.
 pub fn backend() -> Backend {
-    resolve(
-        std::env::var("CLIPKIT_VISION").ok().as_deref(),
-        cfg!(target_os = "macos"),
-    )
+    resolve(std::env::var("CLIPKIT_VISION").ok().as_deref(), cfg!(target_os = "macos"))
 }
 
 #[cfg(test)]
@@ -49,13 +43,7 @@ mod tests {
 
     #[test]
     fn everywhere_else_uses_the_networks_whatever_is_asked_for() {
-        for request in [
-            None,
-            Some("auto"),
-            Some("vision"),
-            Some("onnx"),
-            Some("nonsense"),
-        ] {
+        for request in [None, Some("auto"), Some("vision"), Some("onnx"), Some("nonsense")] {
             assert_eq!(resolve(request, false), Backend::Onnx);
         }
     }

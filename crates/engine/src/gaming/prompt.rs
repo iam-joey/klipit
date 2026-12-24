@@ -14,7 +14,12 @@ const MOST_LISTED: usize = 60;
 
 /// The text that goes before the transcript: the windows whose payoff falls between `from` and `until` seconds, each with the sentences
 /// near it and why it is one. Empty when there are none.
-pub fn part(transcript: &Transcript, from: f64, until: f64, windows: &[Window]) -> String {
+pub fn part(
+    transcript: &Transcript,
+    from: f64,
+    until: f64,
+    windows: &[Window],
+) -> String {
     let inside: Vec<&Window> = windows
         .iter()
         .filter(|w| w.peak >= from && w.peak <= until)
@@ -197,8 +202,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
-            looked: None,
-            ..Default::default()
+            looked: None, ..Default::default()
         }
     }
 
@@ -233,8 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_follows_the_look_at_the_windows_and_not_the_picture_read_later_for_the_picked_clips(
-    ) {
+    fn the_fingerprint_follows_the_look_at_the_windows_and_not_the_picture_read_later_for_the_picked_clips() {
         let mut signals = signals();
         let unlooked = fingerprint(&signals);
         // The look at the windows is finished: the picture is in the fingerprint as it is then.

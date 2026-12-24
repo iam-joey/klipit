@@ -68,27 +68,9 @@ impl Segment {
 
 /// Categories that are not a game. A chapter with one of these titles is not the streamer playing, whatever else it shows.
 const NOT_GAMES: [&str; 22] = [
-    "just chatting",
-    "irl",
-    "talk shows & podcasts",
-    "music",
-    "art",
-    "asmr",
-    "travel & outdoors",
-    "science & technology",
-    "sports",
-    "special events",
-    "pools, hot tubs & beaches",
-    "just sleeping",
-    "makers & crafting",
-    "fitness & health",
-    "food & drink",
-    "i'm only sleeping",
-    "software and game development",
-    "animals, aquariums & zoos",
-    "beauty & body art",
-    "politics",
-    "watch party",
+    "just chatting", "irl", "talk shows & podcasts", "music", "art", "asmr", "travel & outdoors", "science & technology", "sports",
+    "special events", "pools, hot tubs & beaches", "just sleeping", "makers & crafting", "fitness & health", "food & drink",
+    "i'm only sleeping", "software and game development", "animals, aquariums & zoos", "beauty & body art", "politics", "watch party",
     "slots & casino",
 ];
 
@@ -107,11 +89,7 @@ pub fn find(duration: f64, chapters: &[Chapter], level: &[f32]) -> Vec<Segment> 
         .map(|chapter| Segment {
             start: chapter.start.clamp(0.0, duration),
             end: chapter.end.clamp(0.0, duration),
-            kind: if is_game(&chapter.title) {
-                Kind::Play
-            } else {
-                Kind::Other
-            },
+            kind: if is_game(&chapter.title) { Kind::Play } else { Kind::Other },
             title: chapter.title.clone(),
         })
         .filter(|segment| segment.end > segment.start)
@@ -126,26 +104,13 @@ pub fn find(duration: f64, chapters: &[Chapter], level: &[f32]) -> Vec<Segment> 
             continue;
         }
         if start > at + 0.5 {
-            covered.push(Segment {
-                start: at,
-                end: start,
-                kind: Kind::Play,
-                title: String::new(),
-            });
+            covered.push(Segment { start: at, end: start, kind: Kind::Play, title: String::new() });
         }
-        covered.push(Segment {
-            start,
-            ..part.clone()
-        });
+        covered.push(Segment { start, ..part.clone() });
         at = part.end;
     }
     if at < duration - 0.5 {
-        covered.push(Segment {
-            start: at,
-            end: duration,
-            kind: Kind::Play,
-            title: String::new(),
-        });
+        covered.push(Segment { start: at, end: duration, kind: Kind::Play, title: String::new() });
     }
     let mut out = Vec::new();
     let runs = breaks(level);
@@ -161,28 +126,13 @@ pub fn find(duration: f64, chapters: &[Chapter], level: &[f32]) -> Vec<Segment> 
                 continue;
             }
             if a > from {
-                out.push(Segment {
-                    start: from,
-                    end: a,
-                    kind: Kind::Play,
-                    title: part.title.clone(),
-                });
+                out.push(Segment { start: from, end: a, kind: Kind::Play, title: part.title.clone() });
             }
-            out.push(Segment {
-                start: a,
-                end: b,
-                kind: Kind::Break,
-                title: BREAK_TITLE.into(),
-            });
+            out.push(Segment { start: a, end: b, kind: Kind::Break, title: BREAK_TITLE.into() });
             from = b;
         }
         if from < part.end {
-            out.push(Segment {
-                start: from,
-                end: part.end,
-                kind: Kind::Play,
-                title: part.title.clone(),
-            });
+            out.push(Segment { start: from, end: part.end, kind: Kind::Play, title: part.title.clone() });
         }
     }
     out
@@ -207,10 +157,7 @@ pub fn breaks(level: &[f32]) -> Vec<(f64, f64)> {
                 return false;
             }
             values.sort_unstable_by(f32::total_cmp);
-            let (low, high) = (
-                values[values.len() / 10],
-                values[values.len() - 1 - values.len() / 10],
-            );
+            let (low, high) = (values[values.len() / 10], values[values.len() - 1 - values.len() / 10]);
             high - low < DULL_SPREAD || values[values.len() / 2] < usual - DULL_QUIET
         })
         .collect();
@@ -249,9 +196,7 @@ pub fn breaks(level: &[f32]) -> Vec<(f64, f64)> {
 pub fn play_mask(segments: &[Segment], seconds: usize) -> Vec<bool> {
     let mut mask = vec![segments.is_empty(); seconds];
     for segment in segments.iter().filter(|segment| segment.kind == Kind::Play) {
-        for second in
-            segment.start.floor().max(0.0) as usize..(segment.end.ceil() as usize).min(seconds)
-        {
+        for second in segment.start.floor().max(0.0) as usize..(segment.end.ceil() as usize).min(seconds) {
             mask[second] = true;
         }
     }
@@ -264,30 +209,17 @@ pub fn play_around(segments: &[Segment], second: f64) -> Option<(f64, f64)> {
     if segments.is_empty() {
         return Some((0.0, f64::MAX));
     }
-    segments
-        .iter()
-        .find(|segment| {
-            segment.kind == Kind::Play && segment.start <= second && second < segment.end
-        })
-        .map(|segment| (segment.start, segment.end))
+    segments.iter().find(|segment| segment.kind == Kind::Play && segment.start <= second && second < segment.end).map(|segment| (segment.start, segment.end))
 }
 
 /// The stretches of play of a length that is worth a camera of their own (see `gaming::look`).
 pub fn plays(segments: &[Segment]) -> Vec<(f64, f64)> {
-    segments
-        .iter()
-        .filter(|segment| segment.kind == Kind::Play)
-        .map(|segment| (segment.start, segment.end))
-        .collect()
+    segments.iter().filter(|segment| segment.kind == Kind::Play).map(|segment| (segment.start, segment.end)).collect()
 }
 
 /// Cuts each pick back to the stretch of play its moment is in, and drops one that has nothing left worth a clip. A pick whose moment (its
 /// peak, or its middle) is in a break or another chapter goes. Returns how many were cut back and how many dropped.
-pub fn enforce(
-    picks: &mut Vec<Pick>,
-    transcript: &Transcript,
-    segments: &[Segment],
-) -> (usize, usize) {
+pub fn enforce(picks: &mut Vec<Pick>, transcript: &Transcript, segments: &[Segment]) -> (usize, usize) {
     if segments.is_empty() {
         return (0, 0);
     }
@@ -328,11 +260,7 @@ pub fn describe(segment: &Segment) -> String {
     if segment.title.is_empty() || segment.title == what {
         format!("{what} ({})", crate::moments::clock(segment.start))
     } else {
-        format!(
-            "{what}, {} ({})",
-            segment.title,
-            crate::moments::clock(segment.start)
-        )
+        format!("{what}, {} ({})", segment.title, crate::moments::clock(segment.start))
     }
 }
 
@@ -341,11 +269,7 @@ mod tests {
     use super::*;
 
     fn chapter(start: f64, end: f64, title: &str) -> Chapter {
-        Chapter {
-            start,
-            end,
-            title: title.into(),
-        }
+        Chapter { start, end, title: title.into() }
     }
 
     /// A stream's level: speech and game (the level jumps about), with `dull` stretches of a steady level and `silent` ones.
@@ -366,44 +290,16 @@ mod tests {
     #[test]
     fn a_game_chapter_is_play_and_a_chat_chapter_is_not() {
         assert!(is_game("Grand Theft Auto VI") && is_game("Fortnite") && is_game("Counter-Strike"));
-        assert!(
-            !is_game("Just Chatting")
-                && !is_game(" just chatting ")
-                && !is_game("Music")
-                && !is_game("IRL")
-        );
-        let parts = find(
-            39755.0,
-            &[
-                chapter(0.0, 8691.0, "Grand Theft Auto VI"),
-                chapter(8691.0, 10099.0, "Just Chatting"),
-                chapter(10099.0, 39755.0, "Grand Theft Auto VI"),
-            ],
-            &[],
-        );
+        assert!(!is_game("Just Chatting") && !is_game(" just chatting ") && !is_game("Music") && !is_game("IRL"));
+        let parts = find(39755.0, &[chapter(0.0, 8691.0, "Grand Theft Auto VI"), chapter(8691.0, 10099.0, "Just Chatting"), chapter(10099.0, 39755.0, "Grand Theft Auto VI")], &[]);
         let kinds: Vec<(f64, f64, Kind)> = parts.iter().map(|s| (s.start, s.end, s.kind)).collect();
-        assert_eq!(
-            kinds,
-            vec![
-                (0.0, 8691.0, Kind::Play),
-                (8691.0, 10099.0, Kind::Other),
-                (10099.0, 39755.0, Kind::Play)
-            ]
-        );
+        assert_eq!(kinds, vec![(0.0, 8691.0, Kind::Play), (8691.0, 10099.0, Kind::Other), (10099.0, 39755.0, Kind::Play)]);
     }
 
     #[test]
     fn a_stream_with_no_chapters_is_one_stretch_of_play() {
         let parts = find(3600.0, &[], &level(3600, &[], &[]));
-        assert_eq!(
-            parts,
-            vec![Segment {
-                start: 0.0,
-                end: 3600.0,
-                kind: Kind::Play,
-                title: String::new()
-            }]
-        );
+        assert_eq!(parts, vec![Segment { start: 0.0, end: 3600.0, kind: Kind::Play, title: String::new() }]);
     }
 
     #[test]
@@ -412,36 +308,19 @@ mod tests {
         let sound = level(3600, &[(1000, 1300), (3000, 3060)], &[(2000, 2240)]);
         let found = breaks(&sound);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert!(
-            (found[0].0 - 1000.0).abs() <= 20.0 && (found[0].1 - 1300.0).abs() <= 20.0,
-            "{found:?}"
-        );
-        assert!(
-            (found[1].0 - 2000.0).abs() <= 20.0 && (found[1].1 - 2240.0).abs() <= 20.0,
-            "{found:?}"
-        );
+        assert!((found[0].0 - 1000.0).abs() <= 20.0 && (found[0].1 - 1300.0).abs() <= 20.0, "{found:?}");
+        assert!((found[1].0 - 2000.0).abs() <= 20.0 && (found[1].1 - 2240.0).abs() <= 20.0, "{found:?}");
         let parts = find(3600.0, &[], &sound);
         let kinds: Vec<Kind> = parts.iter().map(|s| s.kind).collect();
-        assert_eq!(
-            kinds,
-            vec![Kind::Play, Kind::Break, Kind::Play, Kind::Break, Kind::Play]
-        );
+        assert_eq!(kinds, vec![Kind::Play, Kind::Break, Kind::Play, Kind::Break, Kind::Play]);
         // They cover the stream with no gap.
-        assert!(
-            parts
-                .windows(2)
-                .all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9)
-                && parts[0].start == 0.0
-                && parts.last().unwrap().end == 3600.0
-        );
+        assert!(parts.windows(2).all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9) && parts[0].start == 0.0 && parts.last().unwrap().end == 3600.0);
     }
 
     #[test]
     fn a_stream_that_is_quiet_all_through_has_no_break_to_find() {
         // A streamer who never talks over a game that is nearly silent: the stream's own usual is the quiet one.
-        let sound: Vec<f32> = (0..3600)
-            .map(|second| -60.0 + [0.0, 12.0, -8.0, 5.0, 9.0][second % 5])
-            .collect();
+        let sound: Vec<f32> = (0..3600).map(|second| -60.0 + [0.0, 12.0, -8.0, 5.0, 9.0][second % 5]).collect();
         assert!(breaks(&sound).is_empty());
         assert!(breaks(&[]).is_empty());
     }
@@ -449,15 +328,7 @@ mod tests {
     #[test]
     fn a_break_inside_a_chat_chapter_is_left_as_the_chapter() {
         let sound = level(3600, &[(1000, 1300)], &[]);
-        let parts = find(
-            3600.0,
-            &[
-                chapter(0.0, 900.0, "Fortnite"),
-                chapter(900.0, 1500.0, "Just Chatting"),
-                chapter(1500.0, 3600.0, "Fortnite"),
-            ],
-            &sound,
-        );
+        let parts = find(3600.0, &[chapter(0.0, 900.0, "Fortnite"), chapter(900.0, 1500.0, "Just Chatting"), chapter(1500.0, 3600.0, "Fortnite")], &sound);
         let kinds: Vec<Kind> = parts.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, vec![Kind::Play, Kind::Other, Kind::Play]);
     }
@@ -467,10 +338,7 @@ mod tests {
         let parts = find(3600.0, &[], &level(3600, &[(1000, 1300)], &[]));
         let mask = play_mask(&parts, 3600);
         assert!(mask[500] && !mask[1100] && mask[2000]);
-        assert_eq!(
-            play_around(&parts, 500.0).map(|(a, b)| (a, b)),
-            Some((0.0, parts[0].end))
-        );
+        assert_eq!(play_around(&parts, 500.0).map(|(a, b)| (a, b)), Some((0.0, parts[0].end)));
         assert!(play_around(&parts, 1100.0).is_none());
         assert_eq!(play_around(&[], 5.0), Some((0.0, f64::MAX)));
         assert!(play_mask(&[], 10).iter().all(|play| *play));
@@ -481,24 +349,9 @@ mod tests {
         use crate::gaming::shape::tests::{a_pick_scored, talk};
         let transcript = talk(1000);
         let segments = vec![
-            Segment {
-                start: 0.0,
-                end: 500.0,
-                kind: Kind::Play,
-                title: String::new(),
-            },
-            Segment {
-                start: 500.0,
-                end: 700.0,
-                kind: Kind::Break,
-                title: "break".into(),
-            },
-            Segment {
-                start: 700.0,
-                end: 1000.0,
-                kind: Kind::Play,
-                title: String::new(),
-            },
+            Segment { start: 0.0, end: 500.0, kind: Kind::Play, title: String::new() },
+            Segment { start: 500.0, end: 700.0, kind: Kind::Break, title: "break".into() },
+            Segment { start: 700.0, end: 1000.0, kind: Kind::Play, title: String::new() },
         ];
         let mut inside = a_pick_scored(200.0, 240.0, 7.0);
         let mut crossing = a_pick_scored(470.0, 520.0, 7.0);
@@ -514,12 +367,7 @@ mod tests {
         assert_eq!(picks.len(), 2);
         assert_eq!((picks[0].start, picks[0].end), (200.0, 240.0));
         assert_eq!((picks[1].start, picks[1].end), (470.0, 500.0));
-        assert!(picks[1]
-            .adjustments
-            .last()
-            .unwrap()
-            .reason
-            .contains("cut back"));
+        assert!(picks[1].adjustments.last().unwrap().reason.contains("cut back"));
         // Nothing is known of a stream's stretches: nothing is touched.
         let mut one = vec![a_pick_scored(100.0, 140.0, 7.0)];
         assert_eq!(enforce(&mut one, &transcript, &[]), (0, 0));

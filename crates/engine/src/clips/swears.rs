@@ -180,16 +180,7 @@ impl Censor {
             }
         }
         // The title a style wrote for the clip (a gaming clip's title box, a second line under a title) is drawn from the recipe, not the hook.
-        if let Some(
-            super::Title::Bar {
-                text: Some(text), ..
-            }
-            | super::Title::Sub { text, .. },
-        ) = view
-            .recipe
-            .as_mut()
-            .and_then(|recipe| recipe.title.as_mut())
-        {
+        if let Some(super::Title::Bar { text: Some(text), .. } | super::Title::Sub { text, .. }) = view.recipe.as_mut().and_then(|recipe| recipe.title.as_mut()) {
             *text = self.shown(text);
         }
         view
@@ -197,10 +188,7 @@ impl Censor {
 
     /// `text` as it is shown on screen: its swear words starred when the mode says so.
     pub fn shown(&self, text: &str) -> String {
-        Some(text)
-            .filter(|_| self.mode.stars())
-            .and_then(|text| star(&self.stems, text))
-            .unwrap_or_else(|| text.to_string())
+        Some(text).filter(|_| self.mode.stars()).and_then(|text| star(&self.stems, text)).unwrap_or_else(|| text.to_string())
     }
 
     /// The stretches of the sound to cover, in seconds into the clip: the time of each word that was said and is a swear, from its
@@ -346,11 +334,7 @@ mod tests {
             (view.hook.lines[0].as_str(), shown(&view, 4).as_deref()),
             ("What the f***", Some("F***ing"))
         );
-        assert_eq!(
-            view.hook.short.as_deref(),
-            Some("F*** that"),
-            "the short title is starred as the lines are"
-        );
+        assert_eq!(view.hook.short.as_deref(), Some("F*** that"), "the short title is starred as the lines are");
         // The title a style wrote into the recipe (a gaming clip's title box, a second line under a title) is starred as it is drawn.
         let title = |recipe: serde_json::Value| {
             let mut styled = clip.clone();
@@ -358,40 +342,12 @@ mod tests {
             censor.caption_view(&styled).recipe.unwrap().title
         };
         assert_eq!(
-            title(
-                serde_json::json!({"name": "gaming_seam", "title": {"mode": "bar", "text": "Speed says fuck this game", "emoji": "skull"}})
-            ),
-            Some(crate::clips::Title::Bar {
-                text: Some("Speed says f*** this game".into()),
-                emoji: Some("skull".into()),
-                highlight: None,
-                look: None,
-                place: None
-            })
+            title(serde_json::json!({"name": "gaming_seam", "title": {"mode": "bar", "text": "Speed says fuck this game", "emoji": "skull"}})),
+            Some(crate::clips::Title::Bar { text: Some("Speed says f*** this game".into()), emoji: Some("skull".into()), highlight: None, look: None, place: None })
         );
-        assert_eq!(
-            title(
-                serde_json::json!({"name": "x", "title": {"mode": "sub", "text": "what the fuck"}})
-            ),
-            Some(crate::clips::Title::Sub {
-                text: "what the f***".into(),
-                place: None
-            })
-        );
-        assert_eq!(
-            title(serde_json::json!({"name": "x", "title": {"mode": "bar"}})),
-            Some(crate::clips::Title::Bar {
-                text: None,
-                emoji: None,
-                highlight: None,
-                look: None,
-                place: None
-            })
-        );
-        assert_eq!(
-            (censor.shown("Fuck that"), censor.shown("clean words")),
-            ("F*** that".to_string(), "clean words".to_string())
-        );
+        assert_eq!(title(serde_json::json!({"name": "x", "title": {"mode": "sub", "text": "what the fuck"}})), Some(crate::clips::Title::Sub { text: "what the f***".into(), place: None }));
+        assert_eq!(title(serde_json::json!({"name": "x", "title": {"mode": "bar"}})), Some(crate::clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: None }));
+        assert_eq!((censor.shown("Fuck that"), censor.shown("clean words")), ("F*** that".to_string(), "clean words".to_string()));
         // As said: the title is left as it is.
         let (_, said) = swearing(SwearMode::Show);
         assert_eq!(said.shown("Fuck that"), "Fuck that");

@@ -329,12 +329,7 @@ pub fn default_provider() -> Result<Box<dyn ModelProvider>> {
     if OFFLINE.with(std::cell::Cell::get) {
         #[cfg(test)]
         ASKED_OFFLINE.with(|asked| asked.set(asked.get() + 1));
-        return Err(Problem::new(
-            Code::Unexpected,
-            "A model was asked for while only what is saved should be used.",
-        )
-        .fix("Send a report from Settings.")
-        .into());
+        return Err(Problem::new(Code::Unexpected, "A model was asked for while only what is saved should be used.").fix("Send a report from Settings.").into());
     }
     let mut first_problem = None;
     for provider in providers_in_order() {
@@ -497,22 +492,12 @@ mod tests {
     fn a_request_for_a_job_that_was_stopped_is_not_made() {
         let provider = Scripted::new(vec![json!({"line": 1}), json!({"line": 2})]);
         let stop = crate::export::Cancel::default();
-        let options = AskOptions {
-            stop: Some(stop.clone()),
-            ..AskOptions::default()
-        };
-        assert_eq!(
-            ask_json(&provider, "first", &schema(), &options).unwrap(),
-            json!({"line": 1})
-        );
+        let options = AskOptions { stop: Some(stop.clone()), ..AskOptions::default() };
+        assert_eq!(ask_json(&provider, "first", &schema(), &options).unwrap(), json!({"line": 1}));
         stop.cancel();
         let error = ask_json(&provider, "second", &schema(), &options).unwrap_err();
         assert!(Problem::is_cancelled(&error), "{error:#}");
-        assert_eq!(
-            *provider.prompts.lock().unwrap(),
-            ["first"],
-            "nothing was sent after the stop"
-        );
+        assert_eq!(*provider.prompts.lock().unwrap(), ["first"], "nothing was sent after the stop");
     }
 
     #[test]

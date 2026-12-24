@@ -63,11 +63,7 @@ mod tests {
             settings: &settings,
         };
         let fit = ThreeUp.fit(&view).unwrap();
-        let (top, middle, bottom) = (
-            fit.placement["top"],
-            fit.placement["middle"],
-            fit.placement["bottom"],
-        );
+        let (top, middle, bottom) = (fit.placement["top"], fit.placement["middle"], fit.placement["bottom"]);
         assert!(top.bottom() < middle.y && middle.bottom() < bottom.y);
         for (piece, face) in PIECES.iter().zip(&faces) {
             assert_eq!(fit.crops[piece].holds(face), 1.0, "{piece}");
@@ -76,14 +72,6 @@ mod tests {
         assert!(zones.title.bottom() <= top.y && zones.captions.y >= bottom.bottom());
         assert!(zones.captions.bottom() <= 1920.0 - 140.0 && zones.title.y >= 60.0);
         // Without a third face it is refused.
-        assert_eq!(
-            ThreeUp
-                .fit(&View {
-                    third: None,
-                    ..view
-                })
-                .unwrap_err(),
-            Reason::NoFace
-        );
+        assert_eq!(ThreeUp.fit(&View { third: None, ..view }).unwrap_err(), Reason::NoFace);
     }
 }

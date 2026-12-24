@@ -21,41 +21,12 @@ const WINDOW: usize = 5;
 const USUAL: usize = 150;
 
 const LAUGH: &[&str] = &[
-    "lmao",
-    "lmfao",
-    "lol",
-    "haha",
-    "hahaha",
-    "kek",
-    "lul",
-    "dead",
-    "dying",
-    "crying",
-    "bruh",
-    "bro",
-    "💀",
-    "😂",
-    "🤣",
-    "😭",
-    "skull",
-    "rofl",
-    "lmaoo",
+    "lmao", "lmfao", "lol", "haha", "hahaha", "kek", "lul", "dead", "dying", "crying", "bruh",
+    "bro", "💀", "😂", "🤣", "😭", "skull", "rofl", "lmaoo",
     // Also how Hindi and Hinglish chat laughs: "hahahaha", "xd", "hehe", "lolol", "bhai 😂" (the emoji), "😆", "😹".
-    "hahahaha",
-    "xd",
-    "hehe",
-    "ahaha",
-    "lolol",
-    "😆",
-    "😹",
-    "hasi",
+    "hahahaha", "xd", "hehe", "ahaha", "lolol", "😆", "😹", "hasi",
     // The names of the laughing emotes of Twitch and Kick chat.
-    "kekw",
-    "omegalul",
-    "lulw",
-    "pepelaugh",
-    "icant",
-    "kekl",
+    "kekw", "omegalul", "lulw", "pepelaugh", "icant", "kekl",
 ];
 const CHEER: &[&str] = &[
     "w", "goat", "omg", "wtf", "pog", "pogers", "pogchamp", "letsgo", "insane", "crazy", "clip",
@@ -64,22 +35,9 @@ const CHEER: &[&str] = &[
     "pogu", "poggies", "hype", "hypers", "gigachad", "clap",
 ];
 const GROAN: &[&str] = &[
-    "l",
-    "rip",
-    "cooked",
-    "oof",
-    "yikes",
-    "rekt",
-    "f",
-    "unlucky",
-    "cringe",
-    "🤡",
-    "💔",
+    "l", "rip", "cooked", "oof", "yikes", "rekt", "f", "unlucky", "cringe", "🤡", "💔",
     // Twitch and Kick emotes of a groan.
-    "sadge",
-    "pepehands",
-    "monkas",
-    "copium",
+    "sadge", "pepehands", "monkas", "copium",
 ];
 
 /// One message: the second of the stream and what it says, in lower case.
@@ -175,10 +133,7 @@ fn text_of(renderer: &Value) -> String {
 
 /// The text of a message of a Twitch or Kick replay: in lower case, in one line.
 fn plain_text(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// The messages of a chat replay: YouTube's, saved by yt-dlp (`--write-subs --sub-langs live_chat`), or Twitch's and Kick's, saved by
@@ -204,10 +159,7 @@ pub fn read(file: &Path, cancel: &AtomicBool) -> Result<Vec<Message>> {
         };
         if let (Some(at), Some(text)) = (entry["at"].as_f64(), entry["text"].as_str()) {
             if at.is_finite() && at >= 0.0 {
-                messages.push(Message {
-                    at,
-                    text: plain_text(text),
-                });
+                messages.push(Message { at, text: plain_text(text) });
             }
             continue;
         }
@@ -264,9 +216,7 @@ pub struct Spike {
 /// The `most` biggest bursts of the chat, biggest first, at least [`SPACING`] seconds apart.
 pub fn spikes(messages: &[Message], track: &Track, most: usize) -> Vec<Spike> {
     const SPACING: usize = 20;
-    let mut order: Vec<usize> = (0..track.seconds())
-        .filter(|second| track.heat[*second] > 0.15)
-        .collect();
+    let mut order: Vec<usize> = (0..track.seconds()).filter(|second| track.heat[*second] > 0.15).collect();
     order.sort_by(|a, b| track.heat[*b].total_cmp(&track.heat[*a]).then(a.cmp(b)));
     let mut peaks: Vec<usize> = Vec::new();
     for second in order {
@@ -295,10 +245,7 @@ pub fn spikes(messages: &[Message], track: &Track, most: usize) -> Vec<Spike> {
             }
             let (lo, hi) = (from.saturating_sub(3) as f64, (to + 4) as f64);
             let mut counts: Vec<(String, usize)> = Vec::new();
-            for message in messages
-                .iter()
-                .filter(|message| message.at >= lo && message.at < hi)
-            {
+            for message in messages.iter().filter(|message| message.at >= lo && message.at < hi) {
                 let text: String = message.text.trim().chars().take(120).collect();
                 if text.is_empty() {
                     continue;
@@ -311,9 +258,7 @@ pub fn spikes(messages: &[Message], track: &Track, most: usize) -> Vec<Spike> {
             // Most written first; of the ones written once, the first written (stable sort).
             counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
             counts.truncate(6);
-            let share = |values: &[f32]| {
-                around.clone().map(|second| values[second]).sum::<f32>() / count.max(1.0)
-            };
+            let share = |values: &[f32]| around.clone().map(|second| values[second]).sum::<f32>() / count.max(1.0);
             Spike {
                 peak,
                 from,
@@ -342,64 +287,32 @@ pub fn describe_span(track: &Track, spikes: &[Spike], from: usize, to: usize) ->
     let count: f32 = around.clone().map(|second| track.messages[second]).sum();
     let speed = track.speed[peak];
     if speed < 1.5 {
-        return Some(format!(
-            "chat: nothing above the usual here (at most {speed:.1}x, {:.1} messages a second)",
-            count / around.len().max(1) as f32
-        ));
+        return Some(format!("chat: nothing above the usual here (at most {speed:.1}x, {:.1} messages a second)", count / around.len().max(1) as f32));
     }
     let usual = ((count + 1.0) / speed.max(0.01) - 1.0).max(0.0) / around.len().max(1) as f32;
     let top = spikes
         .iter()
         .filter(|spike| spike.peak + 10 >= from && spike.peak < to + 10)
         .max_by(|a, b| a.speed.total_cmp(&b.speed))
-        .map(|spike| {
-            spike
-                .top
-                .iter()
-                .take(4)
-                .map(|(text, n)| {
-                    if *n > 1 {
-                        format!("\"{text}\" x{n}")
-                    } else {
-                        format!("\"{text}\"")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+        .map(|spike| spike.top.iter().take(4).map(|(text, n)| if *n > 1 { format!("\"{text}\" x{n}") } else { format!("\"{text}\"") }).collect::<Vec<_>>().join(", "))
         .filter(|text| !text.is_empty());
     Some(format!(
         "chat: {speed:.1}x the usual at {} ({:.1} messages a second against {:.1} usual){}",
         crate::moments::clock(peak as f64),
         count / around.len().max(1) as f32,
         usual,
-        top.map(|top| format!("; most written: {top}"))
-            .unwrap_or_default()
+        top.map(|top| format!("; most written: {top}")).unwrap_or_default()
     ))
 }
 
 /// Writes what the chat did at each of `picks` into its adjustments (no points): how fast it went against the usual, and what was written most at the biggest
 /// burst. A stream with no chat gets nothing.
-pub fn note_picks(
-    folder: &Path,
-    signals: &super::windows::Signals,
-    picks: &mut [crate::picks::Pick],
-) {
-    let Some(track) = signals.chat.as_ref() else {
-        return;
-    };
+pub fn note_picks(folder: &Path, signals: &super::windows::Signals, picks: &mut [crate::picks::Pick]) {
+    let Some(track) = signals.chat.as_ref() else { return };
     let saved: Vec<Spike> = crate::paths::read_json(&folder.join(SPIKES_FILE)).unwrap_or_default();
     for pick in picks {
-        if let Some(reason) = describe_span(
-            track,
-            &saved,
-            pick.start.floor().max(0.0) as usize,
-            pick.end.ceil() as usize,
-        ) {
-            pick.adjustments.push(crate::picks::Adjustment {
-                points: 0.0,
-                reason,
-            });
+        if let Some(reason) = describe_span(track, &saved, pick.start.floor().max(0.0) as usize, pick.end.ceil() as usize) {
+            pick.adjustments.push(crate::picks::Adjustment { points: 0.0, reason });
         }
     }
 }
@@ -425,14 +338,13 @@ fn words_of(text: &str) -> impl Iterator<Item = &str> {
 /// Whether a word is a laugh by its shape: "haha", "hahah", "ahahah", "hahahahaha" (four or more letters, "h" and "a" taking turns).
 fn laughs_in_shape(word: &str) -> bool {
     let letters: Vec<char> = word.chars().collect();
-    letters.len() >= 4
-        && letters.iter().all(|c| matches!(c, 'h' | 'a'))
-        && letters.windows(2).all(|pair| pair[0] != pair[1])
+    letters.len() >= 4 && letters.iter().all(|c| matches!(c, 'h' | 'a')) && letters.windows(2).all(|pair| pair[0] != pair[1])
 }
 
 fn has_any(text: &str, words: &[&str]) -> bool {
     let is_emoji = |c: char| "💀😂🤣😭🔥😱🤯🤡💔😆😹".contains(c);
-    words_of(text).any(|word| words.contains(&word) || words.contains(&collapsed(word).as_str()))
+    words_of(text)
+        .any(|word| words.contains(&word) || words.contains(&collapsed(word).as_str()))
         || words
             .iter()
             .any(|w| w.chars().any(is_emoji) && text.contains(w))
@@ -441,17 +353,7 @@ fn has_any(text: &str, words: &[&str]) -> bool {
 /// Whether a line of a Twitch or Kick replay is the site's own notice and not a person writing: a gifted sub, a new sub, a raid. A wave of them (one
 /// gift of five subs is six lines in a second) is no crowd reacting to the stream.
 pub fn is_notice(text: &str) -> bool {
-    const NOTICES: [&str; 9] = [
-        "gifted a tier",
-        "is gifting",
-        "gifted a sub",
-        "gifted tier",
-        "subscribed with prime",
-        "subscribed at tier",
-        "just subscribed",
-        "is raiding",
-        "raiders from",
-    ];
+    const NOTICES: [&str; 9] = ["gifted a tier", "is gifting", "gifted a sub", "gifted tier", "subscribed with prime", "subscribed at tier", "just subscribed", "is raiding", "raiders from"];
     let text = text.to_lowercase();
     NOTICES.iter().any(|notice| text.contains(notice))
 }
@@ -472,10 +374,7 @@ pub fn track_in(messages: &[Message], seconds: usize, play: Option<&[bool]>) -> 
         groan: vec![0.0; seconds],
         speed: vec![1.0; seconds],
         heat: vec![0.0; seconds],
-        total: messages
-            .iter()
-            .filter(|message| !is_notice(&message.text))
-            .count(),
+        total: messages.iter().filter(|message| !is_notice(&message.text)).count(),
     };
     for message in messages {
         let second = message.at as usize;
@@ -483,9 +382,7 @@ pub fn track_in(messages: &[Message], seconds: usize, play: Option<&[bool]>) -> 
             continue;
         }
         out.messages[second] += 1.0;
-        out.laugh[second] += f32::from(u8::from(
-            has_any(&message.text, &LAUGH) || words_of(&message.text).any(laughs_in_shape),
-        ));
+        out.laugh[second] += f32::from(u8::from(has_any(&message.text, &LAUGH) || words_of(&message.text).any(laughs_in_shape)));
         out.cheer[second] += f32::from(u8::from(has_any(&message.text, &CHEER)));
         out.groan[second] += f32::from(u8::from(has_any(&message.text, &GROAN)));
     }
@@ -500,15 +397,9 @@ pub fn track_in(messages: &[Message], seconds: usize, play: Option<&[bool]>) -> 
     // A burst is "enough" at this many messages in the five seconds: 8 for a busy chat, fewer for a stream whose chat is thin all through (its biggest
     // bursts, the top hundredth of the windows, are then what counts), so that the quiet chat of a small stream can still show a moment.
     let full = {
-        let mut seen: Vec<f32> = (0..seconds)
-            .filter(|second| play.is_none_or(|play| play[*second]))
-            .map(|second| counts[second])
-            .collect();
+        let mut seen: Vec<f32> = (0..seconds).filter(|second| play.is_none_or(|play| play[*second])).map(|second| counts[second]).collect();
         seen.sort_unstable_by(f32::total_cmp);
-        seen.get(seen.len().saturating_sub(1) * 99 / 100)
-            .copied()
-            .unwrap_or(8.0)
-            .clamp(3.0, 8.0)
+        seen.get(seen.len().saturating_sub(1) * 99 / 100).copied().unwrap_or(8.0).clamp(3.0, 8.0)
     };
     for second in 0..seconds {
         // At least one message in a window is the usual, so a quiet chat does not make one message a spike.
@@ -665,27 +556,9 @@ mod tests {
     #[test]
     fn a_contraction_is_not_a_groan_and_a_laugh_is_known_by_its_shape() {
         assert!(!has_any("he'll win", &GROAN) && !has_any("i'll clip that", &GROAN));
-        assert!(
-            has_any("lll", &GROAN) && has_any("l", &GROAN),
-            "a groan that is a letter said more than once still is one"
-        );
-        let laughed = |text: &str| {
-            track(
-                &[Message {
-                    at: 0.0,
-                    text: text.into(),
-                }],
-                5,
-            )
-            .laugh[0]
-                > 0.0
-        };
-        assert!(
-            laughed("hahahahaha")
-                && laughed("hahah")
-                && laughed("ahahah")
-                && laughed("so haha funny")
-        );
+        assert!(has_any("lll", &GROAN) && has_any("l", &GROAN), "a groan that is a letter said more than once still is one");
+        let laughed = |text: &str| track(&[Message { at: 0.0, text: text.into() }], 5).laugh[0] > 0.0;
+        assert!(laughed("hahahahaha") && laughed("hahah") && laughed("ahahah") && laughed("so haha funny"));
         assert!(!laughed("ha") && !laughed("hahh") && !laughed("haaah") && !laughed("hello"));
     }
 
@@ -703,8 +576,7 @@ mod tests {
 
     #[test]
     fn a_twitch_or_kick_replay_is_read_with_the_seconds_it_was_saved_with() {
-        let file =
-            std::env::temp_dir().join(format!("clipkit-chat-site-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("clipkit-chat-site-{}.json", std::process::id()));
         let lines = [
             r#"{"at": 12.0, "text": "KEKW  that was INSANE"}"#,
             r#"{"at": -1.0, "text": "before"}"#,
@@ -715,19 +587,7 @@ mod tests {
         std::fs::write(&file, lines.join("\n")).unwrap();
         let messages = read(&file, &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(&file).ok();
-        assert_eq!(
-            messages,
-            vec![
-                Message {
-                    at: 12.0,
-                    text: "kekw that was insane".into()
-                },
-                Message {
-                    at: 30.5,
-                    text: "w".into()
-                }
-            ]
-        );
+        assert_eq!(messages, vec![Message { at: 12.0, text: "kekw that was insane".into() }, Message { at: 30.5, text: "w".into() }]);
         // The emotes of those chats count: a wall of KEKW is a laugh and POGU a cheer.
         let track = track(&messages, 40);
         assert_eq!((track.laugh[12], track.cheer[30]), (1.0, 1.0));
@@ -736,32 +596,13 @@ mod tests {
 
     #[test]
     fn the_sites_own_notices_are_no_crowd_and_a_thin_chat_can_still_have_a_moment() {
-        assert!(
-            is_notice("xviperist is gifting 5 Tier 1 subs to nickeh30's community!")
-                && is_notice("a gifted a tier 1 sub to b!")
-                && !is_notice("he gifted a sword to the guy")
-        );
+        assert!(is_notice("xviperist is gifting 5 Tier 1 subs to nickeh30's community!") && is_notice("a gifted a tier 1 sub to b!") && !is_notice("he gifted a sword to the guy"));
         // One message every ten seconds all through, a gift of subs at 100 s (six lines), and eight people writing at 300 s.
-        let mut messages: Vec<Message> = (0..60)
-            .map(|i| Message {
-                at: f64::from(i * 10),
-                text: "hi".into(),
-            })
-            .collect();
-        messages.extend((0..6).map(|_| Message {
-            at: 100.0,
-            text: "x gifted a tier 1 sub to y!".into(),
-        }));
-        messages.extend((0..8).map(|i| Message {
-            at: 300.0 + f64::from(i) * 0.4,
-            text: "lul".into(),
-        }));
+        let mut messages: Vec<Message> = (0..60).map(|i| Message { at: f64::from(i * 10), text: "hi".into() }).collect();
+        messages.extend((0..6).map(|_| Message { at: 100.0, text: "x gifted a tier 1 sub to y!".into() }));
+        messages.extend((0..8).map(|i| Message { at: 300.0 + f64::from(i) * 0.4, text: "lul".into() }));
         let found = track(&messages, 600);
-        assert!(
-            found.heat[100] < 0.05,
-            "a gift of subs is no moment: {}",
-            found.heat[100]
-        );
+        assert!(found.heat[100] < 0.05, "a gift of subs is no moment: {}", found.heat[100]);
         assert!(found.heat[301] > 0.3, "{}", found.heat[301]);
         assert_eq!(found.total, 68);
     }
@@ -769,39 +610,15 @@ mod tests {
     #[test]
     fn what_is_usual_is_read_over_play_only_and_the_welcome_back_is_no_moment() {
         // Play to 400 s with one message a second; a break from 400 to 700 with no chat; play again from 700 with one a second, and from 700 to 710 a flood.
-        let mut messages: Vec<Message> = (0..400)
-            .chain(700..1000)
-            .map(|i| Message {
-                at: f64::from(i),
-                text: "hello".into(),
-            })
-            .collect();
-        messages.extend((0..200).map(|i| Message {
-            at: 700.0 + f64::from(i) / 20.0,
-            text: "lmao 💀".into(),
-        }));
-        let play: Vec<bool> = (0..1000)
-            .map(|second| !(400..700).contains(&second))
-            .collect();
+        let mut messages: Vec<Message> = (0..400).chain(700..1000).map(|i| Message { at: f64::from(i), text: "hello".into() }).collect();
+        messages.extend((0..200).map(|i| Message { at: 700.0 + f64::from(i) / 20.0, text: "lmao 💀".into() }));
+        let play: Vec<bool> = (0..1000).map(|second| !(400..700).contains(&second)).collect();
         let masked = track_in(&messages, 1000, Some(&play));
-        assert!(
-            masked.heat[705] == 0.0,
-            "the welcome back is no moment: {}",
-            masked.heat[705]
-        );
+        assert!(masked.heat[705] == 0.0, "the welcome back is no moment: {}", masked.heat[705]);
         assert!(masked.heat[450] == 0.0, "nothing in a break");
         // The same flood 120 s after the return is a moment.
-        let mut later: Vec<Message> = (0..400)
-            .chain(700..1000)
-            .map(|i| Message {
-                at: f64::from(i),
-                text: "hello".into(),
-            })
-            .collect();
-        later.extend((0..200).map(|i| Message {
-            at: 850.0 + f64::from(i) / 20.0,
-            text: "lmao 💀".into(),
-        }));
+        let mut later: Vec<Message> = (0..400).chain(700..1000).map(|i| Message { at: f64::from(i), text: "hello".into() }).collect();
+        later.extend((0..200).map(|i| Message { at: 850.0 + f64::from(i) / 20.0, text: "lmao 💀".into() }));
         let masked = track_in(&later, 1000, Some(&play));
         assert!(masked.heat[855] > 0.5, "{}", masked.heat[855]);
         // Without the mask the usual near the break is dragged down by its silence: the same flood just after it looks bigger.
@@ -810,44 +627,19 @@ mod tests {
     }
 
     #[test]
-    fn the_biggest_bursts_are_kept_with_what_was_written_most_and_a_clip_is_told_what_the_chat_did()
-    {
-        let mut messages: Vec<Message> = (0..300)
-            .map(|i| Message {
-                at: f64::from(i),
-                text: format!("chatter {i}"),
-            })
-            .collect();
-        messages.extend((0..30).map(|i| Message {
-            at: 150.0 + f64::from(i) / 10.0,
-            text: if i % 3 == 0 {
-                "W".to_lowercase()
-            } else {
-                format!("lmao {i}")
-            },
-        }));
+    fn the_biggest_bursts_are_kept_with_what_was_written_most_and_a_clip_is_told_what_the_chat_did() {
+        let mut messages: Vec<Message> = (0..300).map(|i| Message { at: f64::from(i), text: format!("chatter {i}") }).collect();
+        messages.extend((0..30).map(|i| Message { at: 150.0 + f64::from(i) / 10.0, text: if i % 3 == 0 { "W".to_lowercase() } else { format!("lmao {i}") } }));
         let found = track(&messages, 300);
         let kept = spikes(&messages, &found, 5);
         assert_eq!(kept.len(), 1, "{kept:?}");
         let spike = &kept[0];
         assert!((148..=156).contains(&spike.peak), "{}", spike.peak);
-        assert!(
-            spike.per_second > 4.0 * spike.usual_per_second,
-            "{} against {}",
-            spike.per_second,
-            spike.usual_per_second
-        );
+        assert!(spike.per_second > 4.0 * spike.usual_per_second, "{} against {}", spike.per_second, spike.usual_per_second);
         assert_eq!(spike.top[0], ("w".to_string(), 10));
         let said = describe_span(&found, &kept, 140, 175).unwrap();
-        assert!(
-            said.starts_with("chat: ")
-                && said.contains("x the usual")
-                && said.contains("\"w\" x10"),
-            "{said}"
-        );
-        assert!(describe_span(&found, &kept, 10, 40)
-            .unwrap()
-            .contains("nothing above the usual"));
+        assert!(said.starts_with("chat: ") && said.contains("x the usual") && said.contains("\"w\" x10"), "{said}");
+        assert!(describe_span(&found, &kept, 10, 40).unwrap().contains("nothing above the usual"));
         assert_eq!(describe_span(&found, &kept, 50, 50), None);
     }
 }

@@ -132,9 +132,7 @@ mod tests {
         let home = scratch("settings-language");
         assert_eq!(phrases(&home, "es", None).unwrap(), None);
         let hindi = phrases(&home, "hi", Some("podcast")).unwrap().unwrap();
-        assert!(
-            hindi.contains(&"kya baat hai".to_string()) && hindi.contains(&"arre yaar".to_string())
-        );
+        assert!(hindi.contains(&"kya baat hai".to_string()) && hindi.contains(&"arre yaar".to_string()));
         assert!(hindi.iter().all(|phrase| phrase == &phrase.to_lowercase()));
         let problem = Problem::of(&phrases(&home, "en", Some("cooking")).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);

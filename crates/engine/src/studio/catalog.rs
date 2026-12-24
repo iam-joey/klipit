@@ -10,10 +10,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{
-    CaptionAnim, CaptionPlace, Cutout, Cuts, Emph, FollowBadge, Framing, Group as Several,
-    MarkPlace, Pad, Shape, Template, Title, TitlePlace,
-};
+use crate::clips::{CaptionAnim, CaptionPlace, Cutout, Cuts, Emph, FollowBadge, Framing, Group as Several, MarkPlace, Pad, Shape, Template, Title, TitlePlace};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -77,6 +74,7 @@ pub struct EndCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_look: Option<crate::clips::CardLook>,
 }
+
 
 /// How a ready option becomes an engine setting: the fields of a style preset (`recipes::Preset`) and the layout, which the studio puts
 /// together from the options chosen. What an option does not say it leaves as it is.
@@ -324,10 +322,7 @@ pub struct PollWords {
 
 impl Limits {
     fn of_the_engine() -> Self {
-        use crate::clips::{
-            ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST,
-            SUB_LINE_LONGEST,
-        };
+        use crate::clips::{ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
         Self {
             sub_line: SUB_LINE_LONGEST,
             handle: HANDLE_LONGEST,
@@ -335,11 +330,7 @@ impl Limits {
             question: QUESTION_LONGEST,
             answer: ANSWER_LONGEST,
             comment: COMMENT_LONGEST,
-            poll: PollWords {
-                question: super::choice::POLL_QUESTION,
-                a: super::choice::POLL_A,
-                b: super::choice::POLL_B,
-            },
+            poll: PollWords { question: super::choice::POLL_QUESTION, a: super::choice::POLL_A, b: super::choice::POLL_B },
         }
     }
 }
@@ -479,14 +470,8 @@ impl Catalog {
         }
         for group in self.groups() {
             for (other, options) in &group.when {
-                if let Some(missing) = options
-                    .iter()
-                    .find(|option| self.option(other, option).is_none())
-                {
-                    return Err(format!(
-                        "the group {} is for {other}:{missing}, which is not an option",
-                        group.id
-                    ));
+                if let Some(missing) = options.iter().find(|option| self.option(other, option).is_none()) {
+                    return Err(format!("the group {} is for {other}:{missing}, which is not an option", group.id));
                 }
             }
         }
@@ -565,18 +550,11 @@ impl Mapping {
             crate::clips::EffectKind::parse(&effect.kind)
                 .map_err(|error| crate::problem::Problem::of(&error).message)?;
         }
-        if let Some(layout) = self
-            .template
-            .as_ref()
-            .and_then(Template::layout)
-            .filter(|name| crate::layouts::slot::find(name).is_none())
-        {
+        if let Some(layout) = self.template.as_ref().and_then(Template::layout).filter(|name| crate::layouts::slot::find(name).is_none()) {
             return Err(format!("\"{layout}\" is not a layout"));
         }
         if self.watermark_place.is_some() && self.watermark.is_some() {
-            return Err(
-                "it says both what the watermark is and where: those are two groups".into(),
-            );
+            return Err("it says both what the watermark is and where: those are two groups".into());
         }
         if self.clear_music && self.music.is_some() {
             return Err("it both sets and takes away the music".into());

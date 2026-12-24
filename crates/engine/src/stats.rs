@@ -247,8 +247,7 @@ impl Collector {
             // How many jobs are in each line now: every phase open in a line has been together with that many.
             let mut count = [0usize; 3];
             for job in jobs.values() {
-                let mut lines: Vec<usize> =
-                    job.open.iter().map(|open| line_of(open.number)).collect();
+                let mut lines: Vec<usize> = job.open.iter().map(|open| line_of(open.number)).collect();
                 lines.dedup();
                 for line in lines {
                     count[line] += 1;
@@ -283,9 +282,7 @@ impl Collector {
             secs,
             peak_mb: window.map(|window| window.peak_rss >> 20),
             cpu: window.map(|window| window.cpu.round() as u32),
-            thermal: window
-                .and_then(|window| window.thermal)
-                .map(|thermal| thermal.name().into()),
+            thermal: window.and_then(|window| window.thermal).map(|thermal| thermal.name().into()),
             short_of_memory: window.is_some_and(|window| window.short_of_memory()),
             together: open.together,
         })
@@ -466,9 +463,7 @@ fn save_details(key: &str, record: &Record) {
     }
     let folder = results::folder_of(key);
     if folder.is_dir() {
-        if let Ok(text) =
-            serde_json::to_string(&(&record.job, record.total_seconds, &record.phases))
-        {
+        if let Ok(text) = serde_json::to_string(&(&record.job, record.total_seconds, &record.phases)) {
             let _ = paths::write_atomic(&folder.join(DETAILS_FILE), &text);
         }
     }
@@ -509,11 +504,7 @@ fn short_span(seconds: f64) -> String {
 
 /// One line for a phase: "Rendering 4m 12s · peak 3.1 GB · CPU 62% · Mac stayed cool".
 fn detail_line(phase: &PhasePerf) -> String {
-    let mut parts = vec![format!(
-        "{} {}",
-        friendly(&phase.phase),
-        short_span(phase.secs)
-    )];
+    let mut parts = vec![format!("{} {}", friendly(&phase.phase), short_span(phase.secs))];
     if let Some(mb) = phase.peak_mb {
         parts.push(format!("peak {}", gigabytes(mb)));
     }
@@ -599,16 +590,8 @@ pub(crate) fn machine() -> &'static str {
         };
         format!(
             "{}{}, {}, {} GB, {cores}, macOS {}",
-            if mac.name.is_empty() {
-                "Mac"
-            } else {
-                &mac.name
-            },
-            if mac.model.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", mac.model)
-            },
+            if mac.name.is_empty() { "Mac" } else { &mac.name },
+            if mac.model.is_empty() { String::new() } else { format!(" ({})", mac.model) },
             mac.chip,
             mac.memory_gb,
             mac.os
@@ -673,11 +656,7 @@ fn line(record: &Record) -> String {
                         phase.peak_mb.map_or("?".into(), gigabytes),
                         phase.cpu.map_or("?".into(), |cpu| format!("{cpu}%")),
                         phase.thermal.as_deref().unwrap_or("?"),
-                        if phase.together > 1 {
-                            format!(" x{}", phase.together)
-                        } else {
-                            String::new()
-                        }
+                        if phase.together > 1 { format!(" x{}", phase.together) } else { String::new() }
                     )
                 })
                 .collect::<Vec<_>>()
@@ -760,9 +739,9 @@ fn report_of(app_version: &str, machine: &str, records: &[Record]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use crate::process::with_home as in_home;
     use crate::runner::{StepId, StepView};
-    use std::time::Duration;
 
     fn view(id: i64, kind: JobKind, state: JobState, steps: [StepState; 4]) -> JobView {
         let ids = [
@@ -1024,22 +1003,14 @@ mod tests {
             std::fs::create_dir_all(results::folder_of(key)).unwrap();
             let mut running = view(9, JobKind::Find, JobState::Running, [StepState::Done; 4]);
             running.video_key = Some(key.into());
-            collector.observe(&Event::Job {
-                job: running.clone(),
-            });
+            collector.observe(&Event::Job { job: running.clone() });
             let start = Instant::now();
             // A phase that took no time says nothing; a long one is measured from the looks taken while it ran.
             collector.observe_phase(9, 2, true, start);
             collector.observe_phase(9, 2, false, start + Duration::from_millis(100));
             collector.observe_phase(9, 9, true, start);
             for (second, rss, cpu) in [(10, 2_000u64 << 20, 50.0), (100, 3_200u64 << 20, 74.0)] {
-                collector.sampler.add_look(
-                    start + Duration::from_secs(second),
-                    rss,
-                    cpu,
-                    Thermal::Nominal,
-                    1,
-                );
+                collector.sampler.add_look(start + Duration::from_secs(second), rss, cpu, Thermal::Nominal, 1);
             }
             collector.observe_phase(9, 9, false, start + Duration::from_secs(252));
             let mut ended = running;
@@ -1054,20 +1025,16 @@ mod tests {
             assert!(all[0].mac.is_some() && all[0].strain.is_none());
             assert_eq!(
                 run_details(key),
-                [
-                    "Rendering 4m 12s · peak 3.1 GB · CPU 62% · Mac stayed cool",
-                    "Whole run 0s"
-                ]
-                .map(String::from)
-                .iter()
-                .map(|line| line.replace("0s", &short_span(all[0].total_seconds)))
-                .collect::<Vec<_>>()
+                ["Rendering 4m 12s · peak 3.1 GB · CPU 62% · Mac stayed cool", "Whole run 0s"]
+                    .map(String::from)
+                    .iter()
+                    .map(|line| line.replace("0s", &short_span(all[0].total_seconds)))
+                    .collect::<Vec<_>>()
             );
             // No numbers, names or links in what is kept.
             let text = std::fs::read_to_string(file()).unwrap();
             assert!(!text.contains("secret") && !text.contains(key), "{text}");
-            assert!(report_of("0.1.0", "", &all)
-                .contains("phases: export 4m 12s peak 3.1 GB cpu 62% nominal"));
+            assert!(report_of("0.1.0", "", &all).contains("phases: export 4m 12s peak 3.1 GB cpu 62% nominal"));
             assert!(run_details("youtube-never-measured").is_empty());
         });
     }
@@ -1078,19 +1045,11 @@ mod tests {
             let collector = Collector::new("0.1.0");
             let run = |id: i64, thermal: Thermal, pressure: u8| {
                 let running = view(id, JobKind::Find, JobState::Running, [StepState::Done; 4]);
-                collector.observe(&Event::Job {
-                    job: running.clone(),
-                });
+                collector.observe(&Event::Job { job: running.clone() });
                 // Each run is hours after the one before: the looks of one are not in the window of another.
                 let start = Instant::now() + Duration::from_secs(10_000 * id as u64);
                 collector.observe_phase(id, 9, true, start);
-                collector.sampler.add_look(
-                    start + Duration::from_secs(3),
-                    1 << 30,
-                    40.0,
-                    thermal,
-                    pressure,
-                );
+                collector.sampler.add_look(start + Duration::from_secs(3), 1 << 30, 40.0, thermal, pressure);
                 collector.observe_phase(id, 9, false, start + Duration::from_secs(60));
                 let mut ended = running;
                 ended.state = JobState::Done;

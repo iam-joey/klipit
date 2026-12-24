@@ -116,44 +116,20 @@ const CONTINUES: &[&str] = &[
 ];
 
 /// Words a sentence may start with, before the phrase that shows it goes on: "And the reason...", "So because...".
-const LEAD: &[&str] = &[
-    "and", "but", "so", "yeah", "well", "now", "aur", "toh", "haan", "achha", "accha", "dekho",
-];
+const LEAD: &[&str] = &["and", "but", "so", "yeah", "well", "now", "aur", "toh", "haan", "achha", "accha", "dekho"];
 
 /// Words that start a sentence the speaker has not finished with when nothing but a breath lies between: they join to what came before.
 /// ("so" and "like" are left out: they as often open a new thought or are only filler.)
 /// The Roman-Hindi ones are the same: "aur" (and), "lekin", "magar" and "par" (but), "ya" (or), "phir" (then). "toh" (so) and "jaise" (like)
 /// are left out like "so" and "like": they as often open a new thought.
 const JOINS: &[&str] = &[
-    "and", "but", "or", "then", "plus", "also", "yet", "aur", "lekin", "magar", "par", "ya",
-    "phir", "jabki", "warna", "varna", "balki",
+    "and", "but", "or", "then", "plus", "also", "yet", "aur", "lekin", "magar", "par", "ya", "phir", "jabki", "warna", "varna", "balki",
 ];
 
 /// What a short question after a statement is, when it checks the point just made ("Right?", "You know?"): the speaker's own tag.
 const TAGS: &[&str] = &[
-    "right",
-    "yeah",
-    "okay",
-    "ok",
-    "you know",
-    "isn't it",
-    "no",
-    "huh",
-    "see",
-    "correct",
-    "yes",
-    "eh",
-    "na",
-    "hai na",
-    "hain na",
-    "theek hai",
-    "sahi hai",
-    "samjhe",
-    "samjhe na",
-    "samajh gaye",
-    "samajh rahe ho",
-    "dekha",
-    "hai ki nahi",
+    "right", "yeah", "okay", "ok", "you know", "isn't it", "no", "huh", "see", "correct", "yes",
+    "eh", "na", "hai na", "hain na", "theek hai", "sahi hai", "samjhe", "samjhe na", "samajh gaye", "samajh rahe ho", "dekha", "hai ki nahi",
 ];
 
 /// Words that, at the start of a sentence, turn to what comes next: "Next, ...", "Chalo", "Ab ...".
@@ -162,9 +138,7 @@ const NEXT_STEPS: &[&str] = &["next", "chalo", "ab"];
 const LETS: &[&str] = &["let's", "lets"];
 /// Words a streamer says when moving on: alone ("Okay.") or before another turn ("Okay, so ...", "Alright, now ..."). A sentence such as
 /// "Okay, that was crazy" is a reaction and is not one of these.
-const MOVES_ON: &[&str] = &[
-    "okay", "ok", "alright", "achha", "accha", "so", "now", "toh",
-];
+const MOVES_ON: &[&str] = &["okay", "ok", "alright", "achha", "accha", "so", "now", "toh"];
 
 /// Whether `text` (a sentence) is a question: it ends on a question mark.
 pub fn is_question(text: &str) -> bool {
@@ -174,21 +148,11 @@ pub fn is_question(text: &str) -> bool {
 /// Whether `text` (a sentence) opens the next thing and not the end of the one before: it turns to a next step ("Let's go find a plane",
 /// "Chalo"), or it is a moving-on word alone or before another ("Okay.", "Okay, so ..."). A clip should not end on it.
 pub fn starts_the_next_thing(text: &str) -> bool {
-    let said: Vec<String> = text
-        .split_whitespace()
-        .map(plain_word)
-        .filter(|word| !word.is_empty())
-        .collect();
-    let Some(first) = said.first() else {
-        return false;
-    };
+    let said: Vec<String> = text.split_whitespace().map(plain_word).filter(|word| !word.is_empty()).collect();
+    let Some(first) = said.first() else { return false };
     NEXT_STEPS.contains(&first.as_str())
         || (LETS.contains(&first.as_str()) && said.len() >= 3)
-        || (MOVES_ON.contains(&first.as_str())
-            && (said.len() == 1
-                || said.get(1).is_some_and(|word| {
-                    NEXT_STEPS.contains(&word.as_str()) || ["so", "now"].contains(&word.as_str())
-                })))
+        || (MOVES_ON.contains(&first.as_str()) && (said.len() == 1 || said.get(1).is_some_and(|word| NEXT_STEPS.contains(&word.as_str()) || ["so", "now"].contains(&word.as_str()))))
 }
 
 /// How sure it is that a clip which ends here is cut off.
@@ -320,36 +284,13 @@ mod tests {
 
     #[test]
     fn a_question_and_a_sentence_that_turns_to_the_next_thing_are_known() {
-        assert!(
-            is_question("Okay. Where are the jets?")
-                && is_question("What am I doing? ")
-                && !is_question("We are in.")
-        );
+        assert!(is_question("Okay. Where are the jets?") && is_question("What am I doing? ") && !is_question("We are in."));
         // A moving-on word alone, or before another turn, and a turn to a next step, in English and Roman Hindi.
-        for text in [
-            "Okay.",
-            "Alright.",
-            "Okay, so we need a plane.",
-            "Let's go find a plane.",
-            "Let's go get the jets.",
-            "Next, the jets.",
-            "Chalo.",
-            "Ab hum jet dhoondte hain.",
-            "Now.",
-        ] {
+        for text in ["Okay.", "Alright.", "Okay, so we need a plane.", "Let's go find a plane.", "Let's go get the jets.", "Next, the jets.", "Chalo.", "Ab hum jet dhoondte hain.", "Now."] {
             assert!(starts_the_next_thing(text), "{text}");
         }
         // A reaction that happens to begin with such a word is not the next thing.
-        for text in [
-            "Okay, that was crazy!",
-            "So that happened.",
-            "We are in.",
-            "Now that is insane.",
-            "Bingo.",
-            "Let's go.",
-            "Let's go!",
-            "",
-        ] {
+        for text in ["Okay, that was crazy!", "So that happened.", "We are in.", "Now that is insane.", "Bingo.", "Let's go.", "Let's go!", ""] {
             assert!(!starts_the_next_thing(text), "{text}");
         }
     }
@@ -502,74 +443,23 @@ mod tests {
     #[test]
     fn hinglish_continuations_and_tags_are_found_as_the_english_ones_are() {
         // The speaker goes straight on with "lekin", "aur", "toh", "par", "jaise": cut off, flowing.
-        for next in [
-            "Lekin woh nahi aaya.",
-            "Aur phir woh chala gaya.",
-            "Phir isliye hum aaye.",
-            "Par kuch nahi hua.",
-            "Magar yeh sach hai.",
-            "Ya phir woh aaye.",
-        ] {
-            assert_eq!(
-                verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.1)], 1),
-                Some(Cut::Flowing),
-                "{next}"
-            );
+        for next in ["Lekin woh nahi aaya.", "Aur phir woh chala gaya.", "Phir isliye hum aaye.", "Par kuch nahi hua.", "Magar yeh sach hai.", "Ya phir woh aaye."] {
+            assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.1)], 1), Some(Cut::Flowing), "{next}");
         }
         // With a breath between them they are new sentences.
-        assert_eq!(
-            verdict(
-                &[("Maine usse kaha tha.", 0.0), ("Lekin woh nahi aaya.", 0.8)],
-                1
-            ),
-            None
-        );
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Lekin woh nahi aaya.", 0.8)], 1), None);
         // What is said next explains it: midway.
-        for next in [
-            "Yani woh darta tha.",
-            "Isi liye hum aaye.",
-            "Jaise ki Delhi mein.",
-            "Is wajah se sab roye.",
-        ] {
-            assert_eq!(
-                verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.5)], 1),
-                Some(Cut::Midway),
-                "{next}"
-            );
+        for next in ["Yani woh darta tha.", "Isi liye hum aaye.", "Jaise ki Delhi mein.", "Is wajah se sab roye."] {
+            assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.5)], 1), Some(Cut::Midway), "{next}");
         }
         // The speaker's own tag in Hinglish.
         for tag in ["Theek hai?", "Samjhe?", "Hai na?", "Sahi hai?"] {
-            assert_eq!(
-                verdict(&[("Yeh kaam aasaan hai.", 0.0), (tag, 0.0)], 1),
-                Some(Cut::Flowing),
-                "{tag}"
-            );
+            assert_eq!(verdict(&[("Yeh kaam aasaan hai.", 0.0), (tag, 0.0)], 1), Some(Cut::Flowing), "{tag}");
         }
         // "Toh" and "jaise" open a new thought as often as they go on: not a cut.
-        assert_eq!(
-            verdict(
-                &[("Maine usse kaha tha.", 0.0), ("Toh woh chala gaya.", 0.1)],
-                1
-            ),
-            None
-        );
-        assert_eq!(
-            verdict(
-                &[
-                    ("Maine usse kaha tha.", 0.0),
-                    ("Jaise main kal gaya tha.", 0.1)
-                ],
-                1
-            ),
-            None
-        );
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Toh woh chala gaya.", 0.1)], 1), None);
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Jaise main kal gaya tha.", 0.1)], 1), None);
         // "Aur" after an "Aur"-less sentence with a pause is a fresh thought.
-        assert_eq!(
-            verdict(
-                &[("Yeh kaam aasaan hai.", 0.0), ("Aur woh mushkil hai.", 1.0)],
-                1
-            ),
-            None
-        );
+        assert_eq!(verdict(&[("Yeh kaam aasaan hai.", 0.0), ("Aur woh mushkil hai.", 1.0)], 1), None);
     }
 }

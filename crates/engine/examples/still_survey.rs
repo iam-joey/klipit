@@ -12,15 +12,7 @@ fn main() -> anyhow::Result<()> {
     };
     let threads: usize = args.next().map_or(Ok(1), |text| text.parse())?;
     let shape: (u32, u32) = (width.parse()?, height.parse()?);
-    let mut files: Vec<_> = std::fs::read_dir(&folder)?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == "jpg" || ext == "png")
-                && !path.to_string_lossy().ends_with(".matte.png")
-        })
-        .collect();
+    let mut files: Vec<_> = std::fs::read_dir(&folder)?.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "jpg" || ext == "png") && !path.to_string_lossy().ends_with(".matte.png")).collect();
     files.sort();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
@@ -31,17 +23,11 @@ fn main() -> anyhow::Result<()> {
                 let Some(file) = files.get(at) else { break };
                 let started = std::time::Instant::now();
                 let line = match clipkit_engine::matte::still(file, shape) {
-                    Ok(Some(_)) => format!(
-                        "cut out ({:.0} ms)",
-                        started.elapsed().as_secs_f64() * 1000.0
-                    ),
+                    Ok(Some(_)) => format!("cut out ({:.0} ms)", started.elapsed().as_secs_f64() * 1000.0),
                     Ok(None) => "no matte".to_string(),
                     Err(error) => format!("ERROR {error:#}"),
                 };
-                results.lock().unwrap().push((
-                    at,
-                    format!("{}: {line}", file.file_name().unwrap().to_string_lossy()),
-                ));
+                results.lock().unwrap().push((at, format!("{}: {line}", file.file_name().unwrap().to_string_lossy())));
             });
         }
     });
@@ -50,10 +36,7 @@ fn main() -> anyhow::Result<()> {
     for (_, line) in &results {
         println!("{line}");
     }
-    let cut = results
-        .iter()
-        .filter(|(_, line)| line.contains("cut out"))
-        .count();
+    let cut = results.iter().filter(|(_, line)| line.contains("cut out")).count();
     println!("{cut} cut out, {} without a matte", results.len() - cut);
     Ok(())
 }

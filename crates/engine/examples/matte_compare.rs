@@ -18,31 +18,13 @@ fn iou(a: &[u8], b: &[u8]) -> f64 {
         both += u64::from(x && y);
         either += u64::from(x || y);
     }
-    if either == 0 {
-        1.0
-    } else {
-        both as f64 / either as f64
-    }
+    if either == 0 { 1.0 } else { both as f64 / either as f64 }
 }
 
 fn save(picture: &Path, name: &str, size: (usize, usize), matte: &[u8]) {
     let out = picture.with_extension(format!("{name}.png"));
     let mut ffmpeg = std::process::Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "-s",
-            &format!("{}x{}", size.0, size.1),
-            "-i",
-            "pipe:0",
-            "-frames:v",
-            "1",
-        ])
+        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{}x{}", size.0, size.1), "-i", "pipe:0", "-frames:v", "1"])
         .arg(out)
         .stdin(std::process::Stdio::piped())
         .spawn()
@@ -52,25 +34,10 @@ fn save(picture: &Path, name: &str, size: (usize, usize), matte: &[u8]) {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .init();
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     for name in std::env::args().skip(1) {
         let picture = Path::new(&name);
-        let probe = std::process::Command::new("ffprobe")
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=width,height",
-                "-of",
-                "csv=p=0:s=x",
-            ])
-            .arg(picture)
-            .output()
-            .unwrap();
+        let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"]).arg(picture).output().unwrap();
         let shape = String::from_utf8_lossy(&probe.stdout);
         let (w, h) = shape.trim().split_once('x').expect("ffprobe size");
         let shape = (w.parse().unwrap(), h.parse().unwrap());
@@ -87,26 +54,12 @@ fn main() {
             let _ = cut_out_still(picture, shape, Backend::Onnx).expect("onnx");
             let began = Instant::now();
             let (w, h, matte) = cut_out_still(picture, shape, Backend::Onnx).expect("onnx");
-            found.push((
-                model.spec().id,
-                (w, h),
-                matte,
-                began.elapsed().as_secs_f64(),
-            ));
+            found.push((model.spec().id, (w, h), matte, began.elapsed().as_secs_f64()));
         }
         println!("{name} ({}x{})", shape.0, shape.1);
         for (label, size, matte, took) in &found {
-            let against = found
-                .first()
-                .filter(|first| first.1 == *size && first.0 != *label)
-                .map(|first| iou(&first.2, matte));
-            println!(
-                "  {label:7} person {:5.1}%  {:6.0} ms (with ffmpeg)  vs {}: {}",
-                share(matte) * 100.0,
-                took * 1000.0,
-                found[0].0,
-                against.map_or("-".into(), |v| format!("IoU {v:.3}"))
-            );
+            let against = found.first().filter(|first| first.1 == *size && first.0 != *label).map(|first| iou(&first.2, matte));
+            println!("  {label:7} person {:5.1}%  {:6.0} ms (with ffmpeg)  vs {}: {}", share(matte) * 100.0, took * 1000.0, found[0].0, against.map_or("-".into(), |v| format!("IoU {v:.3}")));
             save(picture, label, *size, matte);
         }
     }

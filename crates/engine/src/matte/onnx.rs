@@ -88,24 +88,10 @@ impl Model {
         }
         std::fs::create_dir_all(paths::vision_models_dir())?;
         tracing::info!(model = spec.id, "fetching the person cut-out model");
-        download::to_file(
-            spec.url,
-            "Hugging Face",
-            &file,
-            Some(spec.sha256),
-            &mut |_, _| {},
-        )
-        .map_err(|error| {
-            Problem::new(
-                Code::Unexpected,
-                "The person cut-out model could not be fetched.",
-            )
-            .fix(format!(
-                "Connect to the internet once, or put the file {} in {}.",
-                spec.file,
-                paths::vision_models_dir().display()
-            ))
-            .detail(format!("{error:#}"))
+        download::to_file(spec.url, "Hugging Face", &file, Some(spec.sha256), &mut |_, _| {}).map_err(|error| {
+            Problem::new(Code::Unexpected, "The person cut-out model could not be fetched.")
+                .fix(format!("Connect to the internet once, or put the file {} in {}.", spec.file, paths::vision_models_dir().display()))
+                .detail(format!("{error:#}"))
         })?;
         Ok(file)
     }
@@ -116,8 +102,7 @@ impl Model {
             Model::Selfie => (256, 256),
             Model::Modnet => {
                 let scale = MODNET_SIDE as f64 / width.min(height).max(1) as f64;
-                let round =
-                    |side: usize| (((side as f64 * scale) / 32.0).round() as usize).max(1) * 32;
+                let round = |side: usize| (((side as f64 * scale) / 32.0).round() as usize).max(1) * 32;
                 (round(width), round(height))
             }
         }
@@ -130,34 +115,18 @@ type Net = Arc<TypedRunnableModel>;
 fn net(model: Model, (wide, high): (usize, usize)) -> Result<Net> {
     static KEPT: OnceLock<Mutex<HashMap<(Model, usize, usize), Net>>> = OnceLock::new();
     let kept = KEPT.get_or_init(Default::default);
-    if let Some(found) = kept
-        .lock()
-        .map_err(|_| anyhow!("the models are locked"))?
-        .get(&(model, wide, high))
-    {
+    if let Some(found) = kept.lock().map_err(|_| anyhow!("the models are locked"))?.get(&(model, wide, high)) {
         return Ok(found.clone());
     }
     let file = model.ensure()?;
     let started = || -> TractResult<Net> {
-        tract_onnx::onnx()
-            .with_ignore_value_info(true)
-            .with_ignore_output_shapes(true)
-            .model_for_path(&file)?
-            .with_input_fact(0, f32::fact([1, 3, high, wide]).into())?
-            .into_optimized()?
-            .into_runnable()
+        tract_onnx::onnx().with_ignore_value_info(true).with_ignore_output_shapes(true).model_for_path(&file)?.with_input_fact(0, f32::fact([1, 3, high, wide]).into())?.into_optimized()?.into_runnable()
     };
     let made = started().map_err(|error| {
-        tracing::warn!(
-            model = model.spec().id,
-            "the person cut-out could not start: {error:#}"
-        );
-        Problem::new(Code::Unexpected, "The person cut-out could not start.")
-            .detail(format!("{error:#}"))
+        tracing::warn!(model = model.spec().id, "the person cut-out could not start: {error:#}");
+        Problem::new(Code::Unexpected, "The person cut-out could not start.").detail(format!("{error:#}"))
     })?;
-    kept.lock()
-        .map_err(|_| anyhow!("the models are locked"))?
-        .insert((model, wide, high), made.clone());
+    kept.lock().map_err(|_| anyhow!("the models are locked"))?.insert((model, wide, high), made.clone());
     Ok(made)
 }
 
@@ -181,15 +150,7 @@ impl Segmenter {
 
     pub fn with(model: Model, width: usize, height: usize) -> Result<Self> {
         let (wide, high) = model.input(width, height);
-        Ok(Self {
-            model,
-            net: net(model, (wide, high))?,
-            width,
-            height,
-            wide,
-            high,
-            asked: Default::default(),
-        })
+        Ok(Self { model, net: net(model, (wide, high))?, width, height, wide, high, asked: Default::default() })
     }
 }
 
@@ -228,18 +189,14 @@ impl Segment for Segmenter {
         let alpha: Vec<f32> = alpha.iter().copied().collect();
         self.asked.set(self.asked.get() + began.elapsed());
         if alpha.len() != plane {
-            return Err(anyhow!(
-                "the cut-out network gave {} values for a picture of {plane}",
-                alpha.len()
-            ));
+            return Err(anyhow!("the cut-out network gave {} values for a picture of {plane}", alpha.len()));
         }
         // Back to the matte's size, bilinear again.
         let back = Sampler::new(wide, high, self.width, self.height);
         for y in 0..self.height {
             for x in 0..self.width {
                 let (a, b, c, d, fx, fy) = back.at(x, y);
-                let value = (alpha[a] * (1.0 - fx) + alpha[b] * fx) * (1.0 - fy)
-                    + (alpha[c] * (1.0 - fx) + alpha[d] * fx) * fy;
+                let value = (alpha[a] * (1.0 - fx) + alpha[b] * fx) * (1.0 - fy) + (alpha[c] * (1.0 - fx) + alpha[d] * fx) * fy;
                 out[y * self.width + x] = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
         }
@@ -255,13 +212,7 @@ struct Sampler {
 
 impl Sampler {
     fn new(from_width: usize, from_height: usize, to_width: usize, to_height: usize) -> Self {
-        Self {
-            from: (from_width, from_height),
-            ratio: (
-                from_width as f32 / to_width as f32,
-                from_height as f32 / to_height as f32,
-            ),
-        }
+        Self { from: (from_width, from_height), ratio: (from_width as f32 / to_width as f32, from_height as f32 / to_height as f32) }
     }
 
     /// The indexes (top left, top right, bottom left, bottom right) and the sideways and downwards weights of the pixel at `x`, `y` of the new picture.
@@ -274,14 +225,7 @@ impl Sampler {
         };
         let (left, right, fx) = source(x, self.ratio.0, width);
         let (top, bottom, fy) = source(y, self.ratio.1, height);
-        (
-            top * width + left,
-            top * width + right,
-            bottom * width + left,
-            bottom * width + right,
-            fx,
-            fy,
-        )
+        (top * width + left, top * width + right, bottom * width + left, bottom * width + right, fx, fy)
     }
 }
 
@@ -302,10 +246,7 @@ mod tests {
     fn the_size_modnet_is_shown_is_a_multiple_of_32_and_keeps_the_shape() {
         let (wide, high) = Model::Modnet.input(960, 540);
         assert!(wide % 32 == 0 && high % 32 == 0);
-        assert!(
-            ((wide as f64 / high as f64) - 960.0 / 540.0).abs() < 0.15,
-            "{wide}x{high}"
-        );
+        assert!(((wide as f64 / high as f64) - 960.0 / 540.0).abs() < 0.15, "{wide}x{high}");
         assert_eq!(Model::Selfie.input(960, 540), (256, 256));
         let (wide, high) = Model::Modnet.input(2, 2);
         assert!(wide >= 32 && high >= 32);
@@ -316,11 +257,7 @@ mod tests {
         let sampler = Sampler::new(4, 4, 8, 8);
         for (x, y) in [(0, 0), (7, 7), (3, 4)] {
             let (a, b, c, d, fx, fy) = sampler.at(x, y);
-            assert!(
-                [a, b, c, d].iter().all(|at| *at < 16)
-                    && (0.0..=1.0).contains(&fx)
-                    && (0.0..=1.0).contains(&fy)
-            );
+            assert!([a, b, c, d].iter().all(|at| *at < 16) && (0.0..=1.0).contains(&fx) && (0.0..=1.0).contains(&fy));
         }
         assert_eq!(sampler.at(0, 0).0, 0);
         assert_eq!(sampler.at(7, 7).3, 15);
@@ -330,13 +267,7 @@ mod tests {
     fn the_pinned_models_name_a_file_and_a_hash() {
         for model in [Model::Modnet, Model::Selfie] {
             let spec = model.spec();
-            assert!(
-                spec.url.starts_with("https://")
-                    && spec.sha256.len() == 64
-                    && spec.file.ends_with(".onnx"),
-                "{}",
-                spec.id
-            );
+            assert!(spec.url.starts_with("https://") && spec.sha256.len() == 64 && spec.file.ends_with(".onnx"), "{}", spec.id);
         }
     }
 
@@ -351,10 +282,7 @@ mod tests {
             let mut out = vec![0u8; 160 * 96];
             segmenter.matte(&grey, &mut out).unwrap();
             let mean = out.iter().map(|v| f64::from(*v)).sum::<f64>() / out.len() as f64;
-            assert!(
-                mean < 64.0,
-                "{model:?}: a flat grey picture is mostly a person ({mean})"
-            );
+            assert!(mean < 64.0, "{model:?}: a flat grey picture is mostly a person ({mean})");
         }
     }
 }

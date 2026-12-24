@@ -456,20 +456,8 @@ mod tests {
         ];
         assert!(judge(abrupt, &turn(&read_then_extend, "+6s.")).0);
         assert!(!judge(abrupt, &turn(&[("extend", false)], "Extended.")).0);
-        assert!(
-            !judge(
-                abrupt,
-                &turn(&[("read_around", false)], "It could end later.")
-            )
-            .0
-        );
-        assert!(
-            !judge(
-                abrupt,
-                &turn(&[("read_around", false), ("extend", true)], "No.")
-            )
-            .0
-        );
+        assert!(!judge(abrupt, &turn(&[("read_around", false)], "It could end later.")).0);
+        assert!(!judge(abrupt, &turn(&[("read_around", false), ("extend", true)], "No.")).0);
         assert!(!judge(abrupt, &turn(&[("trim", false)], "Trimmed.")).0);
         // A question must not edit.
         assert!(

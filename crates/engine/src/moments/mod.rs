@@ -177,11 +177,7 @@ pub fn line_for_model(transcript: &Transcript, moments: &[Moment], number: usize
         .iter()
         .any(|moment| sentence.start < moment.end && sentence.end > moment.start);
     let marker = if strong { ">>" } else { "  " };
-    format!(
-        "{number} [{}] {marker} {}\n",
-        clock(sentence.start),
-        sentence.text
-    )
+    format!("{number} [{}] {marker} {}\n", clock(sentence.start), sentence.text)
 }
 
 /// The signals that make up a second's score.

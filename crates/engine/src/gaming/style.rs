@@ -9,12 +9,10 @@ use crate::recipes::Customise;
 pub fn for_clip(name: &'static str, clip: &ClipFile) -> (&'static str, Customise) {
     // (The whole picture on dark is how a stream with no camera is planned; on blur is how it was planned before gaming had frames of its own.)
     let without_camera = !clip.parts.is_empty()
-        && clip.parts.iter().all(|part| {
-            matches!(
-                part.layout.as_str(),
-                "full_frame_on_dark" | "full_frame_on_blur"
-            )
-        });
+        && clip
+            .parts
+            .iter()
+            .all(|part| matches!(part.layout.as_str(), "full_frame_on_dark" | "full_frame_on_blur"));
     let name = if without_camera { "gaming_nocam" } else { name };
     let hook = clip.hook.lines.join(" ");
     let custom = match title::parse(&hook) {
@@ -25,10 +23,7 @@ pub fn for_clip(name: &'static str, clip: &ClipFile) -> (&'static str, Customise
         },
         // A title in another script than Latin is not drawn (the title box has no font for it, and the model is asked for Roman letters), and
         // nothing is made up in its place: the clip has no title.
-        None => Customise {
-            untitled: true,
-            ..Customise::default()
-        },
+        None => Customise { untitled: true, ..Customise::default() },
     };
     (name, custom)
 }
@@ -53,19 +48,9 @@ mod tests {
         let mut clip = made();
         clip.hook.lines = vec!["कैरी भागा 😭".into()];
         let (_, custom) = for_clip("gaming_seam", &clip);
-        assert_eq!(
-            custom,
-            Customise {
-                untitled: true,
-                ..Customise::default()
-            }
-        );
+        assert_eq!(custom, Customise { untitled: true, ..Customise::default() });
         // The style's title bar is then left off for the clip, and the recipe is one a clip file accepts.
-        let preset = crate::recipes::presets(std::path::Path::new("/no/such/home"))
-            .unwrap()
-            .into_iter()
-            .find(|preset| preset.name == "gaming_seam")
-            .unwrap();
+        let preset = crate::recipes::presets(std::path::Path::new("/no/such/home")).unwrap().into_iter().find(|preset| preset.name == "gaming_seam").unwrap();
         let openings = crate::recipes::openings(std::path::Path::new("/no/such/home")).unwrap();
         let recipe = crate::recipes::recipe_of(&preset, &openings, &custom).unwrap();
         assert_eq!(recipe.title, Some(crate::clips::Title::Off));
@@ -73,12 +58,8 @@ mod tests {
         assert!(crate::clips::check(&clip).is_ok());
         // A title in Roman letters is the bar's text, as it was.
         clip.hook.lines = vec!["Carry bhaaga 😭".into()];
-        let recipe =
-            crate::recipes::recipe_of(&preset, &openings, &for_clip("gaming_seam", &clip).1)
-                .unwrap();
-        assert!(
-            matches!(recipe.title, Some(crate::clips::Title::Bar { text: Some(text), .. }) if text == "Carry bhaaga")
-        );
+        let recipe = crate::recipes::recipe_of(&preset, &openings, &for_clip("gaming_seam", &clip).1).unwrap();
+        assert!(matches!(recipe.title, Some(crate::clips::Title::Bar { text: Some(text), .. }) if text == "Carry bhaaga"));
     }
 
     #[test]

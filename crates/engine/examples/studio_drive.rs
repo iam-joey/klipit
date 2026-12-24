@@ -17,30 +17,18 @@ use std::time::{Duration, Instant};
 
 use clipkit_engine::adjust::Restyle;
 use clipkit_engine::library::{JobState, Library};
-use clipkit_engine::results;
 use clipkit_engine::runner::{Request, Runner};
 use clipkit_engine::studio::StyleChoice;
+use clipkit_engine::results;
 use serde_json::Value;
 
 /// Copies the previews of the video that were written since `before` into `out`: as `<name>-<n>.mp4` when several are wanted (`several`), else as
 /// `<name>.mp4`. Returns the files made.
-fn copy_new_previews(
-    folder: &std::path::Path,
-    out: &std::path::Path,
-    name: &str,
-    before: std::time::SystemTime,
-    several: bool,
-) -> anyhow::Result<Vec<PathBuf>> {
+fn copy_new_previews(folder: &std::path::Path, out: &std::path::Path, name: &str, before: std::time::SystemTime, several: bool) -> anyhow::Result<Vec<PathBuf>> {
     let mut copied = Vec::new();
     for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
-        if entry.path().extension().is_some_and(|ext| ext == "mp4")
-            && entry.metadata()?.modified()? >= before
-        {
-            let target = out.join(if several {
-                format!("{name}-{}.mp4", copied.len())
-            } else {
-                format!("{name}.mp4")
-            });
+        if entry.path().extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
+            let target = out.join(if several { format!("{name}-{}.mp4", copied.len()) } else { format!("{name}.mp4") });
             std::fs::copy(entry.path(), &target)?;
             copied.push(target);
         }
@@ -54,10 +42,7 @@ fn main() -> anyhow::Result<()> {
         (Some(key), Some(cases), Some(out)) => (key, PathBuf::from(cases), PathBuf::from(out)),
         _ => anyhow::bail!("usage: studio_drive <video key> <cases.json> <out folder>"),
     };
-    anyhow::ensure!(
-        std::env::var_os("CLIPKIT_HOME").is_some(),
-        "set CLIPKIT_HOME to a scratch home"
-    );
+    anyhow::ensure!(std::env::var_os("CLIPKIT_HOME").is_some(), "set CLIPKIT_HOME to a scratch home");
     std::fs::create_dir_all(&out)?;
     clipkit_engine::logging::init("studio-drive");
 
@@ -70,11 +55,7 @@ fn main() -> anyhow::Result<()> {
         info["origin"].as_str().unwrap_or_default(),
         info["title"].as_str().unwrap_or("video"),
         info["channel"].as_str(),
-        (
-            info["duration"].as_f64().unwrap_or(0.0),
-            info["width"].as_u64().unwrap_or(0) as u32,
-            info["height"].as_u64().unwrap_or(0) as u32,
-        ),
+        (info["duration"].as_f64().unwrap_or(0.0), info["width"].as_u64().unwrap_or(0) as u32, info["height"].as_u64().unwrap_or(0) as u32),
     )?;
     let kind = std::env::var("STUDIO_KIND").unwrap_or_else(|_| "podcast".into());
     library.set_content_type(&key, &kind)?;
@@ -86,13 +67,10 @@ fn main() -> anyhow::Result<()> {
         let name = case["name"].as_str().unwrap_or("case").to_string();
         // A clip is named by the start of its id.
         let clip = case["clip"].as_str().and_then(|start| {
-            std::fs::read_dir(folder.join("clips"))
-                .ok()?
-                .flatten()
-                .find_map(|entry| {
-                    let id = entry.path().file_stem()?.to_string_lossy().into_owned();
-                    id.starts_with(start).then_some(id)
-                })
+            std::fs::read_dir(folder.join("clips")).ok()?.flatten().find_map(|entry| {
+                let id = entry.path().file_stem()?.to_string_lossy().into_owned();
+                id.starts_with(start).then_some(id)
+            })
         });
         let mut choice = match case["style"].as_str() {
             Some(style) => serde_json::to_value(StyleChoice::of_style(style)?)?,
@@ -113,11 +91,7 @@ fn main() -> anyhow::Result<()> {
             if case["my_style"].as_bool().unwrap_or(false) {
                 clipkit_engine::studio::save_my_style(&home, &choice)?;
             }
-            let look = if case["my_style"].as_bool().unwrap_or(false) {
-                clipkit_engine::studio::my_style(&home)
-            } else {
-                Some(choice.clone())
-            };
+            let look = if case["my_style"].as_bool().unwrap_or(false) { clipkit_engine::studio::my_style(&home) } else { Some(choice.clone()) };
             // The find job plans every clip with the layout the choice names (`Look::of`).
             let layout = look.as_ref().and_then(|choice| choice.layout(&kind));
             let options = clipkit_engine::make::Options {
@@ -129,20 +103,11 @@ fn main() -> anyhow::Result<()> {
                 out_in_work_folder: Some(results::PREVIEWS_FOLDER),
                 ..Default::default()
             };
-            let made = clipkit_engine::make::run(
-                info["origin"].as_str().unwrap_or_default(),
-                &options,
-                &clipkit_engine::export::Cancel::default(),
-                &mut |_| {},
-            );
+            let made = clipkit_engine::make::run(info["origin"].as_str().unwrap_or_default(), &options, &clipkit_engine::export::Cancel::default(), &mut |_| {});
             match made {
                 Ok(_) => {
                     let copied = copy_new_previews(&folder, &out, &name, before, true)?;
-                    println!(
-                        "ok   {name}: {} clips made in {:.0}s",
-                        copied.len(),
-                        started.elapsed().as_secs_f64()
-                    );
+                    println!("ok   {name}: {} clips made in {:.0}s", copied.len(), started.elapsed().as_secs_f64());
                 }
                 Err(error) => {
                     failed += 1;
@@ -151,14 +116,7 @@ fn main() -> anyhow::Result<()> {
             }
             continue;
         }
-        let request = Request::Restyle {
-            video: key.clone(),
-            change: Restyle {
-                studio: Some(choice),
-                clip: clip.clone(),
-                ..Restyle::default()
-            },
-        };
+        let request = Request::Restyle { video: key.clone(), change: Restyle { studio: Some(choice), clip: clip.clone(), ..Restyle::default() } };
         let job = runner.submit(request);
         let job = match job {
             Ok(job) => job,
@@ -181,72 +139,36 @@ fn main() -> anyhow::Result<()> {
         };
         if end.state != JobState::Done {
             failed += 1;
-            println!(
-                "FAIL {name}: {:?} {}",
-                end.state,
-                end.problem
-                    .map(|problem| format!("{problem:?}"))
-                    .unwrap_or_default()
-            );
+            println!("FAIL {name}: {:?} {}", end.state, end.problem.map(|problem| format!("{problem:?}")).unwrap_or_default());
             continue;
         }
         // What the studio screen would be given for the clip now: for looking at its preview beside the finished clip.
         if let (Some(dir), Some(id)) = (std::env::var_os("STUDIO_LOOKS"), clip.as_deref()) {
             let look = clipkit_engine::studio::look_for_video(&key, id, &kind, None)?;
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(
-                PathBuf::from(dir).join(format!("{name}.json")),
-                serde_json::to_string(&look)?,
-            )?;
+            std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), serde_json::to_string(&look)?)?;
         }
         // "export": a size (`1080p`): the clip is then exported at final quality, as the Export button does, and the file is copied out too.
         if let (Some(size), Some(id)) = (case["export"].as_str(), clip.as_deref()) {
-            let job = runner.submit(Request::Export {
-                video: key.clone(),
-                ids: vec![id.to_string()],
-                size: size.to_string(),
-            })?;
+            let job = runner.submit(Request::Export { video: key.clone(), ids: vec![id.to_string()], size: size.to_string() })?;
             let exporting = Instant::now();
             let end = loop {
                 std::thread::sleep(Duration::from_millis(400));
                 if let Some(view) = runner.job(job.id).filter(|view| view.state.is_finished()) {
                     break view;
                 }
-                anyhow::ensure!(
-                    exporting.elapsed() < Duration::from_secs(1800),
-                    "{name}: the export took too long"
-                );
+                anyhow::ensure!(exporting.elapsed() < Duration::from_secs(1800), "{name}: the export took too long");
             };
-            anyhow::ensure!(
-                end.state == JobState::Done,
-                "{name}: the export {:?}",
-                end.state
-            );
-            let made = clipkit_engine::export::batch::exported_file(
-                &folder,
-                id,
-                (
-                    clipkit_engine::export::Mode::Final,
-                    clipkit_engine::export::Songs::default(),
-                ),
-                clipkit_engine::export::Size::parse(size)?,
-            );
+            anyhow::ensure!(end.state == JobState::Done, "{name}: the export {:?}", end.state);
+            let made = clipkit_engine::export::batch::exported_file(&folder, id, (clipkit_engine::export::Mode::Final, clipkit_engine::export::Songs::default()), clipkit_engine::export::Size::parse(size)?);
             if let Some(file) = made {
                 std::fs::copy(&file, out.join(format!("{name}-final.mp4")))?;
             }
-            println!(
-                "ok   {name}: exported at {size} in {:.0}s",
-                exporting.elapsed().as_secs_f64()
-            );
+            println!("ok   {name}: exported at {size} in {:.0}s", exporting.elapsed().as_secs_f64());
         }
         let copied = copy_new_previews(&folder, &out, &name, before, false)?;
         for target in &copied {
-            println!(
-                "ok   {name}: {} in {:.0}s -> {}",
-                clip.as_deref().unwrap_or("all"),
-                started.elapsed().as_secs_f64(),
-                target.display()
-            );
+            println!("ok   {name}: {} in {:.0}s -> {}", clip.as_deref().unwrap_or("all"), started.elapsed().as_secs_f64(), target.display());
         }
         if copied.len() != 1 {
             println!("WARN {name}: {} preview files changed", copied.len());

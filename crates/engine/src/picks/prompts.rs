@@ -31,11 +31,7 @@ pub fn asked_for(
     span: f64,
 ) -> Vec<(Option<LengthKind>, usize)> {
     // A gaming video is asked for fewer extras: its count is bigger, and every clip asked for is looked at by the model with its pictures.
-    let extra = if settled.content_type == "gaming" {
-        crate::gaming::limits::asked_per_wanted()
-    } else {
-        EXTRA
-    };
+    let extra = if settled.content_type == "gaming" { crate::gaming::limits::asked_per_wanted() } else { EXTRA };
     let of = |count: usize| {
         let share = count as f64 * window_seconds / span;
         FEWEST_ASKED.max((extra * share).ceil() as usize)
@@ -213,15 +209,9 @@ pub fn window_prompt(
         String::new()
     };
     let (lines, chapter_note) = if chapters.is_empty() {
-        (
-            moments::lines_for_model(transcript, marked, window.numbers.clone()),
-            String::new(),
-        )
+        (moments::lines_for_model(transcript, marked, window.numbers.clone()), String::new())
     } else {
-        (
-            lines_with_chapters(transcript, marked, window, chapters),
-            chapter_note(chapters, window),
-        )
+        (lines_with_chapters(transcript, marked, window, chapters), chapter_note(chapters, window))
     };
     let (choose, length) = match wanted {
         [(None, count)] => (
@@ -275,12 +265,7 @@ pub fn window_prompt(
 }
 
 /// The lines of a window with a heading where each chapter begins (and where the window itself opens in the middle of one).
-fn lines_with_chapters(
-    transcript: &Transcript,
-    marked: &[Moment],
-    window: &Window,
-    chapters: &Chapters,
-) -> String {
+fn lines_with_chapters(transcript: &Transcript, marked: &[Moment], window: &Window, chapters: &Chapters) -> String {
     let mut text = String::new();
     let mut in_chapter = None;
     for number in window.numbers.clone() {
@@ -356,13 +341,7 @@ pub fn ranking_prompt(
             ));
         }
         if let Some(joke) = &draft.joke {
-            text.push_str(&format!(
-                "joke ({}, the picker's laugh score {}): \"{}\" because {}\n",
-                joke.kind.name(),
-                joke.laugh,
-                joke.line,
-                joke.why
-            ));
+            text.push_str(&format!("joke ({}, the picker's laugh score {}): \"{}\" because {}\n", joke.kind.name(), joke.laugh, joke.line, joke.why));
         }
         text.push_str(&format!("{}\n", spoken.join(" ")));
     }
@@ -517,76 +496,26 @@ mod tests {
     }
 
     #[test]
-    fn hindi_speech_gets_a_note_on_hinglish_hooks_replies_and_roman_titles_and_other_languages_get_none(
-    ) {
+    fn hindi_speech_gets_a_note_on_hinglish_hooks_replies_and_roman_titles_and_other_languages_get_none() {
         let note = language_note("hi");
-        for wanted in [
-            "Roman letters",
-            "kabhi ... mat",
-            "aur",
-            "haan",
-            "never in Devanagari",
-            "exactly as the transcript spells",
-        ] {
+        for wanted in ["Roman letters", "kabhi ... mat", "aur", "haan", "never in Devanagari", "exactly as the transcript spells"] {
             assert!(note.contains(wanted), "{wanted}");
         }
         assert_eq!(language_note("en"), "");
-        let window = Window {
-            numbers: 2..=3,
-            from: 3725.0,
-            until: 3741.0,
-        };
+        let window = Window { numbers: 2..=3, from: 3725.0, until: 3741.0 };
         let mut hindi = transcript();
         hindi.language = "hi".into();
-        let podcast = Settled {
-            content_type: "podcast".into(),
-            ..settled()
-        };
-        let prompt = window_prompt(
-            &info(),
-            &hindi,
-            &[],
-            &podcast,
-            &window,
-            &[(None, 4)],
-            &Chapters::default(),
-        );
-        assert!(
-            prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")),
-            "{prompt}"
-        );
+        let podcast = Settled { content_type: "podcast".into(), ..settled() };
+        let prompt = window_prompt(&info(), &hindi, &[], &podcast, &window, &[(None, 4)], &Chapters::default());
+        assert!(prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")), "{prompt}");
         // A gaming video is told the same, and that its titles keep their own length, not the podcast's 70 characters.
-        let gaming = window_prompt(
-            &info(),
-            &hindi,
-            &[],
-            &settled(),
-            &window,
-            &[(None, 4)],
-            &Chapters::default(),
-        );
-        assert!(
-            gaming.contains(note.trim_end())
-                && gaming.contains(
-                    "5 to 8 words, at most 48 characters), not 70 characters.\n\nTranscript:\n2 ["
-                ),
-            "{gaming}"
-        );
-        let english = window_prompt(
-            &info(),
-            &transcript(),
-            &[],
-            &settled(),
-            &window,
-            &[(None, 4)],
-            &Chapters::default(),
-        );
+        let gaming = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)], &Chapters::default());
+        assert!(gaming.contains(note.trim_end()) && gaming.contains("5 to 8 words, at most 48 characters), not 70 characters.\n\nTranscript:\n2 ["), "{gaming}");
+        let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(!english.contains("Hinglish"));
         // The ranking that follows is told the same.
         assert!(ranking_prompt(&hindi, &[], None, &Chapters::default()).contains("Hinglish"));
-        assert!(
-            !ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("Hinglish")
-        );
+        assert!(!ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("Hinglish"));
     }
 
     #[test]
@@ -620,18 +549,12 @@ mod tests {
     #[test]
     fn a_window_asks_for_its_share_of_the_clips_and_more_for_what_the_checks_drop() {
         let gaming = settled();
-        let settled = Settled {
-            content_type: "podcast".into(),
-            ..gaming.clone()
-        };
+        let settled = Settled { content_type: "podcast".into(), ..gaming.clone() };
         // One window over the whole part: three times the count.
         assert_eq!(asked_for(&settled, 360.0, 360.0), [(None, 15)]);
         // A gaming video is asked for twice the count (its count is bigger, and each clip asked for is looked at with its pictures): 14 clips wanted from a
         // 26-minute stream in three windows are 28 asked, 10 from a window of a third of it.
-        let stream = Settled {
-            count: 14,
-            ..gaming.clone()
-        };
+        let stream = Settled { count: 14, ..gaming.clone() };
         assert_eq!(asked_for(&stream, 520.0, 1560.0), [(None, 10)]);
         assert_eq!(asked_for(&stream, 1560.0, 1560.0), [(None, 28)]);
         assert_eq!(asked_for(&gaming, 720.0, 7545.0), [(None, 3)]);
@@ -651,133 +574,36 @@ mod tests {
     }
 
     #[test]
-    fn only_a_gaming_video_is_asked_to_name_the_joke_and_a_podcast_request_and_ranking_are_as_they_were(
-    ) {
+    fn only_a_gaming_video_is_asked_to_name_the_joke_and_a_podcast_request_and_ranking_are_as_they_were() {
         let gaming = window_schema(&settled());
-        let podcast = window_schema(&Settled {
-            content_type: "podcast".into(),
-            ..settled()
-        });
-        let required = |schema: &Value| {
-            schema
-                .pointer("/properties/clips/items/required")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|name| name.as_str().unwrap().to_string())
-                .collect::<Vec<_>>()
-        };
+        let podcast = window_schema(&Settled { content_type: "podcast".into(), ..settled() });
+        let required = |schema: &Value| schema.pointer("/properties/clips/items/required").unwrap().as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(required(&gaming).contains(&"joke".to_string()));
         assert!(!required(&podcast).contains(&"joke".to_string()));
-        assert!(podcast
-            .pointer("/properties/clips/items/properties/joke")
-            .is_none());
+        assert!(podcast.pointer("/properties/clips/items/properties/joke").is_none());
         // And for the moment as a story (its setup, the sentence its payoff lands in, its outcome), which a podcast clip is not asked for.
-        assert!(
-            required(&gaming).contains(&"story".to_string())
-                && !required(&podcast).contains(&"story".to_string())
-        );
-        assert!(podcast
-            .pointer("/properties/clips/items/properties/story")
-            .is_none());
-        assert_eq!(
-            gaming
-                .pointer("/properties/clips/items/properties/story/required")
-                .unwrap(),
-            &json!(["setup", "payoff", "outcome"])
-        );
+        assert!(required(&gaming).contains(&"story".to_string()) && !required(&podcast).contains(&"story".to_string()));
+        assert!(podcast.pointer("/properties/clips/items/properties/story").is_none());
+        assert_eq!(gaming.pointer("/properties/clips/items/properties/story/required").unwrap(), &json!(["setup", "payoff", "outcome"]));
         // A podcast reply without a joke is still good, and one with the field is refused by no one: the schema has no place for it.
         let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
-        assert_eq!(
-            crate::model::schema::check(&podcast, &json!({"clips": [clip.clone()]})),
-            Ok(())
-        );
-        assert!(
-            crate::model::schema::check(&gaming, &json!({"clips": [clip]}))
-                .unwrap_err()
-                .contains("joke")
-        );
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [clip.clone()]})), Ok(()));
+        assert!(crate::model::schema::check(&gaming, &json!({"clips": [clip]})).unwrap_err().contains("joke"));
         // The ranking says nothing of jokes unless a draft has one.
-        let words = crate::speech::Transcript {
-            language: "en".into(),
-            model: "x".into(),
-            words: Vec::new(),
-            sentences: vec![crate::speech::Sentence {
-                text: "Hello.".into(),
-                start: 0.0,
-                end: 1.0,
-                first_word: 0,
-                word_count: 1,
-            }],
-        };
-        let draft = |joke: Option<crate::picks::Joke>| Draft {
-            first: 1,
-            last: 1,
-            category: Category::Funny,
-            scores: crate::picks::Scores {
-                hook: 5,
-                moment: 5,
-                stands_alone: 5,
-                energy: 5,
-                share: 5,
-            },
-            title: "T".into(),
-            short_title: String::new(),
-            reason: "R".into(),
-            hook_type: None,
-            length_kind: None,
-            share_reason: String::new(),
-            mood: None,
-            punchlines: Vec::new(),
-            best_moment: None,
-            joke,
-            story: None,
-            keywords: Vec::new(),
-            risky: false,
-            chapter: None,
-            dangling_end: false,
-            opens_on_filler: false,
-            ends_on_reply: false,
-            on_topic: None,
-            nudge: 0.0,
-            adjustments: Vec::new(),
-            early_energy: None,
-            peak_at: None,
-            penalty: 0,
-            note: None,
-        };
-        assert!(
-            !ranking_prompt(&words, &[draft(None)], None, &Chapters::default())
-                .contains("gaming clips")
-        );
-        let joke = crate::picks::Joke {
-            kind: crate::picks::JokeKind::Roast,
-            line: "Hello.".into(),
-            why: "roast".into(),
-            laugh: 8,
-            on_screen: String::new(),
-            start: 0.0,
-            end: 1.0,
-        };
+        let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
+        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), short_title: String::new(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), best_moment: None, joke, story: None, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
+        assert!(!ranking_prompt(&words, &[draft(None)], None, &Chapters::default()).contains("gaming clips"));
+        let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, on_screen: String::new(), start: 0.0, end: 1.0 };
         let text = ranking_prompt(&words, &[draft(Some(joke))], None, &Chapters::default());
-        assert!(
-            text.contains("picked to be funny")
-                && text.contains("joke (roast, the picker's laugh score 8)")
-        );
+        assert!(text.contains("picked to be funny") && text.contains("joke (roast, the picker's laugh score 8)"));
     }
 
     #[test]
-    fn the_gaming_picker_is_asked_for_a_story_of_any_length_up_to_a_minute_and_the_podcast_prompt_is_as_it_was(
-    ) {
+    fn the_gaming_picker_is_asked_for_a_story_of_any_length_up_to_a_minute_and_the_podcast_prompt_is_as_it_was() {
         let gaming = include_str!("prompts/gaming.md");
         // A title is one event in 5 to 8 words on two lines, and the word for a pop on the screen, which nothing draws, is not asked for.
         assert!(gaming.contains("ONE event in 5 to 8 words, never more than 8, and at most 48 characters including the emoji") && gaming.contains("no \"then\", \"after which\", \"while\""));
-        assert!(
-            !gaming.contains("8 to 12")
-                && !gaming.contains("78 characters")
-                && !gaming.contains("\"pop\"")
-        );
+        assert!(!gaming.contains("8 to 12") && !gaming.contains("78 characters") && !gaming.contains("\"pop\""));
         // The three places of the story, and the founder's rules for its length, its start and its end.
         for said in [
             "\"first\"), where the payoff lands (\"story.payoff\") and where it is over (\"last\")",
@@ -797,21 +623,11 @@ mod tests {
             assert!(gaming.contains(said), "the gaming prompt does not say: {said}");
         }
         // What the old prompt asked for, which made every clip 18 to 22 s long with its setup cut off.
-        for gone in [
-            "18 to 30 seconds",
-            "10 to 14 seconds in",
-            "Start on the sentence where the event or the bit begins",
-        ] {
-            assert!(
-                !gaming.contains(gone),
-                "the gaming prompt still says: {gone}"
-            );
+        for gone in ["18 to 30 seconds", "10 to 14 seconds in", "Start on the sentence where the event or the bit begins"] {
+            assert!(!gaming.contains(gone), "the gaming prompt still says: {gone}");
         }
         // What makes a moment worth picking is as it was.
-        assert!(
-            gaming.contains("Loud is not funny")
-                && gaming.contains("A clip whose joke you cannot name")
-        );
+        assert!(gaming.contains("Loud is not funny") && gaming.contains("A clip whose joke you cannot name"));
         // The podcast prompt has none of it.
         let podcast = include_str!("prompts/podcast.md");
         assert!(!podcast.contains("story.payoff") && !podcast.contains("never over 60 seconds"));
@@ -828,31 +644,13 @@ mod tests {
         // The best moment of a podcast clip is named in the reply, but not by force; a gaming reply has no such field.
         let mut named = clip.clone();
         named["best_moment"] = json!("you are a different speaker");
-        assert!(
-            crate::model::schema::check(&schema, &json!({"clips": [named.clone()]}))
-                .unwrap_err()
-                .contains("not an allowed field"),
-            "a gaming reply has no best moment"
-        );
+        assert!(crate::model::schema::check(&schema, &json!({"clips": [named.clone()]})).unwrap_err().contains("not an allowed field"), "a gaming reply has no best moment");
         let mut podcast_clip = named;
-        (
-            podcast_clip.as_object_mut().unwrap().remove("joke"),
-            podcast_clip.as_object_mut().unwrap().remove("story"),
-        );
-        let podcast = window_schema(&Settled {
-            content_type: "podcast".into(),
-            ..settled()
-        });
-        assert_eq!(
-            crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip.clone()]})),
-            Ok(())
-        );
+        (podcast_clip.as_object_mut().unwrap().remove("joke"), podcast_clip.as_object_mut().unwrap().remove("story"));
+        let podcast = window_schema(&Settled { content_type: "podcast".into(), ..settled() });
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip.clone()]})), Ok(()));
         podcast_clip.as_object_mut().unwrap().remove("best_moment");
-        assert_eq!(
-            crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip]})),
-            Ok(()),
-            "and a podcast reply without one is still a reply"
-        );
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip]})), Ok(()), "and a podcast reply without one is still a reply");
         let mut too_high = clip.clone();
         too_high["scores"]["hook"] = json!(11);
         assert!(
@@ -880,25 +678,11 @@ mod tests {
             crate::model::schema::check(&schema, &json!({"clips": [one]}))
         };
         let limit = super::super::checks::SHORT_TITLE_LETTERS;
-        assert_eq!(
-            (
-                short(None),
-                short(Some("")),
-                short(Some(&"x".repeat(limit + 1)))
-            ),
-            (Ok(()), Ok(()), Ok(()))
-        );
+        assert_eq!((short(None), short(Some("")), short(Some(&"x".repeat(limit + 1)))), (Ok(()), Ok(()), Ok(())));
         assert!(short(Some(&"x".repeat(2 * limit + 1))).is_err());
         for kind in ["podcast", "gaming"] {
-            let prompt =
-                include_str!("prompts/podcast.md").to_string() + include_str!("prompts/gaming.md");
-            assert!(
-                prompt
-                    .matches(&format!("at most {limit} characters"))
-                    .count()
-                    == 2,
-                "{kind}: the prompts say the limit the check keeps to"
-            );
+            let prompt = include_str!("prompts/podcast.md").to_string() + include_str!("prompts/gaming.md");
+            assert!(prompt.matches(&format!("at most {limit} characters")).count() == 2, "{kind}: the prompts say the limit the check keeps to");
         }
         let mut long_title = clip.clone();
         long_title["title"] = json!("x".repeat(91));
@@ -936,15 +720,7 @@ mod tests {
             from: 0.0,
             until: 10.0,
         };
-        let prompt = window_prompt(
-            &info(),
-            &transcript(),
-            &[],
-            &settled,
-            &window,
-            &wanted,
-            &Chapters::default(),
-        );
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &wanted, &Chapters::default());
         assert!(
             prompt.contains("up to 6 short clips of 15 to 25 seconds (never over 30)")
                 && prompt.contains("up to 9 long clips of 30 to 60 seconds (never over 60)")
@@ -995,15 +771,7 @@ mod tests {
             from: 0.0,
             until: 10.0,
         };
-        let prompt = window_prompt(
-            &info(),
-            &transcript(),
-            &[],
-            &settled,
-            &window,
-            &[(None, 3)],
-            &Chapters::default(),
-        );
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &[(None, 3)], &Chapters::default());
         assert!(
             prompt.contains("\"money\"")
                 && prompt.contains("\"on_topic\"")
@@ -1022,60 +790,23 @@ mod tests {
                 .unwrap()
                 .contains(&json!("on_topic"))
         );
-        assert!(
-            ranking_prompt(&transcript(), &[], Some("money"), &Chapters::default())
-                .contains("\"on_topic\"")
-        );
-        assert!(
-            !ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("on_topic")
-        );
+        assert!(ranking_prompt(&transcript(), &[], Some("money"), &Chapters::default()).contains("\"on_topic\""));
+        assert!(!ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("on_topic"));
     }
 
     #[test]
-    fn the_chapters_of_a_video_are_listed_and_marked_in_the_transcript_and_a_video_without_any_is_asked_as_before(
-    ) {
-        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter {
-            start,
-            end,
-            title: title.into(),
-        };
-        let chapters = Chapters::new(&[
-            at(0.0, 3700.0, "Hello Tigers"),
-            at(3700.0, 7000.0, "Why Lions Win"),
-        ]);
-        let window = Window {
-            numbers: 1..=3,
-            from: 3.0,
-            until: 3741.0,
-        };
-        let with = window_prompt(
-            &info(),
-            &transcript(),
-            &[],
-            &settled(),
-            &window,
-            &[(None, 4)],
-            &chapters,
-        );
-        assert!(
-            with.contains("Chapter 2 [1:01:40-1:56:40] Why Lions Win"),
-            "{with}"
-        );
+    fn the_chapters_of_a_video_are_listed_and_marked_in_the_transcript_and_a_video_without_any_is_asked_as_before() {
+        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter { start, end, title: title.into() };
+        let chapters = Chapters::new(&[at(0.0, 3700.0, "Hello Tigers"), at(3700.0, 7000.0, "Why Lions Win")]);
+        let window = Window { numbers: 1..=3, from: 3.0, until: 3741.0 };
+        let with = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &chapters);
+        assert!(with.contains("Chapter 2 [1:01:40-1:56:40] Why Lions Win"), "{with}");
         assert!(with.contains("Transcript:\n== Chapter 1: Hello Tigers ==\n1 [0:00:03]    Hello everyone.\n== Chapter 2: Why Lions Win ==\n2 [1:02:05]    No way!\n3 [1:02:20]    Okay.\n"), "{with}");
         assert!(with.contains("Never copy a chapter name as a clip's title"));
         assert!(with.contains("a clip starts and ends inside one chapter"));
         // No chapters: nothing about them, and the request is the one that was always made.
-        let without = window_prompt(
-            &info(),
-            &transcript(),
-            &[],
-            &settled(),
-            &window,
-            &[(None, 4)],
-            &Chapters::default(),
-        );
+        let without = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(!without.to_lowercase().contains("chapter"), "{without}");
-        assert!(without
-            .contains("Transcript:\n1 [0:00:03]    Hello everyone.\n2 [1:02:05]    No way!\n"));
+        assert!(without.contains("Transcript:\n1 [0:00:03]    Hello everyone.\n2 [1:02:05]    No way!\n"));
     }
 }

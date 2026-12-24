@@ -283,62 +283,21 @@ mod tests {
         let home = scratch("pick-settings-hindi");
         let rules = opening(&home, "hi").unwrap().expect("a list for Hindi");
         let english = opening(&home, "en").unwrap().unwrap();
-        assert_eq!(
-            (rules.fewest_words, rules.look_ahead),
-            (english.fewest_words, english.look_ahead)
-        );
+        assert_eq!((rules.fewest_words, rules.look_ahead), (english.fewest_words, english.look_ahead));
         // The weak openers and lead-in words of Hinglish, as they are typed.
-        for word in [
-            "matlab",
-            "toh",
-            "aur",
-            "haan",
-            "na",
-            "yaar",
-            "basically",
-            "actually",
-            "like",
-            "umm",
-        ] {
+        for word in ["matlab", "toh", "aur", "haan", "na", "yaar", "basically", "actually", "like", "umm"] {
             assert!(rules.lead_in.contains(&word.to_string()), "{word}");
         }
-        assert!(
-            rules.never_start_with.contains(&"aur".to_string())
-                && rules.never_start_with.contains(&"namaste".to_string())
-        );
-        assert!(
-            rules.dangling_end.contains(&"ki".to_string())
-                && rules.dangling_end.contains(&"lekin".to_string())
-        );
-        assert!(
-            rules.reply_words.contains(&"haan".to_string())
-                && rules.reply_words.contains(&"bilkul".to_string())
-        );
+        assert!(rules.never_start_with.contains(&"aur".to_string()) && rules.never_start_with.contains(&"namaste".to_string()));
+        assert!(rules.dangling_end.contains(&"ki".to_string()) && rules.dangling_end.contains(&"lekin".to_string()));
+        assert!(rules.reply_words.contains(&"haan".to_string()) && rules.reply_words.contains(&"bilkul".to_string()));
         // Every entry is lower case and in Latin letters: the transcript is romanised before it is read.
-        let lists = [
-            &rules.never_start_with,
-            &rules.needs_a_name,
-            &rules.lead_in,
-            &rules.needs_setup,
-            &rules.dangling_end,
-            &rules.quote_markers,
-            &rules.command_starts,
-            &rules.empty_questions,
-            &rules.reply_words,
-        ];
+        let lists = [&rules.never_start_with, &rules.needs_a_name, &rules.lead_in, &rules.needs_setup, &rules.dangling_end, &rules.quote_markers, &rules.command_starts, &rules.empty_questions, &rules.reply_words];
         for entry in lists.into_iter().flatten() {
-            assert!(
-                entry
-                    .chars()
-                    .all(|letter| letter.is_ascii() && !letter.is_ascii_uppercase()),
-                "{entry}"
-            );
+            assert!(entry.chars().all(|letter| letter.is_ascii() && !letter.is_ascii_uppercase()), "{entry}");
         }
         // A Hinglish lead-in is skipped at the start of a sentence, a comma entry only with its comma.
-        assert_eq!(
-            skip_lead_in(&rules.lead_in, &["Matlab,", "toh", "yeh", "baat", "sunno"]),
-            2
-        );
+        assert_eq!(skip_lead_in(&rules.lead_in, &["Matlab,", "toh", "yeh", "baat", "sunno"]), 2);
         assert_eq!(skip_lead_in(&rules.lead_in, &["Right", "so"]), 0);
         assert_eq!(skip_lead_in(&rules.lead_in, &["Right,", "so"]), 2);
     }

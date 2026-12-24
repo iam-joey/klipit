@@ -394,22 +394,9 @@ fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
 }
 
 /// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
-fn place_filter(
-    (x, y, w, h): (u32, u32, u32, u32),
-    resize: &str,
-    size: Size,
-    frame_height: u32,
-    sharpen: bool,
-) -> String {
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size, frame_height: u32, sharpen: bool) -> String {
     // A piece enlarged a lot is sharpened lightly, after the scale and before the black round it.
-    let scale = format!(
-        "scale={w}:{h}:flags={resize}{}",
-        if sharpen {
-            format!(",{}", stage::SHARPEN)
-        } else {
-            String::new()
-        }
-    );
+    let scale = format!("scale={w}:{h}:flags={resize}{}", if sharpen { format!(",{}", stage::SHARPEN) } else { String::new() });
     if (x, y, w, h) == (0, 0, size.width(), frame_height) {
         scale
     } else {
@@ -440,17 +427,12 @@ fn patches(n: usize, stretch: &Stretch, wanted: &Wanted, last: &str) -> Vec<Stri
     let boxes: Vec<_> = clip
         .patches
         .iter()
-        .filter(|patch| {
-            patch.from.is_none_or(|from| from < end) && patch.to.is_none_or(|to| to > start)
-        })
+        .filter(|patch| patch.from.is_none_or(|from| from < end) && patch.to.is_none_or(|to| to > start))
         .filter_map(|patch| {
             let (x, y, w, h) = pixels(patch.rect, scale, picture);
             // `delogo` wants the box strictly inside the picture.
             let (x, y) = (x.max(2), y.max(2));
-            let (w, h) = (
-                w.min(picture.width.saturating_sub(x + 2)),
-                h.min(picture.height.saturating_sub(y + 2)),
-            );
+            let (w, h) = (w.min(picture.width.saturating_sub(x + 2)), h.min(picture.height.saturating_sub(y + 2)));
             let enable = match (patch.from, patch.to) {
                 (None, None) => String::new(),
                 (from, to) => format!(
@@ -465,16 +447,8 @@ fn patches(n: usize, stretch: &Stretch, wanted: &Wanted, last: &str) -> Vec<Stri
     let mut graph = Vec::new();
     for (k, (x, y, w, h, enable)) in boxes.iter().enumerate() {
         let timed = !enable.is_empty();
-        let input = if k == 0 {
-            format!("u{n}")
-        } else {
-            format!("c{n}_{}", k - 1)
-        };
-        let output = if k + 1 == boxes.len() {
-            format!("{last}{n}")
-        } else {
-            format!("c{n}_{k}")
-        };
+        let input = if k == 0 { format!("u{n}") } else { format!("c{n}_{}", k - 1) };
+        let output = if k + 1 == boxes.len() { format!("{last}{n}") } else { format!("c{n}_{k}") };
         let blur = (w.min(h) / 4).saturating_sub(1).min(24);
         graph.push(if timed && w * h >= SMOOTH_FROM && blur >= 1 {
             format!(
@@ -499,29 +473,13 @@ fn mature_blur(n: usize, stretch: &Stretch, wanted: &Wanted) -> Option<mature::B
     }
     let fps = picture.fps_value();
     let start = picture.source_start + picture.first_frame_at + stretch.first as f64 / fps;
-    let scale = (
-        f64::from(picture.width) / f64::from(clip.video.width),
-        f64::from(picture.height) / f64::from(clip.video.height),
-    );
-    mature::filters(
-        clip,
-        n,
-        stretch,
-        (start, stretch.frames as f64 / fps),
-        (0, 0, picture.width, picture.height),
-        |rect| pixels(rect, scale, picture),
-    )
+    let scale = (f64::from(picture.width) / f64::from(clip.video.width), f64::from(picture.height) / f64::from(clip.video.height));
+    mature::filters(clip, n, stretch, (start, stretch.frames as f64 / fps), (0, 0, picture.width, picture.height), |rect| pixels(rect, scale, picture))
 }
 
 /// The filters that draw one stretch, from the label `[t{n}]` to `[s{n}]`. `blurred_apart` says the gameplay is to be cut from `[tg{n}]`, the picture with the 18+
 /// parts blurred, and the camera from `[t{n}]` (see `mature::Blurred::split`).
-fn draw(
-    n: usize,
-    stretch: &Stretch,
-    wanted: &Wanted,
-    settings: &Settings,
-    blurred_apart: bool,
-) -> Result<Vec<String>> {
+fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurred_apart: bool) -> Result<Vec<String>> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let part = &clip.parts[stretch.part];
     let resize = settings.resize(wanted.mode);
@@ -539,8 +497,7 @@ fn draw(
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
         // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | CAMERA_BAND
-        | POST_CARD | NEWS_CARD => {
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | CAMERA_BAND | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -558,13 +515,7 @@ fn draw(
                 };
             }
             let placed = placement(clip, layout, "picture", size)?;
-            let place = place_filter(
-                placed,
-                resize,
-                size,
-                frame_height,
-                sharpens(layout, crop, placed, size),
-            );
+            let place = place_filter(placed, resize, size, frame_height, sharpens(layout, crop, placed, size));
             graph.push(format!(
                 "[t{n}]{},{place},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
@@ -652,13 +603,7 @@ fn draw(
             let shrink = blur.shrink.max(1);
             graph.push(format!(
                 "[a{n}]{}[bg{n}]",
-                stage::blurred(
-                    (WIDTH, shape_height * 2),
-                    (WIDTH / shrink, shape_height / shrink),
-                    blur.radius,
-                    (size.width(), frame_height),
-                    (!blur_fills(clip)).then_some(y + h)
-                )
+                stage::blurred((WIDTH, shape_height * 2), (WIDTH / shrink, shape_height / shrink), blur.radius, (size.width(), frame_height), (!blur_fills(clip)).then_some(y + h))
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -674,9 +619,7 @@ fn draw(
 /// Whether a piece of `layout` cut from `crop` (pixels of the video) and shown at `at` is enlarged enough to be sharpened (`stage::SHARPEN_FROM`): the people
 /// cut out of a wide shot. Never a gaming layout, whose pictures stay as they are.
 fn sharpens(layout: &str, crop: Rect, at: (u32, u32, u32, u32), size: Size) -> bool {
-    layout != FACECAM_ABOVE_GAMEPLAY
-        && !crate::layouts::slot::GAMING_FRAMES.contains(&layout)
-        && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
+    layout != FACECAM_ABOVE_GAMEPLAY && !crate::layouts::slot::GAMING_FRAMES.contains(&layout) && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
 }
 
 /// Whether a blurred copy of the picture fills the whole frame behind everything: when the clip's style says how it is framed or that its background is
@@ -684,11 +627,7 @@ fn sharpens(layout: &str, crop: Rect, at: (u32, u32, u32, u32), size: Size) -> b
 /// keeps the plain black under the picture that it always had.
 pub fn blur_fills(clip: &ClipFile) -> bool {
     crate::gaming::is_gaming_clip(clip)
-        || clip.recipe.as_ref().is_some_and(|recipe| {
-            recipe.bg == Some(Background::Blur)
-                || recipe.frame.is_some()
-                || !recipe.several.is_empty()
-        })
+        || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg == Some(Background::Blur) || recipe.frame.is_some() || !recipe.several.is_empty())
 }
 
 /// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
@@ -711,8 +650,7 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
 /// The pieces a layout is made of, by the names its placements and its parts' crops use.
 fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
     Some(match layout {
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR | GAME_ONLY
-        | CAMERA_BAND => &["picture"],
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR | GAME_ONLY | CAMERA_BAND => &["picture"],
         FACECAM_ABOVE_GAMEPLAY | GAMEPLAY_ABOVE_FACECAM => &["face", "game"],
         // The camera is drawn over the game, so it comes last.
         GAME_WITH_INSET => &["game", "face"],
@@ -744,13 +682,7 @@ fn pixels_of(clip: &ClipFile, layout: &str, key: &str, piece: &str, size: Size) 
 }
 
 /// The filters that draw one stretch of a layout that is staged: each piece cropped, scaled, rounded and put on the background.
-fn draw_staged(
-    n: usize,
-    stretch: &Stretch,
-    wanted: &Wanted,
-    settings: &Settings,
-    blurred_apart: bool,
-) -> Result<Vec<String>> {
+fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurred_apart: bool) -> Result<Vec<String>> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let part = &clip.parts[stretch.part];
     let (layout, size) = (part.layout.as_str(), wanted.size);
@@ -770,37 +702,18 @@ fn draw_staged(
             from: (blurred_apart && mature::is_gameplay(name)).then(|| format!("tg{n}")),
         })
         .collect();
-    let lowest = pieces
-        .iter()
-        .map(|piece| piece.at.1 + piece.at.3)
-        .max()
-        .unwrap_or(0);
-    let blur = Blur {
-        shrink: settings.blur.shrink,
-        radius: settings.blur.radius,
-        plain_from: (!blur_fills(clip)).then_some(lowest),
-    };
-    let behind = clip
-        .recipe
-        .as_ref()
-        .and_then(|recipe| recipe.bg.clone())
-        .unwrap_or(if layout == FULL_FRAME_ON_BLUR {
-            Background::Blur
-        } else {
-            Background::Black
-        });
+    let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
+    let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: (!blur_fills(clip)).then_some(lowest) };
+    let behind = clip.recipe.as_ref().and_then(|recipe| recipe.bg.clone()).unwrap_or(if layout == FULL_FRAME_ON_BLUR { Background::Blur } else { Background::Black });
     if let Background::Image { file } = &behind {
         // (A picture of the app's own that has gone from the home folder is put back.)
         crate::studio::art::restore(Path::new(file));
         if !stage::readable(file) {
-            return Err(Problem::new(
-                Code::BadFile,
-                "The background picture of the clip's style is not there.",
-            )
-            .detail(file.clone())
-            .fix("Pick the picture again in the background section, or pick another background.")
-            .about(clip.id.clone())
-            .into());
+            return Err(Problem::new(Code::BadFile, "The background picture of the clip's style is not there.")
+                .detail(file.clone())
+                .fix("Pick the picture again in the background section, or pick another background.")
+                .about(clip.id.clone())
+                .into());
         }
     }
     let fps = picture.fps_text();
@@ -811,15 +724,7 @@ fn draw_staged(
         frames: stretch.frames,
         resize: settings.resize(wanted.mode),
     };
-    Ok(stage::compose(
-        n,
-        &format!("t{n}"),
-        &format!("s{n}"),
-        &pieces,
-        &behind,
-        &blur,
-        &frame,
-    ))
+    Ok(stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &blur, &frame))
 }
 
 /// The colour matrix the caption pictures are converted with, so that their colours match the picture they are laid on.
@@ -865,9 +770,7 @@ impl Reading {
 
 /// Whether the final video is made as H.265 (`hvc1`): 4K at more frames a second than H.264 holds a level phones play (5.1), when the Mac can.
 fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
-    four_k(wanted)
-        && wanted.encoders.hevc_videotoolbox
-        && wanted.picture.fps_value() > settings.fourk.h264_most_fps
+    four_k(wanted) && wanted.encoders.hevc_videotoolbox && wanted.picture.fps_value() > settings.fourk.h264_most_fps
 }
 
 /// Whether the final video is made by the 4K recipe: the Mac's hardware encoder, and a bitrate for the size.
@@ -880,10 +783,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let fps = wanted.picture.fps_value();
     let hevc = is_hevc(wanted, settings);
     // How often a picture that can be jumped to is made, in frames: the same for the final video whichever encoder makes it.
-    let keyframes = (settings.finished.keyframe_seconds * fps)
-        .round()
-        .max(1.0)
-        .to_string();
+    let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
     // Whether the video is H.264 or H.265 for a player to be told so (`-tag:v`): not ffmpeg's own MPEG-4, which is the last resort.
@@ -891,27 +791,11 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     match wanted.mode {
         Mode::Final if four_k(wanted) => {
             if hevc {
-                add(&[
-                    "-c:v",
-                    &settings.fourk.hevc_encoder,
-                    "-b:v",
-                    &format!("{}k", settings.fourk.hevc_video_kbps),
-                    "-profile:v",
-                    "main",
-                ]);
+                add(&["-c:v", &settings.fourk.hevc_encoder, "-b:v", &format!("{}k", settings.fourk.hevc_video_kbps), "-profile:v", "main"]);
             } else {
                 // Level 5.1 holds 2160 x 3840 up to 30 frames a second, 5.2 up to 60.
                 let level = if fps > 30.0 { "5.2" } else { "5.1" };
-                add(&[
-                    "-c:v",
-                    &settings.fourk.encoder,
-                    "-b:v",
-                    &format!("{}k", settings.fourk.video_kbps),
-                    "-profile:v",
-                    "high",
-                    "-level",
-                    level,
-                ]);
+                add(&["-c:v", &settings.fourk.encoder, "-b:v", &format!("{}k", settings.fourk.video_kbps), "-profile:v", "high", "-level", level]);
             }
             add(&["-g", &keyframes, "-allow_sw", "1"]);
         }
@@ -950,28 +834,10 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         // ffmpeg's own MPEG-4 at a good constant quality, so that a plan is always one this ffmpeg can run.
         _ if !wanted.encoders.videotoolbox => {
             if wanted.encoders.x264 {
-                add(&[
-                    "-c:v",
-                    &settings.draft.encoder,
-                    "-preset",
-                    &settings.draft.preset,
-                    "-crf",
-                    &settings.draft.crf.to_string(),
-                    "-profile:v",
-                    "high",
-                    "-g",
-                    &(fps * 4.0).round().to_string(),
-                ]);
+                add(&["-c:v", &settings.draft.encoder, "-preset", &settings.draft.preset, "-crf", &settings.draft.crf.to_string(), "-profile:v", "high", "-g", &(fps * 4.0).round().to_string()]);
             } else {
                 tagged = false;
-                add(&[
-                    "-c:v",
-                    "mpeg4",
-                    "-q:v",
-                    "3",
-                    "-g",
-                    &(fps * 4.0).round().to_string(),
-                ]);
+                add(&["-c:v", "mpeg4", "-q:v", "3", "-g", &(fps * 4.0).round().to_string()]);
             }
         }
         mode => {
@@ -1014,7 +880,12 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         "-color_range",
         &colour.range,
     ]);
-    add(&["-r", &wanted.picture.fps_text(), "-fps_mode", "cfr"]);
+    add(&[
+        "-r",
+        &wanted.picture.fps_text(),
+        "-fps_mode",
+        "cfr",
+    ]);
     if tagged {
         add(&["-tag:v", if hevc { "hvc1" } else { "avc1" }]);
     }
@@ -1056,14 +927,10 @@ pub fn recipe_frames(clip: &ClipFile, fps: f64) -> RecipeFrames {
     };
     let frames = |seconds: f64| (seconds * fps).round() as i64;
     RecipeFrames {
-        opening: recipe
-            .opening
-            .as_ref()
-            .filter(|open| !leaves_out(open, clip.lead().is_some()))
-            .map_or(0, |open| match open.kind {
-                OpeningKind::FadeUp => frames(open.seconds) + 1,
-                _ => frames(open.lead + open.seconds).max(1) + 1,
-            }),
+        opening: recipe.opening.as_ref().filter(|open| !leaves_out(open, clip.lead().is_some())).map_or(0, |open| match open.kind {
+            OpeningKind::FadeUp => frames(open.seconds) + 1,
+            _ => frames(open.lead + open.seconds).max(1) + 1,
+        }),
         closing: recipe
             .ending
             .fade_out
@@ -1079,18 +946,10 @@ pub fn recipe_frames(clip: &ClipFile, fps: f64) -> RecipeFrames {
 /// The cuts of the clip that its style draws a move over which needs the frames on both sides in one job (a dissolve, a slide), as the first frame after
 /// each, and how many frames either side of a cut the move needs. No cuts for a clip without such a move.
 pub fn held_cuts(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> (Vec<i64>, i64) {
-    let Some(kind) = clip
-        .recipe
-        .as_ref()
-        .and_then(|recipe| recipe.cuts)
-        .filter(|kind| cuts::reach(*kind, fps) > 0)
-    else {
+    let Some(kind) = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| cuts::reach(*kind, fps) > 0) else {
         return (Vec::new(), 0);
     };
-    (
-        cuts::frames_of(clip, &stretches(clip, spans, fps), fps),
-        cuts::reach(kind, fps),
-    )
+    (cuts::frames_of(clip, &stretches(clip, spans, fps), fps), cuts::reach(kind, fps))
 }
 
 /// The ffmpeg job for one clip, or for a window of it (see [`Window`] and [`Stage`]).
@@ -1117,18 +976,12 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // captions' times) is on the video's, which is the lead's frames longer.
     let lead = lead_span(clip, picture);
     let lead_frames = lead.map_or(0, |lead| lead.span.count);
-    let lead_all = lead
-        .map(|lead| stretches(clip, &[lead.span], fps))
-        .unwrap_or_default();
+    let lead_all = lead.map(|lead| stretches(clip, &[lead.span], fps)).unwrap_or_default();
     let video_frames = lead_frames + clip_frames;
     let fps_text = picture.fps_text();
     // What the picture does at its cuts, when the style says (a dissolve, a slide, a dip), and where they are on the video. The join of the lead and the clip
     // is a plain cut and is not in the list.
-    let cut_move = clip
-        .recipe
-        .as_ref()
-        .and_then(|recipe| recipe.cuts)
-        .filter(|kind| !kind.with_captions());
+    let cut_move = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| !kind.with_captions());
     let cut_frames: Vec<i64> = cut_move
         .map(|_| cuts::frames_of(clip, &all, fps))
         .unwrap_or_default()
@@ -1140,13 +993,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         shape: clip.shape(),
         fps,
         fps_text: &fps_text,
-        drawn_at: wanted
-            .captions
-            .and_then(|(_, list)| list.width)
-            .unwrap_or(WIDTH),
+        drawn_at: wanted.captions.and_then(|(_, list)| list.width).unwrap_or(WIDTH),
     };
-    let (opening, whole_tail, card_image) =
-        finishing(wanted, canvas, video_frames as f64 / fps, lead.is_some())?;
+    let (opening, whole_tail, card_image) = finishing(wanted, canvas, video_frames as f64 / fps, lead.is_some())?;
     let card_frames = whole_tail.as_ref().map_or(0, reveal::Tail::card_frames);
     // A window is cut from the whole video's stretches, so that what it shows is the same whatever is around it.
     let total = video_frames + card_frames;
@@ -1176,20 +1025,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // The stretches that are shown: those of the lead first, then those of the clip. A window of the video is cut from each on its own clock.
     let (shown_lead, shown_clip) = match window {
         Some(window) => (
-            within(
-                lead_all,
-                Window {
-                    from: window.from.min(lead_frames),
-                    to: window.to.min(lead_frames),
-                },
-            ),
-            within(
-                all,
-                Window {
-                    from: (window.from - lead_frames).max(0),
-                    to: (window.to - lead_frames).max(0),
-                },
-            ),
+            within(lead_all, Window { from: window.from.min(lead_frames), to: window.to.min(lead_frames) }),
+            within(all, Window { from: (window.from - lead_frames).max(0), to: (window.to - lead_frames).max(0) }),
         ),
         None => (lead_all, all),
     };
@@ -1207,23 +1044,11 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // clip from the first input and the lead from one of its own, put last so that no other input moves. (Read from one place, ffmpeg would hold every
     // frame between the clip's start and the moment, which at 1080 is gigabytes.)
     let two_readings = lead_shown > 0 && lead_shown < shown.len() && stage != Stage::Finish;
-    let main = if two_readings {
-        &shown[lead_shown..]
-    } else {
-        &shown[..]
-    };
+    let main = if two_readings { &shown[lead_shown..] } else { &shown[..] };
     let reading = Reading::new(main[0].first, fps);
-    let last_frame = main
-        .iter()
-        .map(|stretch| stretch.first + stretch.frames)
-        .max()
-        .unwrap_or(0);
+    let last_frame = main.iter().map(|stretch| stretch.first + stretch.frames).max().unwrap_or(0);
     let lead_reading = two_readings.then(|| Reading::new(shown[0].first, fps));
-    let lead_last_frame = shown[..lead_shown]
-        .iter()
-        .map(|stretch| stretch.first + stretch.frames)
-        .max()
-        .unwrap_or(0);
+    let lead_last_frame = shown[..lead_shown].iter().map(|stretch| stretch.first + stretch.frames).max().unwrap_or(0);
     let frames: i64 = match window {
         Some(_) => shown.iter().map(|stretch| stretch.frames).sum(),
         None => total,
@@ -1268,23 +1093,17 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     .filter(|(_, list)| stage != Stage::Base && !list.frames.is_empty());
     // The inputs are the picture, the captions when there are any, the news ticker's strip, the sound when there is any; the end card's picture comes after them,
     // then the pictures that go behind the speaker, and last the picture again for the lead.
-    let sound_input = 1
-        + usize::from(captions.is_some())
-        + usize::from(captions.is_some_and(|(_, list)| list.ticker.is_some()));
+    let sound_input = 1 + usize::from(captions.is_some()) + usize::from(captions.is_some_and(|(_, list)| list.ticker.is_some()));
     let card_input = sound_input + usize::from(wanted.sound.is_some());
     let card_image = card_image.filter(|_| window.is_none());
     let behind_input = card_input + usize::from(card_image.is_some() && tail.is_some());
-    let lead_input =
-        behind_input + usize::from(captions.is_some_and(|(_, list)| !list.behind.is_empty()));
+    let lead_input = behind_input + usize::from(captions.is_some_and(|(_, list)| !list.behind.is_empty()));
     let mut graph: Vec<String> = Vec::new();
     // One reading of the picture file as many branches as stretches: the lead's from its own reading when there are two.
     let mut branches = |input: String, from: usize, to: usize| match to - from {
         0 => {}
         1 => graph.push(format!("[{input}]null[v{from}]")),
-        many => graph.push(format!(
-            "[{input}]split={many}{}",
-            (from..to).map(|n| format!("[v{n}]")).collect::<String>()
-        )),
+        many => graph.push(format!("[{input}]split={many}{}", (from..to).map(|n| format!("[v{n}]")).collect::<String>())),
     };
     if two_readings {
         branches("0:v".into(), lead_shown, count);
@@ -1315,20 +1134,13 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         };
         // The source picture of the stretch: the show's own logos patched over (`u`), then the 18+ parts blurred (`w`), whichever the stretch has.
         let blurred = mature_blur(n, stretch, wanted);
-        let covered = patches(
-            n,
-            stretch,
-            wanted,
-            if blurred.is_some() { "w" } else { "t" },
-        );
+        let covered = patches(n, stretch, wanted, if blurred.is_some() { "w" } else { "t" });
         let first = match (covered.is_empty(), blurred.is_some()) {
             (false, _) => 'u',
             (true, true) => 'w',
             (true, false) => 't',
         };
-        graph.push(format!(
-            "[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[{first}{n}]"
-        ));
+        graph.push(format!("[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[{first}{n}]"));
         graph.extend(covered);
         let split = blurred.as_ref().is_some_and(|blurred| blurred.split);
         graph.extend(blurred.into_iter().flat_map(|blurred| blurred.graph));
@@ -1375,17 +1187,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let opens = opening
         .as_ref()
         .filter(|_| stage != Stage::Base)
-        .and_then(|(open, area)| {
-            reveal::opening(
-                open,
-                *area,
-                canvas,
-                frames,
-                clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()),
-                "raw",
-                opened,
-            )
-        });
+        .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
     // The moves at the cuts are drawn on the picture after its effects, before it is opened and the captions go over it; the dip goes over the captions too.
     let cut_frame = cuts::Frame {
@@ -1396,14 +1198,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         frames: frames.min(video_frames - offset),
     };
     let cut_move = cut_move.filter(|_| stage != Stage::Base);
-    let cut_graph =
-        cut_move.and_then(|kind| cuts::picture(kind, &cut_frames, cut_frame, "cut", joined_into));
+    let cut_graph = cut_move.and_then(|kind| cuts::picture(kind, &cut_frames, cut_frame, "cut", joined_into));
     let dip = cut_move.and_then(|kind| cuts::over_all(kind, &cut_frames, cut_frame));
-    let joined_into = if cut_graph.is_some() {
-        "cut"
-    } else {
-        joined_into
-    };
+    let joined_into = if cut_graph.is_some() { "cut" } else { joined_into };
     let join = if count == 1 {
         String::new()
     } else {
@@ -1424,13 +1221,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // moves the words with the room they stand in. With pictures for behind the speaker and no matte to stand them behind (it has gone since they were
     // drawn), they are laid on the picture all the same, under the others, and nobody is put back over them.
     let behind = captions.filter(|(_, list)| !list.behind.is_empty());
-    let cutout = clip
-        .recipe
-        .as_ref()
-        .and_then(|recipe| recipe.cutout.as_ref());
-    let stands = wanted
-        .matte
-        .filter(|_| stage != Stage::Base && (cutout.is_some() || behind.is_some()));
+    let cutout = clip.recipe.as_ref().and_then(|recipe| recipe.cutout.as_ref());
+    let stands = wanted.matte.filter(|_| stage != Stage::Base && (cutout.is_some() || behind.is_some()));
     let composed = stands.is_some() || behind.is_some();
     graph.push(format!(
         "{source}fps={},format=yuv420p{}[{}]",
@@ -1454,15 +1246,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         // weighted by their opacity, so that the edge of a letter does not take on the black of the clear pixels around it.
         let drawn_at = canvas.drawn_at;
         let same_width = drawn_at == wanted.size.width();
-        let resize = if same_width {
-            String::new()
-        } else {
-            weighted_scale(&format!(
-                "{}:{}",
-                wanted.size.width(),
-                wanted.size.frame_height(clip.shape())
-            ))
-        };
+        let resize = if same_width { String::new() } else { weighted_scale(&format!("{}:{}", wanted.size.width(), wanted.size.frame_height(clip.shape()))) };
         // The colours are converted before `fps`, which repeats pictures to every frame: there are a few hundred different pictures and thousands of frames.
         graph.push(format!("[{CAPTIONS_INPUT}:v]{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p,fps={}[cap]", matrix(&picture.colour), picture.fps_text()));
         // The news ticker slides along under the captions, which are drawn with a hole where it goes.
@@ -1471,18 +1255,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             let from = window.map_or(0, |window| window.from);
             // The strip is scaled by the same share as the pictures (not to the size of the frame, as they are).
             let share = f64::from(wanted.size.width()) / f64::from(drawn_at);
-            let shrink = if same_width {
-                String::new()
-            } else {
-                weighted_scale(&format!(
-                    "trunc(iw*{share:.6}/2)*2:trunc(ih*{share:.6}/2)*2"
-                ))
-            };
+            let shrink = if same_width { String::new() } else { weighted_scale(&format!("trunc(iw*{share:.6}/2)*2:trunc(ih*{share:.6}/2)*2")) };
             graph.push(format!("[{STRIP_INPUT}:v]{shrink}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[strip]", matrix(&picture.colour)));
-            graph.push(format!(
-                "[base][strip]{}[ticked]",
-                ticker_overlay(strip, fps, from, factor)
-            ));
+            graph.push(format!("[base][strip]{}[ticked]", ticker_overlay(strip, fps, from, factor)));
             ticker_file = Some(folder.join(&strip.file));
             "ticked"
         } else {
@@ -1496,10 +1271,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let Some(bar) = &fx.bar {
         graph.push(format!("[{finished}]{}[track]", bar.track));
         graph.push(bar.source.clone());
-        graph.push(format!(
-            "[track][bar]{},format=yuv420p[{last}]",
-            bar.overlay
-        ));
+        graph.push(format!("[track][bar]{},format=yuv420p[{last}]", bar.overlay));
     }
     if composed {
         let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
@@ -1508,48 +1280,20 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             // The matte laid out as the picture is, and (for a line round the speaker, or a darker room behind them) where the pictures themselves are on
             // the frame: neither the line nor the dark may reach past a picture's own edges.
             let dim = cutout.map_or(0.0, |cutout| cutout.dim);
-            let laid = standing(
-                &shown,
-                lead.map(|lead| MatteLead {
-                    shown: lead_shown,
-                    at: lead.at,
-                    frames: lead.span.count,
-                }),
-                offset,
-                wanted,
-                matte,
-                seconds,
-            )?;
+            let laid = standing(&shown, lead.map(|lead| MatteLead { shown: lead_shown, at: lead.at, frames: lead.span.count }), offset, wanted, matte, seconds)?;
             graph.extend(laid.graph);
             graph.push("[laid]split=2[lb][lp]".into());
             // Everything the line and the dark are made of comes from the matte's own frames (a copy of them painted one colour, a copy with the pictures'
             // boxes drawn on it), never from a source that makes pictures by itself: such a source runs on after the clip's last frame and fills the
             // memory with what nobody takes (seen: two gigabytes in a quarter of a second, and the job killed).
-            graph.push(if cutout.is_some() {
-                "[mat]split=3[mat0][mat1][mat2]".to_string()
-            } else {
-                "[mat]null[mat0]".to_string()
-            });
+            graph.push(if cutout.is_some() { "[mat]split=3[mat0][mat1][mat2]".to_string() } else { "[mat]null[mat0]".to_string() });
             graph.push("[lp][mat0]alphamerge[person]".into());
             under = "lb".into();
             if cutout.is_some() {
                 let both = dim > 0.0;
-                graph.push(format!(
-                    "[mat2]{}{}",
-                    laid.area,
-                    if both {
-                        ",split=2[area0][area1]"
-                    } else {
-                        "[area0]"
-                    }
-                ));
+                graph.push(format!("[mat2]{}{}", laid.area, if both { ",split=2[area0][area1]" } else { "[area0]" }));
                 // The line: the speaker's shape made a little fatter, kept to the pictures.
-                graph.push(format!(
-                    "[mat1]gblur=sigma={:.2},lutyuv=y='clip((val-{})*{},0,255)'[fat0]",
-                    OUTLINE * OUTLINE_BLUR * wanted.size.scale(),
-                    OUTLINE_CURVE.0,
-                    OUTLINE_CURVE.1
-                ));
+                graph.push(format!("[mat1]gblur=sigma={:.2},lutyuv=y='clip((val-{})*{},0,255)'[fat0]", OUTLINE * OUTLINE_BLUR * wanted.size.scale(), OUTLINE_CURVE.0, OUTLINE_CURVE.1));
                 graph.push("[fat0][area0]blend=all_mode=multiply,split=2[fat][inked]".into());
                 // What is behind the speaker is made darker: the pictures only (not the background round them), and only where there is a speaker to stand out.
                 if both {
@@ -1564,54 +1308,29 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         }
         if let Some((folder, list)) = behind {
             let drawn_at = canvas.drawn_at;
-            let resize = if drawn_at == width {
-                String::new()
-            } else {
-                weighted_scale(&format!("{width}:{height}"))
-            };
+            let resize = if drawn_at == width { String::new() } else { weighted_scale(&format!("{width}:{height}")) };
             graph.push(format!("[{behind_input}:v]{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p,fps={}[capb]", matrix(&picture.colour), picture.fps_text()));
-            graph.push(format!(
-                "[{under}][capb]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[worded]"
-            ));
+            graph.push(format!("[{under}][capb]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[worded]"));
             under = "worded".into();
             behind_text = Some(caption_listing(folder, &list.behind)?);
         }
         if let (Some(cutout), Some(_)) = (cutout, stands) {
             // The line round the speaker: their shape made a little fatter, in the line's colour, under the speaker.
-            graph.push(format!(
-                "[inked]{}[ink]",
-                painted(&format!("0x{}", cutout.outline.trim_start_matches('#')))
-            ));
+            graph.push(format!("[inked]{}[ink]", painted(&format!("0x{}", cutout.outline.trim_start_matches('#')))));
             graph.push("[ink][fat]alphamerge[line]".into());
-            graph.push(format!(
-                "[{under}][line]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[lined]"
-            ));
+            graph.push(format!("[{under}][line]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[lined]"));
             under = "lined".into();
         }
-        let after = if stands.is_some() {
-            format!("[{under}][person]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p")
-        } else {
-            format!("[{under}]null")
-        };
+        let after = if stands.is_some() { format!("[{under}][person]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p") } else { format!("[{under}]null") };
         graph.push(format!("{after}{effects_chain}[{joined_into}]"));
     }
     if let Some(tail) = &tail {
-        graph.extend(reveal::finish(
-            tail,
-            canvas,
-            "comp",
-            "vout",
-            card_image.as_ref().map(|_| card_input),
-            matrix(&picture.colour),
-        ));
+        graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
     }
 
     // The dip is black over everything the clip shows (the captions, the progress bar, an opening): it is the last filter of the picture.
     if let Some(dip) = dip {
-        let last_line = graph
-            .iter_mut()
-            .rfind(|line| line.ends_with("[vout]"))
-            .expect("the graph ends in the output");
+        let last_line = graph.iter_mut().rfind(|line| line.ends_with("[vout]")).expect("the graph ends in the output");
         last_line.truncate(last_line.len() - "[vout]".len());
         last_line.push_str("[dipped]");
         graph.push(format!("[dipped]{dip}[vout]"));
@@ -1653,36 +1372,24 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         args.extend(looped_still(image, &fps_text, fps, tail.card_frames()));
     }
     if behind_text.is_some() {
-        args.extend([
-            "-f".into(),
-            "concat".into(),
-            "-safe".into(),
-            "0".into(),
-            "-i".into(),
-            behind_listing(wanted.listing_path).display().to_string(),
-        ]);
+        args.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), behind_listing(wanted.listing_path).display().to_string()]);
     }
     if let Some(lead_reading) = &lead_reading {
         // The lead's own reading of the picture file.
         if let Some(seek) = lead_reading.seek {
             args.extend(["-ss".into(), format!("{seek:.6}")]);
         }
-        args.extend([
-            "-t".into(),
-            format!(
-                "{:.6}",
-                (lead_last_frame - lead_reading.base + 2) as f64 / fps
-            ),
-            "-i".into(),
-            picture.file.display().to_string(),
-        ]);
+        args.extend(["-t".into(), format!("{:.6}", (lead_last_frame - lead_reading.base + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
     }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
     args.extend(["-map".into(), "[vout]".into()]);
     if wanted.sound.is_some() {
-        args.extend(["-map".into(), format!("{sound_input}:a")]);
+        args.extend([
+            "-map".into(),
+            format!("{sound_input}:a"),
+        ]);
     }
     args.extend(encoder_args(wanted, settings));
     // The sound is as long as the clip: after it the end card is silent.
@@ -1744,17 +1451,12 @@ fn poor_on_video(poor: &[(f64, f64)], at: f64, lead: f64) -> Vec<(f64, f64)> {
         .map(|(from, to)| (from.max(at), to.min(at + lead)))
         .filter(|(from, to)| to > from)
         .map(|(from, to)| (from - at, to - at));
-    in_lead
-        .chain(poor.iter().map(|(from, to)| (from + lead, to + lead)))
-        .collect()
+    in_lead.chain(poor.iter().map(|(from, to)| (from + lead, to + lead))).collect()
 }
 
 /// Each piece of a stretch's layout, by its name: where it is cut from (pixels of the video, closer for a zoom) and where it goes on the frame, in the order
 /// they are laid on it. The one place that says so: the picture and the clip's matte are both laid out from it, so they cannot drift apart.
-fn crops_at(
-    stretch: &Stretch,
-    wanted: &Wanted,
-) -> Result<Vec<(&'static str, Rect, (u32, u32, u32, u32))>> {
+fn crops_at(stretch: &Stretch, wanted: &Wanted) -> Result<Vec<(&'static str, Rect, (u32, u32, u32, u32))>> {
     let clip = wanted.clip;
     let part = &clip.parts[stretch.part];
     let layout = part.layout.as_str();
@@ -1769,18 +1471,8 @@ fn crops_at(
             let mut crop = crop_of(part, clip, name)?;
             if layout == SPEAKER_FOCUS && *name == "picture" && stretch.zoom > 1.0 {
                 let video = (f64::from(clip.video.width), f64::from(clip.video.height));
-                let closer = zoomed(
-                    &Area::from(crop),
-                    &Area::from(crop_of(part, clip, "focus")?),
-                    stretch.zoom,
-                    video,
-                );
-                crop = Rect {
-                    x: closer.x as u32,
-                    y: closer.y as u32,
-                    width: closer.width as u32,
-                    height: closer.height as u32,
-                };
+                let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, video);
+                crop = Rect { x: closer.x as u32, y: closer.y as u32, width: closer.width as u32, height: closer.height as u32 };
             }
             Ok((*name, crop, placement(clip, layout, name, wanted.size)?))
         })
@@ -1832,19 +1524,11 @@ struct Run<'a> {
 /// it, whereas ffmpeg reads an input ahead of what is used and would hold a whole clip of laid-out mattes in memory (seen: a gigabyte and a half, and
 /// a Mac brought to its knees). A frame of the file keeps its own time wherever reading starts, so each stretch is cut by the clip's own frame numbers.
 /// The lead is read from a source of its own for the same reason as the picture is: it is later in the file than the clip's start.
-fn standing(
-    shown: &[Stretch],
-    lead: Option<MatteLead>,
-    offset: i64,
-    wanted: &Wanted,
-    matte: Standing,
-    seconds: f64,
-) -> Result<Laid> {
+fn standing(shown: &[Stretch], lead: Option<MatteLead>, offset: i64, wanted: &Wanted, matte: Standing, seconds: f64) -> Result<Laid> {
     let clip = wanted.clip;
     let fps = wanted.picture.fps_value();
     let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
-    let (lead_shown, lead_at, lead_frames) =
-        lead.map_or((0, 0, 0), |lead| (lead.shown, lead.at, lead.frames));
+    let (lead_shown, lead_at, lead_frames) = lead.map_or((0, 0, 0), |lead| (lead.shown, lead.at, lead.frames));
     // The stretches as frames of the matte. One of a single frame goes with the stretch before it (`concat` cannot hold it: see `build`): its matte is laid
     // out as its neighbour's for that one frame. The clip's first stretch has none before it in its own reading (the lead's last is read from the matte
     // elsewhere), so it goes with the one after it, as the first stretch of any job does.
@@ -1854,35 +1538,19 @@ fn standing(
         let in_lead = n < lead_shown;
         match runs.last_mut() {
             Some(last) if stretch.frames == 1 && last.in_lead == in_lead => last.frames += 1,
-            _ => runs.push(Run {
-                matte: if in_lead {
-                    lead_at + at
-                } else {
-                    at - lead_frames
-                },
-                video: at,
-                frames: stretch.frames,
-                stretch,
-                in_lead,
-            }),
+            _ => runs.push(Run { matte: if in_lead { lead_at + at } else { at - lead_frames }, video: at, frames: stretch.frames, stretch, in_lead }),
         }
         at += stretch.frames;
     }
     if let Some(alone) = runs.iter().position(|run| run.frames == 1) {
-        if runs
-            .get(alone + 1)
-            .is_some_and(|next| next.in_lead == runs[alone].in_lead)
-        {
+        if runs.get(alone + 1).is_some_and(|next| next.in_lead == runs[alone].in_lead) {
             let (matte, video) = (runs[alone].matte, runs[alone].video);
             let next = &mut runs[alone + 1];
             (next.matte, next.video, next.frames) = (matte, video, next.frames + 1);
             runs.remove(alone);
         }
     }
-    let scale = (
-        f64::from(matte.width) / f64::from(clip.video.width.max(1)),
-        f64::from(matte.height) / f64::from(clip.video.height.max(1)),
-    );
+    let scale = (f64::from(matte.width) / f64::from(clip.video.width.max(1)), f64::from(matte.height) / f64::from(clip.video.height.max(1)));
     let cut = |rect: Rect| {
         let x = ((f64::from(rect.x) * scale.0).floor() as u32).min(matte.width.saturating_sub(2));
         let y = ((f64::from(rect.y) * scale.1).floor() as u32).min(matte.height.saturating_sub(2));
@@ -1890,12 +1558,7 @@ fn standing(
         let h = ((f64::from(rect.height) * scale.1).round() as u32).clamp(2, matte.height - y);
         format!("crop={w}:{h}:{x}:{y}")
     };
-    let made = format!(
-        "gblur=sigma={:.2},lutyuv=y='clip((val-{})*{},0,255)'",
-        FEATHER * wanted.size.scale(),
-        CURVE.0,
-        CURVE.1
-    );
+    let made = format!("gblur=sigma={:.2},lutyuv=y='clip((val-{})*{},0,255)'", FEATHER * wanted.size.scale(), CURVE.0, CURVE.1);
     let mut graph = Vec::new();
     let mut boxes = Vec::new();
     let count = runs.len();
@@ -1908,113 +1571,46 @@ fn standing(
     let mut sources = Vec::new();
     for in_lead in [true, false] {
         let group: Vec<usize> = (0..count).filter(|n| runs[*n].in_lead == in_lead).collect();
-        let Some(first) = group.first().map(|n| &runs[*n]) else {
-            continue;
-        };
+        let Some(first) = group.first().map(|n| &runs[*n]) else { continue };
         let total: i64 = group.iter().map(|n| runs[*n].frames).sum();
         let seek = (edge(first.matte) - MATTE_LEAD).max(0.0);
-        let read = format!(
-            "movie=filename={filename}:seek_point={seek:.3},{}",
-            bound::end_frames(total + (fps * (1.0 + MATTE_LEAD)).ceil() as i64 + 2)
-        );
+        let read = format!("movie=filename={filename}:seek_point={seek:.3},{}", bound::end_frames(total + (fps * (1.0 + MATTE_LEAD)).ceil() as i64 + 2));
         let labels: String = group.iter().map(|n| format!("[mv{n}]")).collect();
-        sources.push(if group.len() > 1 {
-            format!("{read},split={}{labels}", group.len())
-        } else {
-            format!("{read}{labels}")
-        });
+        sources.push(if group.len() > 1 { format!("{read},split={}{labels}", group.len()) } else { format!("{read}{labels}") });
     }
     graph.extend(sources);
     for (n, run) in runs.iter().enumerate() {
         let (from, frames, stretch) = (run.matte, run.frames, run.stretch);
         let source = format!("[mv{n}]");
-        let trim = format!(
-            "trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,format=gray",
-            edge(from).max(0.0),
-            edge(from + frames)
-        );
+        let trim = format!("trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,format=gray", edge(from).max(0.0), edge(from + frames));
         let pieces = crops_at(stretch, wanted)?;
-        let sized =
-            |(_, _, w, h): (u32, u32, u32, u32)| format!("scale={w}:{h}:flags=bilinear,{made}");
-        let on_frame = |(x, y, _, _): (u32, u32, u32, u32)| {
-            format!("pad={width}:{height}:{x}:{y}:color=black")
-        };
+        let sized = |(_, _, w, h): (u32, u32, u32, u32)| format!("scale={w}:{h}:flags=bilinear,{made}");
+        let on_frame = |(x, y, _, _): (u32, u32, u32, u32)| format!("pad={width}:{height}:{x}:{y}:color=black");
         match &pieces[..] {
-            [(_, crop, at)] => graph.push(format!(
-                "{source}{trim},{},{},{},setsar=1[ms{n}]",
-                cut(*crop),
-                sized(*at),
-                on_frame(*at)
-            )),
+            [(_, crop, at)] => graph.push(format!("{source}{trim},{},{},{},setsar=1[ms{n}]", cut(*crop), sized(*at), on_frame(*at))),
             pieces => {
-                graph.push(format!(
-                    "{source}{trim},split={}{}",
-                    pieces.len(),
-                    (0..pieces.len())
-                        .map(|p| format!("[mp{n}_{p}]"))
-                        .collect::<String>()
-                ));
+                graph.push(format!("{source}{trim},split={}{}", pieces.len(), (0..pieces.len()).map(|p| format!("[mp{n}_{p}]")).collect::<String>()));
                 for (p, (_, crop, at)) in pieces.iter().enumerate() {
                     if p == 0 {
-                        graph.push(format!(
-                            "[mp{n}_0]{},{},{}[mq{n}_0]",
-                            cut(*crop),
-                            sized(*at),
-                            on_frame(*at)
-                        ));
+                        graph.push(format!("[mp{n}_0]{},{},{}[mq{n}_0]", cut(*crop), sized(*at), on_frame(*at)));
                     } else {
-                        graph.push(format!(
-                            "[mp{n}_{p}]{},{}[mr{n}_{p}]",
-                            cut(*crop),
-                            sized(*at)
-                        ));
-                        let out = if p + 1 == pieces.len() {
-                            format!(",setsar=1[ms{n}]")
-                        } else {
-                            format!("[mq{n}_{p}]")
-                        };
-                        graph.push(format!(
-                            "[mq{n}_{}][mr{n}_{p}]overlay={}:{}{out}",
-                            p - 1,
-                            at.0,
-                            at.1
-                        ));
+                        graph.push(format!("[mp{n}_{p}]{},{}[mr{n}_{p}]", cut(*crop), sized(*at)));
+                        let out = if p + 1 == pieces.len() { format!(",setsar=1[ms{n}]") } else { format!("[mq{n}_{p}]") };
+                        graph.push(format!("[mq{n}_{}][mr{n}_{p}]overlay={}:{}{out}", p - 1, at.0, at.1));
                     }
                 }
             }
         }
         // Where the pictures of the stretch are, on its frames (a frame is at its number over the rate: half a frame either way takes it and no other).
-        let (start, end) = (
-            (run.video - offset) as f64 / fps - half,
-            (run.video + frames - offset) as f64 / fps - half,
-        );
+        let (start, end) = ((run.video - offset) as f64 / fps - half, (run.video + frames - offset) as f64 / fps - half);
         boxes.extend(pieces.iter().map(|(_, _, (x, y, w, h))| format!("drawbox=x={x}:y={y}:w={w}:h={h}:color=white:t=fill:enable='between(t,{:.4},{:.4})'", start.max(0.0), end - 0.0001)));
     }
     let joined: String = (0..count).map(|n| format!("[ms{n}]")).collect();
-    let join = if count > 1 {
-        format!("concat=n={count}:v=1:a=0,")
-    } else {
-        String::new()
-    };
-    let poor = poor_in(
-        &poor_on_video(matte.poor, lead_at as f64 / fps, lead_frames as f64 / fps),
-        offset as f64 / fps,
-        seconds,
-        fps,
-    );
-    let blank = if poor.is_empty() {
-        String::new()
-    } else {
-        format!(",lutyuv=y=0:enable='{poor}'")
-    };
-    graph.push(format!(
-        "{joined}{join}fps={},format=gray{blank}[mat]",
-        wanted.picture.fps_text()
-    ));
-    let area = format!(
-        "lutyuv=y=0,format=yuv420p,{},format=gray,lutyuv=y='gte(val,128)*255'{blank}",
-        boxes.join(",")
-    );
+    let join = if count > 1 { format!("concat=n={count}:v=1:a=0,") } else { String::new() };
+    let poor = poor_in(&poor_on_video(matte.poor, lead_at as f64 / fps, lead_frames as f64 / fps), offset as f64 / fps, seconds, fps);
+    let blank = if poor.is_empty() { String::new() } else { format!(",lutyuv=y=0:enable='{poor}'") };
+    graph.push(format!("{joined}{join}fps={},format=gray{blank}[mat]", wanted.picture.fps_text()));
+    let area = format!("lutyuv=y=0,format=yuv420p,{},format=gray,lutyuv=y='gte(val,128)*255'{blank}", boxes.join(","));
     Ok(Laid { graph, area })
 }
 
@@ -2056,12 +1652,7 @@ fn card_job(
     graph.push("[voutc]null[vout]".into());
     let mut args = job_header();
     if let Some(image) = image {
-        args.extend(looped_still(
-            image,
-            canvas.fps_text,
-            fps,
-            tail.card_frames(),
-        ));
+        args.extend(looped_still(image, canvas.fps_text, fps, tail.card_frames()));
     }
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
@@ -2092,20 +1683,12 @@ fn finishing(
     canvas: reveal::Canvas,
     seconds: f64,
     leading: bool,
-) -> Result<(
-    Option<(Opening, reveal::Area)>,
-    Option<reveal::Tail>,
-    Option<std::path::PathBuf>,
-)> {
+) -> Result<(Option<(Opening, reveal::Area)>, Option<reveal::Tail>, Option<std::path::PathBuf>)> {
     let clip = wanted.clip;
     let Some(recipe) = &clip.recipe else {
         return Ok((None, None, None));
     };
-    let opening = recipe
-        .opening
-        .clone()
-        .filter(|open| !leaves_out(open, leading))
-        .map(|open| (open, reveal_area(clip, wanted.size)));
+    let opening = recipe.opening.clone().filter(|open| !leaves_out(open, leading)).map(|open| (open, reveal_area(clip, wanted.size)));
     let fade_up = recipe
         .opening
         .as_ref()
@@ -2121,11 +1704,7 @@ fn finishing(
                     if !path.is_file() {
                         return Err(Problem::new(
                             Code::BadInput,
-                            format!(
-                                "The logo for the end card of {} is not there: {}.",
-                                clip.id,
-                                path.display()
-                            ),
+                            format!("The logo for the end card of {} is not there: {}.", clip.id, path.display()),
                         )
                         .fix("Pick the logo again.")
                         .about(clip.id.clone())
@@ -2134,28 +1713,18 @@ fn finishing(
                     Some(reveal::Content::Logo(path))
                 }
                 (None, Some(_)) => {
-                    let named = wanted.captions.and_then(|(folder, list)| {
-                        list.endcard.as_ref().map(|name| folder.join(name))
-                    });
+                    let named = wanted.captions.and_then(|(folder, list)| list.endcard.as_ref().map(|name| folder.join(name)));
                     let path = named.filter(|path| path.is_file()).ok_or_else(|| {
-                        Problem::new(
-                            Code::NoCaptions,
-                            format!(
-                                "The end card of {} has text that has not been drawn.",
-                                clip.id
-                            ),
-                        )
-                        .fix("Draw the captions again.")
-                        .about(clip.id.clone())
+                        Problem::new(Code::NoCaptions, format!("The end card of {} has text that has not been drawn.", clip.id))
+                            .fix("Draw the captions again.")
+                            .about(clip.id.clone())
                     })?;
                     Some(reveal::Content::Text(path))
                 }
                 (None, None) => None,
             };
             image = match &content {
-                Some(reveal::Content::Logo(path) | reveal::Content::Text(path)) => {
-                    Some(path.clone())
-                }
+                Some(reveal::Content::Logo(path) | reveal::Content::Text(path)) => Some(path.clone()),
                 None => None,
             };
             Some((card, content))
@@ -2168,18 +1737,9 @@ fn finishing(
 /// The rectangle of the frame a slide at a cut stays inside: the picture's, when every part of the clip shows one picture in the same place; else the whole frame.
 fn slide_area(clip: &ClipFile, size: Size) -> reveal::Area {
     let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
-    let mut places = clip
-        .parts
-        .iter()
-        .map(|part| placement(clip, &part.layout, "picture", size).ok());
+    let mut places = clip.parts.iter().map(|part| placement(clip, &part.layout, "picture", size).ok());
     match places.next().flatten() {
-        Some(first)
-            if places.all(|place| place == Some(first))
-                && first.0 + first.2 <= whole.2
-                && first.1 + first.3 <= whole.3 =>
-        {
-            first
-        }
+        Some(first) if places.all(|place| place == Some(first)) && first.0 + first.2 <= whole.2 && first.1 + first.3 <= whole.3 => first,
         _ => whole,
     }
 }
@@ -2200,10 +1760,7 @@ fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
 /// gone `round(n * speed / fps)` pixels, as many as the captions program counts, round to the start when the text has gone by once. `factor` is the frame's width
 /// over 1080. The strip is laid on at a position of even pixels, which is what the picture's colours allow.
 fn ticker_overlay(strip: &TickerStrip, fps: f64, from: i64, factor: f64) -> String {
-    let moved = format!(
-        "round((round(t*{fps:.6})+{from})*{:.6}/{fps:.6})",
-        strip.speed
-    );
+    let moved = format!("round((round(t*{fps:.6})+{from})*{:.6}/{fps:.6})", strip.speed);
     format!(
         "overlay=x='-mod({moved},{:.6})*{factor:.6}':y={:.0}:eval=frame:eof_action=repeat:format=yuv420",
         strip.period,
@@ -2321,11 +1878,7 @@ mod tests {
             listing_path: Path::new("/tmp/list.txt"),
             mode,
             size: Size::default(),
-            encoders: Encoders {
-                x264: true,
-                videotoolbox: true,
-                hevc_videotoolbox: true,
-            },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         }
     }
 
@@ -2474,56 +2027,26 @@ mod tests {
     }
 
     #[test]
-    fn without_the_macs_hardware_encoder_a_preview_is_made_with_x264_and_without_either_with_mpeg4()
-    {
+    fn without_the_macs_hardware_encoder_a_preview_is_made_with_x264_and_without_either_with_mpeg4() {
         let (clip, picture) = (planned(), picture());
-        let arg = |plan: &Plan, name: &str| {
-            plan.args
-                .iter()
-                .position(|item| item == name)
-                .map(|at| plan.args[at + 1].clone())
-        };
+        let arg = |plan: &Plan, name: &str| plan.args.iter().position(|item| item == name).map(|at| plan.args[at + 1].clone());
         let mut elsewhere = wanted(&clip, &picture, Mode::Preview);
-        elsewhere.encoders = Encoders {
-            x264: true,
-            videotoolbox: false,
-            hevc_videotoolbox: false,
-        };
+        elsewhere.encoders = Encoders { x264: true, videotoolbox: false, hevc_videotoolbox: false };
         let plan = build(&elsewhere, &settings()).unwrap();
         assert_eq!(arg(&plan, "-c:v").as_deref(), Some("libx264"));
-        assert!(
-            !plan
-                .args
-                .iter()
-                .any(|item| item.contains("videotoolbox") || item == "-allow_sw"),
-            "{:?}",
-            plan.args
-        );
+        assert!(!plan.args.iter().any(|item| item.contains("videotoolbox") || item == "-allow_sw"), "{:?}", plan.args);
         assert_eq!(arg(&plan, "-tag:v").as_deref(), Some("avc1"));
         for mode in [Mode::Draft, Mode::Final] {
             let mut other = wanted(&clip, &picture, mode);
             other.encoders = elsewhere.encoders;
-            assert_eq!(
-                arg(&build(&other, &settings()).unwrap(), "-c:v").as_deref(),
-                Some("libx264"),
-                "{mode:?}"
-            );
+            assert_eq!(arg(&build(&other, &settings()).unwrap(), "-c:v").as_deref(), Some("libx264"), "{mode:?}");
         }
         for mode in [Mode::Preview, Mode::Draft, Mode::Final] {
             let mut bare = wanted(&clip, &picture, mode);
-            bare.encoders = Encoders {
-                x264: false,
-                videotoolbox: false,
-                hevc_videotoolbox: false,
-            };
+            bare.encoders = Encoders { x264: false, videotoolbox: false, hevc_videotoolbox: false };
             let plan = build(&bare, &settings()).unwrap();
             assert_eq!(arg(&plan, "-c:v").as_deref(), Some("mpeg4"), "{mode:?}");
-            assert!(
-                !plan.args.contains(&"-tag:v".to_string())
-                    && !plan.args.contains(&"-profile:v".to_string()),
-                "{:?}",
-                plan.args
-            );
+            assert!(!plan.args.contains(&"-tag:v".to_string()) && !plan.args.contains(&"-profile:v".to_string()), "{:?}", plan.args);
         }
     }
 
@@ -2562,8 +2085,8 @@ mod tests {
             ],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c/it's"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -2591,8 +2114,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_at_the_cuts_is_drawn_on_the_joined_picture_and_a_clip_without_one_has_the_same_graph_as_ever(
-    ) {
+    fn a_move_at_the_cuts_is_drawn_on_the_joined_picture_and_a_clip_without_one_has_the_same_graph_as_ever() {
         let picture = picture();
         let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
         let graph_with = |cuts: &str, stage: Stage| {
@@ -2609,11 +2131,7 @@ mod tests {
         assert!(dissolve.contains("fps=25/1,format=yuv420p[cut];[cut]split[cuta][cutb];[cutb]tmix=frames=3[cutm];[cuta][cutm]overlay=enable='between(t,0.50000,0.58000)+between(t,2.26000,2.34000)'"), "{dissolve}");
         assert!(dissolve.ends_with("format=yuv420p[vout]"), "{dissolve}");
         let (slide, _) = graph_with("slide", Stage::Whole);
-        assert!(
-            slide.contains("[cutb]tpad=start=2:start_mode=clone[cutz]")
-                && slide.contains("shortest=1"),
-            "{slide}"
-        );
+        assert!(slide.contains("[cutb]tpad=start=2:start_mode=clone[cutz]") && slide.contains("shortest=1"), "{slide}");
         let (dip, _) = graph_with("dip", Stage::Whole);
         assert!(dip.ends_with("fps=25/1,format=yuv420p[dipped];[dipped]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(t,0.50000,0.54000)+between(t,2.26000,2.30000)'[vout]"), "{dip}");
         // The light leak is drawn with the captions, and the picture alone (the base of a draft's piece) has no move on it: both are the graph of a clip with hard cuts.
@@ -2622,78 +2140,33 @@ mod tests {
         let base = |cuts: &str| graph_with(cuts, Stage::Base).0;
         assert_eq!(base("dissolve"), base("leak"));
         // Made from the base, the move is there.
-        assert!(graph_with("slide", Stage::Finish)
-            .0
-            .contains("tpad=start=2"));
+        assert!(graph_with("slide", Stage::Finish).0.contains("tpad=start=2"));
         // With captions the dip goes over them.
         let folder = crate::process::scratch("plan-dip");
         std::fs::write(folder.join("0000.png"), b"x").unwrap();
-        let list = CaptionList {
-            frames: vec![CaptionFrame {
-                start: 0.0,
-                end: 3.0,
-                file: "0000.png".into(),
-            }],
-            ..Default::default()
-        };
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 3.0, file: "0000.png".into() }], ..Default::default() };
         // With captions, a progress bar and an opening the dip is still one filter, the last: black over all of them.
-        let mut clip = with_recipe(
-            json!({"name": "x", "cuts": "dip", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}),
-        );
-        clip.effects.push(crate::clips::Effect::new(
-            crate::clips::EffectKind::ProgressBar,
-            9.88,
-            16.12,
-        ));
+        let mut clip = with_recipe(json!({"name": "x", "cuts": "dip", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
+        clip.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((&folder, &list));
         let over = build(&job, &settings()).unwrap();
         let graph = graph_of(&over);
-        assert!(
-            graph.contains("[bar]")
-                && graph.contains("[cap]overlay=0:0")
-                && graph.contains("[k0]overlay="),
-            "{graph}"
-        );
-        assert_eq!(
-            graph
-                .matches("drawbox=x=0:y=0:w=iw:h=ih:color=black")
-                .count(),
-            1,
-            "{graph}"
-        );
-        assert!(
-            graph
-                .rsplit(';')
-                .next()
-                .unwrap()
-                .starts_with("[dipped]drawbox=")
-                && graph.ends_with("[vout]")
-                && graph.matches("[vout]").count() == 1,
-            "{graph}"
-        );
+        assert!(graph.contains("[bar]") && graph.contains("[cap]overlay=0:0") && graph.contains("[k0]overlay="), "{graph}");
+        assert_eq!(graph.matches("drawbox=x=0:y=0:w=iw:h=ih:color=black").count(), 1, "{graph}");
+        assert!(graph.rsplit(';').next().unwrap().starts_with("[dipped]drawbox=") && graph.ends_with("[vout]") && graph.matches("[vout]").count() == 1, "{graph}");
         // The pieces of a draft that meet at a cut are cut a little after it for a dissolve or a slide, and where they were for a dip.
         let spans = frame_spans(&clip, &picture);
         assert_eq!(held_cuts(&clip, &spans, 25.0), (vec![], 0));
-        assert_eq!(
-            held_cuts(
-                &with_recipe(json!({"name": "x", "cuts": "dissolve"})),
-                &spans,
-                25.0
-            ),
-            (vec![13, 57], 3)
-        );
+        assert_eq!(held_cuts(&with_recipe(json!({"name": "x", "cuts": "dissolve"})), &spans, 25.0), (vec![13, 57], 3));
     }
 
     #[test]
-    fn a_clip_without_a_recipe_has_the_same_graph_as_ever_and_one_with_an_opening_changes_only_the_picture_before_the_captions(
-    ) {
+    fn a_clip_without_a_recipe_has_the_same_graph_as_ever_and_one_with_an_opening_changes_only_the_picture_before_the_captions() {
         let picture = picture();
         let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
         assert!(!graph_of(&plain).contains("color=c=black") && plain.extra_seconds == 0.0);
-        let clip = with_recipe(
-            json!({"name": "x", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}),
-        );
+        let clip = with_recipe(json!({"name": "x", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
         let list = CaptionList {
             width: None,
             frames: vec![CaptionFrame {
@@ -2703,8 +2176,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -2720,25 +2193,14 @@ mod tests {
     #[test]
     fn a_news_ticker_is_one_strip_slid_along_under_the_captions_at_a_whole_pixel_step_a_frame() {
         let picture = picture();
-        let strip = TickerStrip {
-            file: "ticker.png".into(),
-            y: 1524.0,
-            height: 66.0,
-            speed: 180.0,
-            period: 1473.5,
-            fps: 25.0,
-        };
+        let strip = TickerStrip { file: "ticker.png".into(), y: 1524.0, height: 66.0, speed: 180.0, period: 1473.5, fps: 25.0 };
         let list = |ticker| CaptionList {
             width: None,
-            frames: vec![CaptionFrame {
-                start: 0.0,
-                end: 1.0,
-                file: "0000.png".into(),
-            }],
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
             endcard: None,
             ticker,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let (plain, clip) = (list(None), planned());
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &plain));
@@ -2748,26 +2210,13 @@ mod tests {
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
         // The strip is the input after the captions, so the sound is the one after it; the captions go over the strip, which goes over the picture.
-        assert!(
-            plan.args
-                .windows(2)
-                .any(|pair| pair[0] == "-i" && pair[1] == "/c/ticker.png"),
-            "{:?}",
-            plan.args
-        );
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-i" && pair[1] == "/c/ticker.png"), "{:?}", plan.args);
         assert!(graph.contains("[2:v]format=rgba"), "{graph}");
         // It is read once: the overlay keeps it on after it has ended, so it is not looped into a picture for every frame.
-        assert!(
-            !plan.args.iter().any(|arg| arg == "-loop"),
-            "{:?}",
-            plan.args
-        );
+        assert!(!plan.args.iter().any(|arg| arg == "-loop"), "{:?}", plan.args);
         assert!(graph.contains("[base][strip]overlay=x='-mod(round((round(t*25.000000)+0)*180.000000/25.000000),1473.500000)*1.000000':y=1524:eval=frame"), "{graph}");
         assert!(graph.contains("[ticked][cap]overlay=0:0"), "{graph}");
-        assert!(plan
-            .args
-            .windows(2)
-            .any(|pair| pair[0] == "-map" && pair[1] == "3:a"));
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "3:a"));
         // A clip with none is as it always was.
         assert!(!graph_of(&without).contains("strip") && !graph_of(&without).contains("ticked"));
         // A window of the clip starts the count where it starts, and a smaller picture scales the strip by its share and the move by the frame's.
@@ -2777,9 +2226,7 @@ mod tests {
     #[test]
     fn an_end_card_adds_frames_and_a_picture_input_after_the_sound_and_pads_the_sound() {
         let picture = picture();
-        let clip = with_recipe(
-            json!({"name": "x", "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}),
-        );
+        let clip = with_recipe(json!({"name": "x", "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}));
         let list = CaptionList {
             width: None,
             frames: vec![CaptionFrame {
@@ -2789,8 +2236,8 @@ mod tests {
             }],
             endcard: Some("endcard.png".into()),
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let folder = crate::process::scratch("plan-endcard");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
         let mut job = wanted(&clip, &picture, Mode::Final);
@@ -2800,32 +2247,15 @@ mod tests {
         assert_eq!((plan.frames, plan.extra_seconds), (88 + 50, 2.0));
         // Inputs: 0 the picture, 1 the captions, 2 the sound, 3 the card.
         assert!(graph.contains("[3:v]fps=25/1,format=rgba,"), "{graph}");
-        assert!(
-            graph.contains("[comp]fade=t=out:st=3.2200:d=0.3000:color=black"),
-            "{graph}"
-        );
+        assert!(graph.contains("[comp]fade=t=out:st=3.2200:d=0.3000:color=black"), "{graph}");
         assert!(graph.contains("concat=n=2:v=1:a=0[vout]"), "{graph}");
         let at = plan.args.iter().position(|arg| arg == "-loop").unwrap();
         assert_eq!(plan.args[at + 1..at + 3], ["1", "-framerate"]);
-        assert!(plan
-            .args
-            .windows(2)
-            .any(|pair| pair[0] == "-af" && pair[1] == "apad"));
-        assert!(plan
-            .args
-            .windows(2)
-            .any(|pair| pair[0] == "-map" && pair[1] == "2:a"));
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-af" && pair[1] == "apad"));
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "2:a"));
         // The total is the clip and its card.
-        let total = plan
-            .args
-            .windows(2)
-            .find(|pair| pair[0] == "-t")
-            .map(|pair| pair[1].clone());
-        assert!(
-            plan.args.iter().any(|arg| arg == "5.520000"),
-            "{total:?} {:?}",
-            plan.args
-        );
+        let total = plan.args.windows(2).find(|pair| pair[0] == "-t").map(|pair| pair[1].clone());
+        assert!(plan.args.iter().any(|arg| arg == "5.520000"), "{total:?} {:?}", plan.args);
         // Text that was never drawn is a plain problem, and so is a logo that is not there.
         let mut undrawn = wanted(&clip, &picture, Mode::Final);
         let without = CaptionList {
@@ -2833,21 +2263,12 @@ mod tests {
             frames: list.frames.clone(),
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         undrawn.captions = Some((&folder, &without));
-        assert_eq!(
-            Problem::of(&build(&undrawn, &settings()).unwrap_err()).code,
-            Code::NoCaptions
-        );
-        let logo = with_recipe(
-            json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}),
-        );
-        assert_eq!(
-            Problem::of(&build(&wanted(&logo, &picture, Mode::Final), &settings()).unwrap_err())
-                .code,
-            Code::BadInput
-        );
+        assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
+        let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
+        assert_eq!(Problem::of(&build(&wanted(&logo, &picture, Mode::Final), &settings()).unwrap_err()).code, Code::BadInput);
     }
 
     #[test]
@@ -2855,48 +2276,25 @@ mod tests {
         use crate::clips::Patch;
         let mut clip = planned();
         clip.parts[0].layout = FULL_FRAME_ON_BLUR.into();
-        clip.parts[0]
-            .crop
-            .insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
         clip.layout_settings.insert(
             FULL_FRAME_ON_BLUR.into(),
-            serde_json::from_value(
-                json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}}),
-            )
-            .unwrap(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}})).unwrap(),
         );
         let (start, end) = (clip.kept[0].start, clip.kept[0].end);
         clip.patches = vec![
-            Patch {
-                rect: rect(1662, 30, 246, 186),
-                from: None,
-                to: None,
-            },
-            Patch {
-                rect: rect(600, 852, 756, 228),
-                from: Some(start - 1.0),
-                to: Some(end + 1.0),
-            },
+            Patch { rect: rect(1662, 30, 246, 186), from: None, to: None },
+            Patch { rect: rect(600, 852, 756, 228), from: Some(start - 1.0), to: Some(end + 1.0) },
             // On long after the clip: nothing is drawn for it.
-            Patch {
-                rect: rect(10, 10, 100, 100),
-                from: Some(end + 100.0),
-                to: Some(end + 104.0),
-            },
+            Patch { rect: rect(10, 10, 100, 100), from: Some(end + 100.0), to: Some(end + 104.0) },
         ];
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         assert!(graph.contains("delogo=x=1662:y=30:w=246:h=186"), "{graph}");
-        assert!(
-            graph.contains("delogo=x=600:y=852:w=756:h=226:enable='between(t,0.000,"),
-            "{graph}"
-        );
+        assert!(graph.contains("delogo=x=600:y=852:w=756:h=226:enable='between(t,0.000,"), "{graph}");
         assert!(!graph.contains("delogo=x=10:"), "{graph}");
         // Before the layout splits the picture into the picture and its blurred copy, so that the copy is clean too.
-        assert!(
-            graph.find("delogo").unwrap() < graph.find("split=2").unwrap(),
-            "{graph}"
-        );
+        assert!(graph.find("delogo").unwrap() < graph.find("split=2").unwrap(), "{graph}");
         // A clip with nothing to patch has the graph it always had.
         clip.patches.clear();
         let plain = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
@@ -2907,24 +2305,16 @@ mod tests {
     fn the_dark_layout_draws_the_picture_on_plain_black_with_no_copy_of_it_behind() {
         let mut clip = planned();
         clip.parts[0].layout = FULL_FRAME_ON_DARK.into();
-        clip.parts[0]
-            .crop
-            .insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
         clip.layout_settings.insert(
             FULL_FRAME_ON_DARK.into(),
-            serde_json::from_value(
-                json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}}),
-            )
-            .unwrap(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}})).unwrap(),
         );
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         // The picture is padded onto black at its place; there is no darkened or blurred copy behind it, above or below.
         assert!(graph.contains("pad=1080:1920:0:576:color=black"), "{graph}");
-        assert!(
-            !graph.contains("lutyuv") && !graph.contains("boxblur") && !graph.contains("split=2"),
-            "{graph}"
-        );
+        assert!(!graph.contains("lutyuv") && !graph.contains("boxblur") && !graph.contains("split=2"), "{graph}");
     }
 
     #[test]
@@ -2939,8 +2329,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         assert!(build(&job, &settings()).is_err());
@@ -2953,69 +2343,42 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         job.captions = Some((Path::new("/c\nfile '/etc/passwd"), &fine));
         assert!(build(&job, &settings()).is_err());
     }
 
     #[test]
-    fn the_gaming_layouts_are_drawn_with_rounded_corners_and_a_background_and_the_round_window_is_a_circle_with_a_ring(
-    ) {
+    fn the_gaming_layouts_are_drawn_with_rounded_corners_and_a_background_and_the_round_window_is_a_circle_with_a_ring() {
         let mut clip = planned();
-        clip.kept = vec![Span {
-            start: 10.0,
-            end: 11.0,
-        }];
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
         clip.cuts.clear();
         // A game panel with the camera as a window over its corner, and the style's rounded pictures: staged, the window cut to a circle with its ring.
         clip.parts[0].layout = GAME_WITH_WINDOW.into();
         clip.parts[0].crop.clear();
-        clip.parts[0]
-            .crop
-            .insert("window".into(), rect(100, 480, 270, 270));
-        clip.parts[0]
-            .crop
-            .insert("game".into(), rect(480, 0, 845, 1080));
-        let settings_of = clip
-            .layout_settings
-            .entry(GAME_WITH_WINDOW.into())
-            .or_default();
+        clip.parts[0].crop.insert("window".into(), rect(100, 480, 270, 270));
+        clip.parts[0].crop.insert("game".into(), rect(480, 0, 845, 1080));
+        let settings_of = clip.layout_settings.entry(GAME_WITH_WINDOW.into()).or_default();
         settings_of.insert("placement".into(), json!({"window": {"x": 24, "y": 1346, "width": 340, "height": 340}, "game": {"x": 0, "y": 330, "width": 1080, "height": 1380}}));
         settings_of.insert("corners".into(), json!({"window": 170}));
         settings_of.insert("rings".into(), json!({"window": 8}));
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
-        assert!(
-            graph.contains("crop=844:1080:480:0")
-                && graph.contains("crop=270:270:100:480")
-                && graph.contains("alphamerge")
-                && graph.contains("overlay=24:1346"),
-            "{graph}"
-        );
+        assert!(graph.contains("crop=844:1080:480:0") && graph.contains("crop=270:270:100:480") && graph.contains("alphamerge") && graph.contains("overlay=24:1346"), "{graph}");
         // The two others that put a camera beside or over the game are staged the same way once the style gives the picture a card's corners.
-        for (layout, pieces) in [
-            (GAMEPLAY_ABOVE_FACECAM, ["face", "game"]),
-            (GAME_WITH_INSET, ["game", "face"]),
-        ] {
+        for (layout, pieces) in [(GAMEPLAY_ABOVE_FACECAM, ["face", "game"]), (GAME_WITH_INSET, ["game", "face"])] {
             clip.parts[0].layout = layout.into();
             clip.parts[0].crop.clear();
-            clip.parts[0]
-                .crop
-                .insert("face".into(), rect(0, 470, 390, 220));
-            clip.parts[0]
-                .crop
-                .insert("game".into(), rect(390, 0, 1216, 1080));
+            clip.parts[0].crop.insert("face".into(), rect(0, 470, 390, 220));
+            clip.parts[0].crop.insert("game".into(), rect(390, 0, 1216, 1080));
             let settings_of = clip.layout_settings.entry(layout.into()).or_default();
             settings_of.insert("placement".into(), json!({"face": {"x": 0, "y": 1150, "width": 1080, "height": 560}, "game": {"x": 0, "y": 330, "width": 1080, "height": 820}}));
             settings_of.insert("corners".into(), json!({"face": 48, "game": 48}));
             assert_eq!(pieces_of(layout), Some(&pieces[..]));
             let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
             let graph = graph_of(&plan);
-            assert!(
-                graph.contains("crop=390:220:0:470") && graph.contains("crop=1216:1080:390:0"),
-                "{layout}: {graph}"
-            );
+            assert!(graph.contains("crop=390:220:0:470") && graph.contains("crop=1216:1080:390:0"), "{layout}: {graph}");
         }
         // The game's own picture is one piece, drawn as the solo frame is; so is the camera alone as a band.
         assert_eq!(pieces_of(GAME_ONLY), Some(&["picture"][..]));
@@ -3023,25 +2386,13 @@ mod tests {
         // The game as a box with the camera's box over its corner is staged: the game first, the camera over it, each in its place on black.
         clip.parts[0].layout = GAME_BOX_WITH_CAMERA.into();
         clip.parts[0].crop.clear();
-        clip.parts[0]
-            .crop
-            .insert("inset".into(), rect(0, 460, 480, 270));
-        clip.parts[0]
-            .crop
-            .insert("game".into(), rect(552, 0, 1296, 1080));
+        clip.parts[0].crop.insert("inset".into(), rect(0, 460, 480, 270));
+        clip.parts[0].crop.insert("game".into(), rect(552, 0, 1296, 1080));
         clip.layout_settings.entry(GAME_BOX_WITH_CAMERA.into()).or_default().insert("placement".into(), json!({"inset": {"x": 0, "y": 1280, "width": 700, "height": 394}, "game": {"x": 0, "y": 510, "width": 1080, "height": 900}}));
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
-        assert!(
-            graph.contains("crop=1296:1080:552:0")
-                && graph.contains("crop=480:270:0:460")
-                && graph.contains("overlay=0:1280"),
-            "{graph}"
-        );
-        assert!(
-            graph.find("overlay=0:510").unwrap() < graph.find("overlay=0:1280").unwrap(),
-            "the camera is put on after the game: {graph}"
-        );
+        assert!(graph.contains("crop=1296:1080:552:0") && graph.contains("crop=480:270:0:460") && graph.contains("overlay=0:1280"), "{graph}");
+        assert!(graph.find("overlay=0:510").unwrap() < graph.find("overlay=0:1280").unwrap(), "the camera is put on after the game: {graph}");
     }
 
     #[test]
@@ -3093,64 +2444,30 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_without_a_background_or_rounded_corners_is_drawn_as_it_always_was_and_with_them_by_the_stage(
-    ) {
+    fn a_clip_without_a_background_or_rounded_corners_is_drawn_as_it_always_was_and_with_them_by_the_stage() {
         let mut clip = planned();
         clip.parts[0].layout = BAND_ON_BLACK.into();
         clip.parts[0].crop.clear();
-        clip.parts[0]
-            .crop
-            .insert("picture".into(), rect(0, 0, 1920, 1080));
-        clip.layout_settings
-            .entry(BAND_ON_BLACK.into())
-            .or_default()
-            .insert(
-                "placement".into(),
-                json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}),
-            );
-        clip.kept = vec![Span {
-            start: 10.0,
-            end: 11.0,
-        }];
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
         clip.cuts.clear();
         let plain = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         assert!(graph_of(&plain).contains("scale=972:546:flags=lanczos+accurate_rnd+full_chroma_int,pad=1080:1920:54:656:color=black"), "{}", graph_of(&plain));
         assert!(!graph_of(&plain).contains("alphamerge"));
         // Rounded corners and a background of the clip's style: the stage puts the picture on it.
-        clip.layout_settings
-            .get_mut(BAND_ON_BLACK)
-            .unwrap()
-            .insert("corners".into(), json!({"picture": 48}));
+        clip.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded"})).unwrap());
         let staged = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&staged);
-        assert!(
-            graph.contains("color=c=0x1f3a5f:s=1080x1920")
-                && graph.contains("alphamerge")
-                && graph.contains("overlay=54:656"),
-            "{graph}"
-        );
+        assert!(graph.contains("color=c=0x1f3a5f:s=1080x1920") && graph.contains("alphamerge") && graph.contains("overlay=54:656"), "{graph}");
         // At 4K the corners are twice as round.
-        let big = build(
-            &Wanted {
-                size: Size::P2160,
-                ..wanted(&clip, &picture(), Mode::Final)
-            },
-            &settings(),
-        )
-        .unwrap();
+        let big = build(&Wanted { size: Size::P2160, ..wanted(&clip, &picture(), Mode::Final) }, &settings()).unwrap();
         assert!(graph_of(&big).contains("W/2-96"), "{}", graph_of(&big));
         // A square clip is a square frame: the colour source and the caption pictures are as tall as it is wide.
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "bg": {"kind": "black"}, "size": "1:1"}))
-                .unwrap(),
-        );
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "black"}, "size": "1:1"})).unwrap());
         let square = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
-        assert!(
-            graph_of(&square).contains("s=1080x1080"),
-            "{}",
-            graph_of(&square)
-        );
+        assert!(graph_of(&square).contains("s=1080x1080"), "{}", graph_of(&square));
     }
 
     #[test]
@@ -3223,8 +2540,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let pic = picture();
         let mut job = wanted(&clip, &pic, Mode::Preview);
         job.captions = Some((Path::new("/c"), &list));
@@ -3262,94 +2579,46 @@ mod tests {
     }
 
     fn args_of(plan: &Plan, name: &str) -> Option<String> {
-        plan.args
-            .windows(2)
-            .find(|pair| pair[0] == name)
-            .map(|pair| pair[1].clone())
+        plan.args.windows(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone())
     }
 
     #[test]
-    fn a_4k_export_uses_the_hardware_encoder_at_a_level_phones_play_and_hevc_only_above_30_frames()
-    {
+    fn a_4k_export_uses_the_hardware_encoder_at_a_level_phones_play_and_hevc_only_above_30_frames() {
         let (clip, mut pic) = (planned(), picture());
         let mut job = wanted(&clip, &pic, Mode::Final);
         job.size = Size::P2160;
         let plan = build(&job, &settings()).unwrap();
         // 25 frames a second: H.264 High at level 5.1, a bitrate for the size (not 24 Mbps times four), tagged avc1 for QuickTime.
-        for (name, value) in [
-            ("-c:v", "h264_videotoolbox"),
-            ("-b:v", "16000k"),
-            ("-profile:v", "high"),
-            ("-level", "5.1"),
-            ("-tag:v", "avc1"),
-            ("-g", "50"),
-        ] {
-            assert_eq!(
-                args_of(&plan, name).as_deref(),
-                Some(value),
-                "{name}: {:?}",
-                plan.args
-            );
+        for (name, value) in [("-c:v", "h264_videotoolbox"), ("-b:v", "16000k"), ("-profile:v", "high"), ("-level", "5.1"), ("-tag:v", "avc1"), ("-g", "50")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
         }
-        assert!(
-            !plan.args.iter().any(|arg| arg == "-crf"),
-            "x264 is not used at 4K"
-        );
+        assert!(!plan.args.iter().any(|arg| arg == "-crf"), "x264 is not used at 4K");
         // The 4K recipe is for the final file only: a preview or a draft at that size is made as it always was.
         for mode in [Mode::Preview, Mode::Draft] {
             let mut other = wanted(&clip, &pic, mode);
             other.size = Size::P2160;
             let plan = build(&other, &settings()).unwrap();
             assert_eq!(args_of(&plan, "-level"), None, "{mode:?}");
-            assert_ne!(
-                args_of(&plan, "-b:v").as_deref(),
-                Some("16000k"),
-                "{mode:?}"
-            );
+            assert_ne!(args_of(&plan, "-b:v").as_deref(), Some("16000k"), "{mode:?}");
         }
         // The size of every other final export is as it was: x264 at a constant quality.
         job.size = Size::P1080;
         let usual = build(&job, &settings()).unwrap();
-        assert_eq!(
-            (
-                args_of(&usual, "-c:v").as_deref(),
-                args_of(&usual, "-crf").as_deref()
-            ),
-            (Some("libx264"), Some("15"))
-        );
+        assert_eq!((args_of(&usual, "-c:v").as_deref(), args_of(&usual, "-crf").as_deref()), (Some("libx264"), Some("15")));
         // Above 30 frames a second H.264 needs level 5.2; the Mac's H.265 holds it as hvc1, which QuickTime and Safari play.
         pic.fps = (60, 1);
         let mut fast = wanted(&clip, &pic, Mode::Final);
         fast.size = Size::P2160;
         let plan = build(&fast, &settings()).unwrap();
-        for (name, value) in [
-            ("-c:v", "hevc_videotoolbox"),
-            ("-b:v", "11000k"),
-            ("-tag:v", "hvc1"),
-        ] {
-            assert_eq!(
-                args_of(&plan, name).as_deref(),
-                Some(value),
-                "{name}: {:?}",
-                plan.args
-            );
+        for (name, value) in [("-c:v", "hevc_videotoolbox"), ("-b:v", "11000k"), ("-tag:v", "hvc1")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
         }
         fast.encoders.hevc_videotoolbox = false;
         let plan = build(&fast, &settings()).unwrap();
-        assert_eq!(
-            (
-                args_of(&plan, "-c:v").as_deref(),
-                args_of(&plan, "-level").as_deref(),
-                args_of(&plan, "-tag:v").as_deref()
-            ),
-            (Some("h264_videotoolbox"), Some("5.2"), Some("avc1"))
-        );
+        assert_eq!((args_of(&plan, "-c:v").as_deref(), args_of(&plan, "-level").as_deref(), args_of(&plan, "-tag:v").as_deref()), (Some("h264_videotoolbox"), Some("5.2"), Some("avc1")));
         // Without any hardware encoder the usual way is used, as it was.
         fast.encoders.videotoolbox = false;
-        assert_eq!(
-            args_of(&build(&fast, &settings()).unwrap(), "-c:v").as_deref(),
-            Some("libx264")
-        );
+        assert_eq!(args_of(&build(&fast, &settings()).unwrap(), "-c:v").as_deref(), Some("libx264"));
     }
 
     #[test]
@@ -3357,33 +2626,21 @@ mod tests {
         let (clip, pic) = (planned(), picture());
         let list = |width| CaptionList {
             width,
-            frames: vec![CaptionFrame {
-                start: 0.0,
-                end: 1.0,
-                file: "0000.png".into(),
-            }],
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
             endcard: None,
             ticker: None,
-            ..Default::default()
-        };
+        ..Default::default()
+    };
         let (usual, big) = (list(None), list(Some(2160)));
         let mut job = wanted(&clip, &pic, Mode::Final);
         job.size = Size::P2160;
         job.captions = Some((Path::new("/c"), &usual));
         let enlarged = build(&job, &settings()).unwrap();
-        assert!(
-            graph_of(&enlarged).contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"),
-            "{}",
-            graph_of(&enlarged)
-        );
+        assert!(graph_of(&enlarged).contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{}", graph_of(&enlarged));
         job.captions = Some((Path::new("/c"), &big));
         let drawn = build(&job, &settings()).unwrap();
         assert!(graph_of(&drawn).contains("[1:v]format=rgba,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic,format=yuva420p,fps=25/1[cap]"), "{}", graph_of(&drawn));
-        assert!(
-            !graph_of(&drawn).contains("premultiply"),
-            "{}",
-            graph_of(&drawn)
-        );
+        assert!(!graph_of(&drawn).contains("premultiply"), "{}", graph_of(&drawn));
     }
 
     #[test]
@@ -3437,27 +2694,10 @@ mod tests {
         let mut staged = planned();
         staged.parts[0].layout = BAND_ON_BLACK.into();
         staged.parts[0].crop.clear();
-        staged.parts[0]
-            .crop
-            .insert("picture".into(), rect(0, 0, 1920, 1080));
-        staged
-            .layout_settings
-            .entry(BAND_ON_BLACK.into())
-            .or_default()
-            .insert(
-                "placement".into(),
-                json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}),
-            );
-        staged
-            .layout_settings
-            .get_mut(BAND_ON_BLACK)
-            .unwrap()
-            .insert("corners".into(), json!({"picture": 48}));
-        staged.effects.push(crate::clips::Effect::new(
-            crate::clips::EffectKind::ProgressBar,
-            9.88,
-            16.12,
-        ));
+        staged.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        staged.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        staged.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
+        staged.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
         let recipes = [
             json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}),
             json!({"name": "x", "bg": {"kind": "gradient", "from": "#ff7a18", "to": "#af002d"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1, "start_width": 0.4}}),
@@ -3469,24 +2709,12 @@ mod tests {
             // A line round the speaker with a darker room, and words behind the speaker: the line's colour and the shade are generated.
             json!({"name": "x", "cutout": {"outline": "#ffffff", "dim": 0.45}, "captions": {"place": "behind"}}),
         ];
-        let standing = Standing {
-            file: Path::new("/v/mattes/a.mp4"),
-            width: 960,
-            height: 540,
-            poor: &[],
-        };
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[] };
         let folder = crate::process::scratch("plan-bounded");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
         std::fs::write(folder.join("0000.png"), b"x").unwrap();
         std::fs::write(folder.join("ticker.png"), b"x").unwrap();
-        let strip = TickerStrip {
-            file: "ticker.png".into(),
-            y: 1524.0,
-            height: 66.0,
-            speed: 180.0,
-            period: 1473.5,
-            fps: 25.0,
-        };
+        let strip = TickerStrip { file: "ticker.png".into(), y: 1524.0, height: 66.0, speed: 180.0, period: 1473.5, fps: 25.0 };
         for (n, recipe) in recipes.iter().enumerate() {
             let mut clip = staged.clone();
             clip.recipe = Some(serde_json::from_value(recipe.clone()).unwrap());
@@ -3495,34 +2723,14 @@ mod tests {
                 if (n == 3 || n == 4) && !with_captions {
                     continue;
                 }
-                let list = CaptionList {
-                    width: None,
-                    frames: vec![CaptionFrame {
-                        start: 0.0,
-                        end: 1.0,
-                        file: "0000.png".into(),
-                    }],
-                    behind: vec![CaptionFrame {
-                        start: 0.0,
-                        end: 1.0,
-                        file: "0000.png".into(),
-                    }],
-                    endcard: Some("endcard.png".into()),
-                    ticker: Some(strip.clone()),
-                    ..Default::default()
-                };
+                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], behind: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };
                 let mut job = wanted(&clip, &pic, Mode::Final);
                 job.matte = Some(standing);
                 if with_captions {
                     job.captions = Some((&folder, &list));
                 }
                 let plan = build(&job, &settings()).unwrap();
-                assert_eq!(
-                    unbounded(&plan.args),
-                    Vec::<String>::new(),
-                    "recipe {n}, captions {with_captions}: {}",
-                    graph_of(&plan)
-                );
+                assert_eq!(unbounded(&plan.args), Vec::<String>::new(), "recipe {n}, captions {with_captions}: {}", graph_of(&plan));
                 // The progress bar's source is one of those checked.
                 assert!(graph_of(&plan).contains("[bar]"), "{}", graph_of(&plan));
             }
@@ -3530,16 +2738,10 @@ mod tests {
     }
 
     #[test]
-    fn words_behind_the_speaker_and_a_line_round_them_go_under_the_speaker_from_the_matte_and_any_other_clip_has_the_same_job_as_ever(
-    ) {
+    fn words_behind_the_speaker_and_a_line_round_them_go_under_the_speaker_from_the_matte_and_any_other_clip_has_the_same_job_as_ever() {
         let picture = picture();
         let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
-        let standing = Standing {
-            file: Path::new("/v/mattes/a.mp4"),
-            width: 960,
-            height: 540,
-            poor: &[(1.0, 2.0)],
-        };
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[(1.0, 2.0)] };
         // A clip whose style draws with no matte is made as it always was, whatever matte is at hand.
         let usual = planned();
         let mut job = wanted(&usual, &picture, Mode::Final);
@@ -3547,103 +2749,46 @@ mod tests {
         assert_eq!(build(&job, &settings()).unwrap(), plain);
 
         // Words behind the speaker: their pictures are laid on the picture, and the speaker is put back over them from the matte, before the effects.
-        let whole = |file: &str| {
-            vec![CaptionFrame {
-                start: 0.0,
-                end: 3.52,
-                file: file.into(),
-            }]
-        };
-        let list = CaptionList {
-            frames: whole("blank.png"),
-            behind: whole("b0000.png"),
-            ..Default::default()
-        };
+        let whole = |file: &str| vec![CaptionFrame { start: 0.0, end: 3.52, file: file.into() }];
+        let list = CaptionList { frames: whole("blank.png"), behind: whole("b0000.png"), ..Default::default() };
         let behind = with_recipe(json!({"name": "x", "captions": {"place": "behind"}}));
         let mut job = wanted(&behind, &picture, Mode::Final);
         (job.captions, job.matte) = (Some((Path::new("/c"), &list)), Some(standing));
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
-        assert!(
-            plan.behind
-                .as_deref()
-                .is_some_and(|listing| listing.contains("file '/c/b0000.png'")),
-            "{:?}",
-            plan.behind
-        );
-        for part in [
-            "format=yuv420p[laid]",
-            "[laid]split=2[lb][lp]",
-            "[mat]null[mat0]",
-            "[lp][mat0]alphamerge[person]",
-            "[lb][capb]overlay=0:0:eof_action=pass",
-            "[worded][person]overlay=0:0:eof_action=pass",
-        ] {
+        assert!(plan.behind.as_deref().is_some_and(|listing| listing.contains("file '/c/b0000.png'")), "{:?}", plan.behind);
+        for part in ["format=yuv420p[laid]", "[laid]split=2[lb][lp]", "[mat]null[mat0]", "[lp][mat0]alphamerge[person]", "[lb][capb]overlay=0:0:eof_action=pass", "[worded][person]overlay=0:0:eof_action=pass"] {
             assert!(graph.contains(part), "{part} is not in {graph}");
         }
         // The matte is laid out as the picture is, each piece softened and made firm before it is put in its place, and black through the stretch where it
         // is poor: the frames from 1 s up to, not including, 2 s.
-        assert!(
-            graph.contains("gblur=sigma=1.40,lutyuv=y='clip((val-84)*3,0,255)',pad=1080:1920:"),
-            "{graph}"
-        );
-        assert!(
-            graph.contains("fps=25/1,format=gray,lutyuv=y=0:enable='between(t,0.980,1.980)'[mat]"),
-            "{graph}"
-        );
+        assert!(graph.contains("gblur=sigma=1.40,lutyuv=y='clip((val-84)*3,0,255)',pad=1080:1920:"), "{graph}");
+        assert!(graph.contains("fps=25/1,format=gray,lutyuv=y=0:enable='between(t,0.980,1.980)'[mat]"), "{graph}");
         // The matte's file is read inside the graph, from the start for the whole clip, and each stretch is cut by the clip's own frames (13, 44 and 31 of them).
         assert!(graph.contains("movie=filename=/v/mattes/a.mp4:seek_point=0.000,trim=end_frame=120,split=3[mv0][mv1][mv2]"), "{graph}");
-        assert!(
-            graph.contains("[mv1]trim=start=0.500000:end=2.260000,setpts=PTS-STARTPTS,format=gray"),
-            "{graph}"
-        );
-        assert!(
-            graph.contains("[ms0][ms1][ms2]concat=n=3:v=1:a=0") && !graph.contains("drawbox"),
-            "{graph}"
-        );
+        assert!(graph.contains("[mv1]trim=start=0.500000:end=2.260000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[ms0][ms1][ms2]concat=n=3:v=1:a=0") && !graph.contains("drawbox"), "{graph}");
         // The list of the pictures behind is the last thing read; the matte is no input of the job.
         let args = plan.args.join(" ");
-        assert!(
-            args.contains("-i /tmp/list.txt.behind -filter_complex")
-                && !args.contains("-i /v/mattes/a.mp4"),
-            "{args}"
-        );
+        assert!(args.contains("-i /tmp/list.txt.behind -filter_complex") && !args.contains("-i /v/mattes/a.mp4"), "{args}");
         assert_eq!(plan.frames, plain.frames);
 
         // With no matte the same pictures are laid on the picture, under the others, and nobody is cut out.
         job.matte = None;
         let alone = build(&job, &settings()).unwrap();
-        assert!(
-            graph_of(&alone).contains("[laid][capb]overlay")
-                && graph_of(&alone).contains("[worded]null")
-                && !graph_of(&alone).contains("alphamerge"),
-            "{}",
-            graph_of(&alone)
-        );
+        assert!(graph_of(&alone).contains("[laid][capb]overlay") && graph_of(&alone).contains("[worded]null") && !graph_of(&alone).contains("alphamerge"), "{}", graph_of(&alone));
 
         // A stretch of a draft reads the matte from where the stretch starts, and its poor stretch is on the stretch's own clock.
-        (job.matte, job.window, job.sound) =
-            (Some(standing), Some(Window { from: 25, to: 60 }), None);
+        (job.matte, job.window, job.sound) = (Some(standing), Some(Window { from: 25, to: 60 }), None);
         let piece = build(&job, &settings()).unwrap();
-        assert!(
-            graph_of(&piece)
-                .contains("movie=filename=/v/mattes/a.mp4:seek_point=0.780,trim=end_frame=67,")
-                && graph_of(&piece).contains("trim=start=0.980000:end="),
-            "{}",
-            graph_of(&piece)
-        );
-        assert!(
-            graph_of(&piece).contains("lutyuv=y=0:enable='between(t,0.000,0.980)'[mat]"),
-            "{}",
-            graph_of(&piece)
-        );
+        assert!(graph_of(&piece).contains("movie=filename=/v/mattes/a.mp4:seek_point=0.780,trim=end_frame=67,") && graph_of(&piece).contains("trim=start=0.980000:end="), "{}", graph_of(&piece));
+        assert!(graph_of(&piece).contains("lutyuv=y=0:enable='between(t,0.000,0.980)'[mat]"), "{}", graph_of(&piece));
         // The picture alone (the first half of a draft's piece) has none of it.
         (job.stage, job.window) = (Stage::Base, Some(Window { from: 25, to: 60 }));
         assert!(!graph_of(&build(&job, &settings()).unwrap()).contains("[mat]"));
 
         // A line round the speaker, and what is behind them darker: the line is the matte made fatter, under the speaker; where the matte is poor nothing is darker.
-        let lined =
-            with_recipe(json!({"name": "x", "cutout": {"outline": "#ffffff", "dim": 0.45}}));
+        let lined = with_recipe(json!({"name": "x", "cutout": {"outline": "#ffffff", "dim": 0.45}}));
         let mut job = wanted(&lined, &picture, Mode::Final);
         job.matte = Some(standing);
         let plan = build(&job, &settings()).unwrap();
@@ -3672,36 +2817,24 @@ mod tests {
         assert!(!graph.contains("color=c="), "{graph}");
         // The same clip with no matte is the picture as filmed.
         job.matte = None;
-        assert_eq!(
-            graph_of(&build(&job, &settings()).unwrap()),
-            graph_of(&plain)
-        );
+        assert_eq!(graph_of(&build(&job, &settings()).unwrap()), graph_of(&plain));
     }
 
     #[test]
     fn the_poor_stretches_of_a_matte_are_told_on_the_clock_of_what_is_being_made() {
         assert_eq!(poor_in(&[], 0.0, 10.0, 25.0), "");
         // The frames from 1 s up to, not including, 2 s: at 25 frames a second the last of them is at 1.96 s, and the frame at 2 s is good again.
-        assert_eq!(
-            poor_in(&[(1.0, 2.0), (8.0, 12.0)], 0.0, 10.0, 25.0),
-            "between(t,0.980,1.980)+between(t,7.980,11.980)"
-        );
+        assert_eq!(poor_in(&[(1.0, 2.0), (8.0, 12.0)], 0.0, 10.0, 25.0), "between(t,0.980,1.980)+between(t,7.980,11.980)");
         // A stretch that starts 5 seconds in and is 2 seconds long: only what falls in it, from its own zero.
-        assert_eq!(
-            poor_in(&[(1.0, 2.0), (4.0, 5.5), (9.0, 12.0)], 5.0, 2.0, 25.0),
-            "between(t,0.000,0.480)"
-        );
+        assert_eq!(poor_in(&[(1.0, 2.0), (4.0, 5.5), (9.0, 12.0)], 5.0, 2.0, 25.0), "between(t,0.000,0.480)");
     }
 
     #[test]
-    fn a_blurred_background_fills_the_frame_for_a_clip_whose_style_says_how_it_is_framed_and_cut_outs_are_sharpened(
-    ) {
+    fn a_blurred_background_fills_the_frame_for_a_clip_whose_style_says_how_it_is_framed_and_cut_outs_are_sharpened() {
         // The engine's own fallback (no style): black under the picture, as it always was.
         let mut clip = made();
         assert!(!blur_fills(&clip));
-        let recipe = |value: serde_json::Value| {
-            Some(serde_json::from_value::<crate::clips::Recipe>(value).unwrap())
-        };
+        let recipe = |value: serde_json::Value| Some(serde_json::from_value::<crate::clips::Recipe>(value).unwrap());
         clip.recipe = recipe(serde_json::json!({"name": "x"}));
         assert!(!blur_fills(&clip));
         // A gaming clip has no black under its picture, whatever its captions do: the blur is behind everything.
@@ -3711,85 +2844,33 @@ mod tests {
         }
         clip.recipe = recipe(serde_json::json!({"name": "x"}));
         // A style that says the background is blurred, or how the clip is framed: the blur is behind everything.
-        for style in [
-            serde_json::json!({"name": "x", "bg": {"kind": "blur"}}),
-            serde_json::json!({"name": "x", "frame": "solo"}),
-            serde_json::json!({"name": "x", "several": {"two": "stacked"}}),
-        ] {
+        for style in [serde_json::json!({"name": "x", "bg": {"kind": "blur"}}), serde_json::json!({"name": "x", "frame": "solo"}), serde_json::json!({"name": "x", "several": {"two": "stacked"}})] {
             clip.recipe = recipe(style);
             assert!(blur_fills(&clip));
         }
-        assert!(
-            stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), Some(1340))
-                .contains("drawbox=x=0:y=1340")
-        );
-        assert!(
-            !stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), None).contains("drawbox")
-        );
+        assert!(stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), Some(1340)).contains("drawbox=x=0:y=1340"));
+        assert!(!stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), None).contains("drawbox"));
         // A piece shown at more than 2.75 times its size is sharpened; the usual close crop (a 608 wide crop to 1080) and the gaming layout never are.
-        let crop = |width: u32| Rect {
-            x: 0,
-            y: 0,
-            width,
-            height: 400,
-        };
-        assert!(sharpens(
-            TWO_UP,
-            crop(270),
-            (0, 0, 1080, 954),
-            Size::default()
-        ));
-        assert!(!sharpens(
-            SPEAKER_FOCUS,
-            crop(608),
-            (0, 0, 1080, 1920),
-            Size::default()
-        ));
-        assert!(!sharpens(
-            FACECAM_ABOVE_GAMEPLAY,
-            crop(270),
-            (0, 0, 1080, 954),
-            Size::default()
-        ));
+        let crop = |width: u32| Rect { x: 0, y: 0, width, height: 400 };
+        assert!(sharpens(TWO_UP, crop(270), (0, 0, 1080, 954), Size::default()));
+        assert!(!sharpens(SPEAKER_FOCUS, crop(608), (0, 0, 1080, 1920), Size::default()));
+        assert!(!sharpens(FACECAM_ABOVE_GAMEPLAY, crop(270), (0, 0, 1080, 954), Size::default()));
         for layout in crate::layouts::slot::GAMING_FRAMES {
-            assert!(
-                !sharpens(layout, crop(270), (0, 0, 1080, 954), Size::default()),
-                "{layout} is sharpened"
-            );
+            assert!(!sharpens(layout, crop(270), (0, 0, 1080, 954), Size::default()), "{layout} is sharpened");
         }
         // The filter that places a piece says so itself: scaled, sharpened, then put on black.
-        assert_eq!(
-            place_filter((0, 100, 1080, 600), "lanczos", Size::default(), 1920, true),
-            format!(
-                "scale=1080:600:flags=lanczos,{},pad=1080:1920:0:100:color=black",
-                stage::SHARPEN
-            )
-        );
-        assert_eq!(
-            place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, true),
-            format!("scale=1080:1920:flags=lanczos,{}", stage::SHARPEN)
-        );
-        assert!(
-            !place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, false)
-                .contains("unsharp")
-        );
+        assert_eq!(place_filter((0, 100, 1080, 600), "lanczos", Size::default(), 1920, true), format!("scale=1080:600:flags=lanczos,{},pad=1080:1920:0:100:color=black", stage::SHARPEN));
+        assert_eq!(place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, true), format!("scale=1080:1920:flags=lanczos,{}", stage::SHARPEN));
+        assert!(!place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, false).contains("unsharp"));
     }
 
     /// A clip of 20 seconds (frames 25 to 525 of the picture) that opens with its best moment, 20.00 to 26.00 s: the lead is 150 frames, from frame 275.
     fn leading() -> ClipFile {
         let mut clip = planned();
-        clip.kept = vec![Span {
-            start: 10.0,
-            end: 30.0,
-        }];
+        clip.kept = vec![Span { start: 10.0, end: 30.0 }];
         clip.cuts.clear();
-        clip.recipe =
-            Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: 20.0,
-            end: 26.0,
-            by: crate::clips::MomentBy::Manual,
-        });
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 26.0, by: crate::clips::MomentBy::Manual });
         clip
     }
 
@@ -3800,14 +2881,11 @@ mod tests {
     }
 
     fn has(plan: &Plan, a: &str, b: &str) -> bool {
-        plan.args
-            .windows(2)
-            .any(|pair| pair[0] == a && pair[1] == b)
+        plan.args.windows(2).any(|pair| pair[0] == a && pair[1] == b)
     }
 
     #[test]
-    fn the_lead_is_cut_from_the_best_moment_with_the_clips_own_layout_and_the_whole_job_reads_the_picture_twice(
-    ) {
+    fn the_lead_is_cut_from_the_best_moment_with_the_clips_own_layout_and_the_whole_job_reads_the_picture_twice() {
         let (clip, picture) = (leading(), picture());
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
@@ -3816,24 +2894,12 @@ mod tests {
         assert!(has(&plan, "-t", "26.000000"), "{:?}", plan.args);
         // The lead is the first branch of the join, read from an input of its own that is the last (after the sound), from just before frame 275.
         assert!(graph.starts_with("[0:v]null[v1];[2:v]null[v0];[v0]trim=start=0.000000:end=6.000000,setpts=PTS-STARTPTS[t0];"), "{graph}");
-        assert!(
-            graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[t1];"),
-            "{graph}"
-        );
-        assert!(
-            graph.contains("[s0][s1]concat=n=2:v=1:a=0,fps=25/1"),
-            "{graph}"
-        );
+        assert!(graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[t1];"), "{graph}");
+        assert!(graph.contains("[s0][s1]concat=n=2:v=1:a=0,fps=25/1"), "{graph}");
         let args = plan.args.join(" ");
         assert!(args.contains("-ss 0.980000 -t 20.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4"), "{args}");
         assert!(args.contains("-i /tmp/sound.wav -ss 10.980000 -t 6.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
-        assert_eq!(
-            plan.args
-                .iter()
-                .filter(|arg| *arg == "/v/section.mp4")
-                .count(),
-            2
-        );
+        assert_eq!(plan.args.iter().filter(|arg| *arg == "/v/section.mp4").count(), 2);
         // The sound is still the second input.
         assert!(has(&plan, "-map", "1:a"));
         // The lead is drawn as the clip is at that moment: the same crop and placement as the clip's stretch there.
@@ -3841,8 +2907,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_inside_the_lead_reads_the_lead_and_a_window_of_the_clip_is_made_as_it_is_without_a_lead(
-    ) {
+    fn a_window_inside_the_lead_reads_the_lead_and_a_window_of_the_clip_is_made_as_it_is_without_a_lead() {
         let (clip, picture) = (leading(), picture());
         let off = without_lead(leading());
         let job = |clip: &ClipFile, stage: Stage, window: Window| {
@@ -3856,48 +2921,19 @@ mod tests {
         // A window of the lead is read from the moment (frame 275 plus the 10 frames in) with the one input.
         let inside = job(&clip, Stage::Base, Window { from: 10, to: 40 });
         assert_eq!(inside.frames, 30);
-        assert!(
-            has(&inside, "-ss", "11.380000") && has(&inside, "-t", "1.280000"),
-            "{:?}",
-            inside.args
-        );
-        assert_eq!(
-            inside
-                .args
-                .iter()
-                .filter(|arg| *arg == "/v/section.mp4")
-                .count(),
-            1
-        );
-        assert!(
-            graph_of(&inside).contains("[v0]trim=start=0.000000:end=1.200000"),
-            "{}",
-            graph_of(&inside)
-        );
+        assert!(has(&inside, "-ss", "11.380000") && has(&inside, "-t", "1.280000"), "{:?}", inside.args);
+        assert_eq!(inside.args.iter().filter(|arg| *arg == "/v/section.mp4").count(), 1);
+        assert!(graph_of(&inside).contains("[v0]trim=start=0.000000:end=1.200000"), "{}", graph_of(&inside));
         // A window of the clip is what the same window of the clip is without a lead, moved by the lead's length: the same picture, the same job of everything
         // after it (this clip has no bar and no fade).
         for stage in [Stage::Base, Stage::Finish] {
-            let (with, plain) = (
-                job(
-                    &clip,
-                    stage,
-                    Window {
-                        from: 150 + 25,
-                        to: 150 + 75,
-                    },
-                ),
-                job(&off, stage, Window { from: 25, to: 75 }),
-            );
+            let (with, plain) = (job(&clip, stage, Window { from: 150 + 25, to: 150 + 75 }), job(&off, stage, Window { from: 25, to: 75 }));
             assert_eq!(with, plain, "{stage:?}");
         }
         // No window runs from the lead into the clip in a draft, but a job that does reads both, each from where it starts.
         let across = job(&clip, Stage::Whole, Window { from: 135, to: 165 });
         assert_eq!(across.frames, 30);
-        assert!(
-            graph_of(&across).starts_with("[0:v]null[v1];[1:v]null[v0];"),
-            "{}",
-            graph_of(&across)
-        );
+        assert!(graph_of(&across).starts_with("[0:v]null[v1];[1:v]null[v0];"), "{}", graph_of(&across));
     }
 
     #[test]
@@ -3908,46 +2944,22 @@ mod tests {
         let mut off = leading();
         off.recipe.as_mut().unwrap().best_first = false;
         let mut early = leading();
-        early.best_moment = Some(crate::clips::BestMoment {
-            start: 11.0,
-            end: 17.0,
-            by: crate::clips::MomentBy::Manual,
-        });
+        early.best_moment = Some(crate::clips::BestMoment { start: 11.0, end: 17.0, by: crate::clips::MomentBy::Manual });
         let mut short = leading();
-        short.kept = vec![Span {
-            start: 10.0,
-            end: 20.0,
-        }];
+        short.kept = vec![Span { start: 10.0, end: 20.0 }];
         let mut cut = leading();
-        cut.kept = vec![
-            Span {
-                start: 10.0,
-                end: 21.0,
-            },
-            Span {
-                start: 25.0,
-                end: 34.0,
-            },
-        ];
+        cut.kept = vec![Span { start: 10.0, end: 21.0 }, Span { start: 25.0, end: 34.0 }];
         cut.cuts = made().cuts.into_iter().take(1).collect();
         for clip in [&off, &early, &short, &cut] {
             assert!(clip.lead().is_none());
             let mut twin = clip.clone();
             twin.best_moment = None;
             for mode in [Mode::Final, Mode::Draft] {
-                assert_eq!(
-                    build(&wanted(clip, &picture, mode), &settings()).unwrap(),
-                    build(&wanted(&twin, &picture, mode), &settings()).unwrap()
-                );
+                assert_eq!(build(&wanted(clip, &picture, mode), &settings()).unwrap(), build(&wanted(&twin, &picture, mode), &settings()).unwrap());
             }
         }
         // And a clip without the fields is the graph it was.
-        assert_eq!(
-            build(&wanted(&plain, &picture, Mode::Final), &settings())
-                .unwrap()
-                .frames,
-            13 + 44 + 31
-        );
+        assert_eq!(build(&wanted(&plain, &picture, Mode::Final), &settings()).unwrap().frames, 13 + 44 + 31);
     }
 
     #[test]
@@ -3966,43 +2978,18 @@ mod tests {
         };
         // The bar slides from the video's first frame to its last: 26 seconds, and the zoom is 5 s into the clip, so 11 s into the video.
         let graph = bar_of(&clip, None);
-        assert!(
-            graph.contains("overlay=x='-1080+1080*clip((t-0.00000)/26.00000,0,1)'"),
-            "{graph}"
-        );
-        assert!(
-            graph.contains("enable='between(t,11.0000,11.8000)'"),
-            "{graph}"
-        );
+        assert!(graph.contains("overlay=x='-1080+1080*clip((t-0.00000)/26.00000,0,1)'"), "{graph}");
+        assert!(graph.contains("enable='between(t,11.0000,11.8000)'"), "{graph}");
         // Without the lead it is the clip's own.
         let graph = bar_of(&without_lead(clip.clone()), None);
-        assert!(
-            graph.contains("clip((t-0.00000)/20.00000,0,1)")
-                && graph.contains("enable='between(t,5.0000,5.8000)'"),
-            "{graph}"
-        );
+        assert!(graph.contains("clip((t-0.00000)/20.00000,0,1)") && graph.contains("enable='between(t,5.0000,5.8000)'"), "{graph}");
         // A window of the lead has the bar part of the way and no zoom; a window of the clip has the zoom where it was in the clip, on its own clock.
         let lead = bar_of(&clip, Some(Window { from: 0, to: 150 }));
-        assert!(
-            lead.contains("clip((t-0.00000)/26.00000,0,1)") && !lead.contains("perspective"),
-            "{lead}"
-        );
-        let later = bar_of(
-            &clip,
-            Some(Window {
-                from: 150 + 100,
-                to: 150 + 200,
-            }),
-        );
+        assert!(lead.contains("clip((t-0.00000)/26.00000,0,1)") && !lead.contains("perspective"), "{lead}");
+        let later = bar_of(&clip, Some(Window { from: 150 + 100, to: 150 + 200 }));
         // (The window starts 10 s into the video, which is 100 frames into the clip: the bar is 10 s of 26 s along when it starts.)
-        assert!(
-            later.contains("clip((t--10.00000)/26.00000,0,1)"),
-            "{later}"
-        );
-        assert!(
-            later.contains("enable='between(t,1.0000,1.8000)'"),
-            "{later}"
-        );
+        assert!(later.contains("clip((t--10.00000)/26.00000,0,1)"), "{later}");
+        assert!(later.contains("enable='between(t,1.0000,1.8000)'"), "{later}");
     }
 
     #[test]
@@ -4010,33 +2997,14 @@ mod tests {
         let picture = picture();
         let mut clip = leading();
         // Two kept parts: 10 to 20 s and 22 to 32 s. The lead is in the second, 26.0 to 32.0 s.
-        clip.kept = vec![
-            Span {
-                start: 10.0,
-                end: 20.0,
-            },
-            Span {
-                start: 22.0,
-                end: 32.0,
-            },
-        ];
+        clip.kept = vec![Span { start: 10.0, end: 20.0 }, Span { start: 22.0, end: 32.0 }];
         clip.cuts = made().cuts.into_iter().take(1).collect();
-        clip.best_moment = Some(crate::clips::BestMoment {
-            start: 26.0,
-            end: 32.0,
-            by: crate::clips::MomentBy::Manual,
-        });
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "best_first": true, "cuts": "dissolve"}))
-                .unwrap(),
-        );
+        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 32.0, by: crate::clips::MomentBy::Manual });
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "cuts": "dissolve"})).unwrap());
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         // The cut is 250 frames into the clip: 400 into the video; the join at frame 150 has no move.
-        assert!(
-            graph.contains("overlay=enable='between(t,15.98000,16.06000)'"),
-            "{graph}"
-        );
+        assert!(graph.contains("overlay=enable='between(t,15.98000,16.06000)'"), "{graph}");
         assert_eq!(graph.matches("between(t,").count(), 1, "{graph}");
         assert!(graph.contains("tmix=frames=3"));
         // A job for the lead alone has no cut to draw.
@@ -4050,12 +3018,7 @@ mod tests {
         let picture = picture();
         let opened = |opening: serde_json::Value, window: Option<Window>| {
             let mut clip = leading();
-            clip.recipe = Some(
-                serde_json::from_value(
-                    json!({"name": "x", "best_first": true, "opening": opening}),
-                )
-                .unwrap(),
-            );
+            clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "opening": opening})).unwrap());
             let mut job = wanted(&clip, &picture, Mode::Final);
             job.window = window;
             graph_of(&build(&job, &settings()).unwrap()).to_string()
@@ -4065,144 +3028,67 @@ mod tests {
         // (The same clip with no lead draws it.)
         let mut clip = without_lead(leading());
         clip.recipe.as_mut().unwrap().opening = Some(serde_json::from_value(vertical).unwrap());
-        let drawn = graph_of(&build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap())
-            .to_string();
+        let drawn = graph_of(&build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap()).to_string();
         assert!(drawn.contains("[k0]"), "{drawn}");
         assert_eq!(recipe_frames(&clip, 25.0).opening, 27);
         clip.recipe.as_mut().unwrap().best_first = true;
         assert_eq!(recipe_frames(&clip, 25.0).opening, 0);
         // The fade up is on the lead's first frame, and not on a window of the clip.
         let fade = json!({"kind": "fade_up", "seconds": 0.8, "lead": 0.0});
-        assert!(opened(fade.clone(), Some(Window { from: 0, to: 150 }))
-            .contains("fade=t=in:st=0:d=0.8000"));
+        assert!(opened(fade.clone(), Some(Window { from: 0, to: 150 })).contains("fade=t=in:st=0:d=0.8000"));
         assert!(!opened(fade, Some(Window { from: 150, to: 250 })).contains("fade=t=in"));
     }
 
     #[test]
-    fn the_matte_of_the_lead_is_read_from_its_own_source_at_the_frames_the_moment_has_in_the_clip()
-    {
+    fn the_matte_of_the_lead_is_read_from_its_own_source_at_the_frames_the_moment_has_in_the_clip() {
         let picture = picture();
         let mut clip = leading();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "cutout": {"outline": "#ffffff", "dim": 0.45}})).unwrap());
-        let standing = Standing {
-            file: Path::new("/v/mattes/a.mp4"),
-            width: 960,
-            height: 540,
-            poor: &[(10.0, 11.0), (19.0, 21.0)],
-        };
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[(10.0, 11.0), (19.0, 21.0)] };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.matte = Some(standing);
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
         // The lead is the clip's frames 250 to 400: its source starts a fifth of a second before the first of them (9.98 s), the clip's from the start.
-        assert!(
-            graph.contains("movie=filename=/v/mattes/a.mp4:seek_point=9.780,trim=end_frame=")
-                && graph.contains(
-                    "[mv0];movie=filename=/v/mattes/a.mp4:seek_point=0.000,trim=end_frame="
-                ),
-            "{graph}"
-        );
-        assert!(
-            graph
-                .contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"),
-            "{graph}"
-        );
-        assert!(
-            graph
-                .contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"),
-            "{graph}"
-        );
+        assert!(graph.contains("movie=filename=/v/mattes/a.mp4:seek_point=9.780,trim=end_frame=") && graph.contains("[mv0];movie=filename=/v/mattes/a.mp4:seek_point=0.000,trim=end_frame="), "{graph}");
+        assert!(graph.contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
         assert!(graph.contains("[ms0][ms1]concat=n=2:v=1:a=0"), "{graph}");
         // The matte's file is no input of the job, and the pictures' areas are on the video's clock: the lead's, then the clip's.
         assert!(!plan.args.join(" ").contains("-i /v/mattes/a.mp4"));
-        assert!(
-            graph.contains("enable='between(t,0.0000,5.9799)'")
-                && graph.contains("enable='between(t,5.9800,25.9799)'"),
-            "{graph}"
-        );
+        assert!(graph.contains("enable='between(t,0.0000,5.9799)'") && graph.contains("enable='between(t,5.9800,25.9799)'"), "{graph}");
         // A window of the clip reads the matte where it did without a lead, and a window of the lead reads the moment's frames from the one source.
         let piece = |clip: &ClipFile, window: Window| {
             let mut job = wanted(clip, &picture, Mode::Draft);
-            (job.matte, job.window, job.sound, job.stage, job.base) = (
-                Some(standing),
-                Some(window),
-                None,
-                Stage::Finish,
-                Some(Path::new("/x/base.mp4")),
-            );
+            (job.matte, job.window, job.sound, job.stage, job.base) = (Some(standing), Some(window), None, Stage::Finish, Some(Path::new("/x/base.mp4")));
             graph_of(&build(&job, &settings()).unwrap()).to_string()
         };
-        assert_eq!(
-            piece(
-                &clip,
-                Window {
-                    from: 150 + 25,
-                    to: 150 + 75
-                }
-            ),
-            piece(&without_lead(clip.clone()), Window { from: 25, to: 75 })
-        );
+        assert_eq!(piece(&clip, Window { from: 150 + 25, to: 150 + 75 }), piece(&without_lead(clip.clone()), Window { from: 25, to: 75 }));
         let in_lead = piece(&clip, Window { from: 10, to: 40 });
-        assert!(
-            in_lead.contains("movie=filename=/v/mattes/a.mp4:seek_point=10.180,trim=end_frame=")
-                && in_lead.matches("movie=").count() == 1,
-            "{in_lead}"
-        );
-        assert!(
-            in_lead.contains("[mv0]trim=start=10.380000:end=11.580000"),
-            "{in_lead}"
-        );
+        assert!(in_lead.contains("movie=filename=/v/mattes/a.mp4:seek_point=10.180,trim=end_frame=") && in_lead.matches("movie=").count() == 1, "{in_lead}");
+        assert!(in_lead.contains("[mv0]trim=start=10.380000:end=11.580000"), "{in_lead}");
         // Where the matte is poor: the clip's 10 to 11 s is the lead's first second (the lead starts 10 s into the clip), and is 6 s later in the video
         // too; the clip's 19 to 21 s is only there.
         assert!(graph.contains("lutyuv=y=0:enable='between(t,0.000,0.980)+between(t,15.980,16.980)+between(t,24.980,26.980)'"), "{graph}");
     }
 
     #[test]
-    fn a_one_frame_stretch_at_the_start_of_the_clip_reads_the_clips_first_matte_frame_and_not_the_one_after_the_lead(
-    ) {
+    fn a_one_frame_stretch_at_the_start_of_the_clip_reads_the_clips_first_matte_frame_and_not_the_one_after_the_lead() {
         let picture = picture();
         let mut clip = leading();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "cutout": {"outline": "#ffffff", "dim": 0.45}})).unwrap());
         // A zoom that is on for the clip's first frame only (frame 25 of the picture).
-        clip.zooms = vec![
-            Zoom {
-                at: 10.0,
-                zoom: 1.12,
-            },
-            Zoom {
-                at: 10.03,
-                zoom: 1.0,
-            },
-        ];
+        clip.zooms = vec![Zoom { at: 10.0, zoom: 1.12 }, Zoom { at: 10.03, zoom: 1.0 }];
         let shown = stretches(&clip, &frame_spans(&clip, &picture), 25.0);
-        assert_eq!(
-            shown
-                .iter()
-                .map(|stretch| (stretch.first, stretch.frames))
-                .collect::<Vec<_>>(),
-            [(25, 1), (26, 499)]
-        );
-        let standing = Standing {
-            file: Path::new("/v/mattes/a.mp4"),
-            width: 960,
-            height: 540,
-            poor: &[],
-        };
+        assert_eq!(shown.iter().map(|stretch| (stretch.first, stretch.frames)).collect::<Vec<_>>(), [(25, 1), (26, 499)]);
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[] };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.matte = Some(standing);
         let graph = graph_of(&build(&job, &settings()).unwrap()).to_string();
         // The clip's matte is read from its first frame to its last (the one-frame stretch goes with the stretch after it), and the lead's is as it was:
         // the lead's last run takes no frame of the clip.
-        assert!(
-            graph
-                .contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"),
-            "{graph}"
-        );
-        assert!(
-            graph
-                .contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"),
-            "{graph}"
-        );
+        assert!(graph.contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
         assert!(graph.contains("[ms0][ms1]concat=n=2:v=1:a=0"), "{graph}");
     }
 
@@ -4211,27 +3097,13 @@ mod tests {
         let picture = picture();
         let mut clip = leading();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "captions": {"place": "behind"}, "ending": {"card": {"seconds": 1.0, "image": "/etc/hosts"}}})).unwrap());
-        let whole = |file: &str| {
-            vec![CaptionFrame {
-                start: 0.0,
-                end: 26.0,
-                file: file.into(),
-            }]
-        };
-        let list = CaptionList {
-            frames: whole("blank.png"),
-            behind: whole("b0000.png"),
-            ..Default::default()
-        };
+        let whole = |file: &str| vec![CaptionFrame { start: 0.0, end: 26.0, file: file.into() }];
+        let list = CaptionList { frames: whole("blank.png"), behind: whole("b0000.png"), ..Default::default() };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         let plan = build(&job, &settings()).unwrap();
         // The picture (0), the captions (1), the sound (2), the end card's still (3), the pictures behind the speaker (4), and then the lead's: 5.
-        assert!(
-            graph_of(&plan).starts_with("[0:v]null[v1];[5:v]null[v0];"),
-            "{}",
-            graph_of(&plan)
-        );
+        assert!(graph_of(&plan).starts_with("[0:v]null[v1];[5:v]null[v0];"), "{}", graph_of(&plan));
         let args = plan.args.join(" ");
         assert!(args.contains("-i /tmp/list.txt.behind -ss 10.980000 -t 6.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
         assert_eq!(plan.frames, 150 + 500 + 25);
@@ -4241,28 +3113,19 @@ mod tests {
     fn the_poor_stretches_of_a_matte_are_told_on_the_video_s_clock_with_a_lead() {
         assert_eq!(poor_on_video(&[(1.0, 2.0)], 0.0, 0.0), [(1.0, 2.0)]);
         // The lead starts 10 s into the clip and is 6 s long: the part of a poor stretch that is in it is there too, and every one is 6 s later.
-        assert_eq!(
-            poor_on_video(&[(9.0, 11.0), (20.0, 21.0)], 10.0, 6.0),
-            [(0.0, 1.0), (15.0, 17.0), (26.0, 27.0)]
-        );
+        assert_eq!(poor_on_video(&[(9.0, 11.0), (20.0, 21.0)], 10.0, 6.0), [(0.0, 1.0), (15.0, 17.0), (26.0, 27.0)]);
     }
 
     /// `leading()` with two 18+ parts: 21.0 to 23.0 s of the stream (inside the lead, which plays 20 to 26) and 12.0 to 13.0 s (in the clip, which plays 10 to 30).
     fn mature_clip() -> ClipFile {
         let mut clip = leading();
-        let part = |start: f64, end: f64| crate::clips::Mature {
-            start,
-            end,
-            kind: "nudity".into(),
-            reason: "bare".into(),
-        };
+        let part = |start: f64, end: f64| crate::clips::Mature { start, end, kind: "nudity".into(), reason: "bare".into() };
         clip.mature = vec![part(21.0, 23.0), part(12.0, 13.0)];
         clip
     }
 
     #[test]
-    fn the_gameplay_is_blurred_only_for_the_seconds_of_an_18_plus_part_in_the_lead_and_in_the_clip_and_in_no_other_job(
-    ) {
+    fn the_gameplay_is_blurred_only_for_the_seconds_of_an_18_plus_part_in_the_lead_and_in_the_clip_and_in_no_other_job() {
         let picture = picture();
         let clip = mature_clip();
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
@@ -4270,39 +3133,19 @@ mod tests {
         // The lead (stretch 0, from 20 s of the stream) is blurred from its 1st to its 3rd second; the clip (stretch 1, from 10 s) from its 2nd to its 3rd and, where the
         // lead's own part is, from its 11th to its 13th (the same source seconds are in both); the picture the layout crops is the blurred one, so the preview, the
         // final and the lead all get it from this one place.
-        assert!(
-            graph.contains("[v0]trim=start=0.000000:end=6.000000,setpts=PTS-STARTPTS[w0];"),
-            "{graph}"
-        );
-        assert!(
-            graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[w1];"),
-            "{graph}"
-        );
+        assert!(graph.contains("[v0]trim=start=0.000000:end=6.000000,setpts=PTS-STARTPTS[w0];"), "{graph}");
+        assert!(graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[w1];"), "{graph}");
         assert!(graph.contains("[w0]split=2[mk0][mb0];[mb0]crop=606:1080:838:0,scale=36:66:flags=area,boxblur=3:2,scale=606:1080:flags=bilinear[mz0];[mk0][mz0]overlay=838:0:enable='between(t,1.000,3.000)'[t0];"), "{graph}");
-        assert!(
-            graph.contains(
-                "overlay=838:0:enable='between(t,2.000,3.000)+between(t,11.000,13.000)'[t1];"
-            ),
-            "{graph}"
-        );
+        assert!(graph.contains("overlay=838:0:enable='between(t,2.000,3.000)+between(t,11.000,13.000)'[t1];"), "{graph}");
         // The layout then crops and places the blurred picture as it always did.
-        assert!(
-            graph.contains("[t0]crop=606:1080:838:0,scale=1080:1920"),
-            "{graph}"
-        );
+        assert!(graph.contains("[t0]crop=606:1080:838:0,scale=1080:1920"), "{graph}");
         // A clip with no 18+ part, with the blur turned off, or with the parts and a stretch that meets none: no blur filter, and the job is the one it was.
         let plain = build(&wanted(&leading(), &picture, Mode::Final), &settings()).unwrap();
         assert!(!graph_of(&plain).contains("boxblur"));
         let mut off = mature_clip();
         off.blur_mature = Some(false);
-        assert_eq!(
-            build(&wanted(&off, &picture, Mode::Final), &settings()).unwrap(),
-            plain
-        );
-        assert_eq!(
-            plain,
-            build(&wanted(&leading(), &picture, Mode::Final), &settings()).unwrap()
-        );
+        assert_eq!(build(&wanted(&off, &picture, Mode::Final), &settings()).unwrap(), plain);
+        assert_eq!(plain, build(&wanted(&leading(), &picture, Mode::Final), &settings()).unwrap());
         let job = |clip: &ClipFile, window: Window| {
             let mut job = wanted(clip, &picture, Mode::Draft);
             job.stage = Stage::Base;
@@ -4311,184 +3154,79 @@ mod tests {
             build(&job, &settings()).unwrap()
         };
         // The clip's frames 200 to 225 of the video (source 12 to 13 s) have it; 8 to 10 s of the clip (frames 350 to 400 of the video) do not.
-        assert!(graph_of(&job(
-            &clip,
-            Window {
-                from: 150 + 50,
-                to: 150 + 75
-            }
-        ))
-        .contains("boxblur"));
-        let outside = Window {
-            from: 150 + 200,
-            to: 150 + 250,
-        };
+        assert!(graph_of(&job(&clip, Window { from: 150 + 50, to: 150 + 75 })).contains("boxblur"));
+        let outside = Window { from: 150 + 200, to: 150 + 250 };
         assert_eq!(job(&clip, outside), job(&leading(), outside));
         // A piece in the lead that has the blur says so on its own clock, from the piece's first frame.
         let piece = job(&clip, Window { from: 10, to: 100 });
-        assert!(
-            graph_of(&piece).contains("enable='between(t,0.600,2.600)'"),
-            "{}",
-            graph_of(&piece)
-        );
+        assert!(graph_of(&piece).contains("enable='between(t,0.600,2.600)'"), "{}", graph_of(&piece));
     }
 
     /// A gaming clip of one second (10 to 11 s of the stream) in `layout`, with 18+ parts at 10.2 to 10.6 s, with the crops and placements of the layout's tests.
     fn gaming_with_mature(layout: &str) -> ClipFile {
         let mut clip = planned();
-        clip.kept = vec![Span {
-            start: 10.0,
-            end: 11.0,
-        }];
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
         clip.cuts.clear();
-        clip.mature = vec![crate::clips::Mature {
-            start: 10.2,
-            end: 10.6,
-            kind: "nudity".into(),
-            reason: "bare".into(),
-        }];
+        clip.mature = vec![crate::clips::Mature { start: 10.2, end: 10.6, kind: "nudity".into(), reason: "bare".into() }];
         clip.parts[0].layout = layout.into();
         clip.parts[0].crop.clear();
         let (crops, placement): (Vec<(&str, Rect)>, serde_json::Value) = match layout {
-            FACECAM_ABOVE_GAMEPLAY => (
-                vec![
-                    ("face", rect(0, 470, 390, 220)),
-                    ("game", rect(390, 0, 1216, 1080)),
-                ],
-                json!({"face": {"x": 0, "y": 290, "width": 1080, "height": 608}, "game": {"x": 0, "y": 898, "width": 1080, "height": 959}}),
-            ),
-            GAME_WITH_WINDOW => (
-                vec![
-                    ("window", rect(100, 480, 270, 270)),
-                    ("game", rect(480, 0, 845, 1080)),
-                ],
-                json!({"window": {"x": 24, "y": 1346, "width": 340, "height": 340}, "game": {"x": 0, "y": 330, "width": 1080, "height": 1380}}),
-            ),
-            GAME_BOX_WITH_CAMERA => (
-                vec![
-                    ("inset", rect(0, 460, 480, 270)),
-                    ("game", rect(552, 0, 1296, 1080)),
-                ],
-                json!({"inset": {"x": 0, "y": 1280, "width": 700, "height": 394}, "game": {"x": 0, "y": 510, "width": 1080, "height": 900}}),
-            ),
-            GAME_ONLY => (
-                vec![("picture", rect(390, 0, 1216, 1080))],
-                json!({"picture": {"x": 0, "y": 330, "width": 1080, "height": 960}}),
-            ),
-            _ => (
-                vec![("picture", rect(0, 0, 606, 400))],
-                json!({"picture": {"x": 0, "y": 400, "width": 1080, "height": 713}}),
-            ),
+            FACECAM_ABOVE_GAMEPLAY => (vec![("face", rect(0, 470, 390, 220)), ("game", rect(390, 0, 1216, 1080))], json!({"face": {"x": 0, "y": 290, "width": 1080, "height": 608}, "game": {"x": 0, "y": 898, "width": 1080, "height": 959}})),
+            GAME_WITH_WINDOW => (vec![("window", rect(100, 480, 270, 270)), ("game", rect(480, 0, 845, 1080))], json!({"window": {"x": 24, "y": 1346, "width": 340, "height": 340}, "game": {"x": 0, "y": 330, "width": 1080, "height": 1380}})),
+            GAME_BOX_WITH_CAMERA => (vec![("inset", rect(0, 460, 480, 270)), ("game", rect(552, 0, 1296, 1080))], json!({"inset": {"x": 0, "y": 1280, "width": 700, "height": 394}, "game": {"x": 0, "y": 510, "width": 1080, "height": 900}})),
+            GAME_ONLY => (vec![("picture", rect(390, 0, 1216, 1080))], json!({"picture": {"x": 0, "y": 330, "width": 1080, "height": 960}})),
+            _ => (vec![("picture", rect(0, 0, 606, 400))], json!({"picture": {"x": 0, "y": 400, "width": 1080, "height": 713}})),
         };
         for (name, crop) in crops {
             clip.parts[0].crop.insert(name.into(), crop);
         }
-        clip.layout_settings
-            .entry(layout.into())
-            .or_default()
-            .insert("placement".into(), placement);
+        clip.layout_settings.entry(layout.into()).or_default().insert("placement".into(), placement);
         clip
     }
 
     #[test]
-    fn a_layout_with_a_camera_of_its_own_cuts_the_camera_from_the_sharp_picture_and_the_gameplay_from_the_blurred_one_whether_it_is_staged_or_not(
-    ) {
+    fn a_layout_with_a_camera_of_its_own_cuts_the_camera_from_the_sharp_picture_and_the_gameplay_from_the_blurred_one_whether_it_is_staged_or_not() {
         let picture = picture();
         // Plain: the camera and the gameplay are the two pictures, with no split of one.
         let clip = gaming_with_mature(FACECAM_ABOVE_GAMEPLAY);
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         assert!(graph.contains("[w0]split=3[t0][mk0][mb0];[mb0]crop=1216:1080:390:0,scale=76:66:flags=area,boxblur=3:2,scale=1216:1080:flags=bilinear[mz0];[mk0][mz0]overlay=390:0:enable='between(t,0.200,0.600)'[tg0];"), "{graph}");
-        assert!(
-            graph.contains("[t0]crop=390:220:0:470,")
-                && graph.contains("[tg0]crop=1216:1080:390:0,"),
-            "{graph}"
-        );
-        assert!(
-            !graph.contains("[a0]") && !graph.contains("[b0]"),
-            "{graph}"
-        );
+        assert!(graph.contains("[t0]crop=390:220:0:470,") && graph.contains("[tg0]crop=1216:1080:390:0,"), "{graph}");
+        assert!(!graph.contains("[a0]") && !graph.contains("[b0]"), "{graph}");
         // Staged (a game box with a camera, a window, or any frame given a background): the same two pictures, each split for the pieces cut from it.
         for layout in [GAME_BOX_WITH_CAMERA, GAME_WITH_WINDOW] {
             let clip = gaming_with_mature(layout);
-            let graph =
-                graph_of(&build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap())
-                    .to_string();
-            assert!(
-                graph.contains("[w0]split=3[t0][mk0][mb0];") && graph.contains("overlay="),
-                "{layout}: {graph}"
-            );
-            assert!(
-                graph.contains("[tg0]split=1[i0_0];") || graph.contains("[tg0]split=1[i0_0]"),
-                "{layout}: {graph}"
-            );
+            let graph = graph_of(&build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap()).to_string();
+            assert!(graph.contains("[w0]split=3[t0][mk0][mb0];") && graph.contains("overlay="), "{layout}: {graph}");
+            assert!(graph.contains("[tg0]split=1[i0_0];") || graph.contains("[tg0]split=1[i0_0]"), "{layout}: {graph}");
             assert!(graph.contains("[t0]split=1[i0_1]"), "{layout}: {graph}");
             // The game (the first piece) is read from the blurred picture and the camera from the sharp one.
-            assert!(
-                graph.contains("[i0_0]crop=") && graph.contains("[i0_1]crop="),
-                "{layout}: {graph}"
-            );
+            assert!(graph.contains("[i0_0]crop=") && graph.contains("[i0_1]crop="), "{layout}: {graph}");
         }
         let staged = {
             let mut clip = gaming_with_mature(FACECAM_ABOVE_GAMEPLAY);
-            clip.recipe =
-                Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "blur"}})).unwrap());
+            clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "blur"}})).unwrap());
             clip
         };
-        let graph = graph_of(&build(&wanted(&staged, &picture, Mode::Final), &settings()).unwrap())
-            .to_string();
+        let graph = graph_of(&build(&wanted(&staged, &picture, Mode::Final), &settings()).unwrap()).to_string();
         // With a blurred background there is a copy of the picture for it too: from the blurred picture, so that the background shows nothing either.
-        assert!(
-            graph.contains("[t0]split=1[i0_0]") && graph.contains("[tg0]split=2[i0_1][i0_2]"),
-            "{graph}"
-        );
+        assert!(graph.contains("[t0]split=1[i0_0]") && graph.contains("[tg0]split=2[i0_1][i0_2]"), "{graph}");
         // A layout that is only the gameplay has one picture, blurred; the camera band has no gameplay and nothing is blurred.
-        let graph = graph_of(
-            &build(
-                &wanted(&gaming_with_mature(GAME_ONLY), &picture, Mode::Final),
-                &settings(),
-            )
-            .unwrap(),
-        )
-        .to_string();
-        assert!(
-            graph.contains("[w0]split=2[mk0][mb0];")
-                && graph.contains("[mk0][mz0]overlay=390:0:enable='between(t,0.200,0.600)'[t0];")
-                && !graph.contains("[tg0]"),
-            "{graph}"
-        );
-        let band = graph_of(
-            &build(
-                &wanted(&gaming_with_mature(CAMERA_BAND), &picture, Mode::Final),
-                &settings(),
-            )
-            .unwrap(),
-        )
-        .to_string();
+        let graph = graph_of(&build(&wanted(&gaming_with_mature(GAME_ONLY), &picture, Mode::Final), &settings()).unwrap()).to_string();
+        assert!(graph.contains("[w0]split=2[mk0][mb0];") && graph.contains("[mk0][mz0]overlay=390:0:enable='between(t,0.200,0.600)'[t0];") && !graph.contains("[tg0]"), "{graph}");
+        let band = graph_of(&build(&wanted(&gaming_with_mature(CAMERA_BAND), &picture, Mode::Final), &settings()).unwrap()).to_string();
         assert!(!band.contains("boxblur"), "{band}");
         // With no `game` and no `picture` crop the whole picture is the region.
         let mut bare = gaming_with_mature(GAME_ONLY);
         bare.parts[0].crop.clear();
-        assert_eq!(
-            mature::region(&bare.parts[0], (0, 0, 1920, 1080), |_| (0, 0, 0, 0)),
-            (0, 0, 1920, 1080)
-        );
+        assert_eq!(mature::region(&bare.parts[0], (0, 0, 1920, 1080), |_| (0, 0, 0, 0)), (0, 0, 1920, 1080));
         // A clip with no 18+ part is the graph it was in every one of these layouts.
-        for layout in [
-            FACECAM_ABOVE_GAMEPLAY,
-            GAME_BOX_WITH_CAMERA,
-            GAME_WITH_WINDOW,
-            GAME_ONLY,
-        ] {
+        for layout in [FACECAM_ABOVE_GAMEPLAY, GAME_BOX_WITH_CAMERA, GAME_WITH_WINDOW, GAME_ONLY] {
             let mut plain = gaming_with_mature(layout);
             plain.mature.clear();
-            let graph =
-                graph_of(&build(&wanted(&plain, &picture, Mode::Final), &settings()).unwrap())
-                    .to_string();
-            assert!(
-                !graph.contains("[w0]") && !graph.contains("[tg0]") && !graph.contains("boxblur"),
-                "{layout}: {graph}"
-            );
+            let graph = graph_of(&build(&wanted(&plain, &picture, Mode::Final), &settings()).unwrap()).to_string();
+            assert!(!graph.contains("[w0]") && !graph.contains("[tg0]") && !graph.contains("boxblur"), "{layout}: {graph}");
         }
     }
 
@@ -4497,43 +3235,22 @@ mod tests {
         let out = std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
             .args(["-v", "error", "-ss", &format!("{at}"), "-i"])
             .arg(video)
-            .args([
-                "-frames:v",
-                "1",
-                "-vf",
-                &format!("crop={w}:{h}:{x}:{y},format=gray"),
-                "-f",
-                "rawvideo",
-                "-",
-            ])
+            .args(["-frames:v", "1", "-vf", &format!("crop={w}:{h}:{x}:{y},format=gray"), "-f", "rawvideo", "-"])
             .output()
             .unwrap();
-        assert!(
-            out.status.success() && out.stdout.len() == (w * h) as usize,
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success() && out.stdout.len() == (w * h) as usize, "{}", String::from_utf8_lossy(&out.stderr));
         out.stdout
     }
 
     /// How far apart two pictures are, as the mean difference of their pixels.
     fn apart(a: &[u8], b: &[u8]) -> f64 {
-        a.iter()
-            .zip(b)
-            .map(|(a, b)| f64::from(a.abs_diff(*b)))
-            .sum::<f64>()
-            / a.len() as f64
+        a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64
     }
 
     #[test]
-    fn ffmpeg_runs_the_blur_of_every_layout_and_only_the_gameplay_is_blurred_only_in_the_range_while_the_camera_stays_as_it_was(
-    ) {
-        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else {
-            return;
-        };
-        let Ok(encoders) = super::super::encode::encoders() else {
-            return;
-        };
+    fn ffmpeg_runs_the_blur_of_every_layout_and_only_the_gameplay_is_blurred_only_in_the_range_while_the_camera_stays_as_it_was() {
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+        let Ok(encoders) = super::super::encode::encoders() else { return };
         if !encoders.x264 {
             return;
         }
@@ -4542,19 +3259,7 @@ mod tests {
         let source = folder.join("section.mp4");
         // Four seconds of busy picture, from 9 s of the stream.
         let made = std::process::Command::new(ffmpeg)
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=1920x1080:rate=25:duration=4",
-                "-pix_fmt",
-                "yuv420p",
-                "-g",
-                "5",
-            ])
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=4", "-pix_fmt", "yuv420p", "-g", "5"])
             .arg(&source)
             .status()
             .unwrap();
@@ -4564,21 +3269,9 @@ mod tests {
         // Each layout, once with the blur and once without: the gameplay's pixels differ at 0.4 s (in the range, 0.2 to 0.6 s of the clip) and not at 0.9 s; where the
         // camera is (the staged layouts put it at other places) it does not differ at all.
         let layouts = [
-            (
-                FACECAM_ABOVE_GAMEPLAY,
-                (1000, 400, 40, 1000),
-                (1000, 400, 40, 320),
-            ),
-            (
-                GAME_BOX_WITH_CAMERA,
-                (1000, 400, 40, 700),
-                (600, 300, 40, 1300),
-            ),
-            (
-                GAME_WITH_WINDOW,
-                (1000, 400, 40, 700),
-                (200, 200, 100, 1400),
-            ),
+            (FACECAM_ABOVE_GAMEPLAY, (1000, 400, 40, 1000), (1000, 400, 40, 320)),
+            (GAME_BOX_WITH_CAMERA, (1000, 400, 40, 700), (600, 300, 40, 1300)),
+            (GAME_WITH_WINDOW, (1000, 400, 40, 700), (200, 200, 100, 1400)),
             (GAME_ONLY, (1000, 400, 40, 700), (0, 0, 0, 0)),
         ];
         for (layout, game, camera) in layouts {
@@ -4591,21 +3284,13 @@ mod tests {
                 job.sound = None;
                 job.out = &out;
                 let plan = build(&job, &settings()).unwrap();
-                super::super::encode::run_plan(
-                    &plan,
-                    &super::super::Cancel::default(),
-                    &mut |_| {},
-                )
-                .unwrap_or_else(|error| panic!("{layout}: {error:#}\n{}", plan.args.join(" ")));
+                super::super::encode::run_plan(&plan, &super::super::Cancel::default(), &mut |_| {}).unwrap_or_else(|error| panic!("{layout}: {error:#}\n{}", plan.args.join(" ")));
                 out
             };
             let (blurred, sharp) = (render(&clip, "on"), render(&off, "off"));
             let moved = apart(&gray(&blurred, 0.4, game), &gray(&sharp, 0.4, game));
             let still = apart(&gray(&blurred, 0.9, game), &gray(&sharp, 0.9, game));
-            assert!(
-                moved > 8.0,
-                "{layout}: the gameplay is blurred in the range ({moved})"
-            );
+            assert!(moved > 8.0, "{layout}: the gameplay is blurred in the range ({moved})");
             assert!(still < 3.0, "{layout}: and as it was outside it ({still})");
             if camera.0 > 0 {
                 let kept = apart(&gray(&blurred, 0.4, camera), &gray(&sharp, 0.4, camera));

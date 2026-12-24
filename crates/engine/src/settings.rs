@@ -227,21 +227,13 @@ mod tests {
                 SwearMode::Show,
                 "nothing is censored unless the person chooses it"
             );
-            assert_eq!(
-                settings.export_songs,
-                Songs::With,
-                "exports have the song unless the person asks for clean"
-            );
+            assert_eq!(settings.export_songs, Songs::With, "exports have the song unless the person asks for clean");
             #[cfg(target_os = "macos")]
             assert!(settings
                 .export_folder()
                 .ends_with(format!("Movies/{}", crate::brand::folder())));
             #[cfg(not(target_os = "macos"))]
-            assert!(
-                settings.export_folder().ends_with("exports"),
-                "{}",
-                settings.export_folder().display()
-            );
+            assert!(settings.export_folder().ends_with("exports"), "{}", settings.export_folder().display());
         });
     }
 

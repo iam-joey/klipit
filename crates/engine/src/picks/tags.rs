@@ -168,12 +168,7 @@ pub struct Story {
 
 /// `story` with its times, for the clip of sentences `first` to `last` (numbered from 1): `None` when the model told none, or put the
 /// payoff outside the clip.
-pub fn story_in(
-    story: Option<&Story>,
-    first: usize,
-    last: usize,
-    sentences: &[Sentence],
-) -> Option<Story> {
+pub fn story_in(story: Option<&Story>, first: usize, last: usize, sentences: &[Sentence]) -> Option<Story> {
     let story = story.filter(|story| (first..=last).contains(&story.payoff))?;
     let payoff = sentences.get(story.payoff - 1)?;
     Some(Story {
@@ -299,19 +294,12 @@ pub fn punchlines_in(tags: &[Tag], words: &[Word]) -> Vec<Punchline> {
 /// funny, gave no reason, or the line is not said in the clip: such a clip is not shown to anyone as funny. A reaction needs to be rated `reaction_laugh`.
 pub fn joke_in(joke: Option<&Joke>, words: &[Word], reaction_laugh: u8) -> Option<Joke> {
     let joke = joke?;
-    if joke.kind == JokeKind::None
-        || joke.why.trim().chars().count() < 6
-        || (joke.kind == JokeKind::Reaction && joke.laugh < reaction_laugh)
-    {
+    if joke.kind == JokeKind::None || joke.why.trim().chars().count() < 6 || (joke.kind == JokeKind::Reaction && joke.laugh < reaction_laugh) {
         return None;
     }
     // With no words to check the line against (a transcript that has none) it is taken as it is, untimed.
     if words.is_empty() {
-        return Some(Joke {
-            line: joke.line.trim().to_string(),
-            why: joke.why.trim().to_string(),
-            ..joke.clone()
-        });
+        return Some(Joke { line: joke.line.trim().to_string(), why: joke.why.trim().to_string(), ..joke.clone() });
     }
     let tag = Tag {
         kind: TagKind::Punchline,
@@ -337,16 +325,9 @@ pub fn best_words_in(named: Option<&str>, words: &[Word]) -> Option<BestWords> {
     if tokens(named.split_whitespace()).len() < LEAST_BEST_WORDS {
         return None;
     }
-    let tag = Tag {
-        kind: TagKind::Punchline,
-        words: named.to_string(),
-    };
+    let tag = Tag { kind: TagKind::Punchline, words: named.to_string() };
     let found = punchlines_in(&[tag], words).into_iter().next()?;
-    Some(BestWords {
-        words: found.words,
-        start: found.start,
-        end: found.end,
-    })
+    Some(BestWords { words: found.words, start: found.start, end: found.end })
 }
 
 /// A reaction with no joke in it is kept only when the model rates it this high.
@@ -376,181 +357,51 @@ mod tests {
     }
 
     fn a_joke(kind: JokeKind, line: &str, why: &str, laugh: u8) -> Joke {
-        Joke {
-            kind,
-            line: line.into(),
-            why: why.into(),
-            laugh,
-            on_screen: String::new(),
-            start: 0.0,
-            end: 0.0,
-        }
+        Joke { kind, line: line.into(), why: why.into(), laugh, on_screen: String::new(), start: 0.0, end: 0.0 }
     }
 
     #[test]
-    fn a_joke_is_kept_with_the_times_of_its_line_only_when_it_is_named_has_a_reason_and_is_said_in_the_clip(
-    ) {
-        let words: Vec<Word> = ["Bro", "I", "didn't", "even", "click", "that!"]
-            .iter()
-            .enumerate()
-            .map(|(i, text)| word(text, 10.0 + i as f64))
-            .collect();
+    fn a_joke_is_kept_with_the_times_of_its_line_only_when_it_is_named_has_a_reason_and_is_said_in_the_clip() {
+        let words: Vec<Word> = ["Bro", "I", "didn't", "even", "click", "that!"].iter().enumerate().map(|(i, text)| word(text, 10.0 + i as f64)).collect();
         // Named, with a reason, and said word for word (capitals and marks apart): kept, tidied, with the times of the line.
-        let kept = joke_in(
-            Some(&a_joke(
-                JokeKind::Fail,
-                " i didn't even click that ",
-                " he fell out by accident ",
-                8,
-            )),
-            &words,
-            REACTION_LAUGH,
-        )
-        .unwrap();
-        assert_eq!(
-            (kept.line.as_str(), kept.why.as_str(), kept.start, kept.end),
-            (
-                "i didn't even click that",
-                "he fell out by accident",
-                11.0,
-                15.4
-            )
-        );
+        let kept = joke_in(Some(&a_joke(JokeKind::Fail, " i didn't even click that ", " he fell out by accident ", 8)), &words, REACTION_LAUGH).unwrap();
+        assert_eq!((kept.line.as_str(), kept.why.as_str(), kept.start, kept.end), ("i didn't even click that", "he fell out by accident", 11.0, 15.4));
         // No joke at all, the kind "none", or a reason of under six letters: not a funny clip.
         assert_eq!(joke_in(None, &words, REACTION_LAUGH), None);
-        assert_eq!(
-            joke_in(
-                Some(&a_joke(
-                    JokeKind::None,
-                    "click that",
-                    "he fell out by accident",
-                    8
-                )),
-                &words,
-                REACTION_LAUGH
-            ),
-            None
-        );
-        assert_eq!(
-            joke_in(
-                Some(&a_joke(JokeKind::Fail, "click that", "funny", 8)),
-                &words,
-                REACTION_LAUGH
-            ),
-            None
-        );
-        assert!(joke_in(
-            Some(&a_joke(JokeKind::Fail, "click that", "funny!", 8)),
-            &words,
-            REACTION_LAUGH
-        )
-        .is_some());
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::None, "click that", "he fell out by accident", 8)), &words, REACTION_LAUGH), None);
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::Fail, "click that", "funny", 8)), &words, REACTION_LAUGH), None);
+        assert!(joke_in(Some(&a_joke(JokeKind::Fail, "click that", "funny!", 8)), &words, REACTION_LAUGH).is_some());
         // A line that is not said in the clip.
-        assert_eq!(
-            joke_in(
-                Some(&a_joke(
-                    JokeKind::Fail,
-                    "I clicked that",
-                    "he fell out by accident",
-                    8
-                )),
-                &words,
-                REACTION_LAUGH
-            ),
-            None
-        );
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::Fail, "I clicked that", "he fell out by accident", 8)), &words, REACTION_LAUGH), None);
     }
 
     #[test]
-    fn a_reaction_with_no_joke_in_it_has_to_be_strong_and_a_clip_with_no_words_keeps_its_joke_untimed(
-    ) {
+    fn a_reaction_with_no_joke_in_it_has_to_be_strong_and_a_clip_with_no_words_keeps_its_joke_untimed() {
         let words = [word("no", 3.0), word("way", 3.5)];
-        let reaction = |laugh: u8| {
-            a_joke(
-                JokeKind::Reaction,
-                "no way",
-                "he screams at the reveal",
-                laugh,
-            )
-        };
-        assert_eq!(
-            joke_in(Some(&reaction(REACTION_LAUGH - 1)), &words, REACTION_LAUGH),
-            None
-        );
+        let reaction = |laugh: u8| a_joke(JokeKind::Reaction, "no way", "he screams at the reveal", laugh);
+        assert_eq!(joke_in(Some(&reaction(REACTION_LAUGH - 1)), &words, REACTION_LAUGH), None);
         assert!(joke_in(Some(&reaction(REACTION_LAUGH)), &words, REACTION_LAUGH).is_some());
         // A gaming video asks less of one (the limits file's number), and a podcast's own number is as it was.
-        assert!(
-            joke_in(Some(&reaction(5)), &words, 5).is_some()
-                && joke_in(Some(&reaction(4)), &words, 5).is_none()
-        );
+        assert!(joke_in(Some(&reaction(5)), &words, 5).is_some() && joke_in(Some(&reaction(4)), &words, 5).is_none());
         assert_eq!(crate::gaming::limits::reaction_laugh(), 5);
         // Another kind of joke is not held to that: the model's laugh score only ranks it.
-        assert!(joke_in(
-            Some(&a_joke(JokeKind::Roast, "no way", "he roasts the game", 3)),
-            &words,
-            REACTION_LAUGH
-        )
-        .is_some());
+        assert!(joke_in(Some(&a_joke(JokeKind::Roast, "no way", "he roasts the game", 3)), &words, REACTION_LAUGH).is_some());
         // Nothing to check the line against: it is taken as it is, with no times.
-        let untimed = joke_in(
-            Some(&a_joke(
-                JokeKind::Absurd,
-                " the car flies ",
-                "a car flies off",
-                7,
-            )),
-            &[],
-            REACTION_LAUGH,
-        )
-        .unwrap();
-        assert_eq!(
-            (untimed.line.as_str(), untimed.start, untimed.end),
-            ("the car flies", 0.0, 0.0)
-        );
+        let untimed = joke_in(Some(&a_joke(JokeKind::Absurd, " the car flies ", "a car flies off", 7)), &[], REACTION_LAUGH).unwrap();
+        assert_eq!((untimed.line.as_str(), untimed.start, untimed.end), ("the car flies", 0.0, 0.0));
     }
 
     #[test]
-    fn a_story_gets_the_times_of_its_three_places_and_one_with_the_payoff_outside_the_clip_is_no_story(
-    ) {
-        let sentences: Vec<Sentence> = (0..10)
-            .map(|i| Sentence {
-                text: "x".into(),
-                start: i as f64 * 5.0,
-                end: i as f64 * 5.0 + 4.0,
-                first_word: i,
-                word_count: 1,
-            })
-            .collect();
-        let told = Story {
-            setup: " He wants to jump the river. ".into(),
-            payoff: 6,
-            outcome: "He lands in it.".into(),
-            ..Story::default()
-        };
+    fn a_story_gets_the_times_of_its_three_places_and_one_with_the_payoff_outside_the_clip_is_no_story() {
+        let sentences: Vec<Sentence> = (0..10).map(|i| Sentence { text: "x".into(), start: i as f64 * 5.0, end: i as f64 * 5.0 + 4.0, first_word: i, word_count: 1 }).collect();
+        let told = Story { setup: " He wants to jump the river. ".into(), payoff: 6, outcome: "He lands in it.".into(), ..Story::default() };
         // The clip is sentences 3 to 8: it starts at 10 s, its payoff is the sentence of 25 to 29 s, and it is over at 39 s.
         let story = story_in(Some(&told), 3, 8, &sentences).unwrap();
-        assert_eq!(
-            (story.from, story.payoff_from, story.payoff_to, story.until),
-            (10.0, 25.0, 29.0, 39.0)
-        );
+        assert_eq!((story.from, story.payoff_from, story.payoff_to, story.until), (10.0, 25.0, 29.0, 39.0));
         assert_eq!(story.setup, "He wants to jump the river.");
         // A payoff the model put outside the clip, and no story at all.
-        assert_eq!(
-            story_in(
-                Some(&Story {
-                    payoff: 9,
-                    ..told.clone()
-                }),
-                3,
-                8,
-                &sentences
-            ),
-            None
-        );
-        assert_eq!(
-            story_in(Some(&Story { payoff: 0, ..told }), 3, 8, &sentences),
-            None
-        );
+        assert_eq!(story_in(Some(&Story { payoff: 9, ..told.clone() }), 3, 8, &sentences), None);
+        assert_eq!(story_in(Some(&Story { payoff: 0, ..told }), 3, 8, &sentences), None);
         assert_eq!(story_in(None, 3, 8, &sentences), None);
     }
 
@@ -677,23 +528,10 @@ mod tests {
 
     #[test]
     fn a_best_moment_stays_only_when_its_words_run_on_in_the_clip_and_is_given_its_time() {
-        let words = [
-            word("Then", 1.0),
-            word("he", 1.5),
-            word("said,", 1.9),
-            word("no", 2.4),
-            word("way!", 2.9),
-            word("Wow", 3.5),
-            word("It", 4.0),
-            word("was", 4.2),
-            word("over.", 4.4),
-        ];
+        let words = [word("Then", 1.0), word("he", 1.5), word("said,", 1.9), word("no", 2.4), word("way!", 2.9), word("Wow", 3.5), word("It", 4.0), word("was", 4.2), word("over.", 4.4)];
         // As the model copied them (case, punctuation and spaces do not matter), timed from the first word's start to the last word's end.
         let found = best_words_in(Some(" He said no WAY "), &words).unwrap();
-        assert_eq!(
-            (found.words.as_str(), found.start, found.end),
-            ("He said no WAY", 1.5, 2.9 + 0.4)
-        );
+        assert_eq!((found.words.as_str(), found.start, found.end), ("He said no WAY", 1.5, 2.9 + 0.4));
         // A line that is not said, or not in a row, or only a word or two, or none at all, is no best moment.
         assert_eq!(best_words_in(Some("he said yes way"), &words), None);
         assert_eq!(best_words_in(Some("said way"), &words), None);

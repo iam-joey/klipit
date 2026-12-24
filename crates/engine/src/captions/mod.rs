@@ -47,14 +47,8 @@ struct Look {
     scale: f64,
 }
 
-const USUAL: Look = Look {
-    folder: Cow::Borrowed(CAPTIONS_FOLDER),
-    scale: 1.0,
-};
-const DRAFT: Look = Look {
-    folder: Cow::Borrowed(DRAFT_FOLDER),
-    scale: DRAFT_SCALE,
-};
+const USUAL: Look = Look { folder: Cow::Borrowed(CAPTIONS_FOLDER), scale: 1.0 };
+const DRAFT: Look = Look { folder: Cow::Borrowed(DRAFT_FOLDER), scale: DRAFT_SCALE };
 
 impl Look {
     /// The pictures of an export (or quick look) at `size`: as wide as its frame, so the scale is the frame's width against the 1080 they are usually drawn at.
@@ -63,10 +57,7 @@ impl Look {
         match size {
             Size::P1080 => USUAL,
             Size::P540 => DRAFT,
-            _ => Self {
-                folder: Cow::Owned(big_folder(size)),
-                scale: size.scale(),
-            },
+            _ => Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() },
         }
     }
 }
@@ -79,10 +70,7 @@ pub fn big_folder(size: Size) -> String {
 
 /// Takes away what an export that was cut off (the app closed in the middle of it) left of the big pictures of the video in `video_folder`.
 pub fn sweep_big(video_folder: &Path) {
-    for size in crate::export::size::ALL
-        .into_iter()
-        .filter(|size| size.is_big())
-    {
+    for size in crate::export::size::ALL.into_iter().filter(|size| size.is_big()) {
         let _ = std::fs::remove_dir_all(video_folder.join(big_folder(size)));
     }
 }
@@ -95,9 +83,7 @@ pub struct BigPictures {
 
 impl BigPictures {
     pub fn new(video_folder: &Path, size: Size) -> Self {
-        Self {
-            folder: video_folder.join(big_folder(size)),
-        }
+        Self { folder: video_folder.join(big_folder(size)) }
     }
 
     /// The folder of the pictures of the clip `id`, once drawn.
@@ -131,19 +117,10 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 /// The built-in caption styles whose look has changed since clips were first drawn in them, by each name a clip file may say, and how many times: the fingerprint
 /// holds a style's name and not what is in its file, so without this a clip already drawn would keep its old pictures. Raise the number (or add the style) when a
 /// built-in style file is changed. `bold`: its title went from 86 to 62. `gaming`: its title box went from three lines to two.
-const STYLE_REVISIONS: [(&str, u32); 5] = [
-    ("bold", 1),
-    ("bold_keyword", 1),
-    ("gaming_bold", 1),
-    ("gaming", 1),
-    ("gaming_seam", 1),
-];
+const STYLE_REVISIONS: [(&str, u32); 5] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1), ("gaming", 1), ("gaming_seam", 1)];
 
 fn style_revision(style: &str) -> Option<u32> {
-    STYLE_REVISIONS
-        .iter()
-        .find(|(name, _)| *name == style)
-        .map(|(_, revision)| *revision)
+    STYLE_REVISIONS.iter().find(|(name, _)| *name == style).map(|(_, revision)| *revision)
 }
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
@@ -151,9 +128,7 @@ fn style_revision(style: &str) -> Option<u32> {
 /// What the caption pictures of a clip hold of its matte, for their fingerprint: which matte it is (its poor stretches say where the words go). `None` for
 /// a clip that draws with no matte.
 fn stamp_of(matte: &crate::matte::State, clip: &ClipFile) -> Option<serde_json::Value> {
-    matte
-        .poor(clip)
-        .map(|poor| json!([matte.held().map(crate::matte::Held::print), poor]))
+    matte.poor(clip).map(|poor| json!([matte.held().map(crate::matte::Held::print), poor]))
 }
 
 #[cfg(test)]
@@ -163,13 +138,7 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
 
 /// The same for a clip whose look is drawn with its matte (`matte`: [`stamp_of`]): words that go behind the speaker go elsewhere where the
 /// matte is poor, so the pictures are drawn again when the matte is another.
-fn drawn_with(
-    clip: &ClipFile,
-    style: Option<&str>,
-    fps: Option<u32>,
-    look: &Look,
-    matte: Option<serde_json::Value>,
-) -> String {
+fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look, matte: Option<serde_json::Value>) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     // A built-in style whose look was changed draws new pictures; the clips of every other style are drawn from what they always were.
     if let Some(revision) = style_revision(style.unwrap_or(&clip.captions.style)) {
@@ -186,34 +155,9 @@ fn drawn_with(
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
         // (Whether the clip opens with its best moment is not the switch alone: the lead that really plays is below.)
-        let Recipe {
-            name: _,
-            captions,
-            title,
-            opening: _,
-            ending,
-            frame: _,
-            several: _,
-            size: _,
-            bg: _,
-            pad: _,
-            music: _,
-            emph: _,
-            cuts,
-            template,
-            cutout: _,
-            best_first: _,
-        } = recipe;
-        let Ending {
-            fade_out: _,
-            card,
-            follow,
-            logo,
-            audio_fade: _,
-        } = ending;
-        let card_text = card
-            .as_ref()
-            .map(|card| (&card.text, &card.image, &card.colour));
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _ } = recipe;
+        let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
+        let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
         // A card with a look of its own for its text says so; the others are drawn from what they always were. (How it fades is the video's.)
         if let Some(look) = card.as_ref().and_then(|card| card.look) {
@@ -223,15 +167,8 @@ fn drawn_with(
         if follow.is_some() || logo.is_some() {
             // (A logo where it always was is the stamp of its file, as it always was; a handle and another place say so.)
             let mark = logo.as_ref().map(|mark| {
-                let stamp = mark
-                    .image
-                    .as_ref()
-                    .map(|image| crate::export::batch::file_stamp(Path::new(image)));
-                if mark.text.is_none() && mark.place.is_none() {
-                    json!(stamp)
-                } else {
-                    json!({"image": stamp, "text": mark.text, "place": mark.place})
-                }
+                let stamp = mark.image.as_ref().map(|image| crate::export::batch::file_stamp(Path::new(image)));
+                if mark.text.is_none() && mark.place.is_none() { json!(stamp) } else { json!({"image": stamp, "text": mark.text, "place": mark.place}) }
             });
             whole["moves"] = json!({"follow": follow, "logo": mark});
         }
@@ -272,21 +209,15 @@ pub fn draft_current(folder: &Path, clip: &ClipFile, fps: Option<u32>) -> bool {
     is_current(folder, &DRAFT, clip, None, fps)
 }
 
-fn is_current(
-    folder: &Path,
-    look: &Look,
-    clip: &ClipFile,
-    style: Option<&str>,
-    fps: Option<u32>,
-) -> bool {
+fn is_current(folder: &Path, look: &Look, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
     let at = folder.join(&*look.folder).join(&clip.id);
     at.join("list.json").is_file()
-        && std::fs::read_to_string(at.join(DRAWN_FROM_FILE)).is_ok_and(|saved| {
-            // A clip whose look is drawn with a matte it does not have is not as it should be: it is drawn again, which tries to make the matte again.
-            let matte = crate::matte::of(folder, clip);
-            matte != crate::matte::State::Missing
-                && saved.trim() == drawn_with(clip, style, fps, look, stamp_of(&matte, clip))
-        })
+        && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
+            .is_ok_and(|saved| {
+                // A clip whose look is drawn with a matte it does not have is not as it should be: it is drawn again, which tries to make the matte again.
+                let matte = crate::matte::of(folder, clip);
+                matte != crate::matte::State::Missing && saved.trim() == drawn_with(clip, style, fps, look, stamp_of(&matte, clip))
+            })
 }
 
 /// What was drawn for one clip.
@@ -312,14 +243,7 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    draw(
-        home,
-        folder,
-        files,
-        options,
-        Look::for_size(Size::P1080),
-        on_done,
-    )
+    draw(home, folder, files, options, Look::for_size(Size::P1080), on_done)
 }
 
 /// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
@@ -330,33 +254,13 @@ pub fn run_draft(
     files: &[PathBuf],
     options: &Options,
 ) -> Result<Vec<Done>> {
-    draw(
-        home,
-        folder,
-        files,
-        options,
-        Look::for_size(Size::P540),
-        &mut |_| {},
-    )
+    draw(home, folder, files, options, Look::for_size(Size::P540), &mut |_| {})
 }
 
 /// The same, drawn as wide as the frame of an export at `size` (2160 x 3840 for 4K) into its big folder: the text is drawn at that size, so it is as sharp as
 /// the frame allows. The folder of a clip is [`BigPictures::of`]; make a [`BigPictures`] first, which takes them away.
-pub fn run_big(
-    home: &Path,
-    folder: &Path,
-    files: &[PathBuf],
-    options: &Options,
-    size: Size,
-) -> Result<Vec<Done>> {
-    draw(
-        home,
-        folder,
-        files,
-        options,
-        Look::for_size(size),
-        &mut |_| {},
-    )
+pub fn run_big(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, size: Size) -> Result<Vec<Done>> {
+    draw(home, folder, files, options, Look::for_size(size), &mut |_| {})
 }
 
 fn draw(
@@ -374,13 +278,7 @@ fn draw(
     let mut logos: Vec<PathBuf> = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
-        logos.extend(
-            clip.recipe
-                .iter()
-                .flat_map(|recipe| recipe.ending.logo.iter())
-                .filter_map(|logo| logo.image.as_ref())
-                .map(PathBuf::from),
-        );
+        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).filter_map(|logo| logo.image.as_ref()).map(PathBuf::from));
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
@@ -388,35 +286,11 @@ fn draw(
         // A clip whose look is drawn with its matte has it made first (once: it is kept), since where the words go depends on it. Whoever called has
         // usually made it already, with a way to stop it and to say how far it is ([`crate::matte::ensure`]): this is for the callers that have neither.
         let matte = match crate::intake::open(folder) {
-            Ok(manifest) => crate::matte::ensure(
-                folder,
-                &manifest,
-                &clip,
-                &mut crate::matte::Watch {
-                    cancel: options.cancel,
-                    progress: None,
-                },
-            )?,
+            Ok(manifest) => crate::matte::ensure(folder, &manifest, &clip, &mut crate::matte::Watch { cancel: options.cancel, progress: None })?,
             Err(_) => crate::matte::of(folder, &clip),
         };
-        inputs.push(write_view(
-            home,
-            folder,
-            kind,
-            file,
-            &clip,
-            matte.poor(&clip),
-        )?);
-        prints.push((
-            clip.id.clone(),
-            drawn_with(
-                &clip,
-                options.style,
-                options.fps,
-                &look,
-                stamp_of(&matte, &clip),
-            ),
-        ));
+        inputs.push(write_view(home, folder, kind, file, &clip, matte.poor(&clip))?);
+        prints.push((clip.id.clone(), drawn_with(&clip, options.style, options.fps, &look, stamp_of(&matte, &clip))));
     }
     let missing = || {
         Problem::new(
@@ -440,10 +314,7 @@ fn draw(
     // The program that draws text someone else wrote (a hook title, a transcript's words) may read its own files, the clip files
     // it is given and the person's own styles, and write only the pictures: it cannot start a program or touch anything else.
     if tools::bundled("node").as_deref() == Some(node.as_path()) {
-        let readable: Vec<&Path> = [dir.as_path(), out.as_path(), own_styles.as_path()]
-            .into_iter()
-            .chain(logos.iter().map(PathBuf::as_path))
-            .collect();
+        let readable: Vec<&Path> = [dir.as_path(), out.as_path(), own_styles.as_path()].into_iter().chain(logos.iter().map(PathBuf::as_path)).collect();
         command.args(sandbox(&readable, &out));
     }
     command.arg(script).arg("--out").arg(&out);
@@ -501,12 +372,9 @@ pub fn draw_cover(
     out: &Path,
 ) -> Result<()> {
     let missing = || {
-        Problem::new(
-            Code::NotInstalled,
-            "The program that draws captions is not set up yet.",
-        )
-        .fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)")
-        .about("captions")
+        Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.")
+            .fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)")
+            .about("captions")
     };
     let dir = tools::captions_dir()
         .filter(|dir| dir.join("node_modules").is_dir())
@@ -524,15 +392,9 @@ pub fn draw_cover(
     command.arg(script).arg("cover");
     // `--name=value`: a hook that starts with a dash is still a value.
     command.arg(format!("--picture={}", picture.display()));
-    command.arg(format!(
-        "--hook={}",
-        crate::speech::roman::transliterate_text(hook)
-    ));
+    command.arg(format!("--hook={}", crate::speech::roman::transliterate_text(hook)));
     if let Some(accent) = accent {
-        command.arg(format!(
-            "--accent={}",
-            crate::speech::roman::transliterate_text(accent)
-        ));
+        command.arg(format!("--accent={}", crate::speech::roman::transliterate_text(accent)));
     }
     command.arg(format!("--size={}", shape.label()));
     command.arg(format!("--out={}", out.display()));
@@ -593,9 +455,7 @@ fn write_view(
     clip: &ClipFile,
     poor: Option<Vec<(f64, f64)>>,
 ) -> Result<PathBuf> {
-    let mut view = serde_json::to_value(in_roman_letters(
-        Censor::for_clip(home, clip)?.caption_view(clip),
-    ))?;
+    let mut view = serde_json::to_value(in_roman_letters(Censor::for_clip(home, clip)?.caption_view(clip)))?;
     // What the drawing is told of the clip's matte: where it is too poor to put words behind the speaker.
     if let Some(poor) = poor {
         view["matte"] = json!({"poor": poor});
@@ -619,12 +479,7 @@ fn in_roman_letters(mut view: ClipFile) -> ClipFile {
             *text = roman(text);
         }
     }
-    for text in view
-        .captions
-        .keywords
-        .iter_mut()
-        .chain(view.hook.texts_mut())
-    {
+    for text in view.captions.keywords.iter_mut().chain(view.hook.texts_mut()) {
         *text = roman(text);
     }
     view
@@ -831,49 +686,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn devanagari_that_reaches_the_captions_or_the_title_is_drawn_in_roman_letters_and_the_clip_file_keeps_it(
-    ) {
+    fn devanagari_that_reaches_the_captions_or_the_title_is_drawn_in_roman_letters_and_the_clip_file_keeps_it() {
         let (home, folder) = (scratch("captions-roman-home"), scratch("captions-roman"));
         let file = folder.join("clip.json");
         let mut clip = planned();
         clip.words[0].text = "नहीं,".into();
-        clip.words[1].fix = Some(Fix::Text {
-            text: "बहुत".into()
-        });
+        clip.words[1].fix = Some(Fix::Text { text: "बहुत".into() });
         clip.captions.keywords = vec!["पैसा".into(), "money".into()];
         clip.hook.lines = vec!["पैसा कमाना easy है".into()];
         clip.hook.short = Some("पैसा easy है".into());
         clips::save(&file, &clip).unwrap();
-        let view = clips::load(
-            &write_view(
-                &home,
-                &folder,
-                CAPTIONS_FOLDER,
-                &file,
-                &clips::load(&file).unwrap(),
-                None,
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap(), None).unwrap()).unwrap();
         assert_eq!(view.words[0].text, "nahi,");
         assert_eq!(clips::caption(&view.words[1]), Some("bahut"));
         assert_eq!(view.captions.keywords, ["paisa", "money"]);
         assert_eq!(view.hook.lines, ["paisa kamaana easy hai"]);
-        assert_eq!(
-            view.hook.short.as_deref(),
-            Some("paisa easy hai"),
-            "the short title is drawn too"
-        );
-        assert_eq!(
-            view.words[2].text, clip.words[2].text,
-            "words with no Devanagari are as they were"
-        );
-        assert_eq!(
-            clips::load(&file).unwrap().words[0].text,
-            "नहीं,",
-            "the clip file is left alone"
-        );
+        assert_eq!(view.hook.short.as_deref(), Some("paisa easy hai"), "the short title is drawn too");
+        assert_eq!(view.words[2].text, clip.words[2].text, "words with no Devanagari are as they were");
+        assert_eq!(clips::load(&file).unwrap().words[0].text, "नहीं,", "the clip file is left alone");
     }
 
     #[test]
@@ -921,11 +751,7 @@ pub(crate) mod tests {
     /// The folder and the scale of the pictures follow from the size's width; the usual and the draft are what they always were (their fingerprints are above).
     #[test]
     fn the_look_of_a_size_is_derived_from_its_width() {
-        let (usual, draft, big) = (
-            Look::for_size(Size::P1080),
-            Look::for_size(Size::P540),
-            Look::for_size(Size::P2160),
-        );
+        let (usual, draft, big) = (Look::for_size(Size::P1080), Look::for_size(Size::P540), Look::for_size(Size::P2160));
         assert_eq!((&*usual.folder, usual.scale), (CAPTIONS_FOLDER, 1.0));
         assert_eq!((&*draft.folder, draft.scale), (DRAFT_FOLDER, DRAFT_SCALE));
         assert_eq!((&*big.folder, big.scale), ("captions-2160", 2.0));
@@ -954,41 +780,21 @@ pub(crate) mod tests {
         };
         // What the fingerprint was before styles had revisions: still that of every style that has none.
         for name in ["speaker_colour", "plain", "glow_slant"] {
-            assert_eq!(
-                drawn_from(&with_style(name), None, Some(25), &USUAL),
-                print(&with_style(name), None),
-                "{name}"
-            );
+            assert_eq!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
         }
         for name in ["bold", "bold_keyword", "gaming_bold"] {
-            assert_ne!(
-                drawn_from(&with_style(name), None, Some(25), &USUAL),
-                print(&with_style(name), None),
-                "{name}"
-            );
+            assert_ne!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
         }
         // A style the export is told to draw every clip in counts the same way.
-        assert_ne!(
-            drawn_from(&with_style("plain"), Some("bold"), Some(25), &USUAL),
-            print(&with_style("plain"), Some("bold"))
-        );
-        assert_eq!(
-            drawn_from(&with_style("bold"), Some("plain"), Some(25), &USUAL),
-            print(&with_style("bold"), Some("plain"))
-        );
-        assert_eq!(
-            (style_revision("bold"), style_revision("serif")),
-            (Some(1), None)
-        );
+        assert_ne!(drawn_from(&with_style("plain"), Some("bold"), Some(25), &USUAL), print(&with_style("plain"), Some("bold")));
+        assert_eq!(drawn_from(&with_style("bold"), Some("plain"), Some(25), &USUAL), print(&with_style("bold"), Some("plain")));
+        assert_eq!((style_revision("bold"), style_revision("serif")), (Some(1), None));
     }
 
     #[test]
     fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
         let plain = made();
-        assert_eq!(
-            drawn_from(&plain, None, Some(25), &USUAL),
-            "004fe772828b1c8d"
-        );
+        assert_eq!(drawn_from(&plain, None, Some(25), &USUAL), "004fe772828b1c8d");
         let mut styled = made();
         styled.recipe = Some(
             serde_json::from_value(json!({
@@ -998,14 +804,8 @@ pub(crate) mod tests {
             }))
             .unwrap(),
         );
-        assert_eq!(
-            drawn_from(&styled, None, Some(25), &USUAL),
-            "e320ca91b943bb7c"
-        );
-        assert_eq!(
-            drawn_from(&styled, Some("glow"), Some(30), &DRAFT),
-            "ddbacf79a986da09"
-        );
+        assert_eq!(drawn_from(&styled, None, Some(25), &USUAL), "e320ca91b943bb7c");
+        assert_eq!(drawn_from(&styled, Some("glow"), Some(30), &DRAFT), "ddbacf79a986da09");
         // A place of its own for the title, and a handle or a place for the watermark, are drawn with the captions: each draws them again, and taking it
         // off is back to what it was.
         let with = |change: &dyn Fn(&mut Recipe)| {
@@ -1013,133 +813,48 @@ pub(crate) mod tests {
             change(clip.recipe.as_mut().unwrap());
             drawn_from(&clip, None, Some(25), &USUAL)
         };
-        let placed = with(&|recipe| {
-            recipe.title = Some(clips::Title::Bar {
-                text: None,
-                emoji: None,
-                highlight: None,
-                look: None,
-                place: Some(clips::TitlePlace::Middle),
-            })
-        });
+        let placed = with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: Some(clips::TitlePlace::Middle) }));
         assert_ne!(placed, "e320ca91b943bb7c");
-        assert_eq!(
-            with(&|recipe| recipe.title = Some(clips::Title::Bar {
-                text: None,
-                emoji: None,
-                highlight: None,
-                look: None,
-                place: None
-            })),
-            "e320ca91b943bb7c"
-        );
-        let handle = with(&|recipe| {
-            recipe.ending.logo = Some(clips::Watermark {
-                image: None,
-                text: Some("@sam".into()),
-                place: None,
-            })
-        });
-        let low = with(&|recipe| {
-            recipe.ending.logo = Some(clips::Watermark {
-                image: None,
-                text: Some("@sam".into()),
-                place: Some(clips::MarkPlace::BottomLeft),
-            })
-        });
+        assert_eq!(with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: None })), "e320ca91b943bb7c");
+        let handle = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: None }));
+        let low = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: Some(clips::MarkPlace::BottomLeft) }));
         assert!(handle != "e320ca91b943bb7c" && low != handle);
         // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
-        assert_ne!(
-            drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)),
-            drawn_from(&styled, None, Some(25), &USUAL)
-        );
-        assert_ne!(
-            drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)),
-            drawn_from(&styled, None, Some(25), &DRAFT)
-        );
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
     }
 
     #[test]
-    fn a_clip_that_opens_with_its_best_moment_has_other_pictures_and_one_that_does_not_has_the_ones_it_always_had(
-    ) {
+    fn a_clip_that_opens_with_its_best_moment_has_other_pictures_and_one_that_does_not_has_the_ones_it_always_had() {
         // A clip long enough, with a moment well past its first seconds.
         let mut clip = made();
-        clip.kept = vec![clips::Span {
-            start: 9.0,
-            end: 40.0,
-        }];
+        clip.kept = vec![clips::Span { start: 9.0, end: 40.0 }];
         clip.cuts.clear();
         clip.parts[0].start = 9.0;
-        clip.best_moment = Some(clips::BestMoment {
-            start: 20.0,
-            end: 26.0,
-            by: clips::MomentBy::Manual,
-        });
-        let styled = |best_first: bool| {
-            Some(
-                serde_json::from_value::<clips::Recipe>(
-                    serde_json::json!({"name": "studio", "best_first": best_first}),
-                )
-                .unwrap(),
-            )
-        };
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 26.0, by: clips::MomentBy::Manual });
+        let styled = |best_first: bool| Some(serde_json::from_value::<clips::Recipe>(serde_json::json!({"name": "studio", "best_first": best_first})).unwrap());
         // The same clip with no moment: the pictures a clip had before there was one.
         let mut none = clip.clone();
         none.best_moment = None;
         let always = drawn_from(&none, None, Some(25), &USUAL);
         // A moment that is named but not shown first (the style does not say so, or it has no style) changes nothing.
         clip.recipe = styled(false);
-        assert_eq!(
-            drawn_from(&clip, None, Some(25), &USUAL),
-            drawn_from(
-                &{
-                    let mut off = none.clone();
-                    off.recipe = styled(false);
-                    off
-                },
-                None,
-                Some(25),
-                &USUAL
-            )
-        );
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), drawn_from(&{ let mut off = none.clone(); off.recipe = styled(false); off }, None, Some(25), &USUAL));
         clip.recipe = None;
         assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), always);
         // Shown first, the words and the title are drawn first and the rest later: other pictures, and each moment has its own.
         clip.recipe = styled(true);
         assert!(clip.lead().is_some());
         let opened = drawn_from(&clip, None, Some(25), &USUAL);
-        assert_ne!(
-            opened,
-            drawn_from(
-                &{
-                    let mut off = clip.clone();
-                    off.recipe = styled(false);
-                    off
-                },
-                None,
-                Some(25),
-                &USUAL
-            )
-        );
-        clip.best_moment = Some(clips::BestMoment {
-            start: 21.0,
-            end: 27.0,
-            by: clips::MomentBy::Manual,
-        });
+        assert_ne!(opened, drawn_from(&{ let mut off = clip.clone(); off.recipe = styled(false); off }, None, Some(25), &USUAL));
+        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 27.0, by: clips::MomentBy::Manual });
         assert_ne!(drawn_from(&clip, None, Some(25), &USUAL), opened);
         // A switch that cannot show (a moment in the clip's first seconds) is drawn as a clip with no moment is.
-        clip.best_moment = Some(clips::BestMoment {
-            start: 10.0,
-            end: 16.0,
-            by: clips::MomentBy::Manual,
-        });
+        clip.best_moment = Some(clips::BestMoment { start: 10.0, end: 16.0, by: clips::MomentBy::Manual });
         assert_eq!(clip.lead(), None);
         let mut plain = none.clone();
         plain.recipe = styled(true);
-        assert_eq!(
-            drawn_from(&clip, None, Some(25), &USUAL),
-            drawn_from(&plain, None, Some(25), &USUAL)
-        );
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), drawn_from(&plain, None, Some(25), &USUAL));
     }
 
     #[test]
@@ -1156,29 +871,8 @@ pub(crate) mod tests {
         assert_ne!(drawn_from(&clip, None, Some(25), &USUAL), before);
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
-        let post = |dark: bool| clips::Template::Post {
-            dark,
-            name: "Sam".into(),
-            handle: "@sam".into(),
-        };
-        carded.recipe = Some(clips::Recipe {
-            name: "x".into(),
-            captions: Default::default(),
-            title: None,
-            opening: None,
-            ending: Default::default(),
-            frame: None,
-            several: Default::default(),
-            size: None,
-            bg: None,
-            pad: None,
-            music: None,
-            emph: None,
-            cuts: None,
-            template: Some(post(false)),
-            cutout: None,
-            best_first: false,
-        });
+        let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));
@@ -1190,23 +884,13 @@ pub(crate) mod tests {
         assert_ne!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
         // The flares go where the picture jumps, close-ups included: moving one moves them, and only for a clip that has them.
         let flared = drawn_from(&leaky, None, Some(25), &USUAL);
-        leaky.zooms.push(clips::Zoom {
-            at: 12.0,
-            zoom: 1.12,
-        });
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
         assert_ne!(drawn_from(&leaky, None, Some(25), &USUAL), flared);
         leaky.zooms.clear();
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), flared);
         leaky.recipe.as_mut().unwrap().cuts = None;
-        leaky.zooms.push(clips::Zoom {
-            at: 12.0,
-            zoom: 1.12,
-        });
-        assert_eq!(
-            drawn_from(&leaky, None, Some(25), &USUAL),
-            hard,
-            "a close-up is the video's, not the captions', when there is no flare"
-        );
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
+        assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "a close-up is the video's, not the captions', when there is no flare");
         leaky.zooms.clear();
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
         // A dissolve, a slide and a dip at the cuts are the video's own: the pictures are the ones a clip with hard cuts has.
@@ -1217,42 +901,12 @@ pub(crate) mod tests {
         leaky.recipe.as_mut().unwrap().cuts = None;
         // How an end card fades is the video's too; the look of its text is drawn here.
         let mut breathing = carded.clone();
-        breathing
-            .recipe
-            .as_mut()
-            .unwrap()
-            .ending
-            .card
-            .get_or_insert(clips::EndCard {
-                seconds: 2.55,
-                text: Some("@me".into()),
-                image: None,
-                colour: None,
-                fade_in: 0.47,
-                fade_out: 0.0,
-                look: None,
-            });
+        breathing.recipe.as_mut().unwrap().ending.card.get_or_insert(clips::EndCard { seconds: 2.55, text: Some("@me".into()), image: None, colour: None, fade_in: 0.47, fade_out: 0.0, look: None });
         let still = drawn_from(&breathing, None, Some(25), &USUAL);
-        breathing
-            .recipe
-            .as_mut()
-            .unwrap()
-            .ending
-            .card
-            .as_mut()
-            .unwrap()
-            .fade_out = 0.5;
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().fade_out = 0.5;
         breathing.recipe.as_mut().unwrap().ending.fade_out = Some(0.166);
         assert_eq!(drawn_from(&breathing, None, Some(25), &USUAL), still);
-        breathing
-            .recipe
-            .as_mut()
-            .unwrap()
-            .ending
-            .card
-            .as_mut()
-            .unwrap()
-            .look = Some(clips::CardLook::Mark);
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().look = Some(clips::CardLook::Mark);
         assert_ne!(drawn_from(&breathing, None, Some(25), &USUAL), still);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
@@ -1319,53 +973,23 @@ pub(crate) mod tests {
     fn a_clip_whose_look_needs_a_matte_it_does_not_have_is_drawn_again_until_it_has_one() {
         let folder = crate::process::scratch("captions-matte-missing");
         let mut clip = made();
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap(),
-        );
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap());
         let drawn = folder.join(CAPTIONS_FOLDER).join(&clip.id);
         std::fs::create_dir_all(&drawn).unwrap();
         std::fs::write(drawn.join("list.json"), "{}").unwrap();
         // Drawn while the matte could not be made (every stretch poor): the pictures match the clip, and still they are not kept as current.
         let missing = crate::matte::of(&folder, &clip);
         assert_eq!(missing, crate::matte::State::Missing);
-        std::fs::write(
-            drawn.join(DRAWN_FROM_FILE),
-            drawn_with(&clip, None, Some(25), &USUAL, stamp_of(&missing, &clip)),
-        )
-        .unwrap();
+        std::fs::write(drawn.join(DRAWN_FROM_FILE), drawn_with(&clip, None, Some(25), &USUAL, stamp_of(&missing, &clip))).unwrap();
         assert!(!current(&folder, &clip, None, Some(25)));
         // The same pictures of the same clip in a look that needs no matte are current.
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "captions": {"place": "banner"}})).unwrap(),
-        );
-        std::fs::write(
-            drawn.join(DRAWN_FROM_FILE),
-            drawn_with(&clip, None, Some(25), &USUAL, None),
-        )
-        .unwrap();
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "banner"}})).unwrap());
+        std::fs::write(drawn.join(DRAWN_FROM_FILE), drawn_with(&clip, None, Some(25), &USUAL, None)).unwrap();
         assert!(current(&folder, &clip, None, Some(25)));
         // And the matte is in the fingerprint: another matte, other pictures.
-        clip.recipe = Some(
-            serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap(),
-        );
-        let facts = |poor: Vec<(f64, f64)>| {
-            crate::matte::State::Held(crate::matte::Held {
-                file: folder.join("a.mp4"),
-                facts: crate::matte::Facts {
-                    made_from: "a".into(),
-                    frames: 88,
-                    fps: 25.0,
-                    width: 960,
-                    height: 540,
-                    poor,
-                    covered: 0.2,
-                    took: 1.0,
-                },
-            })
-        };
-        let print = |state: &crate::matte::State| {
-            drawn_with(&clip, None, Some(25), &USUAL, stamp_of(state, &clip))
-        };
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap());
+        let facts = |poor: Vec<(f64, f64)>| crate::matte::State::Held(crate::matte::Held { file: folder.join("a.mp4"), facts: crate::matte::Facts { made_from: "a".into(), frames: 88, fps: 25.0, width: 960, height: 540, poor, covered: 0.2, took: 1.0 } });
+        let print = |state: &crate::matte::State| drawn_with(&clip, None, Some(25), &USUAL, stamp_of(state, &clip));
         assert_ne!(print(&facts(vec![])), print(&facts(vec![(1.0, 2.0)])));
         assert_ne!(print(&facts(vec![])), print(&missing));
     }

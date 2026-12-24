@@ -162,9 +162,7 @@ fn post_fault(clip: &ClipFile) -> Option<String> {
     if post.trim().is_empty() {
         return Some("the post caption is empty, which is no caption at all".into());
     }
-    (post.chars().count() > POST_MOST).then(|| {
-        format!("the post caption is over {POST_MOST} characters, which Instagram does not take")
-    })
+    (post.chars().count() > POST_MOST).then(|| format!("the post caption is over {POST_MOST} characters, which Instagram does not take"))
 }
 
 /// A best moment that is no stretch of the video. One that a later cut ran through is not broken: it is only not shown first (`ClipFile::lead`).
@@ -173,8 +171,7 @@ fn best_moment_fault(clip: &ClipFile) -> Option<String> {
     if moment.end <= moment.start {
         return Some("its best moment ends before it starts".into());
     }
-    (moment.start < 0.0 || moment.end > clip.video.duration)
-        .then(|| "its best moment reaches outside the video".into())
+    (moment.start < 0.0 || moment.end > clip.video.duration).then(|| "its best moment reaches outside the video".into())
 }
 
 fn parts_fault(clip: &ClipFile) -> Option<String> {
@@ -226,13 +223,7 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     {
         return Some("a zoom is not a positive amount, or is outside the video".into());
     }
-    if clip.mature.iter().any(|range| {
-        !(range.start.is_finite()
-            && range.end.is_finite()
-            && range.start < range.end
-            && inside(range.start)
-            && inside(range.end))
-    }) {
+    if clip.mature.iter().any(|range| !(range.start.is_finite() && range.end.is_finite() && range.start < range.end && inside(range.start) && inside(range.end))) {
         return Some("an 18+ stretch is empty, or is outside the video".into());
     }
     if let Some(reason) = clip

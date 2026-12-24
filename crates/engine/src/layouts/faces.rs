@@ -141,8 +141,7 @@ pub struct Faces {
 impl Faces {
     pub fn new(finder: FaceFinder) -> Self {
         #[cfg(target_os = "macos")]
-        let vision = (finder == FaceFinder::Vision
-            && crate::vision::backend() == crate::vision::Backend::Vision)
+        let vision = (finder == FaceFinder::Vision && crate::vision::backend() == crate::vision::Backend::Vision)
             .then(super::vision::Finder::new)
             .and_then(|started| {
                 started

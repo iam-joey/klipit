@@ -34,10 +34,7 @@ pub enum Store {
 
 /// The store for a request (`CLIPKIT_SECRET_STORE`) on a Mac or not. The Keychain is only there on a Mac.
 pub fn choose(requested: Option<&str>, is_mac: bool) -> Store {
-    match requested
-        .map(|name| name.trim().to_ascii_lowercase())
-        .as_deref()
-    {
+    match requested.map(|name| name.trim().to_ascii_lowercase()).as_deref() {
         Some("env") => Store::EnvOnly,
         Some("file") => Store::File,
         _ if is_mac => Store::Keychain,
@@ -46,10 +43,7 @@ pub fn choose(requested: Option<&str>, is_mac: bool) -> Store {
 }
 
 pub fn store() -> Store {
-    choose(
-        std::env::var("CLIPKIT_SECRET_STORE").ok().as_deref(),
-        cfg!(target_os = "macos"),
-    )
+    choose(std::env::var("CLIPKIT_SECRET_STORE").ok().as_deref(), cfg!(target_os = "macos"))
 }
 
 /// The Keychain service every key is kept under: `clipkit`, or what `CLIPKIT_KEYCHAIN_SERVICE` says, so that tests never
@@ -63,25 +57,13 @@ pub fn service() -> String {
 
 /// `account` as it is written in an environment variable's name: in capitals, every other character an underscore.
 fn variable_part(account: &str) -> String {
-    account
-        .chars()
-        .map(|letter| {
-            if letter.is_ascii_alphanumeric() {
-                letter.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    account.chars().map(|letter| if letter.is_ascii_alphanumeric() { letter.to_ascii_uppercase() } else { '_' }).collect()
 }
 
 /// The environment variables a key for `account` may be given in, besides the one the service itself names.
 pub fn variables_for(account: &str) -> [String; 2] {
     let part = variable_part(account);
-    [
-        format!("CLIPKIT_{part}_API_KEY"),
-        format!("CLIPKIT_SECRET_{part}"),
-    ]
+    [format!("CLIPKIT_{part}_API_KEY"), format!("CLIPKIT_SECRET_{part}")]
 }
 
 fn from_environment(account: &str, env: Option<&str>) -> Option<String> {
@@ -89,26 +71,16 @@ fn from_environment(account: &str, env: Option<&str>) -> Option<String> {
     env.map(str::to_string)
         .into_iter()
         .chain([api_key, secret])
-        .find_map(|name| {
-            std::env::var(name)
-                .ok()
-                .map(|key| key.trim().to_string())
-                .filter(|key| !key.is_empty())
-        })
+        .find_map(|name| std::env::var(name).ok().map(|key| key.trim().to_string()).filter(|key| !key.is_empty()))
 }
 
 fn vault_passphrase() -> Option<String> {
-    std::env::var("CLIPKIT_SECRETS_PASSPHRASE")
-        .ok()
-        .filter(|text| !text.is_empty())
+    std::env::var("CLIPKIT_SECRETS_PASSPHRASE").ok().filter(|text| !text.is_empty())
 }
 
 fn with_vault<T>(work: impl FnOnce(&crate::vault::Vault) -> T) -> T {
     let passphrase = vault_passphrase();
-    work(&crate::vault::Vault {
-        dir: &paths::home(),
-        passphrase: passphrase.as_deref(),
-    })
+    work(&crate::vault::Vault { dir: &paths::home(), passphrase: passphrase.as_deref() })
 }
 
 /// The key for `account`: from the environment (see above; `env` is the variable the service names) when one is set there, otherwise from where
@@ -198,20 +170,11 @@ pub fn save_in(service: &str, account: &str, key: &str) -> Result<()> {
         );
     }
     match store() {
-        Store::EnvOnly => Err(Problem::new(
-            Code::Unexpected,
-            "Keys are given to this program through its environment, not saved by it.",
-        )
-        .fix(format!(
-            "Set {} (or {}) and start it again.",
-            variables_for(account)[0],
-            variables_for(account)[1]
-        ))
-        .into()),
+        Store::EnvOnly => Err(Problem::new(Code::Unexpected, "Keys are given to this program through its environment, not saved by it.")
+            .fix(format!("Set {} (or {}) and start it again.", variables_for(account)[0], variables_for(account)[1]))
+            .into()),
         Store::File => with_vault(|vault| vault.set(service, account, key)).map_err(|error| {
-            Problem::new(Code::Unexpected, "The key could not be saved.")
-                .detail(redact(&format!("{error:#}"), key))
-                .into()
+            Problem::new(Code::Unexpected, "The key could not be saved.").detail(redact(&format!("{error:#}"), key)).into()
         }),
         Store::Keychain => {
             // The key is typed into the Keychain tool, not passed on its command
@@ -221,12 +184,11 @@ pub fn save_in(service: &str, account: &str, key: &str) -> Result<()> {
             let typed = format!("add-generic-password -U -s {service} -a {account} -w {key}\n");
             let out = run(&mut command, Some(&typed), TIMEOUT)?;
             if !out.success || find_saved(service, account).as_deref() != Some(key) {
-                return Err(Problem::new(
-                    Code::Unexpected,
-                    "The Mac's Keychain did not save the key.",
-                )
-                .detail(redact(out.last_error_line(), key))
-                .into());
+                return Err(
+                    Problem::new(Code::Unexpected, "The Mac's Keychain did not save the key.")
+                        .detail(redact(out.last_error_line(), key))
+                        .into(),
+                );
             }
             Ok(())
         }
@@ -275,54 +237,27 @@ mod tests {
         assert_eq!(choose(Some("file"), true), Store::File);
         assert_eq!(choose(Some("env"), true), Store::EnvOnly);
         assert_eq!(choose(None, false), Store::File);
-        assert_eq!(
-            choose(Some("keychain"), false),
-            Store::File,
-            "there is no Keychain to ask"
-        );
+        assert_eq!(choose(Some("keychain"), false), Store::File, "there is no Keychain to ask");
         assert_eq!(choose(Some("env"), false), Store::EnvOnly);
         assert_eq!(choose(Some("nonsense"), false), Store::File);
     }
 
     #[test]
     fn a_key_can_be_given_in_the_environment_under_three_names() {
-        assert_eq!(
-            variables_for("anthropic"),
-            ["CLIPKIT_ANTHROPIC_API_KEY", "CLIPKIT_SECRET_ANTHROPIC"]
-        );
-        assert_eq!(
-            variables_for("instagram-page-178"),
-            [
-                "CLIPKIT_INSTAGRAM_PAGE_178_API_KEY",
-                "CLIPKIT_SECRET_INSTAGRAM_PAGE_178"
-            ]
-        );
+        assert_eq!(variables_for("anthropic"), ["CLIPKIT_ANTHROPIC_API_KEY", "CLIPKIT_SECRET_ANTHROPIC"]);
+        assert_eq!(variables_for("instagram-page-178"), ["CLIPKIT_INSTAGRAM_PAGE_178_API_KEY", "CLIPKIT_SECRET_INSTAGRAM_PAGE_178"]);
         crate::process::with_home("secrets-env", || {
             std::env::set_var("CLIPKIT_SECRET_STORE", "env");
             std::env::set_var("CLIPKIT_ANTHROPIC_API_KEY", " sk-env-1 ");
             std::env::set_var("CLIPKIT_SECRET_INSTAGRAM_APP_SECRET", "meta-2");
             std::env::set_var("CLIPKIT_TEST_OWN_NAME", "own-3");
             assert_eq!(find("anthropic", None).as_deref(), Some("sk-env-1"));
-            assert_eq!(
-                find("instagram-app-secret", None).as_deref(),
-                Some("meta-2")
-            );
-            assert_eq!(
-                find("nobody", Some("CLIPKIT_TEST_OWN_NAME")).as_deref(),
-                Some("own-3")
-            );
+            assert_eq!(find("instagram-app-secret", None).as_deref(), Some("meta-2"));
+            assert_eq!(find("nobody", Some("CLIPKIT_TEST_OWN_NAME")).as_deref(), Some("own-3"));
             assert_eq!(find("nobody", None), None);
-            assert!(
-                save("nobody", "sk-new").is_err(),
-                "an environment-only store saves nothing"
-            );
+            assert!(save("nobody", "sk-new").is_err(), "an environment-only store saves nothing");
             assert!(!remove("nobody").unwrap());
-            for name in [
-                "CLIPKIT_SECRET_STORE",
-                "CLIPKIT_ANTHROPIC_API_KEY",
-                "CLIPKIT_SECRET_INSTAGRAM_APP_SECRET",
-                "CLIPKIT_TEST_OWN_NAME",
-            ] {
+            for name in ["CLIPKIT_SECRET_STORE", "CLIPKIT_ANTHROPIC_API_KEY", "CLIPKIT_SECRET_INSTAGRAM_APP_SECRET", "CLIPKIT_TEST_OWN_NAME"] {
                 std::env::remove_var(name);
             }
         });
@@ -343,10 +278,7 @@ mod tests {
             // Another service's keys are apart (the autopilot keeps its own).
             save_in("clipkit-autopilot", "deepgram", "dg-other").unwrap();
             assert_eq!(find("deepgram", None).as_deref(), Some("dg-saved"));
-            assert_eq!(
-                find_in("clipkit-autopilot", "deepgram", None).as_deref(),
-                Some("dg-other")
-            );
+            assert_eq!(find_in("clipkit-autopilot", "deepgram", None).as_deref(), Some("dg-other"));
             assert!(remove("deepgram").unwrap());
             assert_eq!(find("deepgram", None), None);
             std::env::remove_var("CLIPKIT_SECRET_STORE");

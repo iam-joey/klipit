@@ -31,14 +31,11 @@ use std::path::Path;
 use anyhow::Result;
 
 pub use catalog::{
-    catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt, Section, Status,
-    Style,
+    catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
+    Section, Status, Style,
 };
 pub use choice::{Blocked, Built, Keep, Pick, StyleChoice, KEEP};
-pub use look::{
-    frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, Frame, GamingTitle,
-    Look, Picture, PictureFound, Planned,
-};
+pub use look::{Frame, frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;
@@ -55,11 +52,7 @@ pub struct Served<'a> {
 }
 
 pub fn served(kind: &str) -> Served<'static> {
-    Served {
-        catalog: catalog(),
-        kind: kind.to_string(),
-        picks: StyleChoice::picks(kind),
-    }
+    Served { catalog: catalog(), kind: kind.to_string(), picks: StyleChoice::picks(kind) }
 }
 
 /// The saved style, in the Clipkit home folder.
@@ -131,19 +124,8 @@ impl Styler {
             (custom.title, custom.emoji, custom.untitled) = (own.title, own.emoji, own.untitled);
         }
         // What the choice leaves alone is each clip's own: its opening, what happens at its big moments, what its cuts do.
-        let recipe = self.built.keep.on(
-            recipes::recipe_of(&self.built.preset, &self.openings, &custom)?,
-            clip.recipe.as_ref(),
-        );
-        let mut changed = recipes::apply_recorded(
-            clip,
-            &self.built.preset,
-            recipe,
-            None,
-            &self.used,
-            Some(self.choice.clone()),
-            &self.built.keep.effects(),
-        )?;
+        let recipe = self.built.keep.on(recipes::recipe_of(&self.built.preset, &self.openings, &custom)?, clip.recipe.as_ref());
+        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()), &self.built.keep.effects())?;
         if self.built.clear_music {
             changed |= clip.clear_music()?;
         }

@@ -12,9 +12,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{
-    made_for, Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH,
-};
+use super::super::slot::{made_for, Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
 use crate::clips::Shape;
 
 /// Instagram covers the top and the bottom of the frame with its own marks: nothing of a card goes there.
@@ -44,14 +42,9 @@ const WINDOW_TALLEST: f64 = 600.0;
 /// The window for the picture in a space `wide` across: as wide as it can be and as high as the picture's proportions say, whole pixels
 /// (even, so that the video is scaled to it with no half pixel).
 fn window(view: &View, wide: f64) -> (Area, f64, f64) {
-    let picture = view
-        .focus
-        .unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
+    let picture = view.focus.unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
     let height = (wide * picture.height / picture.width).min(WINDOW_TALLEST);
-    let (w, h) = (
-        (height * picture.width / picture.height / 2.0).round() * 2.0,
-        (height / 2.0).round() * 2.0,
-    );
+    let (w, h) = ((height * picture.width / picture.height / 2.0).round() * 2.0, (height / 2.0).round() * 2.0);
     (picture, w, h)
 }
 
@@ -68,12 +61,7 @@ fn fit(picture: Area, shown: Area) -> Fit {
 /// The captions' room: `CAPTIONS` high, in the middle of what is left between `above` and `below`.
 fn captions_between(above: f64, below: f64) -> Area {
     let room = (below - above).max(CAPTIONS);
-    Area::new(
-        60.0,
-        above + (room - CAPTIONS) / 2.0,
-        CANVAS_WIDTH - 120.0,
-        CAPTIONS,
-    )
+    Area::new(60.0, above + (room - CAPTIONS) / 2.0, CANVAS_WIDTH - 120.0, CAPTIONS)
 }
 
 /// A social post card.
@@ -99,12 +87,7 @@ impl Layout for PostCard {
     }
 
     fn measures(&self) -> Option<BTreeMap<&'static str, f64>> {
-        Some(BTreeMap::from([
-            ("pad", PAD),
-            ("gap", GAP),
-            ("avatar", AVATAR),
-            ("icons", ICONS),
-        ]))
+        Some(BTreeMap::from([("pad", PAD), ("gap", GAP), ("avatar", AVATAR), ("icons", ICONS)]))
     }
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
@@ -115,10 +98,7 @@ impl Layout for PostCard {
         let (top, bottom) = (SAFE_TOP + 30.0, CANVAS_HEIGHT - SAFE_BOTTOM - CAPTIONS);
         let card = (top + (bottom - top - height) / 2.0).max(top).floor();
         let y = card + PAD + AVATAR + GAP + TEXT + GAP;
-        Ok(fit(
-            picture,
-            Area::new(SIDE + PAD + (WIDE - 2.0 * PAD - w) / 2.0, y, w, h),
-        ))
+        Ok(fit(picture, Area::new(SIDE + PAD + (WIDE - 2.0 * PAD - w) / 2.0, y, w, h)))
     }
 
     /// The title zone is the avatar row and the post's text; the captions are below the card.
@@ -127,10 +107,7 @@ impl Layout for PostCard {
         let top = window.y - GAP - TEXT - GAP - AVATAR;
         Some(Zones {
             title: Area::new(SIDE + PAD, top, WIDE - 2.0 * PAD, AVATAR + GAP + TEXT),
-            captions: captions_between(
-                window.bottom() + GAP + ICONS + PAD,
-                CANVAS_HEIGHT - SAFE_BOTTOM,
-            ),
+            captions: captions_between(window.bottom() + GAP + ICONS + PAD, CANVAS_HEIGHT - SAFE_BOTTOM),
         })
     }
 }
@@ -156,12 +133,7 @@ impl Layout for NewsCard {
     }
 
     fn measures(&self) -> Option<BTreeMap<&'static str, f64>> {
-        Some(BTreeMap::from([
-            ("banner", BANNER),
-            ("news_gap", NEWS_GAP),
-            ("ticker", TICKER),
-            ("safe_bottom", SAFE_BOTTOM),
-        ]))
+        Some(BTreeMap::from([("banner", BANNER), ("news_gap", NEWS_GAP), ("ticker", TICKER), ("safe_bottom", SAFE_BOTTOM)]))
     }
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
@@ -187,23 +159,11 @@ mod tests {
     use super::*;
 
     fn view(settings: &Layouts, width: f64, height: f64) -> View<'_> {
-        View {
-            width,
-            height,
-            focus: None,
-            partner: None,
-            third: None,
-            fourth: None,
-            camera: None,
-            allow_zoom: false,
-            settings,
-        }
+        View { width, height, focus: None, partner: None, third: None, fourth: None, camera: None, allow_zoom: false, settings }
     }
 
     fn settings() -> Layouts {
-        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
-            .unwrap()
-            .layouts
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap().layouts
     }
 
     #[test]
@@ -212,10 +172,7 @@ mod tests {
         for card in [&PostCard as &dyn Layout, &NewsCard] {
             assert_eq!(card.shapes(), [Shape::Tall]);
             let tuned = settings.for_look(crate::layouts::settings::Tuning::of(Shape::Square));
-            assert_eq!(
-                card.fit(&view(&tuned, 1920.0, 1080.0)).unwrap_err(),
-                Reason::OtherShape
-            );
+            assert_eq!(card.fit(&view(&tuned, 1920.0, 1080.0)).unwrap_err(), Reason::OtherShape);
             assert!(card.fit(&view(&settings, 1920.0, 1080.0)).is_ok());
         }
     }
@@ -228,14 +185,8 @@ mod tests {
             let shown = fit.placement["picture"];
             // Whole even pixels, in the picture's proportions (to the pixel), no wider than the card has room for and no taller than allowed.
             assert_eq!(shown.width % 2.0, 0.0);
-            assert!(
-                (shown.width / shown.height - width / height).abs() < 0.01,
-                "{shown:?}"
-            );
-            assert!(
-                shown.width <= WIDE - 2.0 * PAD && shown.height <= WINDOW_TALLEST,
-                "{shown:?}"
-            );
+            assert!((shown.width / shown.height - width / height).abs() < 0.01, "{shown:?}");
+            assert!(shown.width <= WIDE - 2.0 * PAD && shown.height <= WINDOW_TALLEST, "{shown:?}");
             if width == 1920.0 {
                 assert_eq!((shown.width, shown.height), (884.0, 498.0));
             }
@@ -243,11 +194,7 @@ mod tests {
             // The card (its padding above the avatar to the padding under the icons) is between the safe lines, and the captions are under it.
             assert!(zones.title.y - PAD >= SAFE_TOP, "{zones:?}");
             let card_bottom = shown.bottom() + GAP + ICONS + PAD;
-            assert!(
-                card_bottom <= zones.captions.y
-                    && zones.captions.bottom() <= CANVAS_HEIGHT - SAFE_BOTTOM + 1.0,
-                "{zones:?}"
-            );
+            assert!(card_bottom <= zones.captions.y && zones.captions.bottom() <= CANVAS_HEIGHT - SAFE_BOTTOM + 1.0, "{zones:?}");
             assert!(zones.title.bottom() + GAP == shown.y);
         }
     }
@@ -260,10 +207,7 @@ mod tests {
         assert_eq!((shown.width, shown.height), (972.0, 546.0));
         let zones = NewsCard.zones(&[&fit], &settings).unwrap();
         assert!(zones.title.y - NEWS_GAP - BANNER >= SAFE_TOP);
-        assert!(
-            zones.captions.y >= shown.bottom()
-                && zones.captions.bottom() <= CANVAS_HEIGHT - SAFE_BOTTOM - TICKER
-        );
+        assert!(zones.captions.y >= shown.bottom() && zones.captions.bottom() <= CANVAS_HEIGHT - SAFE_BOTTOM - TICKER);
     }
 
     #[test]

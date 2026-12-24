@@ -24,289 +24,29 @@ const DESCRIPTION_READ: usize = 2500;
 /// Words that start or end a run of capitalised words, or split it, because they are only capitalised in a title: question
 /// words, small words, and the words titles are made of. Hindi ones are Roman, as Hinglish titles are typed. Lower case.
 const COMMON: &[&str] = &[
-    "a",
-    "an",
-    "the",
-    "and",
-    "or",
-    "but",
-    "of",
-    "in",
-    "on",
-    "at",
-    "to",
-    "for",
-    "from",
-    "with",
-    "without",
-    "by",
-    "as",
-    "into",
-    "about",
-    "is",
-    "are",
-    "was",
-    "were",
-    "be",
-    "been",
-    "do",
-    "does",
-    "did",
-    "can",
-    "could",
-    "will",
-    "would",
-    "should",
-    "may",
-    "might",
-    "must",
-    "how",
-    "why",
-    "what",
-    "when",
-    "where",
-    "who",
-    "whom",
-    "which",
-    "whose",
-    "this",
-    "that",
-    "these",
-    "those",
-    "it",
-    "its",
-    "i",
-    "we",
-    "you",
-    "he",
-    "she",
-    "they",
-    "my",
-    "our",
-    "your",
-    "his",
-    "her",
-    "their",
-    "not",
-    "no",
-    "yes",
-    "all",
-    "any",
-    "more",
-    "most",
-    "very",
-    "too",
-    "so",
-    "than",
-    "then",
-    "just",
-    "only",
-    "also",
-    "vs",
-    "ft",
-    "feat",
-    "x",
-    "ep",
-    "episode",
-    "part",
-    "new",
-    "old",
-    "best",
-    "top",
-    "real",
-    "full",
-    "final",
-    "first",
-    "last",
-    "next",
-    "every",
-    "one",
-    "two",
-    "three",
-    "watch",
-    "returns",
-    "return",
-    "back",
-    "update",
-    "live",
-    "official",
-    "podcast",
-    "show",
-    "interview",
-    "talk",
-    "story",
-    "stories",
-    "truth",
-    "secret",
-    "secrets",
-    "untold",
-    "ultimate",
-    "complete",
-    "guide",
-    "explained",
-    "reveals",
-    "revealed",
-    "says",
-    "said",
-    "now",
-    "today",
-    "here",
-    "there",
-    "get",
-    "got",
-    "make",
-    "out",
-    "up",
-    "down",
-    "off",
-    "over",
-    "under",
-    "after",
-    "before",
-    "between",
-    "against",
-    "through",
-    "during",
-    "across",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "help",
-    "took",
-    "take",
-    "changed",
-    "change",
-    "lose",
-    "lost",
-    "working",
-    "made",
-    "know",
-    "need",
-    "want",
-    "like",
-    "love",
-    "life",
-    "time",
-    "world",
-    "people",
-    "way",
-    "things",
-    "thing",
-    "man",
-    "woman",
-    "sir",
-    "madam",
-    "ji",
-    "mr",
-    "mrs",
-    "ms",
-    "dr",
-    "intro",
-    "introduction",
-    "conclusion",
-    "message",
-    "thoughts",
-    "question",
-    "questions",
-    "subscribe",
-    "follow",
-    "check",
-    "download",
-    "click",
-    "share",
-    "link",
-    "mail",
-    "email",
-    "website",
-    "instagram",
-    "youtube",
-    "facebook",
-    "twitter",
-    "spotify",
-    "episode",
-    "overall",
-    "in",
-    "if",
-    "we",
-    "let",
-    "lets",
-    "us",
-    "me",
-    "ka",
-    "ki",
-    "ke",
-    "ko",
-    "se",
-    "mein",
-    "main",
-    "par",
-    "aur",
-    "ya",
-    "kya",
-    "kyun",
-    "kaise",
-    "kaun",
-    "kab",
-    "kahan",
-    "hai",
-    "hain",
-    "tha",
-    "thi",
-    "the",
-    "hum",
-    "tum",
-    "aap",
-    "yeh",
-    "woh",
-    "ye",
-    "wo",
-    "ek",
-    "bhi",
-    "toh",
-    "nahi",
-    "ab",
-    "jab",
-    "phir",
+    "a", "an", "the", "and", "or", "but", "of", "in", "on", "at", "to", "for", "from", "with", "without", "by", "as", "into", "about",
+    "is", "are", "was", "were", "be", "been", "do", "does", "did", "can", "could", "will", "would", "should", "may", "might", "must",
+    "how", "why", "what", "when", "where", "who", "whom", "which", "whose", "this", "that", "these", "those", "it", "its", "i", "we",
+    "you", "he", "she", "they", "my", "our", "your", "his", "her", "their", "not", "no", "yes", "all", "any", "more", "most", "very",
+    "too", "so", "than", "then", "just", "only", "also", "vs", "ft", "feat", "x", "ep", "episode", "part", "new", "old", "best", "top",
+    "real", "full", "final", "first", "last", "next", "every", "one", "two", "three", "watch", "returns", "return", "back", "update",
+    "live", "official", "podcast", "show", "interview", "talk", "story", "stories", "truth", "secret", "secrets", "untold", "ultimate",
+    "complete", "guide", "explained", "reveals", "revealed", "says", "said", "now", "today", "here", "there", "get", "got", "make",
+    "out", "up", "down", "off", "over", "under", "after", "before", "between", "against", "through", "during", "across",
+    "four", "five", "six", "seven", "eight", "nine", "ten", "help", "took", "take", "changed", "change", "lose", "lost", "working",
+    "made", "know", "need", "want", "like", "love", "life", "time", "world", "people", "way", "things", "thing", "man", "woman",
+    "sir", "madam", "ji", "mr", "mrs", "ms", "dr", "intro", "introduction", "conclusion", "message", "thoughts", "question", "questions",
+    "subscribe", "follow", "check", "download", "click", "share", "link", "mail", "email", "website", "instagram", "youtube",
+    "facebook", "twitter", "spotify", "episode", "overall", "in", "if", "we", "let", "lets", "us", "me",
+    "ka", "ki", "ke", "ko", "se", "mein", "main", "par", "aur", "ya", "kya", "kyun", "kaise", "kaun", "kab", "kahan", "hai", "hain",
+    "tha", "thi", "the", "hum", "tum", "aap", "yeh", "woh", "ye", "wo", "ek", "bhi", "toh", "nahi", "ab", "jab", "phir",
 ];
 
 /// A description's line that starts with one of these is boilerplate (links, sponsors, calls to follow), not about the video.
 const BOILERPLATE: &[&str] = &[
-    "download",
-    "check out",
-    "check ",
-    "follow",
-    "share your",
-    "mail",
-    "email",
-    "subscribe",
-    "click",
-    "for all",
-    "for any",
-    "in case",
-    "link",
-    "website",
-    "instagram",
-    "youtube",
-    "facebook",
-    "twitter",
-    "x:",
-    "business",
-    "sponsor",
-    "use code",
-    "get ",
-    "visit",
-    "join",
-    "watch ",
-    "stream ",
-    "listen on",
-    "available on",
-    "buy ",
-    "order ",
-    "shop ",
+    "download", "check out", "check ", "follow", "share your", "mail", "email", "subscribe", "click", "for all", "for any", "in case",
+    "link", "website", "instagram", "youtube", "facebook", "twitter", "x:", "business", "sponsor", "use code", "get ", "visit",
+    "join", "watch ", "stream ", "listen on", "available on", "buy ", "order ", "shop ",
 ];
 
 /// The terms of the video, most useful first: names, places and subjects spelled as the site spells them. Empty for a file on
@@ -325,11 +65,7 @@ pub fn from_info(info: &VideoInfo) -> Vec<String> {
     let mut meet = |phrase: Vec<String>, places: usize| {
         order += 1;
         let spelling = phrase.join(" ");
-        let met = found.entry(spelling.to_lowercase()).or_insert_with(|| Met {
-            spelling,
-            places: 0,
-            order,
-        });
+        let met = found.entry(spelling.to_lowercase()).or_insert_with(|| Met { spelling, places: 0, order });
         met.places += places;
     };
     // A place with Title Case: each phrase of one to three words in it counts once for the place.
@@ -368,10 +104,7 @@ pub fn from_info(info: &VideoInfo) -> Vec<String> {
                 || line.contains("://")
                 || line.contains('@')
                 || BOILERPLATE.iter().any(|start| lower.starts_with(start))
-                || lower
-                    .chars()
-                    .next()
-                    .is_some_and(|first| first.is_ascii_digit())
+                || lower.chars().next().is_some_and(|first| first.is_ascii_digit())
             {
                 continue;
             }
@@ -384,39 +117,22 @@ pub fn from_info(info: &VideoInfo) -> Vec<String> {
             }
         }
     }
-    let mut kept: Vec<Met> = found
-        .into_values()
-        .filter(|met| met.places >= NAME)
-        .collect();
+    let mut kept: Vec<Met> = found.into_values().filter(|met| met.places >= NAME).collect();
     kept.sort_by(|a, b| {
         let weight = |met: &Met| met.places * 4 + met.spelling.split_whitespace().count();
         weight(b).cmp(&weight(a)).then(a.order.cmp(&b.order))
     });
     // A phrase that is only part of a longer one that comes as often ("Sareen" in "Sushant Sareen") is not given on its own.
-    let all: Vec<(String, usize)> = kept
-        .iter()
-        .map(|met| (met.spelling.to_lowercase(), met.places))
-        .collect();
-    let words = |text: &str| {
-        text.split_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
+    let all: Vec<(String, usize)> = kept.iter().map(|met| (met.spelling.to_lowercase(), met.places)).collect();
+    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
     kept.retain(|met| {
         let mine = words(&met.spelling.to_lowercase());
         !all.iter().any(|(other, places)| {
             let other = words(other);
-            other.len() > mine.len()
-                && *places >= met.places
-                && other
-                    .windows(mine.len())
-                    .any(|part| part == mine.as_slice())
+            other.len() > mine.len() && *places >= met.places && other.windows(mine.len()).any(|part| part == mine.as_slice())
         })
     });
-    kept.into_iter()
-        .take(MOST_TERMS)
-        .map(|met| met.spelling)
-        .collect()
+    kept.into_iter().take(MOST_TERMS).map(|met| met.spelling).collect()
 }
 
 /// How many places a phrase must be in to be a term: two, or a name written in a sentence.
@@ -445,10 +161,7 @@ fn stretches(text: &str, prose: bool) -> Vec<Vec<String>> {
     for (at, token) in tokens.iter().enumerate() {
         // Letters, with an inner apostrophe or hyphen kept; the possessive "'s" is not part of a name.
         let stripped = token.trim_matches(|letter: char| !letter.is_alphanumeric());
-        let word = stripped
-            .strip_suffix("'s")
-            .or_else(|| stripped.strip_suffix("’s"))
-            .unwrap_or(stripped);
+        let word = stripped.strip_suffix("'s").or_else(|| stripped.strip_suffix("’s")).unwrap_or(stripped);
         let name_like = word.chars().count() >= 2
             && word.chars().next().is_some_and(char::is_uppercase)
             && word.chars().all(|letter| letter.is_alphabetic() || matches!(letter, '\'' | '’' | '-'))
@@ -458,20 +171,14 @@ fn stretches(text: &str, prose: bool) -> Vec<Vec<String>> {
             let next = next.trim_matches(|letter: char| !letter.is_alphanumeric());
             next.chars().next().is_some_and(char::is_uppercase) && !is_common(next)
         });
-        let counts =
-            name_like && !is_common(word) && !(prose && sentence_start && !followed_by_name);
+        let counts = name_like && !is_common(word) && !(prose && sentence_start && !followed_by_name);
         if counts {
             current.push(word.to_string());
         } else {
             flush(&mut current, &mut found);
         }
         // A mark that ends a phrase ends the stretch: "Jauhar, Art, Jains" are three.
-        if token.ends_with([',', ';', ':', '.', '!', '?', '|', '–', '—', ')', '('])
-            || token
-                .chars()
-                .last()
-                .is_some_and(|last| !last.is_alphanumeric() && !matches!(last, '\'' | '’' | '-'))
-        {
+        if token.ends_with([',', ';', ':', '.', '!', '?', '|', '–', '—', ')', '(']) || token.chars().last().is_some_and(|last| !last.is_alphanumeric() && !matches!(last, '\'' | '’' | '-')) {
             flush(&mut current, &mut found);
         }
         sentence_start = token.ends_with(['.', '!', '?', '।']);
@@ -490,12 +197,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::intake::Chapter;
 
-    pub(crate) fn link(
-        title: &str,
-        channel: &str,
-        chapters: &[&str],
-        description: &str,
-    ) -> VideoInfo {
+    pub(crate) fn link(title: &str, channel: &str, chapters: &[&str], description: &str) -> VideoInfo {
         VideoInfo {
             key: "youtube-x".into(),
             kind: Kind::Link,
@@ -509,11 +211,7 @@ pub(crate) mod tests {
             chapters: chapters
                 .iter()
                 .enumerate()
-                .map(|(at, title)| Chapter {
-                    start: at as f64 * 60.0,
-                    end: at as f64 * 60.0 + 60.0,
-                    title: (*title).into(),
-                })
+                .map(|(at, title)| Chapter { start: at as f64 * 60.0, end: at as f64 * 60.0 + 60.0, title: (*title).into() })
                 .collect(),
             has_captions: false,
             language: None,
@@ -534,53 +232,22 @@ pub(crate) mod tests {
             "Download my meditation and wellness app, Swa:aha.\nhttps://app.level.game/?c=zSbmYn\n\nIn this episode of The Ranveer Show, We sit down with Sushant Sareen, a geopolitical analyst, about Operation Sindoor and Balochistan. He worked with Ajit Doval.\n\n00:00 – Sushant Sareen On TRS",
         );
         let terms = lower(&from_info(&info));
-        for wanted in [
-            "sushant sareen",
-            "ranveer allahbadia",
-            "asim munir",
-            "balochistan",
-            "operation sindoor",
-            "ajit doval",
-        ] {
+        for wanted in ["sushant sareen", "ranveer allahbadia", "asim munir", "balochistan", "operation sindoor", "ajit doval"] {
             assert!(terms.contains(&wanted.to_string()), "{wanted} in {terms:?}");
         }
         // Title words, questions and the boilerplate of the description are not names.
-        for unwanted in [
-            "how",
-            "is",
-            "download",
-            "working",
-            "swa",
-            "update",
-            "geopolitics update",
-            "in",
-            "we",
-            "four wars shaking",
-            "balochistan already independent",
-            "iran war",
-        ] {
-            assert!(
-                !terms.contains(&unwanted.to_string()),
-                "{unwanted} in {terms:?}"
-            );
+        for unwanted in ["how", "is", "download", "working", "swa", "update", "geopolitics update", "in", "we", "four wars shaking", "balochistan already independent", "iran war"] {
+            assert!(!terms.contains(&unwanted.to_string()), "{unwanted} in {terms:?}");
         }
         assert!(terms.len() <= MOST_TERMS);
     }
 
     #[test]
     fn a_single_capitalised_word_counts_only_when_it_comes_more_than_once() {
-        let info = link(
-            "Why Pollution Kills",
-            "",
-            &["Delhi Winters", "The Delhi Problem"],
-            "A talk about Delhi.",
-        );
+        let info = link("Why Pollution Kills", "", &["Delhi Winters", "The Delhi Problem"], "A talk about Delhi.");
         let terms = lower(&from_info(&info));
         assert!(terms.contains(&"delhi".to_string()), "{terms:?}");
-        assert!(
-            !terms.contains(&"pollution".to_string()) && !terms.contains(&"kills".to_string()),
-            "{terms:?}"
-        );
+        assert!(!terms.contains(&"pollution".to_string()) && !terms.contains(&"kills".to_string()), "{terms:?}");
     }
 
     #[test]
@@ -588,63 +255,34 @@ pub(crate) mod tests {
         let info = link(
             "Rajasthan Ki Jai! | Rajveer Sir Returns On TRS | Jauhar, Art, Jains & Ancient History",
             "Ranveer Allahbadia",
-            &[
-                "Rajasthan Ki Ancient Origins",
-                "Rajveer Sir's Mahabharata Connection",
-            ],
+            &["Rajasthan Ki Ancient Origins", "Rajveer Sir's Mahabharata Connection"],
             "",
         );
         let terms = lower(&from_info(&info));
-        assert!(
-            terms.contains(&"rajasthan".to_string())
-                && terms.contains(&"rajveer".to_string())
-                && terms.contains(&"ranveer allahbadia".to_string()),
-            "{terms:?}"
-        );
-        assert!(
-            !terms
-                .iter()
-                .any(|term| term.contains(" ki ") || term.starts_with("ki ") || term == "ki"),
-            "{terms:?}"
-        );
+        assert!(terms.contains(&"rajasthan".to_string()) && terms.contains(&"rajveer".to_string()) && terms.contains(&"ranveer allahbadia".to_string()), "{terms:?}");
+        assert!(!terms.iter().any(|term| term.contains(" ki ") || term.starts_with("ki ") || term == "ki"), "{terms:?}");
     }
 
     #[test]
     fn a_file_on_this_mac_gives_none_and_a_name_is_not_given_twice() {
         let mut info = link("Raj Shamani Interview", "Raj Shamani", &[], "");
         let terms = from_info(&info);
-        assert_eq!(
-            terms
-                .iter()
-                .filter(|term| term.eq_ignore_ascii_case("Raj Shamani"))
-                .count(),
-            1
-        );
+        assert_eq!(terms.iter().filter(|term| term.eq_ignore_ascii_case("Raj Shamani")).count(), 1);
         info.kind = Kind::File;
         assert!(from_info(&info).is_empty());
     }
 
     #[test]
     fn a_word_that_only_starts_a_sentence_is_not_a_name_but_two_that_do_are() {
-        let info = link(
-            "A talk",
-            "",
-            &[],
-            "Today we talk about money. Warren Buffett explains. Compounding is the key.",
-        );
+        let info = link("A talk", "", &[], "Today we talk about money. Warren Buffett explains. Compounding is the key.");
         let terms = lower(&from_info(&info));
         assert!(terms.contains(&"warren buffett".to_string()), "{terms:?}");
-        assert!(
-            !terms.contains(&"compounding".to_string()) && !terms.contains(&"today".to_string()),
-            "{terms:?}"
-        );
+        assert!(!terms.contains(&"compounding".to_string()) && !terms.contains(&"today".to_string()), "{terms:?}");
     }
 
     #[test]
     fn the_list_is_never_longer_than_the_most() {
-        let chapters: Vec<String> = (0..80)
-            .map(|n| format!("Chapter About Person{} Smithson", "x".repeat(n + 1)))
-            .collect();
+        let chapters: Vec<String> = (0..80).map(|n| format!("Chapter About Person{} Smithson", "x".repeat(n + 1))).collect();
         let names: Vec<&str> = chapters.iter().map(String::as_str).collect();
         let info = link("Title", "", &names, "");
         assert!(from_info(&info).len() <= MOST_TERMS);

@@ -16,19 +16,8 @@ fn main() -> anyhow::Result<()> {
     let out = PathBuf::from(out);
     std::fs::create_dir_all(&out)?;
     let preview = PathBuf::from(preview);
-    println!(
-        "{}: title \"{}\", lead {:?} s, striking at {:?}, cover second of the reel {:.2}",
-        clip.id,
-        clip.hook.lines.join(" "),
-        clip.lead().map(|lead| (lead.start, lead.end)),
-        clip.scorecard.as_ref().and_then(|card| card.striking_at),
-        cover::cover_second(&clip)
-    );
+    println!("{}: title \"{}\", lead {:?} s, striking at {:?}, cover second of the reel {:.2}", clip.id, clip.hook.lines.join(" "), clip.lead().map(|lead| (lead.start, lead.end)), clip.scorecard.as_ref().and_then(|card| card.striking_at), cover::cover_second(&clip));
     cover::from_reel(&preview, &clip, &out.join(format!("{}-cover.jpg", clip.id)))?;
-    cover::poster_from_reel(
-        &preview,
-        &clip,
-        &out.join(format!("{}-poster.jpg", clip.id)),
-    )?;
+    cover::poster_from_reel(&preview, &clip, &out.join(format!("{}-poster.jpg", clip.id)))?;
     Ok(())
 }

@@ -110,12 +110,7 @@ pub fn words(text: &str) -> usize {
 pub fn characters(title: &str) -> usize {
     let text: String = title.chars().filter(|c| !is_emoji_part(*c)).collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.chars().count()
-        + if title.chars().any(is_emoji_part) {
-            2
-        } else {
-            0
-        }
+    text.chars().count() + if title.chars().any(is_emoji_part) { 2 } else { 0 }
 }
 
 /// The one test of a title's length: at most [`MOST_WORDS`] words and [`MOST_CHARACTERS`] characters with its emoji. (The emoji is not a word.)
@@ -130,30 +125,18 @@ pub fn fits(title: &str) -> bool {
 pub fn streamer_name<'a>(titles: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for word in titles.filter_map(|title| title.split_whitespace().next()) {
-        let word = word
-            .trim_end_matches("'s")
-            .trim_matches(|c: char| !c.is_alphanumeric());
+        let word = word.trim_end_matches("'s").trim_matches(|c: char| !c.is_alphanumeric());
         if word.chars().count() < 2 {
             continue;
         }
-        match counts
-            .iter_mut()
-            .find(|(known, _)| known.eq_ignore_ascii_case(word))
-        {
+        match counts.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(word)) {
             Some((_, count)) => *count += 1,
             None => counts.push((word.to_string(), 1)),
         }
     }
     // (The first of two words that come as often wins: the titles are best first.)
-    let most = counts
-        .iter()
-        .map(|(_, count)| *count)
-        .max()
-        .filter(|count| *count >= 2)?;
-    counts
-        .into_iter()
-        .find(|(_, count)| *count == most)
-        .map(|(word, _)| word)
+    let most = counts.iter().map(|(_, count)| *count).max().filter(|count| *count >= 2)?;
+    counts.into_iter().find(|(_, count)| *count == most).map(|(word, _)| word)
 }
 
 /// `new` as the title to put in the place of `given`, or `None` when it is not to be taken. A new title is taken when it can be drawn
@@ -197,15 +180,9 @@ pub fn check_prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -
         if hinglish { HINGLISH } else { "" }
     );
     for subject in subjects {
-        let _ = std::fmt::Write::write_fmt(
-            &mut text,
-            format_args!("\nid {}\ntitle: {}\n", subject.id, subject.title),
-        );
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\nid {}\ntitle: {}\n", subject.id, subject.title));
         if let Some(peak) = subject.peak {
-            let _ = std::fmt::Write::write_fmt(
-                &mut text,
-                format_args!("reaction peaks at: {peak:.0} s\n"),
-            );
+            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("reaction peaks at: {peak:.0} s\n"));
         }
         text.push_str("lines:\n");
         for (at, line) in &subject.lines {
@@ -214,17 +191,7 @@ pub fn check_prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -
         if subject.lines.is_empty() {
             text.push_str("  (nothing is said)\n");
         }
-        let _ = std::fmt::Write::write_fmt(
-            &mut text,
-            format_args!(
-                "signals: {}\n",
-                if subject.seen.is_empty() {
-                    "none".to_string()
-                } else {
-                    subject.seen.join("; ")
-                }
-            ),
-        );
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("signals: {}\n", if subject.seen.is_empty() { "none".to_string() } else { subject.seen.join("; ") }));
     }
     text
 }
@@ -272,10 +239,7 @@ pub fn without_long_titles(picks: &mut [crate::picks::Pick]) -> usize {
         } else {
             format!("the title is longer than a title may be ({MOST_WORDS} words, {MOST_CHARACTERS} characters) and no shorter one was written: it stays")
         };
-        pick.adjustments.push(crate::picks::Adjustment {
-            points: 0.0,
-            reason,
-        });
+        pick.adjustments.push(crate::picks::Adjustment { points: 0.0, reason });
     }
     refused
 }
@@ -316,78 +280,30 @@ mod tests {
     }
 
     #[test]
-    fn the_title_check_shows_each_clips_own_lines_and_signals_and_only_a_title_the_clip_does_not_bear_out_is_replaced(
-    ) {
+    fn the_title_check_shows_each_clips_own_lines_and_signals_and_only_a_title_the_clip_does_not_bear_out_is_replaced() {
         let subjects = [Subject {
             id: 3,
             title: "Speed freezes at the cutscene's brutal threat 😱",
-            lines: vec![
-                (0.0, "I'm not doing this".to_string()),
-                (4.5, "no no no no".to_string()),
-            ],
+            lines: vec![(0.0, "I'm not doing this".to_string()), (4.5, "no no no no".to_string())],
             seen: vec!["a shout: 16 dB above the usual level".to_string()],
             peak: Some(5.0),
         }];
         let text = check_prompt(" by IShowSpeed", false, &subjects);
-        assert!(
-            text.contains("id 3")
-                && text.contains("[5 s] ") == false
-                && text.contains("[4 s] no no no no")
-                || text.contains("[5 s] no no no no"),
-            "{text}"
-        );
-        assert!(
-            text.contains("title: Speed freezes")
-                && text.contains("a shout: 16 dB")
-                && text.contains("reaction peaks at: 5 s")
-        );
+        assert!(text.contains("id 3") && text.contains("[5 s] ") == false && text.contains("[4 s] no no no no") || text.contains("[5 s] no no no no"), "{text}");
+        assert!(text.contains("title: Speed freezes") && text.contains("a shout: 16 dB") && text.contains("reaction peaks at: 5 s"));
         assert!(text.contains("by IShowSpeed") && !text.contains("Roman letters"));
         assert!(check_prompt("", true, &subjects).contains("Roman letters"));
         // Supported: kept. Not supported: the new one, when it can be drawn and names the streamer.
-        assert_eq!(
-            checked("Speed screams 😱", "Speed yells again", true, Some("Speed")),
-            "Speed screams 😱"
-        );
-        assert_eq!(
-            checked(
-                "Speed freezes at the brutal threat 😱",
-                " Speed yells no no no no 😭 ",
-                false,
-                Some("Speed")
-            ),
-            "Speed yells no no no no 😭"
-        );
+        assert_eq!(checked("Speed screams 😱", "Speed yells again", true, Some("Speed")), "Speed screams 😱");
+        assert_eq!(checked("Speed freezes at the brutal threat 😱", " Speed yells no no no no 😭 ", false, Some("Speed")), "Speed yells no no no no 😭");
         // An answer in Devanagari, or one that forgot the name and is no title of a thing either, is not used.
-        assert_eq!(
-            checked("Carry hansa 😂", "कैरी हँसा 😂", false, Some("Carry")),
-            "Carry hansa 😂"
-        );
-        assert_eq!(
-            checked("Speed freezes 😱", "He yells 😭", false, Some("Speed")),
-            "Speed freezes 😱"
-        );
+        assert_eq!(checked("Carry hansa 😂", "कैरी हँसा 😂", false, Some("Carry")), "Carry hansa 😂");
+        assert_eq!(checked("Speed freezes 😱", "He yells 😭", false, Some("Speed")), "Speed freezes 😱");
         // A title that is true but too long is replaced by the shorter one the check wrote; a longer answer is never taken.
         let long = "Speed got EXCITED after finding out GTA 6 put him in as an easter egg 😭";
-        assert_eq!(
-            checked(long, "Speed finds himself in GTA 6 😭", true, Some("Speed")),
-            "Speed finds himself in GTA 6 😭"
-        );
-        assert_eq!(
-            checked(
-                long,
-                "Speed got EXCITED after finding out that GTA 6 put him in the game 😭",
-                true,
-                Some("Speed")
-            ),
-            long
-        );
-        assert!(
-            check_schema()["properties"]["clips"]["items"]["required"]
-                .as_array()
-                .unwrap()
-                .len()
-                == 3
-        );
+        assert_eq!(checked(long, "Speed finds himself in GTA 6 😭", true, Some("Speed")), "Speed finds himself in GTA 6 😭");
+        assert_eq!(checked(long, "Speed got EXCITED after finding out that GTA 6 put him in the game 😭", true, Some("Speed")), long);
+        assert!(check_schema()["properties"]["clips"]["items"]["required"].as_array().unwrap().len() == 3);
     }
 
     #[test]
@@ -404,22 +320,12 @@ mod tests {
     #[test]
     fn a_title_fits_with_eight_words_and_forty_eight_characters_counting_its_emoji() {
         // The reference reels' own: all inside.
-        for title in [
-            "THESE NPC'S ARE BUILT DIFFERENT",
-            "Speed finally met Lucia 😭",
-            "Speed's reaction after THAT heartbreaking ending",
-            "Since when in GTA you need a key 💀",
-            "Kai reaction on GTA graphics",
-        ] {
+        for title in ["THESE NPC'S ARE BUILT DIFFERENT", "Speed finally met Lucia 😭", "Speed's reaction after THAT heartbreaking ending", "Since when in GTA you need a key 💀", "Kai reaction on GTA graphics"] {
             assert!(fits(title), "{title}");
         }
         // Nine words; and eight words that are too many characters.
-        assert!(!fits(
-            "Mythpat tries to befriend bikers then asks about gun"
-        ));
-        assert!(!fits(
-            "Mythpat accidentally befriends extremely dangerous motorcycle gangsters outside"
-        ));
+        assert!(!fits("Mythpat tries to befriend bikers then asks about gun"));
+        assert!(!fits("Mythpat accidentally befriends extremely dangerous motorcycle gangsters outside"));
         // The emoji counts as two characters (it and its space) and as no word.
         let exact = "Speed shocked after seeing emotions in GTA six";
         assert_eq!((characters(exact), words(exact)), (46, 8));
@@ -431,91 +337,34 @@ mod tests {
     fn a_replacement_is_taken_only_when_it_fits_and_is_not_longer_than_the_title_it_replaces() {
         let given = "Mythpat scolds Jason for the hard robbery 😂";
         // Shorter and inside the length: taken, trimmed.
-        assert_eq!(
-            replacement(
-                given,
-                " Jason makes an easy robbery hard 😂 ",
-                Some("Mythpat")
-            )
-            .as_deref(),
-            Some("Jason makes an easy robbery hard 😂")
-        );
+        assert_eq!(replacement(given, " Jason makes an easy robbery hard 😂 ", Some("Mythpat")).as_deref(), Some("Jason makes an easy robbery hard 😂"));
         // Longer than what it replaces, though inside the length: not taken. Over the length: not taken, and never chopped.
-        assert_eq!(
-            replacement(
-                given,
-                "Mythpat scolds Jason for the very hard robbery 😂",
-                Some("Mythpat")
-            ),
-            None
-        );
-        assert_eq!(
-            replacement(
-                given,
-                "Mythpat scolds Jason for turning back and making an easy climb difficult 😂",
-                Some("Mythpat")
-            ),
-            None
-        );
+        assert_eq!(replacement(given, "Mythpat scolds Jason for the very hard robbery 😂", Some("Mythpat")), None);
+        assert_eq!(replacement(given, "Mythpat scolds Jason for turning back and making an easy climb difficult 😂", Some("Mythpat")), None);
         // In the place of a title that is itself too long, anything that fits is taken.
         let long = "Mythpat tries to befriend bikers, then asks why he pulled a gun 😂";
-        assert_eq!(
-            replacement(
-                long,
-                "Mythpat befriends bikers, gets a gun 😂",
-                Some("Mythpat")
-            )
-            .as_deref(),
-            Some("Mythpat befriends bikers, gets a gun 😂")
-        );
+        assert_eq!(replacement(long, "Mythpat befriends bikers, gets a gun 😂", Some("Mythpat")).as_deref(), Some("Mythpat befriends bikers, gets a gun 😂"));
         // Neither the name nor four words, or another script: not a title.
         assert_eq!(replacement(long, "He yells 😭", Some("Mythpat")), None);
         assert_eq!(replacement(long, "मिथपैट भागा", None), None);
-        assert_eq!(
-            replacement(long, "Bandook kyon nikali bhai 😂", Some("Mythpat")).as_deref(),
-            Some("Bandook kyon nikali bhai 😂")
-        );
+        assert_eq!(replacement(long, "Bandook kyon nikali bhai 😂", Some("Mythpat")).as_deref(), Some("Bandook kyon nikali bhai 😂"));
     }
 
     #[test]
-    fn the_streamers_name_is_the_word_most_titles_start_with_and_not_the_first_word_of_the_best_title(
-    ) {
-        let titles = [
-            "THESE NPC'S ARE BUILT DIFFERENT",
-            "Speed finally met Lucia",
-            "Speed's car flies 💀",
-            "Since when do you need a key",
-        ];
+    fn the_streamers_name_is_the_word_most_titles_start_with_and_not_the_first_word_of_the_best_title() {
+        let titles = ["THESE NPC'S ARE BUILT DIFFERENT", "Speed finally met Lucia", "Speed's car flies 💀", "Since when do you need a key"];
         assert_eq!(streamer_name(titles.into_iter()).as_deref(), Some("Speed"));
         // No two titles start alike: no name is known, and a replacement is then not held to one.
-        assert_eq!(
-            streamer_name(
-                ["THESE NPC'S ARE BUILT DIFFERENT", "Speed finally met Lucia"].into_iter()
-            ),
-            None
-        );
+        assert_eq!(streamer_name(["THESE NPC'S ARE BUILT DIFFERENT", "Speed finally met Lucia"].into_iter()), None);
         assert_eq!(streamer_name(std::iter::empty()), None);
-        assert_eq!(
-            checked(
-                "THESE NPC'S ARE BUILT WRONG",
-                "Speed hits a pole 😭",
-                false,
-                None
-            ),
-            "Speed hits a pole 😭"
-        );
+        assert_eq!(checked("THESE NPC'S ARE BUILT WRONG", "Speed hits a pole 😭", false, None), "Speed hits a pole 😭");
     }
 
     #[test]
-    fn a_title_that_stayed_too_long_gives_way_to_the_clips_short_title_and_stays_when_there_is_none(
-    ) {
+    fn a_title_that_stayed_too_long_gives_way_to_the_clips_short_title_and_stays_when_there_is_none() {
         use crate::gaming::shape::tests::a_pick_scored;
         let long = "Mythpat tries to befriend bikers, then asks why he pulled a gun 😂";
-        let mut picks = vec![
-            a_pick_scored(0.0, 30.0, 6.0),
-            a_pick_scored(40.0, 70.0, 5.0),
-            a_pick_scored(80.0, 110.0, 4.0),
-        ];
+        let mut picks = vec![a_pick_scored(0.0, 30.0, 6.0), a_pick_scored(40.0, 70.0, 5.0), a_pick_scored(80.0, 110.0, 4.0)];
         picks[0].title = "Mythpat befriends bikers, gets a gun 😂".into();
         picks[1].title = long.into();
         picks[1].short_title = "Bandook kyon nikali".into();
@@ -524,45 +373,24 @@ mod tests {
         assert_eq!(picks[0].title, "Mythpat befriends bikers, gets a gun 😂");
         assert!(picks[0].adjustments.is_empty());
         assert_eq!(picks[1].title, "Bandook kyon nikali");
-        assert!(picks[1]
-            .adjustments
-            .last()
-            .unwrap()
-            .reason
-            .contains("the short title is used"));
+        assert!(picks[1].adjustments.last().unwrap().reason.contains("the short title is used"));
         // With no short title nothing is made up and nothing is chopped: the title stays whole.
         assert_eq!(picks[2].title, long);
-        assert!(picks[2]
-            .adjustments
-            .last()
-            .unwrap()
-            .reason
-            .ends_with("it stays"));
+        assert!(picks[2].adjustments.last().unwrap().reason.ends_with("it stays"));
     }
 
     #[test]
     fn every_title_request_states_the_same_length_rule() {
         let text = check_prompt("", true, &[]);
-        assert!(
-            text.contains(RULE)
-                && text.contains(EMOJI)
-                && text.contains("Never Devanagari")
-                && text.contains("stays English")
-        );
-        assert!(
-            RULE.contains("5 to 8 words")
-                && RULE.contains("48 characters")
-                && RULE.contains("\"then\"")
-        );
+        assert!(text.contains(RULE) && text.contains(EMOJI) && text.contains("Never Devanagari") && text.contains("stays English"));
+        assert!(RULE.contains("5 to 8 words") && RULE.contains("48 characters") && RULE.contains("\"then\""));
         assert!(text.contains("not wrong for leaving out a detail"));
     }
 
     #[test]
     fn titles_are_asked_for_in_english_even_when_the_stream_is_not_in_english() {
         assert!(RULE.contains("written in English even when the streamer speaks another language"));
-        assert!(include_str!("../picks/prompts/gaming.md").contains(
-            "The title is in English even when the stream is spoken in another language"
-        ));
+        assert!(include_str!("../picks/prompts/gaming.md").contains("The title is in English even when the stream is spoken in another language"));
         // A Czech title in Latin letters is not "another script", so only the request keeps it in English.
         assert!(!has_other_script("Fatty ztratil řidičák 😂"));
     }

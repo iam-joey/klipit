@@ -953,10 +953,7 @@ pub fn state_text(
         ));
     }
     if let Some(post) = &clip.post {
-        out.push_str(&format!(
-            "post caption (Instagram; set_post changes it): {}\n",
-            post.replace('\n', " | ")
-        ));
+        out.push_str(&format!("post caption (Instagram; set_post changes it): {}\n", post.replace('\n', " | ")));
     }
     out.push_str(&format!(
         "sounds: {}, {} cues\n",
