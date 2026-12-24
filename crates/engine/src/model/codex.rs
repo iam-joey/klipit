@@ -120,6 +120,10 @@ fn ask_json(
             if let Some(value) = read_answer(&answer) {
                 return Ok(value);
             }
+            // A used-up plan leaves an empty answer: asking again cannot help, so the person is told when it comes back.
+            if let Some(problem) = plan_limit(&format!("{}\n{}", out.stdout, out.stderr)) {
+                return Err(problem.into());
+            }
             let said = if answer.trim().is_empty() {
                 format!(
                     "empty reply ({}): {}",
@@ -134,6 +138,47 @@ fn ask_json(
         }
         Err(problem.expect("asked at least once").into())
     })
+}
+
+/// The problem to show when Codex says the ChatGPT plan's usage limit is reached ("You've hit your usage limit. … try again
+/// at 3:01 PM."), with when it comes back when Codex said. `None` for any other output.
+fn plan_limit(output: &str) -> Option<Problem> {
+    let lower = output.to_lowercase();
+    if !(lower.contains("usage limit") || lower.contains("rate limit")) {
+        return None;
+    }
+    let when = lower
+        .find("try again at ")
+        .map(|at| {
+            let rest = &output[at + "try again at ".len()..];
+            rest.lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches('.')
+                .to_string()
+        })
+        .filter(|when| !when.is_empty() && when.len() <= 40);
+    let fix = match &when {
+        Some(when) => format!("It comes back at {when}. Press Try again then, or choose Claude Code as the AI in Settings to go on now."),
+        None => "Wait for it to reset (usually a few hours), or choose Claude Code as the AI in Settings to go on now.".to_string(),
+    };
+    let detail = output
+        .lines()
+        .rev()
+        .find(|line| line.to_lowercase().contains("limit"))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Some(
+        Problem::plan_limit(
+            "Codex",
+            ID,
+            when.map(|when| format!("at {when}")).as_deref(),
+        )
+        .fix(fix)
+        .detail(detail),
+    )
 }
 
 /// The JSON in Codex's last message: the message itself, or the object inside a ```json fence or around other words.
@@ -222,6 +267,21 @@ mod tests {
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+    }
+
+    #[test]
+    fn a_used_up_plan_says_when_it_comes_back() {
+        let printed = "user\nhi\nERROR: You\u{2019}ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:01 PM.\n";
+        let problem = plan_limit(printed).unwrap();
+        assert!(problem.message.contains("usage limit"));
+        assert!(problem.fix.as_deref().unwrap().contains("3:01 PM"));
+        assert!(plan_limit("ERROR: You have hit your usage limit.")
+            .unwrap()
+            .fix
+            .as_deref()
+            .unwrap()
+            .contains("Claude Code"));
+        assert!(plan_limit("all fine").is_none());
     }
 
     #[test]

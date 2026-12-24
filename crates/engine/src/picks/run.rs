@@ -594,9 +594,13 @@ fn stopped(
             provider.label()
         ),
     )
-    .fix("Try again later. The parts already read are saved and will not be read again.")
+    .fix(match &problem.fix {
+        // The provider's own advice (when the limit resets, what else to use) is kept.
+        Some(fix) => format!("{fix} The parts already read are saved and will not be read again."),
+        None => "Try again later. The parts already read are saved and will not be read again.".to_string(),
+    })
     .about(provider.id())
-    .detail(problem.detail.unwrap_or(problem.message))
+    .detail(problem.detail.clone().unwrap_or(problem.message.clone()))
     .into()
 }
 
