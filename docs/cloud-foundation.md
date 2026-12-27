@@ -74,3 +74,56 @@ browser ──► clipkit-cloud (gateway, one process)          ──► clipki
   path or id (tested).
 - Workers start on demand and stop when idle; a third heavy job waits for a slot.
 - Self-hosted `clipkit-server` and the desktop app behave exactly as before (all existing tests pass).
+
+## Slot API
+
+The worker (`CLIPKIT_GATEWAY_URL` set) calls this before a heavy job (finding clips, exporting) and after it. Both are `POST` with
+`Authorization: Bearer <CLIPKIT_TOKEN>` (the worker's own token, which the gateway made) and a JSON body. They are for workers on the
+same machine only: the gateway refuses a request that is not from loopback or that carries a proxy header (`X-Forwarded-For` ...).
+Never send them through the public address.
+
+**`POST {CLIPKIT_GATEWAY_URL}/internal/slot`**, body `{ "job_id": "<the worker's id of the job>" }` (a string or a number; unique
+within this worker).
+
+- `200 {"granted": true, "slot_id": "<user>-<job_id>"}`: go ahead. Asking again for a job that holds a slot answers the same.
+- `202 {"granted": false, "position": 1}`: not yet; `position` is the place in the line (1 is next). The gateway holds the request
+  for up to `CLIPKIT_SLOT_POLL` seconds (default 20) and answers early the moment the slot is free, so the worker simply asks
+  again straight away (if an answer ever comes back faster than a second, wait 2 s). Each answer is a chance to show "waiting for a
+  free slot (2nd in line)". Use a client timeout of at least 30 s.
+- `401` the token is not a running worker's; `400` no `job_id`; `404` the request did not come from this machine.
+
+A job that stops asking for 10 s leaves the line; a slot that was granted and never collected (no answer read) is taken back after 15 s.
+The gateway frees all slots and places in line of a worker that exits or is stopped.
+
+**`POST {CLIPKIT_GATEWAY_URL}/internal/slot/release`**, body `{ "job_id": "..." }`: `200 {"released": true|false}`. Call it when the
+job ends for any reason (done, failed, cancelled), and also to leave the line when a waiting job is cancelled.
+
+While a worker holds a slot it is not stopped as idle. A worker with a running job that holds no slot (a light one) is not known to
+the gateway: only open requests (the event stream counts) and held slots keep a worker alive.
+
+## Running the gateway
+
+```
+cargo build -p clipkit-cloud -p clipkit-server
+clipkit-cloud --data ./cloud-data --ui apps/desktop/dist-web --port 47900 --server-bin target/debug/clipkit-server
+```
+
+Settings (flag / environment): `--host` / `CLIPKIT_HOST` (127.0.0.1), `--port` / `CLIPKIT_PORT` (47900), `--data` / `CLIPKIT_DATA_DIR`,
+`--ui` / `CLIPKIT_UI`, `--public-url` / `CLIPKIT_PUBLIC_URL` (also the cookie's `Secure` and what workers tell Facebook),
+`--trust-proxy` / `CLIPKIT_TRUST_PROXY=true` (believe `X-Forwarded-For/-Host/-Proto`, only behind your own proxy),
+`--server-bin` / `CLIPKIT_SERVER_BIN`, `CLIPKIT_SIGNUPS` (`invite`), `CLIPKIT_INVITE_CODES`, `CLIPKIT_WORKER_IDLE` (seconds, 900),
+`CLIPKIT_MAX_HEAVY_JOBS` (2), `CLIPKIT_SLOT_POLL` (seconds, 20).
+
+Workers get: `CLIPKIT_HOME`, `CLIPKIT_TOKEN`, `CLIPKIT_MODE=cloud`, `CLIPKIT_GATEWAY_URL`, `CLIPKIT_TRUST_PROXY=true`, `CLIPKIT_PUBLIC_URL`
+(when set), `--host 127.0.0.1 --port <free>`, and from the gateway's environment only: `PATH HOME LANG LC_ALL TMPDIR SSL_CERT_*
+RUST_LOG ANTHROPIC_API_KEY DEEPGRAM_API_KEY OPENAI_API_KEY` and every other `CLIPKIT_*` variable that is not one of the gateway's own
+(so `CLIPKIT_SECRETS_PASSPHRASE`, `CLIPKIT_RESOURCES`, `CLIPKIT_VISION`, `CLIPKIT_ANTHROPIC_API_KEY`, `CLIPKIT_DEEPGRAM_API_KEY` ... go
+through; invite codes do not). Worker logs: `<data>/logs/worker-<user id>.log`. When `<data>/providers.json` exists (the Docker
+entrypoint writes it from the operator's keys), it is copied into a new user's home.
+
+Details of the proxy: the browser's `Cookie`, `Authorization`, `Origin` and `X-Forwarded-*` are removed and the worker gets
+`Authorization: Bearer <its token>`, `Host: 127.0.0.1:<port>` and `X-Forwarded-Host/-Proto` from the gateway. A state-changing request with
+an `Origin` of another site is refused by the gateway (`403`). `/instagram/callback` (Facebook's way back) is proxied too, for the browser's
+session. Errors the gateway makes have the worker's `Problem` shape (`code`, `message`): `not_signed_in` 401, `busy` 429 (sign-in or
+sign-up rate limit), `service_down` 502/503 (worker not answering or not starting), `bad_input` 400/403/409.
+`POST /auth/signup|login` answer `200 {id,email}` and set the cookie.

@@ -1,0 +1,39 @@
+[package]
+name = "clipkit-cloud"
+version = "0.1.0"
+edition = "2021"
+description = "Clipkit Cloud gateway: accounts and sign-in, one clipkit-server worker per user, and the proxy between them."
+
+[lib]
+name = "clipkit_cloud"
+
+[[bin]]
+name = "clipkit-cloud"
+path = "src/main.rs"
+
+[[bin]]
+# A stand-in for clipkit-server that the integration tests start (nothing to install).
+name = "fake-worker"
+path = "fake_worker/main.rs"
+test = false
+
+[dependencies]
+argon2 = "0.5"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false }
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+libc = "0.2"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util", "sync", "time", "process"] }
+tower-http = { version = "0.6", features = ["fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"

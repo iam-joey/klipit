@@ -1,0 +1,12 @@
+# Copy to docker/Caddyfile and put your domain in. Caddy gets the https certificate by itself.
+clips.example.com {
+	# Videos are uploaded through here: no limit on the size of a request, and the event stream is sent as it is made.
+	request_body {
+		max_size 0
+	}
+	# The workers' own address: never from outside. (The gateway also refuses it when a proxy header is on it.)
+	respond /internal/* 404
+	reverse_proxy clipkit-cloud:47900 {
+		flush_interval -1
+	}
+}

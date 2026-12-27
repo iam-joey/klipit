@@ -1,0 +1,53 @@
+# Clipkit Cloud: the gateway and a Caddy in front of it that does https.
+#
+#   cp docker/Caddyfile.example docker/Caddyfile      # put your own domain in it
+#   docker compose -f docker/cloud-compose.yaml up --build -d
+#
+# Settings go in a .env file next to this one (or the shell). Only Caddy is published; the gateway is reached through it, and the
+# workers it starts per person stay inside the gateway's container.
+services:
+  clipkit-cloud:
+    build:
+      context: ..
+      dockerfile: docker/cloud.Dockerfile
+    image: clipkit-cloud:local
+    restart: unless-stopped
+    expose:
+      - "47900"
+    volumes:
+      - cloud-data:/data
+    environment:
+      CLIPKIT_DATA_DIR: /data
+      # https://clips.example.com: the address people use (the cookie is then Secure, and Instagram's login comes back to it).
+      CLIPKIT_PUBLIC_URL: ${CLIPKIT_PUBLIC_URL:-}
+      # Caddy sets the forwarding headers itself, so they may be believed.
+      CLIPKIT_TRUST_PROXY: "true"
+      # open, invite or closed; for invite, the codes (comma separated) people type when they sign up.
+      CLIPKIT_SIGNUPS: ${CLIPKIT_SIGNUPS:-invite}
+      CLIPKIT_INVITE_CODES: ${CLIPKIT_INVITE_CODES:-}
+      # People waiting: how many videos are processed at once across all people, and when an unused person's worker is stopped (seconds).
+      CLIPKIT_MAX_HEAVY_JOBS: ${CLIPKIT_MAX_HEAVY_JOBS:-2}
+      CLIPKIT_WORKER_IDLE: ${CLIPKIT_WORKER_IDLE:-900}
+      # The operator's keys, handed to every worker. Choose a long passphrase: it locks what each person's Instagram login keeps.
+      CLIPKIT_SECRETS_PASSPHRASE: ${CLIPKIT_SECRETS_PASSPHRASE:-}
+      CLIPKIT_ANTHROPIC_API_KEY: ${CLIPKIT_ANTHROPIC_API_KEY:-}
+      CLIPKIT_DEEPGRAM_API_KEY: ${CLIPKIT_DEEPGRAM_API_KEY:-}
+      CLIPKIT_VISION: onnx
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - clipkit-cloud
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  cloud-data:
+  caddy-data:
+  caddy-config:
