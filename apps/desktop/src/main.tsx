@@ -5,7 +5,10 @@ import { detectBridge } from "./bridge";
 import { BridgeProvider } from "./context";
 import { installWindowLogging } from "./lib/log";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { CloudGate } from "./ui/cloud";
 import { PathDialog, TokenGate } from "./ui/web";
+import { detectCloud } from "./lib/auth";
+import { has } from "./lib/cloud";
 import { isWeb } from "./lib/platform";
 import { setToken } from "./lib/token";
 import type { Screen } from "./bridge/types";
@@ -27,6 +30,8 @@ if (opened) {
 
 void (async () => {
   const bridge = await detectBridge();
+  // The web build asks the gateway who is signed in; a self-hosted server has no /auth and the page goes on as it always did.
+  if (isWeb()) await detectCloud();
   // Errors nobody caught go to the debug log, which is how they are found later.
   installWindowLogging(bridge);
 
@@ -34,10 +39,12 @@ void (async () => {
     <StrictMode>
       <BridgeProvider bridge={bridge}>
         <ErrorBoundary>
-          <TokenGate>
-            <App initial={requested ?? (video ? "home" : undefined)} video={video ?? undefined} />
-          </TokenGate>
-          {isWeb() ? <PathDialog /> : null}
+          <CloudGate>
+            <TokenGate>
+              <App initial={requested ?? (video ? "home" : undefined)} video={video ?? undefined} />
+            </TokenGate>
+            {isWeb() && has("localPaths") ? <PathDialog /> : null}
+          </CloudGate>
         </ErrorBoundary>
       </BridgeProvider>
     </StrictMode>,

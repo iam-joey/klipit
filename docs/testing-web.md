@@ -63,3 +63,11 @@ that it expects one (a refused token, a server that is down).
   Claude Code on a Mac.
 - Other browsers (Safari, Firefox) and phones. Playwright's Chromium plays H.264, which is what the clips are.
 - Long videos and many jobs at once.
+
+## Clipkit Cloud UI (`npm run test:e2e:cloud`)
+
+`apps/desktop/e2e-cloud/` drives the sign-in page and the trimmed Cloud screens in Chromium against `e2e-cloud/mock-gateway.mjs`, a small stand-in for the
+gateway and one worker. **It is a mock, not `clipkit-cloud`**: it speaks the contract of `cloud-foundation.md` (`/auth/me|signup|login|logout`, `/api` answering
+401 JSON when signed out, `mode: "cloud"` in the settings, a job waiting for a free slot) so the UI can be tested without the Rust crates. A second copy of it
+plays a plain `clipkit-server` (no `/auth`, a token on `/api`) to show that the self-hosted token screen is unchanged. Run `npm run build:web` first; set
+`PLAYWRIGHT_BROWSERS_PATH` as above and `SHOTS_DIR=<folder>` to save screenshots. Once the real gateway is in, point a copy of this suite at it.

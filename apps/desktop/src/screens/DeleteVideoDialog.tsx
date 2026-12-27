@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Freed, Problem } from "../bridge/types";
 import { useBridge } from "../context";
 import { formatBytes } from "../lib/format";
+import { isCloud } from "../lib/cloud";
 import { toProblem } from "../lib/problem";
 import { Button, ErrorNotice } from "../ui";
 import { Dialog } from "../ui/Dialog";
@@ -42,7 +43,7 @@ export function DeleteVideoDialog({ videoKey, title, onClose, onDeleted }: { vid
       <p className="muted small">
         This removes the downloaded video, its clips and their previews from Clipkit{bytes !== null && bytes > 0 ? `, and frees about ${formatBytes(bytes)}` : ""}. You can’t undo it: to make clips from this video again, you would find them again from the start.
       </p>
-      <p className="muted small selectable">Clips you already exported are not touched. They stay in {folder ?? "your export folder"}.</p>
+      {isCloud() ? <p className="muted small">Clips you already downloaded are not touched.</p> : <p className="muted small selectable">Clips you already exported are not touched. They stay in {folder ?? "your export folder"}.</p>}
       {problem ? <ErrorNotice problem={problem} /> : null}
       <div className="dialog-actions">
         <Button onClick={onClose} disabled={busy}>

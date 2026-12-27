@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption, ThisMac, VideosAtOnce } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { modelLine } from "../lib/cost";
+import { has } from "../lib/cloud";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Reveal } from "../ui/web";
@@ -183,7 +184,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       </div>
       {problem ? <ErrorNotice problem={problem} /> : null}
 
-      <Card>
+      {has("aiSetup") ? <Card>
         <Setting title="Speech model" help="What turns speech into words.">
           <select className="field" aria-label="Speech model" value={settings.speech_model ?? ""} onChange={(event) => update({ speech_model: event.target.value || null })}>
             <option value="">Automatic (first one that is ready)</option>
@@ -218,17 +219,19 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
         {thinkingChoices.map((option) => (
           <ModelSetting key={option.id} option={option} saved={settings.thinking_models[option.id]} onChange={(model) => update({ thinking_models: { ...settings.thinking_models, [option.id]: model } })} />
         ))}
-      </Card>
+      </Card> : null}
 
       <Card>
-        <Setting title="Export folder" help={<span className="path selectable" title={exportFolder}>{exportFolder}</span>}>
-          {settings.export_folder ? (
-            <Button variant="plain" onClick={() => update({ export_folder: null })}>
-              Use default
-            </Button>
-          ) : null}
-          <Button onClick={() => void chooseFolder()}>Choose…</Button>
-        </Setting>
+        {has("exportFolder") ? (
+          <Setting title="Export folder" help={<span className="path selectable" title={exportFolder}>{exportFolder}</span>}>
+            {settings.export_folder ? (
+              <Button variant="plain" onClick={() => update({ export_folder: null })}>
+                Use default
+              </Button>
+            ) : null}
+            <Button onClick={() => void chooseFolder()}>Choose…</Button>
+          </Setting>
+        ) : null}
         {musicEnabled() ? (
           <Setting title="My music folder" help={<MusicFolderHelp folder={settings.music_folder} status={music} />}>
             {settings.music_folder ? (
@@ -260,9 +263,11 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
         </Setting>
       </Card>
 
-      <Card>
-        <AtOnceSetting value={settings.videos_at_once} mac={mac} onChange={(videos_at_once) => update({ videos_at_once })} />
-      </Card>
+      {has("machineLoad") ? (
+        <Card>
+          <AtOnceSetting value={settings.videos_at_once} mac={mac} onChange={(videos_at_once) => update({ videos_at_once })} />
+        </Card>
+      ) : null}
 
       <InstagramCard />
       <BoostLimitCard />
@@ -271,7 +276,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
 
       <StorageCard />
 
-      <Card>
+      {has("localPaths") ? <Card>
         <h3 style={{ marginBottom: 10 }}>Where things are kept</h3>
         {[
           ["Settings", info.home],
@@ -282,13 +287,13 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             <Reveal path={path} onProblem={setProblem} />
           </Setting>
         ))}
-      </Card>
+      </Card> : null}
 
-      <Card>
+      {has("aiSetup") ? <Card>
         <Setting title="Checklist" help="Checks the speech key, Claude Code, your music folder, the disk and the app’s programs, and helps you fix what is missing.">
           <Button onClick={onOpenSetup}>Open checklist</Button>
         </Setting>
-      </Card>
+      </Card> : null}
 
       <AboutCard onOpenLicences={() => setLicences(true)} />
     </div>

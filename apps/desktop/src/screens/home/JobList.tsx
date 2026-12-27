@@ -3,7 +3,7 @@ import type { JobView, Problem } from "../../bridge/types";
 import { useBridge, useEngineEvents } from "../../context";
 import { ordinal } from "../../lib/format";
 import { toProblem } from "../../lib/problem";
-import { isWaiting, stepName } from "../../lib/results";
+import { isWaiting, slotPlace, slotText, stepName } from "../../lib/results";
 import { Badge } from "../../ui";
 
 /** Whether a job belongs in the list: finished jobs that never got a name are not worth a row. */
@@ -39,6 +39,8 @@ export function useJobLine(onProblem: (problem: Problem) => void, onFinished: ()
 function badgeOf(job: JobView): { text: string; tone?: "good" | "warn" | "plain" } {
   if (job.state === "done") return { text: "Done", tone: "good" };
   if (job.state === "failed") return { text: "Stopped", tone: "warn" };
+  const slot = slotPlace(job);
+  if (slot !== null) return { text: slotText(slot), tone: "plain" };
   if (isWaiting(job)) return { text: job.waiting ? `Waiting · ${ordinal(job.waiting.place)} in line` : "Waiting to start", tone: "plain" };
   return { text: `Making · ${stepName(job)}` };
 }

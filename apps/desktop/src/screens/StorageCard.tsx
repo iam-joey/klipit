@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Freed, Problem, StorageUsage, VideoUse } from "../bridge/types";
 import { useBridge } from "../context";
 import { formatBytes } from "../lib/format";
+import { isCloud } from "../lib/cloud";
 import { toProblem } from "../lib/problem";
 import { plural, relativeDate } from "../lib/results";
 import { Button, Card, ErrorNotice, Setting } from "../ui";
@@ -68,7 +69,7 @@ export function StorageCard() {
       <h3 style={{ marginBottom: 10 }}>Storage</h3>
       {usage ? (
         <p className="muted small" style={{ marginBottom: 10 }}>
-          Clipkit uses {formatBytes(usage.total_bytes)} on this Mac, {formatBytes(usage.videos_bytes)} of it for videos. Deleting a video never touches the clips you already exported.
+          Clipkit uses {formatBytes(usage.total_bytes)} {isCloud() ? "in your account" : "on this Mac"}, {formatBytes(usage.videos_bytes)} of it for videos. Deleting a video never touches the clips you already exported.
         </p>
       ) : null}
       {problem ? <ErrorNotice problem={problem} /> : null}
