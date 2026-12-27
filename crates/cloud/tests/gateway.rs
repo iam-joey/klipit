@@ -174,8 +174,15 @@ async fn signup_modes_invite_closed_and_the_secure_cookie_behind_https() {
     })
     .await;
     let body = |invite: Option<&str>| json!({ "email": "ada@example.com", "password": "a long enough password", "invite": invite });
-    assert_eq!(h.post_json("/auth/signup", None, body(None)).await.status, StatusCode::FORBIDDEN);
-    assert_eq!(h.post_json("/auth/signup", None, body(Some("nope"))).await.status, StatusCode::FORBIDDEN);
+    let (status, missing) = h.post_json("/auth/signup", None, body(None)).await.json().await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(missing["code"], "invite_required", "the sign-in page looks for this code to show the invite field");
+    let (status, wrong) = h.post_json("/auth/signup", None, body(Some("nope"))).await.json().await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(wrong["code"], "invite_required");
+    let (status, me) = h.get("/auth/me", None).await.json().await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(me["invite_required"], true);
     let reply = h.post_json("/auth/signup", None, body(Some("alpha"))).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.headers.get("set-cookie").unwrap().to_str().unwrap().contains("; Secure"));
@@ -334,6 +341,23 @@ async fn an_idle_worker_is_stopped_and_one_with_a_listener_or_a_slot_is_not() {
     // The next request starts a fresh one.
     let again = h.whoami(&a).await;
     assert_ne!(again["pid"].as_u64().unwrap(), pid_a);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_says_it_is_busy_is_not_stopped_when_idle() {
+    let h = start_with(|config| config.worker_idle = Duration::from_secs(1)).await;
+    let a = h.signup("a@example.com").await;
+    let one = h.whoami(&a).await;
+    let pid = one["pid"].as_u64().unwrap();
+    // A fetch or a pick is running: no slot is held and no request is open, but the health says busy.
+    let busy = std::path::Path::new(one["home"].as_str().unwrap()).join("busy");
+    std::fs::write(&busy, "").unwrap();
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(alive(pid) && h.gateway.workers.running().len() == 1, "a busy worker stays up");
+    // The job ends: it goes after the idle time.
+    std::fs::remove_file(&busy).unwrap();
+    until("the worker stopped", 8, || h.gateway.workers.running().is_empty()).await;
+    until("its process is gone", 8, || !alive(pid)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::auth::{self, SignupRefusal};
+use crate::auth::{self, SignupRefusal, Signups};
 use crate::db::User;
 use crate::proxy::Via;
 use crate::slots::Answer;
@@ -164,7 +164,11 @@ async fn signup(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAdd
     match auth::check_signup(app.config.signups, &app.config.invite_codes, form.invite.as_deref()) {
         Ok(()) => {}
         Err(SignupRefusal::Closed) => return problem(StatusCode::FORBIDDEN, "bad_input", "Sign-ups are closed."),
-        Err(SignupRefusal::BadInvite) => return problem(StatusCode::FORBIDDEN, "bad_input", "That invite code is not right."),
+        Err(SignupRefusal::BadInvite) => {
+            let given = form.invite.as_deref().is_some_and(|code| !code.trim().is_empty());
+            let message = if given { "That invite code is not right." } else { "Clipkit is invite-only for now. Enter your invite code." };
+            return problem(StatusCode::FORBIDDEN, "invite_required", message);
+        }
     }
     let Some(email) = auth::clean_email(&form.email) else {
         return problem(StatusCode::BAD_REQUEST, "bad_input", "That does not look like an email address.");
@@ -225,7 +229,14 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
 async fn me(State(app): State<App>, headers: HeaderMap) -> Response {
     match current_user(&app, &headers) {
         Some(user) => who(&user).into_response(),
-        None => not_signed_in(),
+        None => {
+            // The sign-in page asks for the invite code up front when the sign-ups need one.
+            let mut response = not_signed_in();
+            if app.config.signups == Signups::Invite {
+                response = (StatusCode::UNAUTHORIZED, Json(json!({ "code": "not_signed_in", "message": "Sign in to use Clipkit.", "fix": null, "subject": null, "detail": null, "invite_required": true }))).into_response();
+            }
+            response
+        }
     }
 }
 

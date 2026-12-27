@@ -98,6 +98,80 @@ pub fn is_link(input: &str) -> bool {
     input.starts_with("https://") || input.starts_with("http://")
 }
 
+fn link_refused(why: &str) -> Problem {
+    Problem::new(Code::BadInput, why).fix("Paste the link of a public video from a website, or upload the file.")
+}
+
+/// Whether an address belongs to this machine or a private network (loopback, private, link-local, unique-local, shared, unspecified).
+pub fn is_private_address(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 0x40) // 100.64.0.0/10, shared address space
+                || o[0] >= 240
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (first & 0xfe00) == 0xfc00 // fc00::/7 unique local
+                || (first & 0xffc0) == 0xfe80 // fe80::/10 link-local
+                || (first & 0xffc0) == 0xfec0 // fec0::/10 site-local
+                || v6.to_ipv4().is_some_and(|v4| is_private_address(IpAddr::V4(v4)))
+                || (v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] && is_private_address(IpAddr::V4(std::net::Ipv4Addr::new((v6.segments()[6] >> 8) as u8, v6.segments()[6] as u8, (v6.segments()[7] >> 8) as u8, v6.segments()[7] as u8))))
+        }
+    }
+}
+
+/// The host (without user name or port) of an `http(s)://` link, as written.
+fn link_host(input: &str) -> Option<String> {
+    let rest = input.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let host = if let Some(inner) = host_port.strip_prefix('[') { inner.split(']').next()? } else { host_port.split(':').next()? };
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// Cloud only: a link given to "Find clips" must be a public `http(s)` address. Refuses other kinds of address (`file://`, `ftp://`), `localhost`,
+/// and any name or number that leads (after looking it up) to this machine or a private network, so that the server cannot be made to
+/// fetch what only it can reach. In the local mode every link is let through. Looks the name up, so call it off the main thread.
+pub fn check_link(input: &str) -> Result<(), Problem> {
+    use std::net::ToSocketAddrs;
+    let input = input.trim();
+    if !is_cloud() {
+        return Ok(());
+    }
+    let has_scheme = input.split_once("://").is_some_and(|(scheme, _)| !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)));
+    if has_scheme && !is_link(input) {
+        return Err(link_refused("Only web links (starting with http:// or https://) can be used here."));
+    }
+    if !is_link(input) {
+        return Ok(());
+    }
+    let private = || link_refused("That link points to a private address, not a public website, so Clipkit cannot use it.");
+    if input.contains('\\') || input.chars().any(char::is_control) {
+        return Err(link_refused("That link is not written correctly."));
+    }
+    let Some(host) = link_host(input) else { return Err(link_refused("That link is not written correctly.")) };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".internal") {
+        return Err(private());
+    }
+    let addresses: Vec<_> = (host.as_str(), 443).to_socket_addrs().map_err(|_| link_refused("Clipkit could not find that website. Check the link."))?.collect();
+    if addresses.is_empty() || addresses.iter().any(|address| is_private_address(address.ip())) {
+        return Err(private());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +217,47 @@ mod tests {
             std::env::remove_var("CLIPKIT_MODE");
             assert_eq!(Mode::Cloud.name(), "cloud");
         });
+    }
+
+    #[test]
+    fn in_the_cloud_a_link_must_lead_to_a_public_website_and_locally_every_link_is_let_through() {
+        std::env::set_var("CLIPKIT_MODE", "cloud");
+        for link in [
+            "http://localhost/x",
+            "http://LOCALHOST:8080/x",
+            "https://app.localhost/",
+            "http://127.0.0.1/",
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f.0.0.1/",
+            "http://0.0.0.0:3000/",
+            "http://10.0.0.5/",
+            "http://192.168.1.1/",
+            "http://172.16.0.9/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.1.1/",
+            "http://[::1]/",
+            "http://[::]/",
+            "http://[fe80::1]/",
+            "http://[fd00::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:10.1.2.3]:80/",
+            "http://user:pw@127.0.0.1/",
+            "http://example.com@127.0.0.1/",
+            "http://127.0.0.1\\@example.com/",
+            "file:///etc/passwd",
+            "ftp://example.com/video.mp4",
+            "gopher://127.0.0.1/",
+        ] {
+            let problem = check_link(link).err().unwrap_or_else(|| panic!("{link} was let through"));
+            assert_eq!(problem.code, Code::BadInput, "{link}");
+        }
+        assert!(check_link("http://8.8.8.8/watch").is_ok());
+        assert!(check_link("https://[2606:4700:4700::1111]/watch").is_ok());
+        assert!(check_link("/some/file.mp4").is_ok(), "a path is for the file check, not this one");
+        std::env::remove_var("CLIPKIT_MODE");
+        for link in ["http://localhost/x", "http://127.0.0.1/", "file:///etc/passwd"] {
+            assert!(check_link(link).is_ok(), "{link}: local mode is unchanged");
+        }
     }
 }

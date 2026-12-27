@@ -262,8 +262,6 @@ impl Core {
 
     /// "Find clips". Returns at once; the job reports with events.
     pub async fn find_clips(&self, mut options: FindOptions) -> Reply<JobView> {
-        // Cloud: a file must be one of the person's own (an upload); a link is a link.
-        options.input = cloud::confine_input(&options.input)?;
         if let Some(subtitles) = options.subtitles.as_deref().filter(|path| !path.trim().is_empty()) {
             options.subtitles = Some(clipkit_engine::mode::confine_text(subtitles)?);
         }
@@ -272,6 +270,10 @@ impl Core {
         }
         let runner = self.runner.clone();
         blocking(move || {
+            // Cloud: a link must be a public website (this looks the name up, so it is done here, not on the caller's thread).
+            clipkit_engine::mode::check_link(&options.input)?;
+            // Cloud: a file must be one of the person's own (an upload).
+            options.input = cloud::confine_input(&options.input)?;
             // "Auto": the kind is told from what the site says about the video (its title, channel, category and tags) or the file's name,
             // the same guess the Home screen shows. Settled here, off the caller's thread, so the job and its saved request have a real kind.
             if options.content_type == "auto" {
@@ -295,6 +297,11 @@ impl Core {
     /// The job running now, or waiting: asked when the app opens, to carry on showing it.
     pub async fn current_job(&self) -> Reply<Option<JobView>> {
         Ok(self.runner.current())
+    }
+
+    /// Whether any video job is running or waiting in a line (a server uses it to tell a gateway not to stop it).
+    pub fn busy(&self) -> bool {
+        !self.runner.line().is_empty()
     }
 
     /// Every job that has not ended, being worked on or waiting in a line, oldest first: the list on Home.

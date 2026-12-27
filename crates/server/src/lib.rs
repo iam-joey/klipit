@@ -192,7 +192,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
 // ---- the API ----
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "ok": true, "version": state.version }))
+    Json(json!({ "ok": true, "version": state.version, "busy": state.backend.busy() }))
 }
 
 /// The address a request was made to, as the browser typed it (`https://host`): the proxy's word for the scheme and host only when it is

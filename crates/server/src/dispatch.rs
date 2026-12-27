@@ -47,6 +47,11 @@ pub type Call<'a> = Pin<Box<dyn Future<Output = Option<Reply<Value>>> + Send + '
 pub trait Backend: Send + Sync {
     fn call<'a>(&'a self, name: &'a str, args: Args) -> Call<'a>;
 
+    /// Whether any job is running or queued (reported on `/api/health`, so that a gateway keeps a busy worker up).
+    fn busy(&self) -> bool {
+        false
+    }
+
     /// How the request being answered reached the server (`https://host`), before an Instagram command runs.
     fn note_origin(&self, _url: &str, _trusted: bool) {}
 
@@ -63,6 +68,10 @@ pub struct CoreBackend(pub Arc<Core>);
 impl Backend for CoreBackend {
     fn call<'a>(&'a self, name: &'a str, args: Args) -> Call<'a> {
         Box::pin(call_core(&self.0, name, args))
+    }
+
+    fn busy(&self) -> bool {
+        self.0.busy()
     }
 
     fn note_origin(&self, url: &str, trusted: bool) {

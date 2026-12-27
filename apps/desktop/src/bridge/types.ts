@@ -617,7 +617,9 @@ export interface JobView {
    * (fetched or picked, waiting for the next line). `place` counts the video being worked on as 1st, so the first to wait is 2nd.
    * `behind` is the title (or the link, until the title is known) of the video just ahead. null when the job is not waiting.
    */
-  waiting: { place: number; behind: string; /** Clipkit Cloud: "slot" is the wait for a free place among everyone's videos; missing or "line" is this account's own line. */ reason?: "slot" | "line" } | null;
+  waiting: { place: number; behind: string } | null;
+  /** Clipkit Cloud: set while the job waits for a free slot among everyone's videos (`position` 1 is next); null or missing otherwise. */
+  slot_wait?: { position: number } | null;
   started_at: number;
   finished_at: number | null;
 }

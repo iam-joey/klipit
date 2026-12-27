@@ -35,6 +35,19 @@ impl Backend for Fake {
     }
 }
 
+/// A core with a job running.
+struct Working;
+
+impl Backend for Working {
+    fn call<'a>(&'a self, _name: &'a str, _args: Args) -> Call<'a> {
+        Box::pin(async { None })
+    }
+
+    fn busy(&self) -> bool {
+        true
+    }
+}
+
 struct Harness {
     app: Router,
     events: Arc<Broadcast>,
@@ -91,6 +104,27 @@ fn json_of(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(bytes)))
 }
 
+#[tokio::test]
+async fn health_says_when_a_job_is_running_so_a_gateway_keeps_the_server_up() {
+    let mut h = harness("busy", None);
+    let _ = &mut h;
+    let (folder, uploads) = (h.folder.clone(), h.folder.join("uploads"));
+    let state = AppState {
+        backend: Arc::new(Working),
+        events: h.events.clone(),
+        token: None,
+        ui_dir: folder.join("ui"),
+        roots: Arc::new(Vec::new),
+        uploads,
+        version: "9.9.9".into(),
+        allowed_hosts: None,
+        trust_proxy: false,
+        cors_origins: Vec::new(),
+    };
+    let (status, _, bytes) = send(&router(state), get("/api/health")).await;
+    assert_eq!((status, json_of(&bytes)["busy"].clone()), (StatusCode::OK, json!(true)));
+}
+
 // ---- commands ----
 
 #[tokio::test]
@@ -144,7 +178,7 @@ async fn a_desktop_only_command_says_it_is_not_in_the_web_app() {
 async fn health_and_the_web_ui() {
     let h = harness("ui", None);
     let (status, _, bytes) = send(&h.app, get("/api/health")).await;
-    assert_eq!((status, json_of(&bytes)), (StatusCode::OK, json!({"ok": true, "version": "9.9.9"})));
+    assert_eq!((status, json_of(&bytes)), (StatusCode::OK, json!({"ok": true, "version": "9.9.9", "busy": false})));
     assert_eq!(send(&h.app, get("/app.js")).await.2, b"console.log(1)");
     // A page of the UI's own that is not a file: the index, for the UI's router.
     let (status, _, bytes) = send(&h.app, get("/videos/abc/clips")).await;

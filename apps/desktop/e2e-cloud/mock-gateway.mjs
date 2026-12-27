@@ -31,7 +31,7 @@ const sessionOf = (req) => {
   return match ? sessions.get(match[1]) : undefined;
 };
 const steps = [["download", "Download the video"], ["transcript", "Write the transcript"], ["picking", "Pick the best moments"], ["rendering", "Make the clips"]].map(([id, label]) => ({ id, label, state: "waiting", fraction: null, minutes_left: null, note: null }));
-const waitingJob = { id: 7, kind: "find", video_key: null, title: "https://youtu.be/queued", state: "queued", steps, note: null, problem: null, clips_done: 0, clips_total: null, results_ready: false, waiting: { place: 2, behind: "someone else's video", reason: "slot" }, started_at: 0, finished_at: null };
+const waitingJob = { id: 7, kind: "find", video_key: null, title: "https://youtu.be/queued", state: "running", steps, note: null, problem: null, clips_done: 0, clips_total: null, results_ready: false, waiting: null, slot_wait: { position: 2 }, started_at: 0, finished_at: null };
 const settings = { mode: "cloud", setup_done: false, speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: null, export_songs: "clean", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
 const commands = {
   get_settings: () => settings,

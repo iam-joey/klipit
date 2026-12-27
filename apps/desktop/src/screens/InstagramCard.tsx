@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { InstagramAccount, InstagramStatus, Problem } from "../bridge/types";
 import { useBridge } from "../context";
+import { isCloud } from "../lib/cloud";
 import { onInstagramLogin } from "../lib/loginChannel";
 import { toProblem } from "../lib/problem";
 import { Badge, Button, Card, ErrorNotice } from "../ui";
@@ -135,7 +136,7 @@ export function InstagramCard() {
       <div className="stack" style={{ gap: 14 }}>
         <div className="stack" style={{ gap: 2 }}>
           <h3>Instagram</h3>
-          <p className="muted small">Post finished clips to your Instagram accounts straight from Clipkit, with the cover and caption. It uses a free Meta app of your own, made once. Clipkit never sees your Instagram password, and your keys stay in your Mac’s Keychain.</p>
+          <p className="muted small">Post finished clips to your Instagram accounts straight from Clipkit, with the cover and caption. It uses a free Meta app of your own, made once. Clipkit never sees your Instagram password, and your keys stay {isCloud() ? "stored encrypted on the server" : "in your Mac’s Keychain"}.</p>
         </div>
         {status.practice ? (
           <div className="notice" role="status">
@@ -151,7 +152,7 @@ export function InstagramCard() {
           </label>
           <label className="ig-field">
             <span className="small">App Secret</span>
-            <input className="field" aria-label="App Secret" type="password" spellCheck={false} autoComplete="off" placeholder={status.has_secret ? "Saved in your Keychain" : "Paste the App Secret"} value={secret} onChange={(event) => setSecret(event.target.value)} />
+            <input className="field" aria-label="App Secret" type="password" spellCheck={false} autoComplete="off" placeholder={status.has_secret ? (isCloud() ? "Saved, encrypted on the server" : "Saved in your Keychain") : "Paste the App Secret"} value={secret} onChange={(event) => setSecret(event.target.value)} />
           </label>
           <div className="ig-save">
             <Button variant="primary" busy={saving} disabled={!changed || appId.trim() === ""} onClick={() => void saveKeys()}>

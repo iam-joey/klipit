@@ -67,7 +67,7 @@ Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, o
 
 ### `GET /api/health`
 
-`{ "ok": true, "version": "<the app's version>" }` (or `401` when a token is needed and not sent).
+`{ "ok": true, "version": "<the app's version>", "busy": <bool> }` (`busy` is true while any video job is running or waiting in a line; the Cloud gateway keeps a busy worker up), or `401` when a token is needed and not sent.
 
 ### Everything else
 

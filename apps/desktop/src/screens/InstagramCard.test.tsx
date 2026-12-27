@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../bridge/mock";
 import type { InstagramScenario } from "../bridge/mockInstagram";
 import { BridgeProvider } from "../context";
+import { setCloud } from "../lib/cloud";
 import { InstagramCard } from "./InstagramCard";
 
 function open(instagram: InstagramScenario) {
@@ -129,5 +130,18 @@ describe("Settings → Instagram", () => {
     window.dispatchEvent(new MessageEvent("message", { data: { type: "instagram-login", ok: true }, origin: "https://evil.example" }));
     await new Promise((done) => setTimeout(done, 50));
     expect(screen.queryByText("2 accounts connected")).toBeNull();
+  });
+});
+
+describe("Instagram card wording in Clipkit Cloud", () => {
+  it("says the keys are stored encrypted on the server, not in a Mac Keychain", async () => {
+    setCloud(true);
+    try {
+      open("empty");
+      expect(await screen.findByText(/stored encrypted on the server/)).toBeTruthy();
+      expect(screen.queryByText(/Keychain/)).toBeNull();
+    } finally {
+      setCloud(false);
+    }
   });
 });

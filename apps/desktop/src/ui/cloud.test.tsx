@@ -71,6 +71,26 @@ describe("sign-in form checks", () => {
   });
 });
 
+describe("the gateway's own error bodies (crates/cloud/src/routes.rs)", () => {
+  const gateway = (code: string, message: string) => ({ code, message, fix: null, subject: null, detail: null });
+  it("a missing or wrong invite code shows the invite field; the other codes read in plain words", () => {
+    const missing = explain("signup", 403, gateway("invite_required", "Clipkit is invite-only for now. Enter your invite code."));
+    expect(missing).toMatchObject({ needsInvite: true, message: "Clipkit is invite-only for now. Enter your invite code." });
+    expect(explain("signup", 403, gateway("invite_required", "That invite code is not right.")).needsInvite).toBe(true);
+    expect(explain("signup", 403, gateway("bad_input", "Sign-ups are closed."))).toMatchObject({ needsInvite: false, message: "Sign-ups are closed." });
+    expect(explain("signup", 409, gateway("bad_input", "There is an account with that email already. Sign in instead.")).message).toMatch(/already an account/);
+    expect(explain("signup", 400, gateway("bad_input", "Use a password of at least 10 characters.")).message).toBe("Use a password of at least 10 characters.");
+    expect(explain("signin", 401, gateway("not_signed_in", "The email or the password is not right.")).message).toMatch(/do not match/);
+    expect(explain("signin", 429, gateway("busy", "Too many sign-in attempts. Wait a few minutes and try again.")).message).toMatch(/Too many tries/);
+    expect(explain("signin", 502, gateway("service_down", "Your Clipkit session is not answering.")).message).toMatch(/problem on its side/);
+    expect(explain("signin", 503, gateway("service_down", "x")).message).toMatch(/problem on its side/);
+  });
+  it("GET /auth/me with invite_required shows the invite field up front", async () => {
+    const probe = vi.fn(async () => reply(401, { ...gateway("not_signed_in", "Sign in to use Clipkit."), invite_required: true })) as unknown as typeof fetch;
+    expect(await detectCloud(probe)).toEqual({ kind: "signed-out", inviteRequired: true });
+  });
+});
+
 describe("SignInScreen", () => {
   const fill = async (user: ReturnType<typeof userEvent.setup>, email: string, password: string) => {
     await user.type(screen.getByLabelText("Email"), email);
@@ -253,10 +273,22 @@ describe("what Cloud hides", () => {
 
 describe("waiting for a free slot", () => {
   it("a job in that state says so with its place, and an ordinary line still reads as before", () => {
-    const slot = jobView({ id: 1, state: "queued", steps: steps(0, true), waiting: { place: 2, behind: "x", reason: "slot" } });
+    const slot = jobView({ id: 1, state: "running", steps: steps(0, true), slot_wait: { position: 2 } });
     const line = jobView({ id: 2, state: "queued", steps: steps(0, true), waiting: { place: 2, behind: "x" } });
     render(<JobList jobs={[slot, line]} onOpen={vi.fn()} />);
     expect(screen.getByText("Waiting for a free slot (2nd in line)")).toBeTruthy();
     expect(screen.getByText("Waiting · 2nd in line")).toBeTruthy();
+  });
+});
+
+describe("the worker's slot_wait on a job", () => {
+  it("is read from slot_wait.position, also for a job that is running", async () => {
+    const { slotPlace, isWaiting, waitingText } = await import("../lib/results");
+    const job = jobView({ id: 1, state: "running", steps: steps(0, true), waiting: null, slot_wait: { position: 3 } });
+    expect(slotPlace(job)).toBe(3);
+    expect(isWaiting(job)).toBe(true);
+    expect(waitingText(job)).toMatch(/Waiting for a free slot \(3rd in line\)/);
+    expect(slotPlace(jobView({ id: 2, state: "running", steps: steps(1, false), slot_wait: null }))).toBeNull();
+    expect(slotPlace(jobView({ id: 3, state: "running", steps: steps(1, false) }))).toBeNull();
   });
 });

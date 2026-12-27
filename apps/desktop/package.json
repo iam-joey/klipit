@@ -18,7 +18,8 @@
     "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs && node scripts/bundle-music.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "test:e2e": "playwright test",
-    "test:e2e:cloud": "playwright test -c playwright.cloud.config.ts"
+    "test:e2e:cloud": "playwright test -c playwright.cloud.config.ts",
+    "test:e2e:cloud:real": "playwright test -c playwright.cloud-real.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",

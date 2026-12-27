@@ -85,6 +85,11 @@ async fn in_the_cloud_paths_stay_in_the_home_and_the_operators_setup_is_refused_
     ] {
         refused(call(&backend, "find_clips", json!({ "options": { "input": input, "content_type": "podcast" } })).await, why);
     }
+    // links must lead to a public website
+    for link in ["http://localhost:8080/x", "http://127.0.0.1/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/", "http://192.168.0.1/", "file:///etc/passwd"] {
+        let problem = refused(call(&backend, "find_clips", json!({ "options": { "input": link, "content_type": "podcast" } })).await, link);
+        assert!(problem.message.contains("link") || problem.message.contains("web"), "{link}: {problem:?}");
+    }
     refused(call(&backend, "find_clips", json!({ "options": { "input": format!("{inside}/uploads/mine.mp4"), "content_type": "podcast", "subtitles": format!("{out}/x.srt") } })).await, "subtitles outside");
     refused(call(&backend, "find_clips", json!({ "options": { "input": format!("{inside}/uploads/mine.mp4"), "content_type": "podcast", "studio": { "logo": format!("{out}/logo.png") } } })).await, "a logo outside");
     refused(call(&backend, "restyle", json!({ "key": "k", "options": { "studio": { "bgImage": format!("{out}/logo.png") } } })).await, "a background outside (restyle)");

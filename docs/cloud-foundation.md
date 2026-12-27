@@ -108,6 +108,16 @@ cargo build -p clipkit-cloud -p clipkit-server
 clipkit-cloud --data ./cloud-data --ui apps/desktop/dist-web --port 47900 --server-bin target/debug/clipkit-server
 ```
 
+To try it locally with invite sign-up and the test fakes (no outside service is called; `ffmpeg` and `ffprobe` must be on the `PATH`):
+
+```
+export CARGO_TARGET_DIR=target   # or wherever the build goes
+cargo build -p clipkit-cloud -p clipkit-server && (cd apps/desktop && npm run build:web)
+CLIPKIT_SIGNUPS=invite CLIPKIT_INVITE_CODES=my-invite CLIPKIT_FAKE_PICKER=1 CLIPKIT_FAKE_SPEECH=1 CLIPKIT_SECRET_STORE=env \
+  $CARGO_TARGET_DIR/debug/clipkit-cloud --data /tmp/cloud-data --ui apps/desktop/dist-web --port 47900 --server-bin $CARGO_TARGET_DIR/debug/clipkit-server
+# open http://127.0.0.1:47900 and sign up with the invite code my-invite
+```
+
 Settings (flag / environment): `--host` / `CLIPKIT_HOST` (127.0.0.1), `--port` / `CLIPKIT_PORT` (47900), `--data` / `CLIPKIT_DATA_DIR`,
 `--ui` / `CLIPKIT_UI`, `--public-url` / `CLIPKIT_PUBLIC_URL` (also the cookie's `Secure` and what workers tell Facebook),
 `--trust-proxy` / `CLIPKIT_TRUST_PROXY=true` (believe `X-Forwarded-For/-Host/-Proto`, only behind your own proxy),
@@ -121,9 +131,23 @@ RUST_LOG ANTHROPIC_API_KEY DEEPGRAM_API_KEY OPENAI_API_KEY` and every other `CLI
 through; invite codes do not). Worker logs: `<data>/logs/worker-<user id>.log`. When `<data>/providers.json` exists (the Docker
 entrypoint writes it from the operator's keys), it is copied into a new user's home.
 
+**Shared tools and models.** Without help, every user's home would get its own copy of the whisper models and yt-dlp. The operator should
+point the workers at one shared folder with variables the gateway passes on as they are: `CLIPKIT_FFMPEG`, `CLIPKIT_FFPROBE`, `CLIPKIT_YTDLP`
+(a yt-dlp that is used as it is and never refreshed, so no worker writes to a shared folder), `CLIPKIT_WHISPER_CLI`, `CLIPKIT_NODE`,
+`CLIPKIT_RESOURCES` (a folder that holds all of the programs), and `CLIPKIT_MODELS_DIR` (the speech models go in `<dir>/speech`, the person-cut-out
+networks in `<dir>/vision`; fill it once, by hand or by running one worker with it set). Nothing here downloads anything new.
+
+**Idle stop.** A worker is stopped after `CLIPKIT_WORKER_IDLE` seconds only when it has no open request, holds no slot and its
+`GET /api/health` says `"busy": false` (no video job running or queued: fetches and picks hold no slot, so this is what keeps them up).
+
+**Links.** In cloud mode `find_clips` refuses a link that is not `http(s)://`, or that is `localhost` or leads (after the name is looked up) to a
+loopback, private, link-local or unique-local address, IPv4 or IPv6. (The check is made when the job is submitted; a site that redirects
+to a private address afterwards is not caught here: also block the workers' route to private networks in the firewall.)
+
 Details of the proxy: the browser's `Cookie`, `Authorization`, `Origin` and `X-Forwarded-*` are removed and the worker gets
 `Authorization: Bearer <its token>`, `Host: 127.0.0.1:<port>` and `X-Forwarded-Host/-Proto` from the gateway. A state-changing request with
 an `Origin` of another site is refused by the gateway (`403`). `/instagram/callback` (Facebook's way back) is proxied too, for the browser's
 session. Errors the gateway makes have the worker's `Problem` shape (`code`, `message`): `not_signed_in` 401, `busy` 429 (sign-in or
-sign-up rate limit), `service_down` 502/503 (worker not answering or not starting), `bad_input` 400/403/409.
+sign-up rate limit), `service_down` 502/503 (worker not answering or not starting), `bad_input` 400/403/409. A sign-up with a missing or wrong invite code is `403 invite_required` (the sign-in page then shows the invite field), and
+`GET /auth/me` when signed out carries `"invite_required": true` when the sign-ups need a code.
 `POST /auth/signup|login` answer `200 {id,email}` and set the cookie.

@@ -83,14 +83,20 @@ pub fn videos_dir() -> PathBuf {
     home().join("videos")
 }
 
+/// Where the models are kept: `CLIPKIT_MODELS_DIR` when set (Clipkit Cloud: one folder for every user, so each model is downloaded once), otherwise
+/// `models` in [`home`].
+fn models_dir() -> PathBuf {
+    env_dir("CLIPKIT_MODELS_DIR").unwrap_or_else(|| home().join("models"))
+}
+
 /// The speech models downloaded to this computer.
 pub fn speech_models_dir() -> PathBuf {
-    home().join("models/speech")
+    models_dir().join("speech")
 }
 
 /// The networks for faces and the person cut-out that are fetched the first time they are needed (see `matte::onnx`).
 pub fn vision_models_dir() -> PathBuf {
-    home().join("models/vision")
+    models_dir().join("vision")
 }
 
 /// Makes the folders the app keeps its files in (the settings, the speech models and each video's work folder), if
@@ -248,6 +254,10 @@ mod tests {
         assert_eq!(logs_dir(), Path::new("/tmp/ck-data/logs"));
         assert_eq!(speech_models_dir(), Path::new("/tmp/ck-data/models/speech"));
         assert_eq!(vision_models_dir(), Path::new("/tmp/ck-data/models/vision"));
+        std::env::set_var("CLIPKIT_MODELS_DIR", "/tmp/ck-shared");
+        assert_eq!(speech_models_dir(), Path::new("/tmp/ck-shared/speech"), "one shared folder of models (Clipkit Cloud)");
+        assert_eq!(vision_models_dir(), Path::new("/tmp/ck-shared/vision"));
+        std::env::remove_var("CLIPKIT_MODELS_DIR");
         std::env::set_var("CLIPKIT_DATA_DIR", "");
         assert!(!super::home().starts_with("/tmp/ck-data"), "an empty value is not a folder");
         for (name, value) in [("CLIPKIT_HOME", home), ("CLIPKIT_DATA_DIR", data)] {

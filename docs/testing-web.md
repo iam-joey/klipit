@@ -70,4 +70,10 @@ that it expects one (a refused token, a server that is down).
 gateway and one worker. **It is a mock, not `clipkit-cloud`**: it speaks the contract of `cloud-foundation.md` (`/auth/me|signup|login|logout`, `/api` answering
 401 JSON when signed out, `mode: "cloud"` in the settings, a job waiting for a free slot) so the UI can be tested without the Rust crates. A second copy of it
 plays a plain `clipkit-server` (no `/auth`, a token on `/api`) to show that the self-hosted token screen is unchanged. Run `npm run build:web` first; set
-`PLAYWRIGHT_BROWSERS_PATH` as above and `SHOTS_DIR=<folder>` to save screenshots. Once the real gateway is in, point a copy of this suite at it.
+`PLAYWRIGHT_BROWSERS_PATH` as above and `SHOTS_DIR=<folder>` to save screenshots. 
+
+**Against the real gateway:** `npm run test:e2e:cloud:real` (`playwright.cloud-real.config.ts`, `e2e-cloud/real-gateway.spec.ts`) starts `clipkit-cloud` and real
+`clipkit-server` workers (`cargo build -p clipkit-cloud -p clipkit-server` first; `CARGO_TARGET_DIR` names where they are) with `CLIPKIT_SIGNUPS=invite` and the
+test fakes for the model and speech. Two browser contexts: A signs up with the invite code, uploads `_e2e-fixtures/probe.mp4` (or `CLOUD_E2E_VIDEO`), makes
+clips and sees the video; B sees an empty list and gets no answer from `/api/file` for A's path; sign-out ends the session. `CLOUD_E2E_DATA` is the data folder
+(wiped at the start).

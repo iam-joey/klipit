@@ -16,15 +16,15 @@ export function firstUndone(job: JobView): StepId | null {
 
 /** Whether a job is sitting in a line: not started yet, or between two of its steps. */
 export function isWaiting(job: JobView): boolean {
-  return job.state === "queued" || (job.state === "running" && job.waiting !== null);
+  return job.state === "queued" || (job.state === "running" && (job.waiting !== null || !!job.slot_wait));
 }
 
 /**
  * Clipkit Cloud: the place in line for a free slot among everyone's videos, or null when the job is not waiting for one.
- * (The worker's side of this is `waiting.reason === "slot"`; adjust here if it reports the wait another way.)
+ * The worker reports it as `slot_wait: { position }` (1 is next); it is set while the job is running but has no slot yet.
  */
 export function slotPlace(job: JobView): number | null {
-  return isWaiting(job) && job.waiting?.reason === "slot" ? job.waiting.place : null;
+  return job.slot_wait ? job.slot_wait.position : null;
 }
 
 /** "Waiting for a free slot (2nd in line)". */

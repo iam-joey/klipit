@@ -92,6 +92,18 @@ pub async fn status_of(client: &Client, port: u16, path: &str, token: Option<&st
     Some(status)
 }
 
+/// Whether the worker says it is busy (`busy` of `/api/health`: a video job running or waiting). False when it does not say or cannot be asked.
+pub async fn is_busy(client: &Client, port: u16, token: &str) -> bool {
+    let request = Request::get(format!("http://127.0.0.1:{port}/api/health")).header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let Ok(request) = request.body(Body::empty()) else { return false };
+    let Ok(Ok(answer)) = tokio::time::timeout(std::time::Duration::from_secs(5), client.request(request)).await else { return false };
+    if answer.status() != StatusCode::OK {
+        return false;
+    }
+    let Ok(Ok(bytes)) = tokio::time::timeout(std::time::Duration::from_secs(5), answer.into_body().collect()).await else { return false };
+    serde_json::from_slice::<serde_json::Value>(&bytes.to_bytes()).ok().and_then(|health| health["busy"].as_bool()).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

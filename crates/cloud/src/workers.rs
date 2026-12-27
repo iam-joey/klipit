@@ -238,25 +238,44 @@ impl Manager {
         list
     }
 
-    /// One round of the keeper: forgets workers that died (freeing their slots), stops the ones idle for too long.
+    /// One round of the keeper: forgets workers that died (freeing their slots), stops the ones idle for too long. A worker that says it is
+    /// busy (a fetch or a pick runs on it, which hold no slot) is not stopped: it counts as used.
     pub async fn tend(&self) {
         let mut to_stop = Vec::new();
+        let mut candidates = Vec::new();
         {
             let mut workers = self.workers();
             let ids: Vec<i64> = workers.keys().copied().collect();
             for id in ids {
                 let worker = workers[&id].clone();
-                let dead = worker.exited();
-                let idle = worker.inflight.load(Ordering::SeqCst) == 0 && worker.idle_for() >= self.config.idle && self.slots.held_by(id) == 0;
-                if dead || idle {
+                if worker.exited() {
                     workers.remove(&id);
                     self.slots.free_user(id);
-                    if !dead {
-                        tracing::info!(user_id = id, "a worker is idle: stopping it");
-                        to_stop.push(worker);
-                    } else {
-                        tracing::warn!(user_id = id, "a worker died");
-                    }
+                    tracing::warn!(user_id = id, "a worker died");
+                } else if self.is_idle(&worker) {
+                    candidates.push(worker);
+                }
+            }
+        }
+        // Asked outside the lock: the worker answers over the network.
+        let mut quiet = Vec::new();
+        for worker in candidates {
+            if proxy::is_busy(&self.client, worker.port, worker.token()).await {
+                worker.touch();
+            } else {
+                quiet.push(worker);
+            }
+        }
+        if !quiet.is_empty() {
+            let mut workers = self.workers();
+            for worker in quiet {
+                // Looked at again under the lock that `ensure` takes: a request that came meanwhile keeps the worker.
+                let same = workers.get(&worker.user_id).is_some_and(|now| Arc::ptr_eq(now, &worker));
+                if same && self.is_idle(&worker) {
+                    workers.remove(&worker.user_id);
+                    self.slots.free_user(worker.user_id);
+                    tracing::info!(user_id = worker.user_id, "a worker is idle: stopping it");
+                    to_stop.push(worker);
                 }
             }
         }
@@ -264,6 +283,10 @@ impl Manager {
         for stop in stops {
             let _ = stop.await;
         }
+    }
+
+    fn is_idle(&self, worker: &Worker) -> bool {
+        worker.inflight.load(Ordering::SeqCst) == 0 && worker.idle_for() >= self.config.idle && self.slots.held_by(worker.user_id) == 0
     }
 
     /// The gateway is ending: stop every worker.
@@ -297,6 +320,9 @@ mod tests {
             ("ANTHROPIC_API_KEY", "an"),
             ("CLIPKIT_SECRETS_PASSPHRASE", "p"),
             ("CLIPKIT_RESOURCES", "/opt/clipkit"),
+            ("CLIPKIT_FFMPEG", "/opt/bin/ffmpeg"),
+            ("CLIPKIT_YTDLP", "/opt/bin/yt-dlp"),
+            ("CLIPKIT_MODELS_DIR", "/srv/clipkit-models"),
             ("CLIPKIT_INVITE_CODES", "alpha"),
             ("CLIPKIT_TOKEN", "t"),
             ("CLIPKIT_DATA_DIR", "/data"),
@@ -304,6 +330,6 @@ mod tests {
         ];
         let passed = passthrough_env(vars.iter().map(|(a, b)| (a.to_string(), b.to_string())));
         let names: Vec<&str> = passed.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["PATH", "DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY", "CLIPKIT_SECRETS_PASSPHRASE", "CLIPKIT_RESOURCES"]);
+        assert_eq!(names, ["PATH", "DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY", "CLIPKIT_SECRETS_PASSPHRASE", "CLIPKIT_RESOURCES", "CLIPKIT_FFMPEG", "CLIPKIT_YTDLP", "CLIPKIT_MODELS_DIR"]);
     }
 }

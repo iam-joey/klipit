@@ -5,6 +5,7 @@ import { defineConfig } from "@playwright/test";
 // (after `npm run build:web`). Browsers: PLAYWRIGHT_BROWSERS_PATH, as in docs/testing-web.md.
 export default defineConfig({
   testDir: "e2e-cloud",
+  testIgnore: /real-gateway\.spec\.ts/,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   workers: 1,

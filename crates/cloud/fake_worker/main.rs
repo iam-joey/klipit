@@ -110,7 +110,8 @@ async fn main() {
     let value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
     let (host, port) = (value("--host"), value("--port"));
     let app = Router::new()
-        .route("/api/health", get(|| async { Json(json!({ "ok": true, "version": "fake" })) }))
+        // "busy" like the real server's health: true while a file `busy` is in the home (a test puts it there).
+        .route("/api/health", get(|| async { Json(json!({ "ok": true, "version": "fake", "busy": std::path::Path::new(&env("CLIPKIT_HOME")).join("busy").exists() })) }))
         .route("/api/whoami", get(whoami))
         .route("/api/hits", get(|| async { HITS.fetch_add(1, Ordering::SeqCst).to_string() }))
         .route("/api/note", post(write_note).get(read_note))
