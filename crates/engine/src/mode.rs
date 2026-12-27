@@ -221,43 +221,46 @@ mod tests {
 
     #[test]
     fn in_the_cloud_a_link_must_lead_to_a_public_website_and_locally_every_link_is_let_through() {
-        std::env::set_var("CLIPKIT_MODE", "cloud");
-        for link in [
-            "http://localhost/x",
-            "http://LOCALHOST:8080/x",
-            "https://app.localhost/",
-            "http://127.0.0.1/",
-            "http://127.1/",
-            "http://2130706433/",
-            "http://0x7f.0.0.1/",
-            "http://0.0.0.0:3000/",
-            "http://10.0.0.5/",
-            "http://192.168.1.1/",
-            "http://172.16.0.9/",
-            "http://169.254.169.254/latest/meta-data/",
-            "http://100.64.1.1/",
-            "http://[::1]/",
-            "http://[::]/",
-            "http://[fe80::1]/",
-            "http://[fd00::1]/",
-            "http://[::ffff:127.0.0.1]/",
-            "http://[::ffff:10.1.2.3]:80/",
-            "http://user:pw@127.0.0.1/",
-            "http://example.com@127.0.0.1/",
-            "http://127.0.0.1\\@example.com/",
-            "file:///etc/passwd",
-            "ftp://example.com/video.mp4",
-            "gopher://127.0.0.1/",
-        ] {
-            let problem = check_link(link).err().unwrap_or_else(|| panic!("{link} was let through"));
-            assert_eq!(problem.code, Code::BadInput, "{link}");
-        }
-        assert!(check_link("http://8.8.8.8/watch").is_ok());
-        assert!(check_link("https://[2606:4700:4700::1111]/watch").is_ok());
-        assert!(check_link("/some/file.mp4").is_ok(), "a path is for the file check, not this one");
-        std::env::remove_var("CLIPKIT_MODE");
-        for link in ["http://localhost/x", "http://127.0.0.1/", "file:///etc/passwd"] {
-            assert!(check_link(link).is_ok(), "{link}: local mode is unchanged");
-        }
+        // Under the home turn, like every test that sets CLIPKIT_MODE: the tests run side by side and share the environment.
+        with_home("mode-link", || {
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            for link in [
+                "http://localhost/x",
+                "http://LOCALHOST:8080/x",
+                "https://app.localhost/",
+                "http://127.0.0.1/",
+                "http://127.1/",
+                "http://2130706433/",
+                "http://0x7f.0.0.1/",
+                "http://0.0.0.0:3000/",
+                "http://10.0.0.5/",
+                "http://192.168.1.1/",
+                "http://172.16.0.9/",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://100.64.1.1/",
+                "http://[::1]/",
+                "http://[::]/",
+                "http://[fe80::1]/",
+                "http://[fd00::1]/",
+                "http://[::ffff:127.0.0.1]/",
+                "http://[::ffff:10.1.2.3]:80/",
+                "http://user:pw@127.0.0.1/",
+                "http://example.com@127.0.0.1/",
+                "http://127.0.0.1\\@example.com/",
+                "file:///etc/passwd",
+                "ftp://example.com/video.mp4",
+                "gopher://127.0.0.1/",
+            ] {
+                let problem = check_link(link).err().unwrap_or_else(|| panic!("{link} was let through"));
+                assert_eq!(problem.code, Code::BadInput, "{link}");
+            }
+            assert!(check_link("http://8.8.8.8/watch").is_ok());
+            assert!(check_link("https://[2606:4700:4700::1111]/watch").is_ok());
+            assert!(check_link("/some/file.mp4").is_ok(), "a path is for the file check, not this one");
+            std::env::remove_var("CLIPKIT_MODE");
+            for link in ["http://localhost/x", "http://127.0.0.1/", "file:///etc/passwd"] {
+                assert!(check_link(link).is_ok(), "{link}: local mode is unchanged");
+            }
+        });
     }
 }
