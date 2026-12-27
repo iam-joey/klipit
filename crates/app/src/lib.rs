@@ -10,6 +10,7 @@
 mod about;
 mod boost;
 mod chat;
+mod cloud;
 mod commands;
 pub mod events;
 pub mod guard;

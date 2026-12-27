@@ -317,7 +317,10 @@ impl Core {
     }
 
     /// Queues a post for each chosen account. The worker takes them up from here: the clip is exported, then sent.
-    pub async fn instagram_post(&self, request: PostRequest) -> Reply<Vec<Post>> {
+    pub async fn instagram_post(&self, mut request: PostRequest) -> Reply<Vec<Post>> {
+        if let Some(cover) = request.cover.take() {
+            request.cover = Some(crate::cloud::confine_path(cover)?);
+        }
         let (queue, instagram) = (self.posting.queue.clone(), self.posting.instagram.clone());
         blocking(move || {
             let new = NewPost {
@@ -372,6 +375,7 @@ mod tests {
             started_at: 0,
             finished_at: None,
             waiting: None,
+            slot_wait: None,
         }
     }
 

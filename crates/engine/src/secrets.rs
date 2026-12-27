@@ -42,7 +42,20 @@ pub fn choose(requested: Option<&str>, is_mac: bool) -> Store {
     }
 }
 
+/// The accounts a person's own login keeps (Instagram's tokens and Meta app). In the cloud these are the only keys that are saved; every other key (AI,
+/// speech) is the operator's and comes from the environment.
+fn is_per_user(account: &str) -> bool {
+    account.starts_with("instagram-")
+}
+
+/// In the cloud: no Keychain (the machine's is the operator's, not a person's), saved keys go to the encrypted file of the person's home.
 pub fn store() -> Store {
+    if crate::mode::is_cloud() {
+        return match std::env::var("CLIPKIT_SECRET_STORE").ok().as_deref().map(|name| name.trim().to_ascii_lowercase()).as_deref() {
+            Some("env") => Store::EnvOnly,
+            _ => Store::File,
+        };
+    }
     choose(std::env::var("CLIPKIT_SECRET_STORE").ok().as_deref(), cfg!(target_os = "macos"))
 }
 
@@ -95,6 +108,10 @@ pub fn find_in(service: &str, account: &str, env: Option<&str>) -> Option<String
 }
 
 fn find_saved(service: &str, account: &str) -> Option<String> {
+    // Cloud: only the environment gives the AI and speech keys, whatever might be in a file.
+    if crate::mode::is_cloud() && !is_per_user(account) {
+        return None;
+    }
     match store() {
         Store::EnvOnly => None,
         Store::File => with_vault(|vault| vault.get(service, account)),
@@ -157,6 +174,9 @@ pub fn save(account: &str, key: &str) -> Result<()> {
 
 /// Like [`save`], under `service`.
 pub fn save_in(service: &str, account: &str, key: &str) -> Result<()> {
+    if crate::mode::is_cloud() && !is_per_user(account) {
+        return Err(Problem::new(Code::BadInput, "Keys are set up by the operator of Clipkit Cloud, not saved here.").into());
+    }
     let key = key.trim();
     if key.is_empty()
         || key.chars().any(|letter| {
@@ -202,6 +222,9 @@ pub fn remove(account: &str) -> Result<bool> {
 
 /// Like [`remove`], under `service`.
 pub fn remove_in(service: &str, account: &str) -> Result<bool> {
+    if crate::mode::is_cloud() && !is_per_user(account) {
+        return Ok(false);
+    }
     match store() {
         Store::EnvOnly => Ok(false),
         Store::File => with_vault(|vault| vault.remove(service, account)),
@@ -282,6 +305,37 @@ mod tests {
             assert!(remove("deepgram").unwrap());
             assert_eq!(find("deepgram", None), None);
             std::env::remove_var("CLIPKIT_SECRET_STORE");
+        });
+    }
+
+    #[test]
+    fn in_the_cloud_ai_and_speech_keys_come_only_from_the_environment_and_instagram_tokens_stay_per_person() {
+        crate::process::with_home("secrets-cloud", || {
+            // Saved the local way first, as an earlier self-hosted run might have left it.
+            std::env::set_var("CLIPKIT_SECRET_STORE", "file");
+            save("deepgram", "dg-saved").unwrap();
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            std::env::set_var("CLIPKIT_SECRETS_PASSPHRASE", "a passphrase for the test");
+            // On a Mac the Keychain is never the store in the cloud, whatever is asked.
+            std::env::remove_var("CLIPKIT_SECRET_STORE");
+            assert_eq!(store(), Store::File);
+            std::env::set_var("CLIPKIT_SECRET_STORE", "keychain");
+            assert_eq!(store(), Store::File);
+            std::env::set_var("CLIPKIT_SECRET_STORE", "env");
+            assert_eq!(store(), Store::EnvOnly);
+            std::env::remove_var("CLIPKIT_SECRET_STORE");
+
+            assert_eq!(find("deepgram", None), None, "a saved file is not read");
+            std::env::set_var("CLIPKIT_DEEPGRAM_API_KEY", "dg-operator");
+            assert_eq!(find("deepgram", None).as_deref(), Some("dg-operator"));
+            std::env::remove_var("CLIPKIT_DEEPGRAM_API_KEY");
+            assert!(save("deepgram", "dg-user").is_err());
+            assert!(!remove("deepgram").unwrap());
+
+            save("instagram-page-178", "page-token").unwrap();
+            assert_eq!(find("instagram-page-178", None).as_deref(), Some("page-token"));
+            assert!(remove("instagram-page-178").unwrap());
+            std::env::remove_var("CLIPKIT_SECRETS_PASSPHRASE");
         });
     }
 

@@ -73,6 +73,22 @@ Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, o
 
 The built web UI (`--ui`), with `index.html` for any address that is not a file (the UI's own routes). An unknown `/api/...` address is `404` with a `Problem`, not the page.
 
+## Cloud mode (`CLIPKIT_MODE=cloud`)
+
+Set by the Clipkit Cloud gateway on every worker it starts (`docs/cloud-foundation.md`); unset (or anything but `cloud`) is the mode everything above describes, and nothing in this section applies. In the cloud:
+
+- **`mode` in the settings.** `get_settings` (and `save_settings`, `chat_set_model`: every answer that is a `Settings`) has the field `mode`: `"cloud"` or `"local"`. It comes from the environment: a `mode` sent to `save_settings` is ignored and it is never written to `settings.json`. The UI hides what does not apply when it says `"cloud"`.
+- **Paths stay inside the home folder** (`CLIPKIT_HOME`). A path must be absolute, with no `..`, and once links are followed inside the home; a file not made yet is judged by the nearest folder that exists. Otherwise the command answers `400` `bad_input`, "That file or folder is outside your Clipkit space.". This covers `find_clips` (`options.input` when it is not an `http(s)://` link, `options.subtitles`, `options.studio.logo` / `bgImage`), `restyle` (`options.studio.logo` / `bgImage`), `save_my_style` (`choice.logo` / `bgImage`), `instagram_post` (`request.cover`) and `save_settings` (`export_folder`, `music_folder`). `GET /api/file` also serves nothing outside the home, whatever the other folders say. With no export folder chosen, finished videos go to `<home>/exports` (not `~/Movies`).
+- **Operator's AI and speech.** AI and speech keys are read only from the operator's environment (`DEEPGRAM_API_KEY`, `CLIPKIT_ANTHROPIC_API_KEY`, ... see `crates/engine/src/secrets.rs`); the Keychain is never used and no saved key for them is read. `save_speech_key`, `remove_speech_key`, `add_api_provider`, `download_model` and `remove_model` answer `400` `bad_input`, "... is set up by the operator of Clipkit Cloud.". Instagram's keys and tokens are still kept per person, in the encrypted file `secrets.enc` of the home folder (`CLIPKIT_SECRETS_PASSPHRASE`).
+- **Native things** (`allow_picture`, `show_in_finder`, `open_logs_folder`, `save_cover`, ...) are already not in the web app (`501`, above); the core's `save_cover` also refuses in the cloud.
+- **Waiting for a free slot.** With `CLIPKIT_GATEWAY_URL` set (the gateway's address; the worker's `CLIPKIT_TOKEN` is sent as `Authorization: Bearer`), a job takes a slot of the machine before its heavy part (the make line: rendering clips, restyle, show more, camera, export) and gives it back when that ends, however it ends. While every slot is taken the job is `running` and its `JobView` (in `engine` events `{ "type": "job", "job": ... }`, `get_job`, `job_line`) carries
+
+  ```json
+  "slot_wait": { "position": 2 }
+  ```
+
+  `position` is the gateway's place in line, 1 being next. `slot_wait` is `null` otherwise, and goes back to `null` (in a new `job` event) when the slot is granted. Stopping the job (`cancel_job`) while it waits leaves the line and ends it `cancelled`. A gateway that does not answer for about 30 seconds ends the job with code `service_down`. Without `CLIPKIT_GATEWAY_URL` there is no wait and `slot_wait` is always `null`.
+
 ## Instagram login
 
 Facebook Login only accepts an `https` address to send the browser back to (plain `http` only for `localhost`). In the server the way back is a route of the server itself, `GET /instagram/callback`, which finishes the login in the same process: it checks `state` against the login that waits, hands over the code (or Facebook's "cancelled"), waits for the code to be swapped and the accounts found, and shows a small page, "Instagram is connected" or "Instagram was not connected" and why. The page also says so to the tab that has Clipkit open (`BroadcastChannel("clipkit-instagram")`, message `{type:"instagram-login", ok}`), and the Settings screen looks at the accounts again. The route needs no token (Facebook's redirect carries none); `state` is its secret. There is no second listener on 47813 in the server (the desktop app keeps its own).

@@ -47,6 +47,14 @@ pub struct Settings {
     pub swears: SwearMode,
     /// How many videos are rendered at the same time: Auto, 1 or 2 (see `machine`).
     pub videos_at_once: VideosAtOnce,
+    /// `"cloud"` when the engine runs as a worker of Clipkit Cloud (`CLIPKIT_MODE=cloud`), else `"local"`. Told to the screen, which hides what does not apply
+    /// in the cloud; never read from a request and never kept in the file.
+    #[serde(skip_deserializing, default = "mode_name")]
+    pub mode: String,
+}
+
+fn mode_name() -> String {
+    crate::mode::mode().name().to_string()
 }
 
 impl Default for Settings {
@@ -64,6 +72,7 @@ impl Default for Settings {
             sounds_volume: 1.0,
             swears: SwearMode::Show,
             videos_at_once: VideosAtOnce::Auto,
+            mode: mode_name(),
         }
     }
 }
@@ -183,9 +192,14 @@ pub fn save(settings: &Settings) -> Result<()> {
     settings.check()?;
     let before = load();
     let settings = &settings.clone().normalized();
+    // The mode comes from the environment: it is not a choice, so it is not written down.
+    let mut written = serde_json::to_value(settings)?;
+    if let Some(fields) = written.as_object_mut() {
+        fields.remove("mode");
+    }
     paths::write_atomic(
         &paths::home().join(FILE),
-        &serde_json::to_string_pretty(settings)?,
+        &serde_json::to_string_pretty(&written)?,
     )?;
     // The settings hold choices and no secrets (keys are in the Keychain), so what changed is logged with its new value.
     let changed = changes(&before, settings);

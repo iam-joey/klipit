@@ -776,6 +776,7 @@ mod tests {
             started_at: 0,
             finished_at: None,
             waiting: None,
+            slot_wait: None,
         }
     }
 

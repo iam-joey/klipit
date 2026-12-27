@@ -589,12 +589,17 @@ pub(crate) fn with_home<T>(name: &str, body: impl FnOnce() -> T) -> T {
     std::env::set_var("CLIPKIT_HOME", scratch(name));
     // Keys saved by a test go under a Keychain service of their own, never the person's.
     std::env::set_var("CLIPKIT_KEYCHAIN_SERVICE", "clipkit-test");
+    // A test starts in the local mode (one that wants the cloud sets `CLIPKIT_MODE` itself) and leaves it so.
+    std::env::remove_var("CLIPKIT_MODE");
+    std::env::remove_var("CLIPKIT_GATEWAY_URL");
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
     match before {
         Some(value) => std::env::set_var("CLIPKIT_HOME", value),
         None => std::env::remove_var("CLIPKIT_HOME"),
     }
     std::env::remove_var("CLIPKIT_KEYCHAIN_SERVICE");
+    std::env::remove_var("CLIPKIT_MODE");
+    std::env::remove_var("CLIPKIT_GATEWAY_URL");
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 

@@ -157,6 +157,10 @@ impl Side {
 /// The folder all videos go in unless the person chose another: `~/Movies/<the product's folder name>` on a Mac; elsewhere `exports` in the data
 /// folder when that was chosen (a Docker volume, a server: the videos are with everything else there), or `~/Videos/<the product's folder name>`.
 pub fn movies_folder() -> PathBuf {
+    // Cloud: each person's videos stay in their own home folder (downloaded from the page, never "saved to a folder").
+    if crate::mode::is_cloud() {
+        return paths::home().join("exports");
+    }
     exports_in(paths::Os::THIS, &paths::user_home(), paths::chosen_home().as_deref(), crate::brand::folder())
 }
 

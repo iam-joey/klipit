@@ -37,6 +37,7 @@ use crate::problem::{Code, Problem};
 use crate::recipes::EditStyle;
 use crate::studio::{self, StyleChoice};
 use crate::results::{self, Results};
+use crate::slot;
 use crate::speech;
 
 /// Progress is sent at most this often, except when something changes.
@@ -309,6 +310,8 @@ pub struct JobView {
     /// Set while the job waits for its turn in a line (a find that has been fetched waits for the make line with its first two
     /// steps done).
     pub waiting: Option<Waiting>,
+    /// Cloud only: set while the job is next to be rendered but every slot of the machine is taken (see `slot`); it is working again once this is gone.
+    pub slot_wait: Option<SlotWait>,
 }
 
 impl JobView {
@@ -345,8 +348,16 @@ impl JobView {
             started_at,
             finished_at: None,
             waiting: None,
+            slot_wait: None,
         }
     }
+}
+
+/// Where a job that waits for a free slot of the machine (Clipkit Cloud) stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SlotWait {
+    /// 1 is next to get a slot.
+    pub position: usize,
 }
 
 /// Where a job that is waiting for its turn stands.
@@ -1018,6 +1029,15 @@ impl Runner {
             });
         }
         tracker.send(true);
+        // Cloud: the heavy line takes a slot of the machine first, and gives it back however the job ends (it is given back when dropped).
+        let _slot = if stage == Stage::Make {
+            match self.take_slot(id, cancel, &mut tracker) {
+                Ok(slot) => slot,
+                Err(error) => return self.finish(id, request, Err(error), Some(tracker), began),
+            }
+        } else {
+            None
+        };
         #[cfg(test)]
         let result = match &self.0.fake {
             Some(fake) => fake(id, request, stage, cancel),
@@ -1042,6 +1062,22 @@ impl Runner {
             return;
         }
         self.finish(id, request, result, Some(tracker), began);
+    }
+
+    /// With a gateway (`CLIPKIT_GATEWAY_URL`), waits for a free slot and shows the place in line meanwhile. No gateway: no slot, no waiting.
+    fn take_slot(&self, id: i64, cancel: &Cancel, tracker: &mut Tracker) -> Result<Option<slot::Slot>> {
+        let Some(gateway) = slot::from_env() else { return Ok(None) };
+        let slot = gateway.take(id, cancel, slot::ASK_AGAIN, &mut |position| {
+            let now = Some(SlotWait { position });
+            if tracker.view.slot_wait != now {
+                tracker.view.slot_wait = now;
+                tracker.send(true);
+            }
+        })?;
+        if tracker.view.slot_wait.take().is_some() {
+            tracker.send(true);
+        }
+        Ok(Some(slot))
     }
 
     /// A find is done with a line: it takes its place at the end of the next one. Gives the tracker back when the job was stopped
@@ -3158,6 +3194,45 @@ mod tests {
             gate.store(true, Ordering::Relaxed);
             wait_until("the other to end", || ended(&runner, holder));
             assert_eq!(runner.job(holder).unwrap().state, JobState::Done);
+        });
+    }
+
+    #[test]
+    fn with_a_gateway_the_make_line_waits_for_a_slot_says_its_place_and_gives_the_slot_back() {
+        with_home("runner-slot", || {
+            at_once(VideosAtOnce::One);
+            let gateway = crate::slot::tests::fake(|_, asks| if asks == 1 { (202, r#"{"granted":false,"position":2}"#) } else { (200, r#"{"granted":true}"#) });
+            std::env::set_var("CLIPKIT_GATEWAY_URL", &gateway.address);
+            let (seen, sink) = collect();
+            let made = Arc::new(Mutex::new(Vec::new()));
+            let log = made.clone();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(move |id, _, stage, _| {
+                    log.lock().unwrap().push((id, stage));
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            let job = runner.submit(find("https://a.example/1")).unwrap();
+            wait_until("it to end", || ended(&runner, job.id));
+            assert_eq!(runner.job(job.id).unwrap().state, JobState::Done);
+            let events = seen.lock().unwrap();
+            let waits: Vec<Option<usize>> = events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Job { job } => Some(job.slot_wait.as_ref().map(|wait| wait.position)),
+                    _ => None,
+                })
+                .collect();
+            let first = waits.iter().position(|wait| *wait == Some(2)).expect("the place in line was shown");
+            assert!(waits[first..].iter().any(Option::is_none), "and it went away when the slot came");
+            assert_eq!(runner.job(job.id).unwrap().slot_wait, None);
+            // Only the make line asks: one slot, given back once.
+            let asked = gateway.seen.lock().unwrap().clone();
+            assert_eq!(asked.iter().filter(|call| call.starts_with("/internal/slot/release")).count(), 1, "{asked:?}");
+            assert!(asked.iter().all(|call| call.contains(&format!("\"job_id\":{}", job.id))));
+            std::env::remove_var("CLIPKIT_GATEWAY_URL");
         });
     }
 
