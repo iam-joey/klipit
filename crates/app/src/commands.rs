@@ -22,6 +22,7 @@ use clipkit_engine::speech::models;
 use clipkit_engine::speech::sources::{self, Source};
 use serde::Serialize;
 
+use crate::cloud;
 use crate::events::Event;
 use crate::{blocking, problem, Core, Reply};
 
@@ -54,7 +55,9 @@ impl Core {
         Ok(settings::load())
     }
 
-    pub async fn save_settings(&self, settings: Settings) -> Reply<Settings> {
+    pub async fn save_settings(&self, mut settings: Settings) -> Reply<Settings> {
+        // Cloud: the export and music folders must be inside the person's own space.
+        cloud::confine_folders(&mut settings)?;
         settings::save(&settings).map_err(problem)?;
         Ok(settings::load())
     }
@@ -83,6 +86,7 @@ impl Core {
 
     /// Keeps a cloud speech key in the Keychain and asks the service whether it accepts it.
     pub async fn save_speech_key(&self, service: String, key: String) -> Reply<()> {
+        cloud::operator_only("The speech service")?;
         // The key itself is never logged: only that one was saved, and for which service.
         blocking(move || {
             let saved = setup::save_speech_key(&service, &key).map_err(problem);
@@ -93,6 +97,7 @@ impl Core {
     }
 
     pub async fn remove_speech_key(&self, service: String) -> Reply<bool> {
+        cloud::operator_only("The speech service")?;
         blocking(move || {
             tracing::info!(service, "speech key removed");
             setup::remove_speech_key(&service).map_err(problem)
@@ -105,6 +110,7 @@ impl Core {
     }
 
     pub async fn add_api_provider(&self, preset: String, model: Option<String>, key: String) -> Reply<()> {
+        cloud::operator_only("The thinking service")?;
         blocking(move || {
             tracing::info!(preset, model, "thinking service added");
             setup::add_api_provider(&preset, model.as_deref(), &key).map_err(problem)
@@ -119,6 +125,7 @@ impl Core {
     /// Starts downloading a speech model, carrying on from a partial download. Returns at once; the download reports with
     /// `download` events.
     pub async fn download_model(&self, id: String) -> Reply<()> {
+        cloud::operator_only("Speech models")?;
         let spec = models::find(&id).ok_or_else(|| Problem::new(Code::BadInput, "That speech model is not one the app knows."))?;
         let name = download_job(&id);
         let Some(cancel) = self.jobs.start(&name) else {
@@ -171,6 +178,7 @@ impl Core {
 
     /// Deletes a speech model and any unfinished download of it.
     pub async fn remove_model(&self, id: String) -> Reply<bool> {
+        cloud::operator_only("Speech models")?;
         let spec = models::find(&id).ok_or_else(|| Problem::new(Code::BadInput, "That speech model is not one the app knows."))?;
         self.jobs.cancel(&download_job(&id));
         spec.remove().map_err(problem)
@@ -224,6 +232,7 @@ impl Core {
     /// Checks that `path` is a picture the screen may show (a logo or a background for the Style Studio preview): only a picture file.
     /// The desktop then lets its window open that one file; the web app shows only pictures inside its folders (see `GET /api/file`).
     pub fn check_picture(&self, path: &std::path::Path) -> Reply<()> {
+        let path = &cloud::confine_path(path.to_path_buf())?;
         if !path.to_str().is_some_and(clips::is_picture_path) || !path.is_file() {
             return Err(Problem::new(Code::BadInput, "That is not a picture Clipkit can show.").fix("Pick a PNG, JPEG or WebP file."));
         }
@@ -236,7 +245,8 @@ impl Core {
     }
 
     /// Saves a style choice as the person's own for new videos. Refused when it cannot be made; the earlier one stays.
-    pub async fn save_my_style(&self, choice: StyleChoice) -> Reply<StyleChoice> {
+    pub async fn save_my_style(&self, mut choice: StyleChoice) -> Reply<StyleChoice> {
+        cloud::confine_choice(&mut choice)?;
         studio::save_my_style(&paths::home(), &choice).map_err(problem)
     }
 
@@ -252,6 +262,14 @@ impl Core {
 
     /// "Find clips". Returns at once; the job reports with events.
     pub async fn find_clips(&self, mut options: FindOptions) -> Reply<JobView> {
+        // Cloud: a file must be one of the person's own (an upload); a link is a link.
+        options.input = cloud::confine_input(&options.input)?;
+        if let Some(subtitles) = options.subtitles.as_deref().filter(|path| !path.trim().is_empty()) {
+            options.subtitles = Some(clipkit_engine::mode::confine_text(subtitles)?);
+        }
+        if let Some(choice) = options.studio.as_mut() {
+            cloud::confine_choice(choice)?;
+        }
         let runner = self.runner.clone();
         blocking(move || {
             // "Auto": the kind is told from what the site says about the video (its title, channel, category and tags) or the file's name,
@@ -307,7 +325,10 @@ impl Core {
         blocking(move || Library::open().and_then(|library| library.set_ticks(&key, &ids)).map_err(problem)).await
     }
 
-    pub async fn restyle(&self, key: String, options: Restyle) -> Reply<JobView> {
+    pub async fn restyle(&self, key: String, mut options: Restyle) -> Reply<JobView> {
+        if let Some(choice) = options.studio.as_mut() {
+            cloud::confine_choice(choice)?;
+        }
         self.runner.submit(Request::Restyle { video: key, change: options }).map_err(problem)
     }
 
@@ -347,6 +368,8 @@ impl Core {
 
     /// Saves the cover of one clip as the file `dest`, which the person chose in the save dialog (desktop only).
     pub async fn save_cover(&self, key: String, clip: String, dest: PathBuf) -> Reply<()> {
+        // Cloud: the picture is downloaded from the page, never written to a place of the server's disk.
+        clipkit_engine::mode::not_in_cloud("Saving a cover to a folder")?;
         blocking(move || results::save_cover(&key, &clip, &dest).map_err(problem)).await
     }
 

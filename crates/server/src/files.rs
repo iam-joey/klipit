@@ -52,6 +52,10 @@ pub fn resolve(requested: &str, roots: &[PathBuf]) -> Result<PathBuf, Problem> {
     if !real.is_file() || content_type(&real).is_none() {
         return Err(refuse());
     }
+    // Cloud: whatever the folders are, nothing outside the person's own home folder is served.
+    if clipkit_engine::mode::is_cloud() && clipkit_engine::mode::confine(&real).is_err() {
+        return Err(refuse());
+    }
     let inside = roots.iter().filter_map(|root| root.canonicalize().ok()).any(|root| real.starts_with(&root));
     if inside {
         Ok(real)
