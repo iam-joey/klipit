@@ -1,4 +1,5 @@
 import type { Problem } from "../bridge/types";
+import { has } from "./cloud";
 
 /** What the person can press to put a problem right. The words of the problem are the engine's; this says which buttons go with it. */
 export type Fix =
@@ -26,7 +27,8 @@ export function fixesFor(problem: Problem): Fix[] {
   else if (RETRY.has(code)) fixes.push("retry");
   // A site turning downloads away for a while can be waited out, or skipped with a file.
   if (FILE.has(code) || (code === "busy" && subject === null)) fixes.push("file");
-  return fixes;
+  // Clipkit Cloud: the keys and the sign-ins are the operator's, so the person has nothing to set up or sign in to.
+  return fixes.filter((fix) => (fix !== "setup" || has("aiSetup")) && (fix !== "sign_in" || has("toolSignIn")));
 }
 
 /** Whether "Send report" belongs under the problem: not when the person only has to type or choose something else. */

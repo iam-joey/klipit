@@ -19,9 +19,22 @@ export function isWaiting(job: JobView): boolean {
   return job.state === "queued" || (job.state === "running" && job.waiting !== null);
 }
 
+/**
+ * Clipkit Cloud: the place in line for a free slot among everyone's videos, or null when the job is not waiting for one.
+ * (The worker's side of this is `waiting.reason === "slot"`; adjust here if it reports the wait another way.)
+ */
+export function slotPlace(job: JobView): number | null {
+  return isWaiting(job) && job.waiting?.reason === "slot" ? job.waiting.place : null;
+}
+
+/** "Waiting for a free slot (2nd in line)". */
+export const slotText = (place: number): string => `Waiting for a free slot (${ordinal(place)} in line)`;
+
 /** What a waiting job says about its wait, in plain words; null when it is not waiting. */
 export function waitingText(job: JobView): string | null {
   if (!isWaiting(job)) return null;
+  const slot = slotPlace(job);
+  if (slot !== null) return `${slotText(slot)}. Your video starts as soon as one opens; you can leave this page.`;
   if (!job.waiting) return "Waiting to start.";
   const { place, behind } = job.waiting;
   const turn = `(${ordinal(place)} in line)`;

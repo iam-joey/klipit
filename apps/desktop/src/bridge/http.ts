@@ -1,7 +1,8 @@
 import { askPath } from "../lib/askPath";
 import { fileUrl } from "../lib/platform";
 import { toProblem } from "../lib/problem";
-import { authHeaders, notifyUnauthorized } from "../lib/token";
+import { handleUnauthorized, unauthorizedProblem } from "../lib/auth";
+import { authHeaders } from "../lib/token";
 import { chooseAndUpload, listenForDrops } from "../lib/upload";
 import { commandMethods, type Ask } from "./commands";
 import { createEventHub, type HubOptions } from "./events";
@@ -41,8 +42,8 @@ export const ask: Ask = async <T>(command: string, args?: Record<string, unknown
     throw unreachable(thrown instanceof Error ? thrown.message : String(thrown));
   }
   if (response.status === 401) {
-    notifyUnauthorized();
-    throw { code: "unauthorized", message: "The server needs your Clipkit token.", fix: "Paste it and try again.", subject: null, detail: null } satisfies Problem;
+    handleUnauthorized();
+    throw unauthorizedProblem();
   }
   const body = await bodyOf(response);
   if (!response.ok) {

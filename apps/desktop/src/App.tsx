@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Problem, Screen } from "./bridge/types";
 import { DownloadsProvider, OpenSettingsProvider, OpenSetupProvider, useBridge, useNavigation } from "./context";
+import { has, isCloud, noteServerMode } from "./lib/cloud";
 import { needsSetup } from "./lib/needsSetup";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
@@ -12,6 +13,7 @@ import { Posted } from "./screens/Posted";
 import { Settings } from "./screens/Settings";
 import { Setup, type Intro } from "./screens/Setup";
 import { Spinner } from "./ui";
+import { AccountMenu } from "./ui/cloud";
 import { ProblemPanel } from "./screens/ProblemPanel";
 
 const NAV: { screen: Exclude<Screen, "setup">; label: string; icon: ReactNode }[] = [
@@ -72,10 +74,13 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
     if (initial && initial !== "home") return;
     bridge.getSettings().then(
       async (settings) => {
-        const missing = settings.setup_done && !initial && !video && (await needsSetup(bridge));
+        noteServerMode(settings.mode);
+        // Cloud has no checklist: the models and keys are the operator's, so a new account goes straight to Home.
+        const cloud = isCloud();
+        const missing = !cloud && settings.setup_done && !initial && !video && (await needsSetup(bridge));
         if (missing) setIntro("missing");
-        setScreen(initial ?? (settings.setup_done && !missing ? "home" : "setup"));
-        if (!settings.setup_done || video) return;
+        setScreen(initial ?? (cloud || (settings.setup_done && !missing) ? "home" : "setup"));
+        if ((!settings.setup_done && !cloud) || video) return;
         const running = await bridge.currentJob().catch(() => null);
         if (running) setResults({ key: running.video_key, jobId: running.id });
       },
@@ -84,6 +89,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
   }, [bridge, initial, video]);
 
   const go = (to: Screen) => {
+    if (to === "setup" && !has("aiSetup")) to = "home";
     if (to === "setup") setIntro("check");
     setScreen(to);
     setResults(null);
@@ -118,7 +124,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
   }
 
   return (
-    <OpenSetupProvider value={() => go("setup")}>
+    <OpenSetupProvider value={has("aiSetup") ? () => go("setup") : null}>
       <OpenSettingsProvider value={() => go("settings")}>
       <DownloadsProvider>
         {screen === "setup" ? (
@@ -134,12 +140,13 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
                 </span>
                 {APP_NAME}
               </div>
-              {NAV.map((item) => (
+              {NAV.filter((item) => item.screen !== "library" || has("localModels")).map((item) => (
                 <button key={item.screen} type="button" className="nav-item" aria-current={screen === item.screen ? "page" : undefined} onClick={() => go(item.screen)}>
                   {item.icon}
                   {item.label}
                 </button>
               ))}
+              <AccountMenu />
             </nav>
             <main className="main">
               <UpdateBanner />

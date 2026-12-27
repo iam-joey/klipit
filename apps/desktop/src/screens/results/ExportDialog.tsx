@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ExportPlace, ExportSongs, SizeOption } from "../../bridge/types";
 import { useBridge } from "../../context";
+import { has } from "../../lib/cloud";
 import { shortPath } from "../../lib/format";
 import { toProblem } from "../../lib/problem";
 import { plural, sizeNote } from "../../lib/results";
@@ -33,8 +34,10 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
       setFailed(`The folder could not be checked. ${toProblem(thrown).message}`);
     },
   );
+  // Clipkit Cloud has no folder to choose or check: the finished clips are offered as downloads.
+  const choosesFolder = has("exportFolder");
   useEffect(() => {
-    void check();
+    if (choosesFolder) void check();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, videoKey]);
   const saveTo = place?.folder ?? folder;
@@ -84,23 +87,29 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
           <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>
         </div>
       ) : null}
-      <div className="row spread">
-        <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-          <strong>Save to</strong>
-          <span className="path selectable" title={saveTo}>{shortPath(saveTo, 40)}</span>
+      {choosesFolder ? (
+        <div className="row spread">
+          <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            <strong>Save to</strong>
+            <span className="path selectable" title={saveTo}>{shortPath(saveTo, 40)}</span>
+          </div>
+          <Button onClick={() => void changeFolder()}>Change…</Button>
         </div>
-        <Button onClick={() => void changeFolder()}>Change…</Button>
-      </div>
-      {trouble ? (
+      ) : null}
+      {choosesFolder && trouble ? (
         <div className="notice" role="alert">
           <div className="notice-title">Clips can’t be saved in this folder</div>
           <div>{trouble} Press Change… to choose another folder.</div>
         </div>
       ) : null}
-      <p className="muted small">Each clip gets its own folder with its video, cover picture and caption{musicEnabled() ? ", and a small text file with the song, where to start it and how loud" : ""}. If you change the folder, clips you exported before stay in the old one.</p>
+      {choosesFolder ? (
+        <p className="muted small">Each clip gets its own folder with its video, cover picture and caption{musicEnabled() ? ", and a small text file with the song, where to start it and how loud" : ""}. If you change the folder, clips you exported before stay in the old one.</p>
+      ) : (
+        <p className="muted small">When the clips are ready, each one has a Download button here.</p>
+      )}
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={place === null || trouble !== null} onClick={() => onExport(size, songs)}>
+        <Button variant="primary" disabled={choosesFolder && (place === null || trouble !== null)} onClick={() => onExport(size, songs)}>
           Export
         </Button>
       </div>

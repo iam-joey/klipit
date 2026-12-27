@@ -38,6 +38,8 @@ export type ExportSongs = "with" | "clean";
 export type SwearMode = "show" | "star" | "star_mute" | "star_bleep";
 
 export interface Settings {
+  /** Which server this is: "cloud" (Clipkit Cloud's worker) trims the screens to uploads and downloads. Missing on the desktop and self-hosted. */
+  mode?: "cloud" | "local";
   setup_done: boolean;
   /** null: the first speech source that is ready. */
   speech_model: string | null;
@@ -615,7 +617,7 @@ export interface JobView {
    * (fetched or picked, waiting for the next line). `place` counts the video being worked on as 1st, so the first to wait is 2nd.
    * `behind` is the title (or the link, until the title is known) of the video just ahead. null when the job is not waiting.
    */
-  waiting: { place: number; behind: string } | null;
+  waiting: { place: number; behind: string; /** Clipkit Cloud: "slot" is the wait for a free place among everyone's videos; missing or "line" is this account's own line. */ reason?: "slot" | "line" } | null;
   started_at: number;
   finished_at: number | null;
 }

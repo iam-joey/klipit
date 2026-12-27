@@ -9,6 +9,7 @@ import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, isWaiting, neighbour, plural, visibleCards } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, Card, ErrorNotice, Switch } from "../ui";
+import { has } from "../lib/cloud";
 import { Reveal } from "../ui/web";
 import { isWeb } from "../lib/platform";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
@@ -250,9 +251,9 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
 
       {exportedNow && results ? (
         <div className="notice" style={{ background: "var(--good-soft)", borderColor: "var(--good)" }} role="status">
-          <div className="notice-title">{plural(job.clips_done, "clip")} exported to {results.export_folder}</div>
+          <div className="notice-title">{has("exportFolder") ? `${plural(job.clips_done, "clip")} exported to ${results.export_folder}` : `${plural(job.clips_done, "clip")} ready to download`}</div>
           <div className="row wrap">
-            <Reveal path={results.export_folder} onProblem={setProblem} />
+            {has("reveal") ? <Reveal path={results.export_folder} onProblem={setProblem} /> : null}
             {/* On the web the files stay on the server: each one is offered as a download. */}
             {isWeb() ? results.clips.flatMap((card) => card.exported.map((file) => <Reveal key={`${card.id}-${file.size}`} path={file.path} kind="file" label={`Download ${card.title} (${file.size})`} />)) : null}
           </div>

@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { Problem } from "../bridge/types";
 import { toProblem } from "./problem";
-import { authHeaders, notifyUnauthorized } from "./token";
+import { handleUnauthorized, unauthorizedProblem } from "./auth";
+import { authHeaders } from "./token";
 
 /** What the page shows while a file goes up to the server. */
 export interface UploadState {
@@ -55,8 +56,8 @@ export function uploadFile(file: File, makeRequest: () => XMLHttpRequest = () =>
     request.onerror = () => fail({ code: "server_unreachable", message: "The file could not be sent: the server cannot be reached.", fix: "Check the server is running, then try again.", subject: null, detail: null });
     request.onload = () => {
       if (request.status === 401) {
-        notifyUnauthorized();
-        return fail({ code: "unauthorized", message: "The server needs your Clipkit token.", fix: null, subject: null, detail: null });
+        handleUnauthorized();
+        return fail({ ...unauthorizedProblem(), fix: null });
       }
       if (request.status < 200 || request.status >= 300) {
         try {
