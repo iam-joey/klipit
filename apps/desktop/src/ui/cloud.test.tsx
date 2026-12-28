@@ -1,4 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render as plainRender, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask } from "../bridge/http";
@@ -15,6 +17,9 @@ import { Settings } from "../screens/Settings";
 import { ExportDialog } from "../screens/results/ExportDialog";
 import { JobList } from "../screens/home/JobList";
 import { AccountMenu, CloudGate, SignInScreen } from "./cloud";
+
+/** Every page lives at an address, so everything that has a link or a gate is shown inside a router. */
+const render = (ui: ReactElement, path = "/") => plainRender(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>);
 
 const reply = (status: number, body: unknown, type = "application/json") =>
   new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": type } });
@@ -249,14 +254,15 @@ describe("what Cloud hides", () => {
   });
 
   it("the sidebar has no Library (local speech models) and no checklist in Cloud, and has them locally", async () => {
-    const app = () => render(<BridgeProvider bridge={bridge()}><App initial="home" /></BridgeProvider>);
+    const app = () => render(<BridgeProvider bridge={bridge()}><App /></BridgeProvider>);
     const { unmount } = app();
-    expect(await screen.findByRole("button", { name: "Library" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Library" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeTruthy();
     unmount();
     setCloud(true);
     app();
-    await screen.findByRole("button", { name: "Settings" });
-    expect(screen.queryByRole("button", { name: "Library" })).toBeNull();
+    await screen.findByRole("link", { name: "Styles" });
+    expect(screen.queryByRole("link", { name: "Library" })).toBeNull();
   });
 
   it("the buttons for keys and Claude Code sign-in go too", () => {

@@ -41,7 +41,7 @@ test("Style Studio opens on a clip and its tiles and preview are drawn from the 
 });
 
 test("Settings loads, and the desktop-only buttons are absent on the web", async ({ signedIn: page }) => {
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByText("Export folder")).toBeVisible();
   await expect(page.getByText("Where things are kept")).toBeVisible();
@@ -61,7 +61,7 @@ test("Settings loads, and the desktop-only buttons are absent on the web", async
 });
 
 test("Posted with no Instagram account shows its empty state", async ({ signedIn: page }) => {
-  await page.getByRole("button", { name: "Posted" }).click();
+  await page.getByRole("link", { name: "Posted" }).click();
   await expect(page.getByRole("heading", { name: "Posted" })).toBeVisible();
   await expect(page.getByText("Nothing has been posted yet.")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);

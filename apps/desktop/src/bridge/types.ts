@@ -826,6 +826,27 @@ export interface ExportPlace {
 }
 
 /** Everything the Results screen draws for one video. */
+/** One clip in the list of all clips; with its video it names the clip's page (`/clips/<video_key>.<id>`). */
+export interface ClipListing {
+  video_key: string;
+  video_title: string;
+  /** Unix seconds: when the video last changed ("newest" goes by it). */
+  video_updated_at: number;
+  content_type: ContentType | null;
+  id: string;
+  title: string;
+  total: number;
+  /** Out of 10: the score a person sees, and its word ("Banger"). */
+  shown: number;
+  label: string;
+  /** "funny", "first_reaction"... */
+  category: string | null;
+  preview: string | null;
+  poster: string | null;
+  /** How many sizes the clip has been exported at. */
+  exported: number;
+}
+
 export interface Results {
   video: VideoSummary;
   /** The job running or last run for this video, if any. */
@@ -1285,6 +1306,8 @@ export interface Bridge {
   listVideos(): Promise<VideoSummary[]>;
   /** A past (or running) video with its clips, from the library, with no new transcript. */
   openVideo(key: string): Promise<Results>;
+  /** Every clip of every video that has a preview (the "My clips" page): videos newest first, the best clip first within each. Read from the library alone, so it is quick. */
+  listClips(): Promise<ClipListing[]>;
   /** The room Clipkit takes on this Mac: in all, and for each video (the biggest first). */
   storageUsage(): Promise<StorageUsage>;
   /** Deletes a video: its downloaded picture and sound, transcript, clips and previews. Finished clips in the export folder stay. Refused (busy) while a job is working on it. */

@@ -9,7 +9,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "listClips" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -493,6 +493,16 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     },
     listVideos: async () => [...videos.values()].filter(inLibrary).map((v) => v.summary).sort((a, b) => b.updated_at - a.updated_at),
     openVideo: async (key) => results(find(key)),
+    listClips: async () =>
+      [...videos.values()]
+        .filter(inLibrary)
+        .sort((a, b) => b.summary.updated_at - a.summary.updated_at)
+        .flatMap((video) =>
+          results(video).clips.map((card) => ({
+            video_key: video.summary.key, video_title: video.summary.title, video_updated_at: video.summary.updated_at, content_type: video.summary.content_type, id: card.id, title: card.title,
+            total: card.total, shown: card.shown, label: card.label, category: card.category || null, preview: card.preview, poster: card.poster, exported: card.exported.length,
+          })),
+        ),
     async storageUsage() {
       const listed = [...videos.values()].filter(inLibrary);
       const use = listed.map((v) => ({ key: v.summary.key, title: v.summary.title, state: v.summary.state, updated_at: v.summary.updated_at, clips: v.summary.clips, bytes: bytesOf(v) - (freed.has(v.summary.key) ? Math.round(bytesOf(v) * 0.9) : 0), freeable_bytes: freeableOf(v) }));

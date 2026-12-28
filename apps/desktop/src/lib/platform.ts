@@ -21,3 +21,6 @@ export function fileUrl(path: string, download = false): string {
 export function versioned(url: string, version: string | number): string {
   return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(String(version))}`;
 }
+
+/** Whether the page is the desktop app's own window (Tauri's), not a browser's. */
+export const insideTheApp = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

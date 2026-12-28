@@ -25,9 +25,9 @@ const EDIT_STYLES: [FindForm["editStyle"], string][] = [[null, "Mix"], ["punch",
 const looksLikeVideo = (text: string) => /^https?:\/\/\S+/.test(text.trim()) || text.trim().startsWith("/");
 
 /** The main screen: a link or a file, one button, and the videos made before. */
-export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
+export function Home({ onOpen, startKind = null }: { onOpen: (target: ResultsTarget) => void; /** The kind of video the person said they make, which the kind buttons start on (null: Auto). */ startKind?: ContentType | null }) {
   const bridge = useBridge();
-  const [form, setForm] = useState<FindForm>(emptyForm());
+  const [form, setForm] = useState<FindForm>(() => ({ ...emptyForm(), contentType: startKind ?? "auto" }));
   const [choices, setChoices] = useState<Choices | null>(null);
   const [videos, setVideos] = useState<VideoSummary[] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);

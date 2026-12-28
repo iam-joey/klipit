@@ -1,7 +1,10 @@
 // The parts that only Clipkit Cloud has: the sign-in page, the gate that shows it, and the account menu.
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AuthError, MIN_PASSWORD, signIn, signOut, signUp, useAuth, validate } from "../lib/auth";
+import { markWelcomePending } from "../lib/welcome";
+import { paths } from "../routes";
 import { APP_NAME } from "../lib/steps";
 import { Button } from "./index";
 
@@ -33,7 +36,8 @@ export function SignInScreen({ inviteRequired = false }: { inviteRequired?: bool
     setBusy(true);
     try {
       await (signup ? signUp(email, password, invite) : signIn(email, password));
-      // The gate shows the app as soon as the state says signed in; nothing more to do here.
+      // A new account is welcomed once, on its first visit. The gate shows the app as soon as the state says signed in.
+      if (signup) markWelcomePending();
     } catch (thrown) {
       if (thrown instanceof AuthError) {
         if (thrown.needsInvite) {
@@ -103,12 +107,23 @@ export function SignInScreen({ inviteRequired = false }: { inviteRequired?: bool
 }
 
 /**
- * Cloud: the sign-in page until the person is signed in, then the app. Self-hosted and desktop: the app, untouched.
- * The app is remounted for each account, so one person's screens are never kept for the next.
+ * Cloud: the sign-in page (`/signin`) until the person is signed in, then the app, with the person taken on to where they were headed.
+ * Self-hosted and desktop: the app, untouched (there is no sign-in page there). The app is remounted for each account, so one person's
+ * screens are never kept for the next.
  */
 export function CloudGate({ children }: { children: ReactNode }) {
   const auth = useAuth();
-  if (auth.kind === "signed-out") return <SignInScreen inviteRequired={auth.inviteRequired} />;
+  const location = useLocation();
+  const onSignIn = location.pathname === paths.signin;
+  if (auth.kind === "signed-out") {
+    if (onSignIn) return <SignInScreen inviteRequired={auth.inviteRequired} />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={paths.signin} replace state={{ from }} />;
+  }
+  if (onSignIn && auth.kind !== "unknown") {
+    const from = (location.state as { from?: string } | null)?.from;
+    return <Navigate to={from && !from.startsWith(paths.signin) ? from : paths.home} replace />;
+  }
   if (auth.kind === "signed-in") return <div key={auth.email} style={{ display: "contents" }}>{children}</div>;
   return <>{children}</>;
 }
@@ -116,6 +131,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
 /** The signed-in email in the sidebar, with Sign out. Nothing in self-hosted and desktop modes. */
 export function AccountMenu() {
   const auth = useAuth();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -137,7 +153,19 @@ export function AccountMenu() {
           <div className="account-email muted small" title={auth.email}>
             Signed in as <strong>{auth.email}</strong>
           </div>
-          <button type="button" role="menuitem" className="nav-item" onClick={() => void signOut()}>
+          <Link role="menuitem" className="nav-item" to={paths.settings} onClick={() => setOpen(false)}>
+            Settings
+          </Link>
+          <button
+            type="button"
+            role="menuitem"
+            className="nav-item"
+            onClick={() => {
+              setOpen(false);
+              // The next person to sign in starts at Home, not where this one was.
+              void signOut().then(() => navigate(paths.signin, { replace: true, state: null }));
+            }}
+          >
             Sign out
           </button>
         </div>

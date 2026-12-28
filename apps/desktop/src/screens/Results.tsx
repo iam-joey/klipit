@@ -1,6 +1,6 @@
 import { costLines } from "../lib/cost";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Choices, ExportSongs, JobView, Problem, QuickLook, Rect, RestyleOptions, SizeOption } from "../bridge/types";
+import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
 import { fixesFor } from "../lib/fixes";
@@ -17,25 +17,28 @@ import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { ProblemPanel } from "./ProblemPanel";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
-import { ChatPanel } from "./results/ChatPanel";
 import { ClipCard } from "./results/ClipCard";
+import type { ClipView } from "../routes";
 import { ExportDialog } from "./results/ExportDialog";
 import { FacecamBlock } from "./results/FacecamBlock";
 import { JobPanel } from "./results/JobPanel";
-import { PostDialog } from "./results/PostDialog";
 import { RestyleBar } from "./results/RestyleBar";
 import { RunDetails } from "./results/RunDetails";
-import { StyleStudio } from "./StyleStudio";
 import { Transcript } from "./results/Transcript";
 import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
 import { useInstagramPosts } from "./results/useInstagramPosts";
+import { useExportSettings } from "./results/useExportSettings";
 import { useResults } from "./results/useResults";
 import { musicEnabled } from "../lib/flags";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
 
-/** The clips of one video: the steps while they are made, then the cards to tick, restyle and export. */
-export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
+/**
+ * The clips of one video: the steps while they are made, then the cards to tick, restyle and export. Editing one clip (the chat, the
+ * Style Studio, posting it) is its own page: `onOpenClip` goes there. `onKnown` is told the video's key as soon as it is known (a video
+ * opened while its link is still being fetched has none), so that the address can name it.
+ */
+export function Results({ target, onBack, onRestart, onOpenClip, onKnown }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void; onOpenClip?: (videoKey: string, clip: string, view?: ClipView) => void; onKnown?: (key: string) => void }) {
   const bridge = useBridge();
   const { results, job, transcript, problem, setProblem, follow, reload } = useResults(target);
   const instagram = useInstagramPosts(results?.video.key ?? null);
@@ -45,39 +48,16 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [minScore, setMinScore] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  /** What the last export had (kept in the settings): the dialog starts from it. */
-  const [songs, setSongs] = useState<ExportSongs>("with");
   // The person has opened the results of a find that is still making its other clips.
   const [opened, setOpened] = useState(false);
-  // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
-  const [chatClip, setChatClip] = useState<string | null>(null);
-  const [edited, setEdited] = useState<Set<string>>(new Set());
-  /** The clip whose Style Studio is open (it takes the whole screen). */
-  const [studioClip, setStudioClip] = useState<string | null>(null);
-  /** The quick look of each clip the chat has changed: the card plays it instead of the preview from before the edits. */
-  const [looks, setLooks] = useState<Record<string, QuickLook>>({});
   /** The clip the keyboard acts on: the one last played, clicked or moved to; the first until then. */
   const [current, setCurrent] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
-  /** The clip whose "Post to Instagram" window is open. */
-  const [postClip, setPostClip] = useState<string | null>(null);
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => void bridge.choices().then(setChoices, () => {}), [bridge]);
-  const [hasMusicFolder, setHasMusicFolder] = useState(true);
-  useEffect(() => void bridge.getSettings().then((saved) => { setSongs(saved.export_songs); setHasMusicFolder(saved.music_folder !== null); }, () => {}), [bridge]);
-  /** Asks for a folder of songs and keeps it as the music folder; the export window and the Music switch both offer it when none is set. */
-  const chooseMusicFolder = () => void (async () => {
-    try {
-      const chosen = await bridge.chooseFolder(null);
-      if (!chosen) return;
-      await bridge.saveSettings({ ...(await bridge.getSettings()), music_folder: chosen });
-      setHasMusicFolder(true);
-    } catch (thrown) {
-      setProblem(toProblem(thrown));
-    }
-  })();
+  const { songs, setSongs, hasMusicFolder, chooseMusicFolder } = useExportSettings(setProblem);
 
   // A card that arrives is ticked or not as the engine says; after that the person's own choice stands.
   useEffect(() => {
@@ -89,6 +69,11 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   }, [results]);
 
   const key = results?.video.key ?? null;
+  const known = useRef(onKnown);
+  known.current = onKnown;
+  useEffect(() => {
+    if (key && !target.key) known.current?.(key);
+  }, [key, target.key]);
   const cards = results?.clips ?? [];
   const shown = useMemo(() => visibleCards(cards, category, minScore), [cards, category, minScore]);
   const chosen = shown.filter((card) => ticked.has(card.id));
@@ -109,7 +94,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
     if (wasPlaying) togglePlay(next);
   }
   // The studio, when open, has its own keys: this screen's are off.
-  useShortcuts("clips", studioClip ? {} : {
+  useShortcuts("clips", {
     help: () => setHelp(true),
     ...(showCards && currentId !== null
       ? {
@@ -148,12 +133,6 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
     }
   }
 
-  // A job rewrites the clip files: the chat lets go of its clip first, and is not offered while one runs.
-  useEffect(() => {
-    if (active) setChatClip(null);
-  }, [active]);
-  const chatCard = chatClip ? cards.find((card) => card.id === chatClip) ?? null : null;
-
   const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
   // A find that failed can be started again with the same choices (whether that helps is up to `fixesFor`).
   const retry = failed && job?.kind === "find" ? lastFind() : null;
@@ -162,27 +141,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const exportedNow = job?.kind === "export" && job.state === "done";
   const sizes: SizeOption[] = results?.sizes ?? [];
 
-  if (studioClip && key) {
-    return (
-      <div className="page wide studio-page">
-        <StyleStudio
-          videoKey={key}
-          kind={results?.video.content_type === "gaming" ? "gaming" : "podcast"}
-          cards={cards}
-          clipId={studioClip}
-          onClose={() => setStudioClip(null)}
-          onStarted={(started) => {
-            // The restyle job runs on this screen like any other; the clips are back here when it is done.
-            setStudioClip(null);
-            follow(started);
-          }}
-        />
-      </div>
-    );
-  }
-
   return (
-    <div className={`page wide ${chatCard ? "chatting" : ""}`}>
+    <div className="page wide">
       <div className="row spread">
         <Button variant="plain" className="back" onClick={onBack}>
           ← Back to Home
@@ -308,7 +268,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
               </Button>
             ) : null}
           </div>
-          <div className={chatCard ? "with-chat" : undefined}>
+          <div>
             <div className="clips">
               {shown.map((card) => (
                 <ClipCard
@@ -317,33 +277,16 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   videoKey={key ?? undefined}
                   ticked={ticked.has(card.id)}
                   onTick={(on) => tick(card.id, on)}
-                  onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
-                  onStyle={active ? undefined : () => setStudioClip(card.id)}
-                  chatting={card.id === chatClip}
-                  edited={edited.has(card.id)}
-                  look={looks[card.id]}
+                  onOpen={onOpenClip && key ? () => onOpenClip(key, card.id) : undefined}
+                  onChat={active || !onOpenClip || !key ? undefined : () => onOpenClip(key, card.id)}
+                  onStyle={active || !onOpenClip || !key ? undefined : () => onOpenClip(key, card.id, "style")}
                   instagram={{ posts: instagram.posts, onChanged: instagram.changed, onGone: instagram.forget }}
-                  onPost={() => setPostClip(card.id)}
+                  onPost={onOpenClip && key ? () => onOpenClip(key, card.id, "post") : undefined}
                   current={current !== null && card.id === currentId}
                   onCurrent={() => setCurrent(card.id)}
                 />
               ))}
             </div>
-            {chatCard && key ? (
-              <ChatPanel
-                videoKey={key}
-                card={chatCard}
-                onClose={() => setChatClip(null)}
-                onEdited={(clip) => {
-                  setEdited((now) => new Set(now).add(clip));
-                  // The clip's file changed: the song card (another song, a new start) is read from it again.
-                  void reload(key);
-                  // The chat has made this look already, so this is a join; a look that cannot be made leaves the card as it was.
-                  bridge.renderPreview(key, clip).then((look) => setLooks((now) => ({ ...now, [clip]: look }))).catch(() => {});
-                }}
-                onExport={(clip) => void start(() => bridge.exportClips(key, [clip], (sizes.find((size) => size.is_default) ?? sizes[0])?.id ?? "1080"))}
-              />
-            ) : null}
           </div>
           {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
           {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}${c.music_on}${c.hook_on}${c.blur_mature}`).join()} cards={cards} choices={choices} gaming={results?.video.content_type === "gaming"} hasMusicFolder={hasMusicFolder} onChooseMusicFolder={chooseMusicFolder} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
@@ -366,18 +309,12 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           title={title}
           onClose={() => setDeleting(false)}
           onDeleted={() => {
-            // The chat is closed with the video; nothing here is left to show.
-            setChatClip(null);
             onBack();
           }}
         />
       ) : null}
 
       {help ? <ShortcutsDialog screen="clips" onClose={() => setHelp(false)} /> : null}
-
-      {postClip && key && cards.some((card) => card.id === postClip) ? (
-        <PostDialog videoKey={key} card={cards.find((card) => card.id === postClip)!} onQueued={(made) => made.forEach(instagram.changed)} onClose={() => setPostClip(null)} />
-      ) : null}
 
       {exporting && results && key ? (
         <ExportDialog

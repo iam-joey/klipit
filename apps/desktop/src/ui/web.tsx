@@ -20,7 +20,8 @@ export function TokenScreen() {
     const token = value.trim();
     if (!token) return;
     setToken(token);
-    window.location.assign(`/?token=${encodeURIComponent(token)}`);
+    // The page that was asked for comes back, now with the cookie (a link to a video or a clip survives the token screen).
+    window.location.assign(`${window.location.pathname}?token=${encodeURIComponent(token)}`);
   };
   return (
     <div className="page" style={{ maxWidth: 480, margin: "80px auto" }}>

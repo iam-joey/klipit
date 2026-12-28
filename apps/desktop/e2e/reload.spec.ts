@@ -57,7 +57,7 @@ test("the page finds its server again after the server is stopped and started, a
     const options = { input: path, content_type: "auto", count: "auto", length: null, lengths: "both", edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" };
     await api("find_clips", { options }, base);
     await expect(page.getByText("Finding your clips").or(page.getByText(/again/)).first()).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Settings" }).click();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   } finally {
     (server as ChildProcess | null)?.kill("SIGKILL");
