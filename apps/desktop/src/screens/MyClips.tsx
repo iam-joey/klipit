@@ -41,7 +41,10 @@ export function MyClips() {
               </button>
             ))}
           </div>
-          <Switch checked={notPosted} label="Not posted yet" onChange={setNotPosted} />
+          <span className="row">
+            <Switch checked={notPosted} label="Not posted yet" onChange={setNotPosted} />
+            <span className="muted" aria-hidden>Not posted yet</span>
+          </span>
           <span className="muted small grow">{plural(shown.length, "clip")} shown</span>
         </div>
       ) : null}
