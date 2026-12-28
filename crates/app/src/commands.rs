@@ -288,6 +288,11 @@ impl Core {
         blocking(|| Library::open().and_then(|library| library.videos()).map_err(problem)).await
     }
 
+    /// Every clip of every video, for the "My clips" page: read from the library alone, so it is quick.
+    pub async fn list_clips(&self) -> Reply<Vec<clipkit_engine::results::ClipListing>> {
+        blocking(|| clipkit_engine::results::all_clips().map_err(problem)).await
+    }
+
     /// A past (or running) video with its clips, from the library, with no new transcript.
     pub async fn open_video(&self, key: String) -> Reply<Results> {
         let runner = self.runner.clone();

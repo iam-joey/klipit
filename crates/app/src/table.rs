@@ -22,7 +22,7 @@ pub mod ty {
     pub use clipkit_engine::notices::Licences;
     pub use clipkit_engine::preview::Preview;
     pub use clipkit_engine::report::Sent;
-    pub use clipkit_engine::results::{Choices, ExportPlace, Results};
+    pub use clipkit_engine::results::{Choices, ClipListing, ExportPlace, Results};
     pub use clipkit_engine::runner::{FindOptions, JobView};
     pub use clipkit_engine::settings::Settings;
     pub use clipkit_engine::setup::{ApiPreset, LocalModel, Thinking};
@@ -97,6 +97,7 @@ macro_rules! command_table {
             find_clips(options: $crate::ty::FindOptions) -> $crate::ty::JobView;
             list_videos() -> Vec<$crate::ty::VideoSummary>;
             open_video(key: String) -> $crate::ty::Results;
+            list_clips() -> Vec<$crate::ty::ClipListing>;
             current_job() -> Option<$crate::ty::JobView>;
             job_line() -> Vec<$crate::ty::JobView>;
             this_mac() -> $crate::ty::ThisMac;

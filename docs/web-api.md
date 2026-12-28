@@ -71,7 +71,26 @@ Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, o
 
 ### Everything else
 
-The built web UI (`--ui`), with `index.html` for any address that is not a file (the UI's own routes). An unknown `/api/...` address is `404` with a `Problem`, not the page.
+The built web UI (`--ui`), with `index.html` for any address that is not a file (the UI's own routes). An unknown `/api/...` address is `404` with a `Problem`, not the page. (`crates/server` and the Cloud gateway both do this; each has a test that the pages below answer `200` with the index.) `/instagram/callback` is not a page of the app: it is the server's way back from Meta's login, answered before the UI.
+
+### The app's pages
+
+The web UI has real addresses (react-router, `apps/desktop/src/routes.ts` and `App.tsx`). The desktop app's window keeps them after a `#` (`#/videos/abc`) because its own asset protocol has no fallback to the index; a browser gets plain paths.
+
+| Address | Page |
+|---|---|
+| `/signin` | Sign in or make an account (Cloud only). Signed out anywhere else goes here and comes back to where it was headed. |
+| `/` | Home: paste a link or upload, Find clips; the videos made before below. |
+| `/videos/:id` | One video: live progress while it is made, then its clips. `:id` is the video's key (`youtube-abc`, letters, digits, `-`, `_`), or `job.<n>` while a link is still being fetched (swapped for the key as soon as it is known). |
+| `/clips` | My clips: every clip of every video (`list_clips`), best or newest first, with "Not posted yet". |
+| `/clips/:id` | One clip: preview, chat, Style Studio (`?style=1`), Post to Instagram (`?post=1`), download. `:id` is `<video key>.<clip id>`: a clip id (`3-kai-waited`) is only unique inside its video, and a key never has a dot, so the first dot splits them. |
+| `/posted` | Posted reels and how they are doing. |
+| `/styles` | Your saved style and the ready-made styles. |
+| `/settings` | Settings (Instagram, models, folders). In Cloud it is in the account menu. |
+| `/welcome` | First launch: the checklist (`?intro=welcome\|missing\|check`). In Cloud: a short welcome, shown once after sign-up. |
+| `/library` | Speech models on this machine. Not in Cloud. |
+
+Anything else is "Page not found".
 
 ## Cloud mode (`CLIPKIT_MODE=cloud`)
 
@@ -172,6 +191,7 @@ All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase
 | `job_line` | none | `Vec<JobView>` |
 | `library` | none | `Vec<LocalModel>` |
 | `licences` | none | `Licences` |
+| `list_clips` | none | `Vec<ClipListing>` |
 | `list_videos` | none | `Vec<VideoSummary>` |
 | `log_from_window` | `level`: `String`, `source`: `String`, `message`: `String` | `()` |
 | `make_cover` | `key`: `String`, `clip`: `String` | `PathBuf` |

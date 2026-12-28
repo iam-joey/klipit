@@ -216,6 +216,12 @@ async fn a_page_of_another_site_cannot_post_and_the_ui_is_served_with_a_fallback
     assert_eq!(h.get("/", None).await.text().await, "<html>the ui</html>");
     assert_eq!(h.get("/app.js", None).await.text().await, "console.log(1)");
     assert_eq!(h.get("/some/ui/route", None).await.text().await, "<html>the ui</html>");
+    // The app's own pages, signed out or not: the index, so that a refresh on a deep link finds the app (which then asks for the sign-in).
+    for page in ["/signin", "/videos/youtube-abc", "/clips/youtube-abc.3-kai-waited", "/clips", "/posted", "/styles", "/settings", "/welcome"] {
+        let answer = h.get(page, None).await;
+        assert_eq!((page, answer.status), (page, StatusCode::OK));
+        assert_eq!(answer.text().await, "<html>the ui</html>", "{page}");
+    }
     let (status, health) = h.get("/health", None).await.json().await;
     assert_eq!((status, health["ok"].as_bool()), (StatusCode::OK, Some(true)));
     // Not signed in: the API is closed, with a Problem.

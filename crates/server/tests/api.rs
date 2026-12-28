@@ -183,6 +183,11 @@ async fn health_and_the_web_ui() {
     // A page of the UI's own that is not a file: the index, for the UI's router.
     let (status, _, bytes) = send(&h.app, get("/videos/abc/clips")).await;
     assert_eq!((status, bytes), (StatusCode::OK, b"<h1>Clipkit</h1>".to_vec()));
+    // Every page of the app has an address of its own and is the index on a refresh (docs/web-api.md, "Pages").
+    for page in ["/videos/youtube-abc", "/videos/job.12", "/clips", "/clips/youtube-abc.3-kai-waited", "/clips/youtube-abc.3-kai-waited?style=1", "/posted", "/styles", "/settings", "/welcome", "/signin", "/library"] {
+        let (status, _, bytes) = send(&h.app, get(page)).await;
+        assert_eq!((page, status, bytes), (page, StatusCode::OK, b"<h1>Clipkit</h1>".to_vec()));
+    }
     // An address of the API that is not there is the API's own answer, not the page.
     let (status, _, bytes) = send(&h.app, get("/api/whatever")).await;
     assert_eq!((status, json_of(&bytes)["code"].clone()), (StatusCode::NOT_FOUND, json!("not_found")));
