@@ -88,6 +88,7 @@ pub fn run() {
             commands::find_clips,
             commands::list_videos,
             commands::open_video,
+            commands::list_clips,
             commands::current_job,
             commands::get_job,
             commands::job_line,

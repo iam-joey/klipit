@@ -33,6 +33,7 @@ export function commandMethods(ask: Ask): CommandMethods {
     findClips: (options) => ask("find_clips", { options }),
     listVideos: () => ask("list_videos"),
     openVideo: (key) => ask("open_video", { key }),
+    listClips: () => ask("list_clips"),
     storageUsage: () => ask("storage_usage"),
     deleteVideo: (key) => ask("delete_video", { key }),
     freeUpVideo: (key) => ask("free_up_video", { key }),

@@ -59,8 +59,12 @@ test("sign-up asks for the invite code once the server says so", async ({ page }
   await shot(page, "sign-up-invite");
   await page.getByLabel("Invite code").fill("BETA-1");
   await page.getByRole("button", { name: "Create account" }).click();
-  // A new account goes straight to Home: no checklist.
+  // A new account is welcomed once (no checklist: two optional questions), then goes to Home.
+  await expect(page).toHaveURL(`${CLOUD}/welcome`);
+  await expect(page.getByRole("heading", { name: /^Welcome to / })).toBeVisible();
+  await page.getByRole("button", { name: "Start making clips" }).click();
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page).toHaveURL(`${CLOUD}/`);
 });
 
 test("signed in: Home, account menu, trimmed screens, queue state, sign out, expired session", async ({ page }) => {
@@ -71,9 +75,12 @@ test("signed in: Home, account menu, trimmed screens, queue state, sign out, exp
   await expect(page.getByRole("button", { name: "Choose a file…" })).toBeVisible();
   await expect(page.getByText("Waiting for a free slot (2nd in line)")).toBeVisible();
   // No local speech models page.
-  await expect(page.getByRole("button", { name: "Library" })).toHaveCount(0);
-  // Settings has none of the machine's things.
-  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("link", { name: "Library" })).toHaveCount(0);
+  for (const name of ["Home", "My clips", "Posted", "Styles"]) await expect(page.getByRole("link", { name })).toBeVisible();
+  // Settings is in the account menu, and has none of the machine's things.
+  await page.getByRole("button", { name: /me@example.com/ }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page).toHaveURL(`${CLOUD}/settings`);
   await expect(page.getByText("Swear words")).toBeVisible();
   for (const hidden of ["Speech model", "Thinking model", "Export folder", "Where things are kept", "Checklist", "Videos made at the same time"]) await expect(page.getByText(hidden, { exact: true })).toHaveCount(0);
   await shot(page, "settings");
@@ -83,6 +90,7 @@ test("signed in: Home, account menu, trimmed screens, queue state, sign out, exp
   await shot(page, "account-menu");
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page).toHaveURL(`${CLOUD}/signin`);
   // Signed out for real: the cookie is gone and the page stays on the sign-in page after a reload.
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -92,8 +100,9 @@ test("an /api answer of 401 sends the page back to sign-in", async ({ page, cont
   await signIn(page);
   await context.clearCookies();
   // The next screen asks the server, which says 401.
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Posted" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page).toHaveURL(`${CLOUD}/signin`);
 });
 
 test("a self-hosted server (no /auth) still shows the token screen", async ({ page }) => {
@@ -104,4 +113,17 @@ test("a self-hosted server (no /auth) still shows the token screen", async ({ pa
   await page.getByLabel("Clipkit token").fill("tok");
   // The mock accepts "tok" as a bearer token; the page keeps it for its requests.
   await page.getByRole("button", { name: "Open Clipkit" }).click();
+});
+
+test("signed out on a deep link: sign in, and land where the link went", async ({ page }) => {
+  await page.goto(`${CLOUD}/settings`);
+  await expect(page).toHaveURL(`${CLOUD}/signin`);
+  await page.getByLabel("Email").fill("me@example.com");
+  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(`${CLOUD}/settings`);
+  // A page that is not one.
+  await page.goto(`${CLOUD}/no/such/page`);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
 });

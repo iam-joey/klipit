@@ -1,11 +1,9 @@
 import { withActionLog } from "../lib/log";
-import { setWeb } from "../lib/platform";
+import { insideTheApp, setWeb } from "../lib/platform";
 import { createHttpBridge } from "./http";
 import { mockFromLocation } from "./mock";
 import { tauriBridge } from "./tauri";
 import type { Bridge } from "./types";
-
-const insideTheApp = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function web(): Bridge {
   setWeb(true);

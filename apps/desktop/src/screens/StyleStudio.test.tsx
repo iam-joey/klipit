@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../bridge/mock";
 import served from "../bridge/servedCatalog.json";
 import type { StyleCatalog } from "../bridge/types";
 import { BridgeProvider } from "../context";
 import { Home } from "./Home";
-import { Results } from "./Results";
+import { ClipEditor } from "./ClipEditor";
 
 beforeEach(() => {
   // jsdom cannot draw; the preview then draws nothing and everything else still runs.
@@ -15,18 +16,29 @@ beforeEach(() => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
 });
 
+
+/** A clip's own page with the studio open (the page keeps that in its address; here a switch does). */
+function ClipPageWithStudio({ videoKey, clip }: { videoKey: string; clip: string }) {
+  const [studio, setStudio] = useState(true);
+  return <ClipEditor videoKey={videoKey} clip={clip} studio={studio} post={false} onStudio={setStudio} onPost={() => {}} onBack={() => {}} />;
+}
+
+/** Shows the clip page of the `index`-th clip of a video (best first) with the Style Studio open on it. */
+async function renderStudio(bridge: ReturnType<typeof createMockBridge>, videoKey: string, index: number) {
+  const clip = (await bridge.openVideo(videoKey)).clips[index]!.id;
+  render(
+    <BridgeProvider bridge={bridge}>
+      <ClipPageWithStudio videoKey={videoKey} clip={clip} />
+    </BridgeProvider>,
+  );
+}
+
 /** Opens the studio on the second clip. It opens on the templates; `mode` "manual" (the usual here) then shows the steps. */
 async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>) => void = () => {}, waitForScreen = true, mode: "manual" | "templates" = "manual", video: { key: string; button: number } = { key: "youtube-startup", button: 1 }) {
   const bridge = createMockBridge("cards", { fast: true, freeze: true });
   prepare(bridge);
   const user = userEvent.setup();
-  render(
-    <BridgeProvider bridge={bridge}>
-      <Results target={{ key: video.key, jobId: null }} onBack={() => {}} onRestart={() => {}} />
-    </BridgeProvider>,
-  );
-  const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
-  await user.click(buttons[video.button]!);
+  await renderStudio(bridge, video.key, video.button);
   await screen.findByRole("heading", { name: "Style Studio" });
   if (waitForScreen) {
     await screen.findByRole("group", { name: "Templates" });
@@ -130,17 +142,11 @@ describe("Style Studio", () => {
     expect(clip.selectedOptions[0]!.textContent).toMatch(/^2\. /);
   });
 
-  it("has a Style button on a gaming video too, which opens the studio for it", async () => {
+  it("opens the studio for a gaming clip too", async () => {
     const bridge = createMockBridge("cards", { fast: true, freeze: true });
     const asked = vi.spyOn(bridge, "styleCatalog");
     const user = userEvent.setup();
-    render(
-      <BridgeProvider bridge={bridge}>
-        <Results target={{ key: "youtube-speed", jobId: null }} onBack={() => {}} onRestart={() => {}} />
-      </BridgeProvider>,
-    );
-    const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
-    await user.click(buttons[0]!);
+    await renderStudio(bridge, "youtube-speed", 0);
     await screen.findByRole("heading", { name: "Style Studio" });
     expect(asked).toHaveBeenCalledWith("gaming");
     // There is no style to save as the one new videos get: that is for podcasts.
@@ -155,13 +161,7 @@ describe("Style Studio", () => {
   it("does not offer to stop using the person's podcast style from a gaming video", async () => {
     const bridge = createMockBridge("cards", { fast: true, freeze: true });
     await bridge.saveMyStyle((await bridge.styleCatalog()).defaults.podcast as never);
-    const user = userEvent.setup();
-    render(
-      <BridgeProvider bridge={bridge}>
-        <Results target={{ key: "youtube-speed", jobId: null }} onBack={() => {}} onRestart={() => {}} />
-      </BridgeProvider>,
-    );
-    await user.click((await screen.findAllByRole("button", { name: /^Change the style of/ }))[0]!);
+    await renderStudio(bridge, "youtube-speed", 0);
     await screen.findByRole("heading", { name: "Style Studio" });
     await screen.findByRole("group", { name: "Templates" });
     expect(screen.queryByRole("button", { name: "Stop using it" })).toBeNull();

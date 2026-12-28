@@ -521,6 +521,65 @@ pub fn shown_ids(key: &str) -> Result<HashSet<String>> {
         .collect())
 }
 
+/// One clip in the list of every clip of every video ("My clips"): enough to show it and to open it, read from the library alone
+/// (no clip file is read), so that the list is quick however many videos there are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipListing {
+    pub video_key: String,
+    pub video_title: String,
+    /// When the video last changed, in Unix seconds: "newest" goes by it.
+    pub video_updated_at: i64,
+    pub content_type: Option<String>,
+    /// The clip's id inside its video; with `video_key` it is the clip's address (`/clips/<video_key>.<id>`).
+    pub id: String,
+    pub title: String,
+    /// The raw total the clips are ranked by.
+    pub total: f64,
+    /// The score a person sees, out of 10, and its word ("Banger").
+    pub shown: f64,
+    pub label: String,
+    pub category: Option<String>,
+    pub preview: Option<PathBuf>,
+    pub poster: Option<PathBuf>,
+    /// How many sizes the clip has been exported at.
+    pub exported: usize,
+}
+
+/// Every clip that has a preview, of every video, best first within each video and the videos newest first.
+pub fn all_clips() -> Result<Vec<ClipListing>> {
+    let library = Library::open()?;
+    let home = paths::home();
+    let mut videos = library.videos()?;
+    videos.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let mut listed = Vec::new();
+    for video in videos {
+        for row in library.clips(&video.key)? {
+            // As on the video's own screen: a clip with no preview yet has no card.
+            let preview = row.preview.clone().filter(|file| file.is_file());
+            if preview.is_none() {
+                continue;
+            }
+            let (shown, label) = crate::picks::score_look(&home, row.total as f32);
+            listed.push(ClipListing {
+                video_key: video.key.clone(),
+                video_title: video.title.clone(),
+                video_updated_at: video.updated_at,
+                content_type: video.content_type.clone(),
+                id: row.id,
+                title: row.title,
+                total: row.total,
+                shown: f64::from(shown),
+                label: label.to_string(),
+                category: row.category,
+                preview,
+                poster: row.poster.filter(|file| file.is_file()),
+                exported: row.exported.iter().filter(|(_, file)| file.is_file()).count(),
+            });
+        }
+    }
+    Ok(listed)
+}
+
 /// Everything about a video for the Results screen. `job` is the job running for it, which the runner knows.
 pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
     let library = Library::open()?;
@@ -684,6 +743,29 @@ mod tests {
     use crate::clips::tests::made;
     use crate::clips::ClipWord;
     use crate::process::{scratch, with_home};
+
+    #[test]
+    fn every_clip_of_every_video_is_listed_with_its_address_parts_and_clips_without_a_preview_are_left_out() {
+        with_home("results-all-clips", || {
+            let library = Library::open().unwrap();
+            let file = paths::home().join("preview.mp4");
+            std::fs::write(&file, b"x").unwrap();
+            library.upsert_video("youtube-old", "https://youtu.be/old", "Old", None, (60.0, 1920, 1080)).unwrap();
+            library.upsert_clip("youtube-old", "1-first", "First", 6.0, Some("funny"), true).unwrap();
+            library.set_preview("youtube-old", "1-first", &file, None).unwrap();
+            library.upsert_clip("youtube-old", "2-not-made", "Not made", 5.0, None, false).unwrap();
+            library.upsert_video("youtube-new", "https://youtu.be/new", "New", None, (60.0, 1920, 1080)).unwrap();
+            library.upsert_clip("youtube-new", "1-other", "Other", 7.0, None, true).unwrap();
+            library.set_preview("youtube-new", "1-other", &file, None).unwrap();
+            let listed = all_clips().unwrap();
+            let mut found: Vec<(String, String)> = listed.iter().map(|clip| (clip.video_key.clone(), clip.id.clone())).collect();
+            found.sort();
+            assert_eq!(found, vec![("youtube-new".to_string(), "1-other".to_string()), ("youtube-old".to_string(), "1-first".to_string())]);
+            let first = listed.iter().find(|clip| clip.id == "1-first").unwrap();
+            assert_eq!((first.video_title.as_str(), first.category.as_deref(), first.exported), ("Old", Some("funny"), 0));
+            assert!(first.shown > 0.0 && !first.label.is_empty());
+        });
+    }
 
     #[test]
     fn a_gaming_clips_poster_is_small_and_its_cover_is_full_size_both_of_the_striking_second_and_other_clips_keep_the_plain_poster() {

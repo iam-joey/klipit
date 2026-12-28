@@ -187,6 +187,14 @@ h3 {
   cursor: default;
 }
 
+/* Pages are links now; they look as the buttons they were. */
+a.nav-item,
+a.video-row,
+.sidebar a.brand {
+  color: inherit;
+  text-decoration: none;
+}
+
 .nav-item:hover {
   background: var(--border);
 }

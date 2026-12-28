@@ -4,20 +4,21 @@ import { describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../bridge/mock";
 import type { ChatAvailability } from "../bridge/types";
 import { BridgeProvider } from "../context";
-import { Results } from "./Results";
+import { ClipEditor } from "./ClipEditor";
 
 async function openChat(chat: ChatAvailability["state"] = "ready") {
   const bridge = createMockBridge("cards", { fast: true, freeze: true, chat });
   const spies = { send: vi.spyOn(bridge, "chatSend"), undo: vi.spyOn(bridge, "chatUndo"), close: vi.spyOn(bridge, "chatClose"), export: vi.spyOn(bridge, "exportClips") };
+  const first = (await bridge.openVideo("youtube-startup")).clips[0]!.id;
   render(
     <BridgeProvider bridge={bridge}>
-      <Results target={{ key: "youtube-startup", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+      <ClipEditor videoKey="youtube-startup" clip={first} studio={false} post={false} onStudio={() => {}} onPost={() => {}} onBack={() => {}} />
     </BridgeProvider>,
   );
   const user = userEvent.setup();
-  const cards = await screen.findAllByRole("article");
-  await user.click(within(cards[0]).getByRole("button", { name: /with chat/ }));
   const panel = await screen.findByRole("complementary", { name: "Chat editor" });
+  // The page opens with the chat already there: it is ready to be spoken to a moment later.
+  if (chat === "ready") await waitFor(() => expect((within(panel).getByRole("button", { name: "Cut pauses" }) as HTMLButtonElement).disabled).toBe(false));
   return { bridge, spies, user, panel };
 }
 
@@ -25,8 +26,8 @@ const say = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
   await user.type(screen.getByRole("textbox", { name: "Say what to change" }), `${text}{Enter}`);
 };
 
-describe("the chat editor on the Results screen", () => {
-  it("opens beside the clips, with a few things to try, and closes (ending its program) when closed", async () => {
+describe("the chat editor on a clip's own page", () => {
+  it("opens beside the clip, with a few things to try, and closes (ending its program) when closed", async () => {
     const { panel, user, spies } = await openChat();
     expect(within(panel).getByRole("button", { name: "Make the hook stronger" })).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Cut pauses" })).toBeTruthy();

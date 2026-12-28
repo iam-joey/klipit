@@ -26,7 +26,7 @@ npm run test:e2e
   `clipkit-server` there, and the suite would then run someone else's server. (The suite copies the program it built to its temporary
   folder right away, but a build of another checkout that is "up to date" in the shared folder can still hand back the wrong one.)
 
-The suite (10 tests) runs in about 2.5 minutes once the server is built (one browser, one server, one test after another; two of the
+The suite (11 tests) runs in about 3 minutes once the server is built (one browser, one server, one test after another; two of the
 tests wait for a real job of about 40 seconds).
 
 ## No paid service, nothing of the person's
@@ -50,6 +50,7 @@ The test server is started with `CLIPKIT_FAKE_PICKER=1` and `CLIPKIT_FAKE_SPEECH
 |---|---|
 | `auth.spec.ts` | No token: the page loads and asks for the token (the page is public, `/api/...` is not); a wrong token brings the screen back saying so; `/?token=` loads the app, sets an HttpOnly cookie and leaves the address clean; pasting the right token gets in. |
 | `flow.spec.ts` | Upload by the file chooser, Find clips, progress bars that only move forward, the transcript arriving on the event stream while the job runs, the clips on Results, a clip's video served with `Range` (206) and playing (duration, no error), Export, the Download link answering 200 with `Content-Disposition: attachment`, and the browser's download event. Dropping a file on the page: an upload with a visible progress bar that fills the link box. |
+| `routes.spec.ts` | Every page has its own address: Home, then a video found from a file lands on `/videos/<key>` (not `job.<n>` once the key is known), reload keeps it and loads its clips, opening a clip goes to `/clips/<key>.<clip id>`, reload keeps that, Back goes to the video and then Home, Forward comes again; My clips lists the clip as a link and lights up in the sidebar; `/posted`, `/styles`, `/settings`, `/library` by address; an unknown address is "Page not found" with a way home. |
 | `screens.spec.ts` | Style Studio on a clip: the preview and the tiles are drawn from the clip's picture (not blank, not black, none failed). Settings: loads, no Show in Finder / updates / logs folder / licence-folder buttons, the folder chooser is the "Folder on the server" dialog. Posted with no Instagram: its empty state, no error. |
 | `reload.spec.ts` | Reload in the middle of a job: Results comes back with the job's progress and finishes. Server killed and started again: the page opens a new event stream and hears a job started afterwards, with no reload. |
 
