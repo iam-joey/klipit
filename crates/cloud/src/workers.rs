@@ -34,7 +34,7 @@ const PASS: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FI
 /// The gateway's own settings and the ones the gateway sets per worker: never handed on.
 const HOLD_BACK: &[&str] = &[
     "CLIPKIT_DATA_DIR", "CLIPKIT_HOME", "CLIPKIT_TOKEN", "CLIPKIT_HOST", "CLIPKIT_PORT", "CLIPKIT_UI", "CLIPKIT_MODE", "CLIPKIT_GATEWAY_URL", "CLIPKIT_SIGNUPS", "CLIPKIT_INVITE_CODES",
-    "CLIPKIT_SERVER_BIN", "CLIPKIT_WORKER_IDLE", "CLIPKIT_MAX_HEAVY_JOBS", "CLIPKIT_TRUST_PROXY", "CLIPKIT_PUBLIC_URL", "CLIPKIT_SLOT_POLL",
+    "CLIPKIT_SERVER_BIN", "CLIPKIT_WORKER_IDLE", "CLIPKIT_MAX_HEAVY_JOBS", "CLIPKIT_TRUST_PROXY", "CLIPKIT_PUBLIC_URL", "CLIPKIT_SLOT_POLL", "CLIPKIT_STORAGE_PREFIX",
 ];
 
 /// The operator's environment a worker may see: the API keys and the passphrase, the tools' places, the `CLIPKIT_*` settings that are
@@ -192,6 +192,8 @@ impl Manager {
             .env("CLIPKIT_HOME", &home)
             .env("CLIPKIT_TOKEN", &token)
             .env("CLIPKIT_MODE", "cloud")
+            // Object storage (when the operator set CLIPKIT_STORAGE=s3): this user's keys in the bucket all start with `users/<id>`.
+            .env("CLIPKIT_STORAGE_PREFIX", format!("users/{user_id}"))
             .env("CLIPKIT_GATEWAY_URL", format!("http://127.0.0.1:{}", self.gateway_port))
             // The gateway is the proxy in front of the worker and always sets the forwarding headers itself.
             .env("CLIPKIT_TRUST_PROXY", "true")

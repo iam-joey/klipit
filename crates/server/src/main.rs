@@ -73,6 +73,12 @@ async fn main() -> anyhow_free::Result {
     let generated = args.token.is_none() && !local_only;
     let token = args.token.clone().or_else(|| generated.then(random_token));
 
+    // Object storage (CLIPKIT_STORAGE=s3): a wrong setting stops the server here, rather than keeping videos on its disk without a word.
+    if let Err(problem) = clipkit_engine::objects::check_config() {
+        eprintln!("{} {}", problem.message, problem.fix.as_deref().unwrap_or_default());
+        std::process::exit(2);
+    }
+
     let ui_dir = args.ui.clone().unwrap_or_else(default_ui);
     if !ui_dir.join("index.html").is_file() {
         eprintln!("Note: {} has no index.html. Build the web UI (npm run build:web in apps/desktop) or pass --ui <folder>.", ui_dir.display());
@@ -81,6 +87,9 @@ async fn main() -> anyhow_free::Result {
     let events = Arc::new(Broadcast::default());
     let host = Host::new(events.clone(), Arc::new(WebBrowser(events.clone())));
     let core = Arc::new(Core::start(Config { version: version.clone(), web: Some(WebLogin { public_url: args.public_url.clone(), trust_proxy: args.trust_proxy, port: args.port }) }, host)?);
+
+    // With object storage: delete sources kept long enough and trim the disk cache, now and then every day.
+    clipkit_engine::objects::start_maintenance();
 
     // Without a token, only a page that reached this machine by its own name may ask: not one that points its name at it.
     let allowed_hosts = (token.is_none()).then(|| {

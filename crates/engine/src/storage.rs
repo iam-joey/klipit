@@ -214,6 +214,8 @@ pub fn delete_video(key: &str) -> Result<Freed> {
     let bytes = match &folder {
         Some(folder) => {
             keeps_no_exports(key, folder, &library)?;
+            // Clipkit Cloud: the video's objects in the bucket go first (if the bucket cannot be reached the video stays, and can be deleted again).
+            crate::objects::forget_video(key)?;
             let bytes = size_of(folder);
             std::fs::remove_dir_all(folder).map_err(|error| {
                 Problem::new(Code::Unexpected, "The video could not be deleted.")
@@ -222,7 +224,10 @@ pub fn delete_video(key: &str) -> Result<Freed> {
             })?;
             bytes
         }
-        None => 0,
+        None => {
+            crate::objects::forget_video(key)?;
+            0
+        }
     };
     // The folder first: if it could not be removed the video is still listed and can be deleted again.
     library.forget_video(key)?;
@@ -315,6 +320,10 @@ pub fn needs_download(key: &str) -> bool {
     let Ok(Some(folder)) = folder_of(key) else {
         return false;
     };
+    // Object storage (Clipkit Cloud) has the picture: the next job brings it back, nothing is downloaded again.
+    if crate::objects::holds_sources(key) {
+        return false;
+    }
     intake::open(&folder).is_ok_and(|manifest| {
         manifest.info.kind == Kind::Link
             && !manifest

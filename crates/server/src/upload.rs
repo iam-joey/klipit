@@ -30,7 +30,15 @@ fn saved_name(original: &str) -> Result<String, Problem> {
 
 pub async fn upload(State(state): State<AppState>, multipart: Multipart) -> Response {
     match receive(&state.uploads, multipart).await {
-        Ok(path) => axum::response::IntoResponse::into_response(Json(json!({ "path": path }))),
+        Ok(path) => {
+            // Object storage: the upload goes to the bucket in the background (the answer is not held up by it); a job that needs it
+            // before then reads the disk, and one that ends sends what is still missing.
+            if clipkit_engine::objects::active().is_some() {
+                let stored = path.clone();
+                tokio::task::spawn_blocking(move || clipkit_engine::objects::store_upload(&stored));
+            }
+            axum::response::IntoResponse::into_response(Json(json!({ "path": path })))
+        }
         Err(problem) => problem_response(&problem),
     }
 }

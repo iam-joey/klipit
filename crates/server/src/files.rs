@@ -20,24 +20,7 @@ use crate::{problem_response, AppState};
 
 /// The kinds of file a screen shows, and what they are called on the wire. (No SVG: a picture that can carry a script is not a picture.)
 pub fn content_type(path: &Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mkv" => "video/x-matroska",
-        "avi" => "video/x-msvideo",
-        "mp3" => "audio/mpeg",
-        "m4a" | "aac" => "audio/mp4",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        "flac" => "audio/flac",
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        _ => return None,
-    })
+    clipkit_engine::objects::media_type(path)
 }
 
 /// The real file for `requested`, when it is a file of a kind that is shown inside one of `roots`.
@@ -62,6 +45,34 @@ pub fn resolve(requested: &str, roots: &[PathBuf]) -> Result<PathBuf, Problem> {
     } else {
         Err(refuse())
     }
+}
+
+/// The path `requested` names when it is a file of a shown kind inside one of `roots`, whether or not it is on the disk now (a file that
+/// object storage keeps only in the bucket is not). Nothing is read; the same refusals as [`resolve`], with links followed as far as the
+/// path exists.
+fn resolve_stored(requested: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    let path = Path::new(requested);
+    if requested.contains('\0') || !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) || content_type(path).is_none() {
+        return None;
+    }
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    let real = loop {
+        match existing.canonicalize() {
+            Ok(real) => break real,
+            Err(_) => {
+                rest.push(existing.file_name()?.to_os_string());
+                if !existing.pop() {
+                    return None;
+                }
+            }
+        }
+    };
+    let full = rest.iter().rev().fold(real, |path, name| path.join(name));
+    if clipkit_engine::mode::is_cloud() && clipkit_engine::mode::confine(&full).is_err() {
+        return None;
+    }
+    roots.iter().filter_map(|root| root.canonicalize().ok()).any(|root| full.starts_with(&root)).then_some(full)
 }
 
 /// `bytes=a-b`, `bytes=a-` or `bytes=-n` of a file of `len` bytes: the first and last byte to send. `Err` is not satisfiable.
@@ -97,14 +108,43 @@ pub struct FileQuery {
 
 pub async fn serve(State(state): State<AppState>, Query(query): Query<FileQuery>, headers: HeaderMap) -> Response {
     let roots = (state.roots)();
+    let download = query.download.as_deref().is_some_and(|value| value != "0" && !value.is_empty());
+    // Object storage: a file the bucket has is not sent through this server; the browser is sent to the bucket for it, with a link that
+    // is good for a while and that carries the download name when asked (Range requests then go straight to the bucket).
+    if clipkit_engine::objects::active().is_some() {
+        let found = tokio::task::spawn_blocking({
+            let (requested, roots) = (query.path.clone(), roots.clone());
+            move || {
+                let path = resolve_stored(&requested, &roots)?;
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                clipkit_engine::objects::redirect_url(&path, name.as_deref().filter(|_| download))
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(url) = found {
+            return redirect_response(&url);
+        }
+    }
     let path = match resolve(&query.path, &roots) {
         Ok(path) => path,
         Err(problem) => return problem_response(&problem),
     };
-    match send(&path, &headers, query.download.as_deref().is_some_and(|value| value != "0" && !value.is_empty())).await {
+    match send(&path, &headers, download).await {
         Ok(response) => response,
         Err(error) => problem_response(&Problem::new(Code::NotFound, "That file could not be read.").detail(error.to_string())),
     }
+}
+
+/// 302 to the bucket. Never kept by a cache: the link ends.
+fn redirect_response(url: &str) -> Response {
+    let mut response = Response::builder().status(StatusCode::FOUND).header(header::CACHE_CONTROL, "no-store").header(header::REFERRER_POLICY, "no-referrer").header("X-Content-Type-Options", "nosniff");
+    match HeaderValue::from_str(url) {
+        Ok(location) => response = response.header(header::LOCATION, location),
+        Err(_) => return problem_response(&Problem::new(Code::NotFound, "That file could not be read.")),
+    }
+    response.body(Body::empty()).expect("a response")
 }
 
 async fn send(path: &Path, headers: &HeaderMap, download: bool) -> std::io::Result<Response> {
@@ -140,14 +180,5 @@ async fn send(path: &Path, headers: &HeaderMap, download: bool) -> std::io::Resu
 
 /// `attachment; filename="name"` with the name safe to put in a header, and the exact one for browsers that read `filename*`.
 fn disposition(name: &str) -> HeaderValue {
-    let plain: String = name.chars().map(|c| if c.is_ascii() && !c.is_control() && c != '"' && c != '\\' { c } else { '_' }).collect();
-    let mut encoded = String::new();
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    HeaderValue::from_str(&format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+    HeaderValue::from_str(&clipkit_engine::objects::content_disposition(name)).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
 }

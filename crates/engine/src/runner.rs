@@ -1193,6 +1193,10 @@ impl Runner {
                 view.note = None;
             }
         });
+        // With object storage: the video's files go to the bucket and the big sources leave the disk (the screen already has its answer).
+        if let Some(key) = &key {
+            crate::objects::after_job(key);
+        }
     }
 
     fn execute(
@@ -1203,6 +1207,13 @@ impl Runner {
         stage: Stage,
     ) -> Result<()> {
         let home = paths::home();
+        // With object storage (Clipkit Cloud) the video's files may be in the bucket only: bring back what the job reads.
+        crate::objects::before_job(request.video())?;
+        if let Request::Find(options) = request {
+            if !crate::mode::is_link(&options.input) {
+                crate::objects::ensure_path(&options.input)?;
+            }
+        }
         match request {
             Request::Find(options) => self.find(options, cancel, tracker, stage),
             Request::Restyle { video, change } => {

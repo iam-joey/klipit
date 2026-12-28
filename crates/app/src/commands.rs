@@ -26,6 +26,11 @@ use crate::cloud;
 use crate::events::Event;
 use crate::{blocking, problem, Core, Reply};
 
+/// With object storage (Clipkit Cloud): brings back the video's files from the bucket when a screen is about to read them. Nothing otherwise.
+fn restored(key: &str) -> Reply<()> {
+    clipkit_engine::objects::before_job(Some(key)).map_err(problem)
+}
+
 /// The name a speech model's download goes by while it runs.
 fn download_job(id: &str) -> String {
     format!("download:{id}")
@@ -204,6 +209,7 @@ impl Core {
     /// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
     pub async fn studio_look(&self, key: String, clip: String, keys: Option<Vec<String>>) -> Reply<studio::Look> {
         blocking(move || {
+            restored(&key)?;
             // The look is for the kind of video the library says this one is.
             let kind = Library::open().ok().and_then(|library| library.video(&key).ok().flatten()).and_then(|video| video.content_type).unwrap_or_else(|| "podcast".into());
             studio::look_for_video(&key, &clip, &kind, keys.as_deref()).map_err(problem)
@@ -214,19 +220,31 @@ impl Core {
     /// Where a clip's picture is and whether the screen can play it: what `studio_look` says of the picture, but at once, so that the copy of a picture the screen
     /// cannot play is started at the same time as the look is made.
     pub async fn studio_picture(&self, key: String, clip: String) -> Reply<studio::PictureFound> {
-        blocking(move || studio::picture_for_video(&key, &clip).map_err(problem)).await
+        blocking(move || {
+            restored(&key)?;
+            studio::picture_for_video(&key, &clip).map_err(problem)
+        })
+        .await
     }
 
     /// A small copy of a clip's picture that the screen can play, made now when it is not there (a few seconds): for a clip whose `studio_look` picture is not
     /// `playable` (AV1, a video file outside Clipkit's folder). Returns the same kind of picture, with the copy's file.
     pub async fn studio_preview_copy(&self, key: String, clip: String) -> Reply<studio::Picture> {
-        blocking(move || studio::preview_copy_for_video(&key, &clip).map_err(problem)).await
+        blocking(move || {
+            restored(&key)?;
+            studio::preview_copy_for_video(&key, &clip).map_err(problem)
+        })
+        .await
     }
 
     /// One frame of a clip's picture as a small picture file, the one shown `at` seconds of the whole video, made now when it is not there (a fraction of a
     /// second): what the small stills of the Style Studio are drawn from. The file is in the video's work folder, which the screen may open.
     pub async fn studio_frame(&self, key: String, clip: String, at: f64) -> Reply<studio::Frame> {
-        blocking(move || studio::frame_for_video(&key, &clip, at).map_err(problem)).await
+        blocking(move || {
+            restored(&key)?;
+            studio::frame_for_video(&key, &clip, at).map_err(problem)
+        })
+        .await
     }
 
     /// Checks that `path` is a picture the screen may show (a logo or a background for the Style Studio preview): only a picture file.
@@ -368,6 +386,7 @@ impl Core {
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
         blocking(move || {
             let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|taken| taken.into_inner());
+            restored(&key)?;
             results::make_cover(&key, &clip).map_err(problem)
         })
         .await
@@ -384,6 +403,7 @@ impl Core {
     /// for the editing loop. Asked for again after every edit, it makes again only what the edit touched. `size` is 540, 720 or 1080.
     pub async fn render_preview(&self, key: String, clip: String, size: Option<u32>) -> Reply<clipkit_engine::preview::Preview> {
         blocking(move || {
+            restored(&key)?;
             clipkit_engine::preview::render_for_video(&key, &clip, size.map(|size| size.to_string()).as_deref(), &clipkit_engine::export::Cancel::default()).map_err(problem)
         })
         .await

@@ -23,6 +23,7 @@ pub mod machine;
 pub mod make;
 pub mod matte;
 pub mod mode;
+pub mod objects;
 pub mod model;
 pub mod moments;
 pub mod music;

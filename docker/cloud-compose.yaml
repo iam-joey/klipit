@@ -33,6 +33,21 @@ services:
       CLIPKIT_ANTHROPIC_API_KEY: ${CLIPKIT_ANTHROPIC_API_KEY:-}
       CLIPKIT_DEEPGRAM_API_KEY: ${CLIPKIT_DEEPGRAM_API_KEY:-}
       CLIPKIT_VISION: onnx
+      # Object storage (docs/cloud-foundation.md, "Storage"): `local` keeps videos on the volume; `s3` keeps them in a bucket (Cloudflare R2,
+      # Backblaze B2, AWS S3, MinIO) and only a cache on the disk. With s3 every setting below is needed except region, prefix and path style.
+      CLIPKIT_STORAGE: ${CLIPKIT_STORAGE:-local}
+      # R2: https://<account id>.r2.cloudflarestorage.com
+      CLIPKIT_S3_ENDPOINT: ${CLIPKIT_S3_ENDPOINT:-}
+      CLIPKIT_S3_REGION: ${CLIPKIT_S3_REGION:-auto}
+      CLIPKIT_S3_BUCKET: ${CLIPKIT_S3_BUCKET:-}
+      CLIPKIT_S3_ACCESS_KEY_ID: ${CLIPKIT_S3_ACCESS_KEY_ID:-}
+      CLIPKIT_S3_SECRET_ACCESS_KEY: ${CLIPKIT_S3_SECRET_ACCESS_KEY:-}
+      CLIPKIT_S3_PREFIX: ${CLIPKIT_S3_PREFIX:-}
+      # true for MinIO and other servers that want https://endpoint/bucket/key addresses.
+      CLIPKIT_S3_PATH_STYLE: ${CLIPKIT_S3_PATH_STYLE:-false}
+      # Days a source (upload, downloaded picture) is kept in the bucket; the most gigabytes of cache per person on the disk.
+      CLIPKIT_KEEP_SOURCES_DAYS: ${CLIPKIT_KEEP_SOURCES_DAYS:-7}
+      CLIPKIT_CACHE_GB: ${CLIPKIT_CACHE_GB:-5}
 
   caddy:
     image: caddy:2

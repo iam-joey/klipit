@@ -75,6 +75,97 @@ browser ──► clipkit-cloud (gateway, one process)          ──► clipki
 - Workers start on demand and stop when idle; a third heavy job waits for a slot.
 - Self-hosted `clipkit-server` and the desktop app behave exactly as before (all existing tests pass).
 
+## Storage
+
+Videos are big. In Clipkit Cloud they should not sit on the server's disk for long, so the engine can keep them in object storage: Cloudflare R2
+(recommended: no fee for downloads), Backblaze B2, AWS S3, or MinIO (or another S3-compatible server) for trying it at home. It is one module
+(`crates/engine/src/objects`, a small `ObjectStore` trait with `put`, `get`, `presigned_get`, `delete`, `list`) with two ways to run, set by the environment:
+
+- `CLIPKIT_STORAGE` not set, or `local`: **nothing changes**. Files stay on the disk exactly as before (the desktop app, a self-hosted server).
+- `CLIPKIT_STORAGE=s3`: the bucket below is used.
+
+| Variable | Meaning |
+|---|---|
+| `CLIPKIT_STORAGE` | `local` (default) or `s3` |
+| `CLIPKIT_S3_ENDPOINT` | the service's address: `https://<account id>.r2.cloudflarestorage.com` for R2, `http://127.0.0.1:9100` for a local one |
+| `CLIPKIT_S3_REGION` | `auto` by default (what R2 wants); `us-east-1`, `eu-central-1`... for AWS or B2 |
+| `CLIPKIT_S3_BUCKET` | the bucket's name |
+| `CLIPKIT_S3_ACCESS_KEY_ID`, `CLIPKIT_S3_SECRET_ACCESS_KEY` | the keys. Only from the environment, never written to a file or a log (the settings print them as `<hidden>`, errors never carry them) |
+| `CLIPKIT_S3_PREFIX` | optional folder inside the bucket every key goes in (`clipkit`), to share a bucket |
+| `CLIPKIT_S3_PATH_STYLE` | `true` for `https://endpoint/bucket/key` addresses (MinIO and most self-hosted servers); R2, B2 and S3 want the default `false` |
+| `CLIPKIT_KEEP_SOURCES_DAYS` | days a source is kept in the bucket (default 7) |
+| `CLIPKIT_CACHE_GB` | most gigabytes of files per home that are both on the disk and in the bucket (default 5) |
+| `CLIPKIT_URL_TTL` | seconds a link to the bucket works (default 3600) |
+
+With `s3` and a missing or wrong setting the server refuses to start (so that videos never stay on the disk unnoticed). The gateway hands every
+`CLIPKIT_*` variable on to its workers, so set them once, on the gateway.
+
+### Setting up Cloudflare R2, in plain words
+
+1. In the Cloudflare dashboard open **R2 Object Storage** and press **Create bucket**. Name it (say `clipkit-videos`); leave the location on automatic.
+2. On the R2 page press **Manage API tokens** (or **Manage R2 API Tokens**), then **Create API token**. Give it the permission **Object Read & Write**, and
+   limit it to that one bucket. Press create, and copy the **Access Key ID** and the **Secret Access Key** now: the secret is shown once.
+3. The endpoint is `https://<account id>.r2.cloudflarestorage.com` (the account id is on the same page, and the address is shown with the token).
+4. Put these in the `.env` next to `docker/cloud-compose.yaml`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT=...`, `CLIPKIT_S3_BUCKET=clipkit-videos`,
+   `CLIPKIT_S3_ACCESS_KEY_ID=...`, `CLIPKIT_S3_SECRET_ACCESS_KEY=...`. The region stays `auto`. Start it again.
+5. Keep the bucket private (the default). People are given links that end after an hour; nothing is public. Nothing else needs setting: not even CORS,
+   because the page only plays and shows what it is redirected to. (Only if you later fetch a file with JavaScript, add a CORS rule that allows `GET` from
+   your site's address.)
+
+Backblaze B2 and AWS S3 are the same with their own endpoint (`https://s3.<region>.backblazeb2.com`, `https://s3.<region>.amazonaws.com`), region and keys.
+
+### What is kept where, and when
+
+A person's home folder stays the place the engine reads and writes (every tool it runs, ffmpeg above all, wants a file). With `s3` the home becomes a
+**cache of the bucket**:
+
+| File | Kind | Goes to the bucket | Leaves the disk | Leaves the bucket |
+|---|---|---|---|---|
+| the upload (`uploads/*`) | source | at once when it lands (in the background) | when the video's job ends | after `CLIPKIT_KEEP_SOURCES_DAYS` |
+| the downloaded picture and sound (`videos/<key>/sections/*`, `audio.*`, `speech.wav`) | source | when a job on the video ends | when the job ends | after `CLIPKIT_KEEP_SOURCES_DAYS` |
+| clips, covers (`videos/<key>/previews|covers|posters/*`) and finished videos (`exports/*`) | output | when a job on the video ends (and again if made again) | only when the cache is over `CLIPKIT_CACHE_GB`, least recently used first | when the video is deleted |
+| small records (transcript, picks, library, settings) and temporary pieces (drafts, caption pictures, the chat editor's previews) | | never | | |
+
+- **Needing a source again** (show more clips, restyle, export, a cover, the studio, finding clips again on the same upload): the job (or screen) first
+  brings back whatever the bucket holds for that video into its own place in the home folder; when the job ends the sources leave the disk again.
+  After `CLIPKIT_KEEP_SOURCES_DAYS` a source is gone for good: a video from a link is downloaded again, an upload has to be uploaded again.
+- **Serving**: `GET /api/file` answers `302` to a presigned link of the bucket for a file the bucket has (see `web-api.md`); a file that is only on the disk,
+  or newer on the disk than in the bucket, is streamed by the server as before. So the video bytes of a played clip never pass through the server.
+- **Cleanup**: when a worker starts and then once a day: sources older than the days kept are deleted from the bucket; a source nobody used for an hour is
+  removed from the disk; the disk is trimmed to `CLIPKIT_CACHE_GB` by removing the least recently used files that are also in the bucket (never one used in the
+  last hour, one changed since it was stored, or the video being worked on). The cap is per person's home, not for the whole machine.
+- **Deleting a video** in the app deletes its objects (the work folder's, and the upload it was made from) from the bucket first; if the bucket cannot be
+  reached the video is not deleted and can be deleted again. Finished videos in `exports/` stay, as they do on the disk.
+
+### Keys, and keeping people apart
+
+An object's key is `[CLIPKIT_S3_PREFIX/]<home id>/<path inside the home folder>`, for example `clipkit/users/17/videos/file-ab12/previews/Clip 1.mp4`.
+The **home id** is `CLIPKIT_STORAGE_PREFIX`, which the gateway sets for each worker to `users/<user id>` (and holds back from the operator's own
+environment), or, for a server run by itself, a random id kept in `<home>/.storage-id`. A worker only ever makes keys from paths it has confined to its own
+home (`CLIPKIT_MODE=cloud`), so one person's worker cannot name another's objects, and a presigned link is a signature over one exact key. The same
+bucket and keys are used by all workers, so they should have a token limited to that bucket and nothing else.
+
+What the home folder remembers about its objects (what is in the bucket, its size, when it was last used) is `<home>/objects.db`; losing it loses
+nothing in the bucket (deleting a video still finds its objects by listing, a file is found again when asked for).
+
+### Trying it on your own machine
+
+Any S3-compatible server will do. MinIO's own image is no longer published on Docker Hub; these were run for the tests:
+
+```
+docker run -d --name ck-minio -p 9100:9000 -e RUSTFS_ACCESS_KEY=ckminio -e RUSTFS_SECRET_KEY=ckminio-secret-1 rustfs/rustfs:latest /data
+# (an older MinIO works the same: docker run -d --name ck-minio -p 9100:9000 -e MINIO_ROOT_USER=ckminio -e MINIO_ROOT_PASSWORD=ckminio-secret-1 minio/minio server /data)
+```
+
+The bucket is made in the server's own console, or by the engine tests (`S3Store::create_bucket`). Then run the cloud gateway with
+`CLIPKIT_STORAGE=s3 CLIPKIT_S3_ENDPOINT=http://127.0.0.1:9100 CLIPKIT_S3_BUCKET=clipkit CLIPKIT_S3_ACCESS_KEY_ID=ckminio CLIPKIT_S3_SECRET_ACCESS_KEY=ckminio-secret-1
+CLIPKIT_S3_PATH_STYLE=true` added to the command under "Running the gateway".
+
+The tests that use a real server skip themselves with a message when none is reachable at `CLIPKIT_TEST_S3_ENDPOINT` (default `http://127.0.0.1:9100`, keys
+`CLIPKIT_TEST_S3_KEY` / `CLIPKIT_TEST_S3_SECRET`, default `ckminio` / `ckminio-secret-1`): `cargo test -p clipkit-engine --test object_storage` (put, get, a
+70 MB multipart upload, presigned links with Range and a download name, delete, errors that show no key) and `cargo test -p clipkit-cloud --test storage`
+(the whole flow through the gateway and real workers: upload, find clips, redirect, a second person, export, a cover, delete). Build `clipkit-server` first.
+
 ## Slot API
 
 The worker (`CLIPKIT_GATEWAY_URL` set) calls this before a heavy job (finding clips, exporting) and after it. Both are `POST` with
@@ -122,7 +213,7 @@ Settings (flag / environment): `--host` / `CLIPKIT_HOST` (127.0.0.1), `--port` /
 `--ui` / `CLIPKIT_UI`, `--public-url` / `CLIPKIT_PUBLIC_URL` (also the cookie's `Secure` and what workers tell Facebook),
 `--trust-proxy` / `CLIPKIT_TRUST_PROXY=true` (believe `X-Forwarded-For/-Host/-Proto`, only behind your own proxy),
 `--server-bin` / `CLIPKIT_SERVER_BIN`, `CLIPKIT_SIGNUPS` (`invite`), `CLIPKIT_INVITE_CODES`, `CLIPKIT_WORKER_IDLE` (seconds, 900),
-`CLIPKIT_MAX_HEAVY_JOBS` (2), `CLIPKIT_SLOT_POLL` (seconds, 20).
+`CLIPKIT_MAX_HEAVY_JOBS` (2), `CLIPKIT_SLOT_POLL` (seconds, 20). Workers also get `CLIPKIT_STORAGE_PREFIX=users/<id>` (see Storage).
 
 Workers get: `CLIPKIT_HOME`, `CLIPKIT_TOKEN`, `CLIPKIT_MODE=cloud`, `CLIPKIT_GATEWAY_URL`, `CLIPKIT_TRUST_PROXY=true`, `CLIPKIT_PUBLIC_URL`
 (when set), `--host 127.0.0.1 --port <free>`, and from the gateway's environment only: `PATH HOME LANG LC_ALL TMPDIR SSL_CERT_*
