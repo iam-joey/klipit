@@ -40,12 +40,12 @@ test("Style Studio opens on a clip and its tiles and preview are drawn from the 
   await page.getByRole("button", { name: "← Back to clips" }).click();
 });
 
-test("Settings loads, and the desktop-only buttons are absent on the web", async ({ signedIn: page }) => {
+test("Settings loads, and the buttons that need a desktop are absent", async ({ signedIn: page }) => {
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByText("Export folder")).toBeVisible();
   await expect(page.getByText("Where things are kept")).toBeVisible();
-  // The app's own updates and the Mac's folders are for the desktop app.
+  // There is no app to update and no Mac folder to open: the server is updated and files are downloaded.
   for (const name of [/Show in Finder/i, /Check for updates/i, /Open logs folder/i, /Install update/i, /Show the licence texts/i]) {
     await expect(page.getByRole("button", { name })).toHaveCount(0);
     await expect(page.getByRole("link", { name })).toHaveCount(0);

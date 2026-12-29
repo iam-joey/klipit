@@ -46,6 +46,12 @@ const commands = {
   speech_sources: () => [],
   check_thinking: () => ({ using: null, options: [] }),
   instagram_status: () => ({ redirect_url: "", app_id: null, has_secret: false, accounts: [], practice: false, scopes: [], redirect_ok: true, redirect_problem: null, web: true }),
+  instagram_posts: () => [],
+  instagram_stats: () => [],
+  instagram_lessons: () => ({ status: "not_enough", counted: 0, needed: 6, waiting: 0, from_first_reading: 0, lessons: [], best: null }),
+  instagram_boost_picks: () => ({ picks: [], best: [] }),
+  instagram_boost_status: () => ({ logged_in: false, ad_account: null, ready: false, cap: null, cap_is_default: true, most_days: 7, practice: false, scopes: [] }),
+  instagram_boosts: () => [],
   music_folder_status: () => ({ folder: null, found: false, songs: 0, by_mood: [] }),
 };
 

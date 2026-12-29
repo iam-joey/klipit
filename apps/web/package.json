@@ -11,7 +11,6 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:cloud": "playwright test -c playwright.cloud.config.ts",
-    "test:e2e:cloud:real": "playwright test -c playwright.cloud-real.config.ts",
     "test:e2e:full": "playwright test && playwright test -c playwright.full.config.ts"
   },
   "dependencies": {

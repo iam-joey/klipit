@@ -72,6 +72,8 @@ enum CreditsAction {
     /// Give a user credits (a negative number takes them away).
     Grant {
         email: String,
+        /// How many; `-20` takes 20 away (no `--` needed).
+        #[arg(allow_negative_numbers = true)]
         credits: i64,
         #[arg(long)]
         note: Option<String>,

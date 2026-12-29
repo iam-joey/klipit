@@ -149,6 +149,29 @@ describe("http bridge: events", () => {
     expect(listener).toHaveBeenCalledWith({ ok: 1 });
   });
 
+  it("reconnects at once, without waiting out a back-off, and keeps the listeners (a person signed in or out)", () => {
+    const events = hub();
+    const listener = vi.fn();
+    events.listen("engine", listener);
+    // Refused (nobody was signed in): the next try would be after the back-off.
+    FakeSource.all[0].readyState = 2;
+    FakeSource.all[0].onerror?.({});
+    events.reconnect();
+    expect(FakeSource.all).toHaveLength(2);
+    vi.advanceTimersByTime(10000);
+    expect(FakeSource.all).toHaveLength(2);
+    FakeSource.all[1].emit("engine", { ok: 2 });
+    expect(listener).toHaveBeenCalledWith({ ok: 2 });
+    // A working stream of the last account is closed and a new one opened.
+    events.reconnect();
+    expect(FakeSource.all[1].closed).toBe(true);
+    expect(FakeSource.all).toHaveLength(3);
+    // No listeners: nothing is opened.
+    const quiet = hub();
+    quiet.reconnect();
+    expect(FakeSource.all).toHaveLength(3);
+  });
+
   it("leaves an interrupted stream to the browser's own retry", () => {
     const events = hub();
     events.listen("engine", () => {});

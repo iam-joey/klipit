@@ -24,7 +24,21 @@ const set = (next: AuthState) => {
 };
 
 export const authState = (): AuthState => state;
-export const useAuth = (): AuthState => useSyncExternalStore((listener) => (listeners.add(listener), () => void listeners.delete(listener)), authState);
+
+/** Called when who is signed in changes (signed in, out, or the session ended). Returns what stops listening. */
+export function onAuthChange(listener: () => void): () => void {
+  let last = state.kind === "signed-in" ? state.email : null;
+  const wrapped = () => {
+    const now = state.kind === "signed-in" ? state.email : null;
+    if (now !== last) {
+      last = now;
+      listener();
+    }
+  };
+  return subscribe(wrapped);
+}
+const subscribe = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
+export const useAuth = (): AuthState => useSyncExternalStore(subscribe, authState);
 
 /** For tests. */
 export function resetAuth(): void {

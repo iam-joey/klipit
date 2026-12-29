@@ -132,7 +132,7 @@ Claude path first, behind the same `Provider` interface the tests already imply 
 ## Running it
 
 ```
-CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=apps/web/src-tauri/resources \
+CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=<resources folder> \
   target/release/clipkit chat <home>/videos/<video> <clip-name-start> [--model claude-sonnet-5-5] [--resume auto|session|summary]
 ```
 
@@ -140,7 +140,7 @@ CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=apps/we
 
 ## What became of it (the real feature, branch `chat`)
 
-Built on this spike: the chat lives in the app (Tauri commands `chat_*`, `chat` events, a panel beside the clip cards on the Results screen).
+Built on this spike: the chat lives in the app (commands `chat_*`, `chat` events, a panel beside the clip cards on the Results screen).
 Changes from the spike: the secret goes to `claude` in a 0600 file, not the command line (removed once the program has connected); Sonnet is
 the default (Settings: Haiku); a cheap local check (`chat/guard.rs`) turns plainly off-topic messages away with no model call, the system prompt
 keeps the model to editing, replies are capped (600 characters shown, 1500 output tokens); the preview sits behind `chat::preview::Previewer`

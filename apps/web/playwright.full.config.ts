@@ -20,7 +20,7 @@ export default defineConfig({
     command: "node e2e-full/start-cloud.mjs",
     url: `http://127.0.0.1:${port}/auth/me`,
     ignoreHTTPSErrors: true,
-    reuseExistingServer: false,
+    reuseExistingServer: Boolean(process.env.FULL_REUSE),
     timeout: 900_000,
     stdout: "pipe",
     stderr: "pipe",

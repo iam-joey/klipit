@@ -73,8 +73,11 @@ gateway and one worker. **It is a mock, not `clipkit-cloud`**: it speaks the con
 plays a plain `clipkit-server` (no `/auth`, a token on `/api`) to show that the self-hosted token screen is unchanged. Run `npm run build:web` first; set
 `PLAYWRIGHT_BROWSERS_PATH` as above and `SHOTS_DIR=<folder>` to save screenshots. 
 
-**Against the real gateway:** `npm run test:e2e:cloud:real` (`playwright.cloud-real.config.ts`, `e2e-cloud/real-gateway.spec.ts`) starts `clipkit-cloud` and real
-`clipkit-server` workers (`cargo build -p clipkit-cloud -p clipkit-server` first; `CARGO_TARGET_DIR` names where they are) with `CLIPKIT_SIGNUPS=invite` and the
-test fakes for the model and speech. Two browser contexts: A signs up with the invite code, uploads `_e2e-fixtures/probe.mp4` (or `CLOUD_E2E_VIDEO`), makes
-clips and sees the video; B sees an empty list and gets no answer from `/api/file` for A's path; sign-out ends the session. `CLOUD_E2E_DATA` is the data folder
-(wiped at the start).
+**Against the real gateway, end to end:** `npm run test:e2e:full` runs the self-hosted suite and then `playwright.full.config.ts` (`e2e-full/`). It builds the web
+UI and `clipkit-cloud` + `clipkit-server` (`E2E_SKIP_BUILD=1` skips that), copies the binaries to a scratch folder and starts the REAL gateway on 127.0.0.1:47880 with
+real ffmpeg, `CLIPKIT_FAKE_SPEECH=1` and the real Anthropic provider pointed (`CLIPKIT_ANTHROPIC_BASE_URL`) at `e2e-full/fake-anthropic.mjs` on 47881, a local
+stand-in for the API (nothing leaves the machine; `GET /_stats` shows what it was asked). Seven serial tests: sign up with an invite (100 credits), upload a 2 minute
+video, the estimate on the button, live progress, clips; Settings, Credits history that adds up; open a clip, chat, change the style, export, download and check the
+mp4 with ffprobe; a second user sees nothing of the first; credits taken to zero with `clipkit-cloud credits grant` refuse a job in plain words; sign out and in. Set
+`FULL_REUSE=1` to use a stack already running, `E2E_KEEP=1` to keep the scratch folder. The self-hosted path (token gate, upload, find clips, export, download) is in
+`e2e/`.

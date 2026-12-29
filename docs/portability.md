@@ -36,10 +36,9 @@ Status words: **done** (written and tested on a Mac and, for Linux, compiled and
 | 9 | **Machine facts**: `sysctl`, `system_profiler`, `ObjC NSProcessInfo.thermalState`, `sysctl kern.memorystatus_vm_pressure_level` | `machine.rs`, `perf.rs` | Off a Mac: cores from `available_parallelism`, memory and CPU name from `/proc`, no thermal state, no memory-pressure reading. "Videos made at once: Auto" then goes by memory (2 at 32 GB or more). | done (Linux); Windows reports cores only |
 | 10 | **`ps -axo pid=,ppid=,rss=,pcpu=`** for the load sampler | `perf.rs` | Works with procps on Linux (the Docker image installs it). Not on Windows: the sampler gets nothing and the app runs without load stats. | done on Linux |
 | 11 | **`/usr/bin/open -R`** (show the report in Finder), **`open -a Terminal`** (sign-in terminal) | `report.rs`, `setup.rs` | Report: saved, not shown. Terminal: a message with the command to run yourself. | done |
-| 12 | **launchd** service for the autopilot, `/Applications/Clipkit.app`, `plutil`, `pbcopy` | `crates/autopilot/src/service.rs`, `main.rs`; `apps/web/src-tauri/src/about.rs` | The autopilot crate compiles on Linux but its service installer is launchd only; on a server the web app runs it. | **Mac only** (the autopilot as a service); other lane for the Tauri shell |
-| 13 | **Tauri shell** (`apps/web/src-tauri`: `/usr/bin/open`, `pbcopy`, Keychain calls through the engine) | `apps/web/src-tauri/src/*.rs` | Being replaced by the web server. Not touched here. | **owed** (web-server lane) |
-| 14 | **Caption drawing** (Node + `@napi-rs/canvas` native module, the `darwin-arm64` build) | `apps/web/scripts/bundle-captions.mjs` | The Docker image bundles the same program with the `linux-x64-gnu` / `linux-arm64-gnu` canvas module from `npm ci`. | done in the image; not run end to end here |
-| 15 | **whisper.cpp** built with Metal | `apps/web/scripts/tools.json` | Built for the CPU in the Docker image from the same pinned source (`v1.9.5`). Cloud speech (Deepgram) works with a key. | done in the image |
+| 12 | **launchd** service for the autopilot, `plutil`, `pbcopy` | `crates/autopilot/src/service.rs`, `main.rs` | The autopilot crate compiles on Linux but its service installer is launchd only; on a server the web app runs it. | **Mac only** (the autopilot as a service) |
+| 14 | **Caption drawing** (Node + `@napi-rs/canvas` native module, the `darwin-arm64` build) | `packages/captions` and the Dockerfile | The Docker image bundles the same program with the `linux-x64-gnu` / `linux-arm64-gnu` canvas module from `npm ci`. | done in the image; not run end to end here |
+| 15 | **whisper.cpp** built with Metal | the Dockerfile | Built for the CPU in the Docker image from the same pinned source (`v1.9.5`). Cloud speech (Deepgram) works with a key. | done in the image |
 | 16 | **Fonts and sounds** | bundled in the repo | Nothing system-installed is used for captions. | n/a |
 
 ## Face and person finding
@@ -143,8 +142,8 @@ Run on this Mac (Colima, so an **aarch64** Linux; x86_64 was not built):
 
 A whole video was made into clips through the web API in the Docker image (aarch64, Debian 13): upload, whisper.cpp speech-to-text, the offline picker, previews,
 captions drawn by Node + `@napi-rs/canvas`, export with a face-centred crop on a blurred background, and the MODNet person cut-out with an outline. Stills were
-checked by eye. `cargo test --workspace` (without the Tauri shell) passes in Docker (`docker/tests.Dockerfile`). Details, timings and limits: `docs/self-host.md`.
-Fixed on the way: the web stage of the image (it read `app.json` and three engine data files), the Linux test container (`--init`, the Tauri shell excluded),
+checked by eye. `cargo test --workspace` passes in Docker (`docker/tests.Dockerfile`). Details, timings and limits: `docs/self-host.md`.
+Fixed on the way: the web stage of the image (it read `app.json` and three engine data files), the Linux test container (`--init`),
 the load sampler's `ps` line in the log, an empty `CLIPKIT_TOKEN` read as a token.
 
 ## What has not been checked

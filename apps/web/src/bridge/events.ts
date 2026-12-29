@@ -83,5 +83,15 @@ export function createEventHub(url: string, options: HubOptions = {}) {
     };
   }
 
-  return { listen };
+  /** Opens the stream again at once (the person signed in or out, so the old stream belongs to someone else, or was refused): no waiting out a back-off. */
+  function reconnect() {
+    clearTimeout(retry);
+    retry = undefined;
+    failures = 0;
+    source?.close();
+    source = null;
+    if (count() > 0) open();
+  }
+
+  return { listen, reconnect };
 }

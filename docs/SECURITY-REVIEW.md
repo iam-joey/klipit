@@ -1,5 +1,7 @@
 # Security review
 
+> Historical: this review is of the Mac desktop app, which is gone (git tag `last-desktop`). The Tauri shell items no longer apply; the web server paths (`/api/file` roots, the token and sign-in gates) are covered in `docs/web-api.md` and `docs/cloud-foundation.md`.
+
 An attacker's-eye review of the Mac app at commit `81ff6cf`, done overnight on 2026-11-24. Threat model: a weird link, title,
 channel, description, transcript, caption word, dropped file name or hook title from the model; a tampered download or update;
 a page loaded in the window; another process or user on the Mac. Each real problem below was fixed at its root with a

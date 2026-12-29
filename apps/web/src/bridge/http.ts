@@ -1,7 +1,7 @@
 import { askPath } from "../lib/askPath";
 import { fileUrl } from "../lib/platform";
 import { toProblem } from "../lib/problem";
-import { handleUnauthorized, unauthorizedProblem } from "../lib/auth";
+import { handleUnauthorized, onAuthChange, unauthorizedProblem } from "../lib/auth";
 import { authHeaders } from "../lib/token";
 import { chooseAndUpload, listenForDrops } from "../lib/upload";
 import { commandMethods, type Ask } from "./commands";
@@ -86,6 +86,8 @@ export function openOrOffer(url: string) {
 /** The Bridge for the web app: the engine's commands over `POST /api/cmd/<name>`, events over one shared server-sent stream, files by `/api/file`. */
 export function createHttpBridge(options: HubOptions = {}): Bridge {
   const hub = createEventHub("/api/events", options);
+  // A stream opened for one account (or refused before anyone signed in) is not the next one's: open it again when who is signed in changes.
+  onAuthChange(() => hub.reconnect());
   const subscribe = <T,>(name: string) => (listener: (message: T) => void) => Promise.resolve(hub.listen(name, listener));
   // The server cannot open a browser, so it asks the page to (the Facebook login for Instagram and Boost).
   if (options.create || typeof EventSource !== "undefined") hub.listen("web", (message: { type?: string; url?: string }) => {

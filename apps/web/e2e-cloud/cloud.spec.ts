@@ -82,7 +82,9 @@ test("signed in: Home, account menu, trimmed screens, queue state, sign out, exp
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(`${CLOUD}/settings`);
   await expect(page.getByText("Swear words")).toBeVisible();
-  for (const hidden of ["Speech model", "Thinking model", "Export folder", "Where things are kept", "Checklist", "Videos made at the same time"]) await expect(page.getByText(hidden, { exact: true })).toHaveCount(0);
+  for (const hidden of ["Speech model", "Export folder", "Where things are kept", "Checklist", "Videos made at the same time"]) await expect(page.getByText(hidden, { exact: true })).toHaveCount(0);
+  // The person picks the model that finds clips (the operator's keys are behind it).
+  await expect(page.getByLabel("Thinking model")).toBeVisible();
   await shot(page, "settings");
   // The account menu.
   await page.getByRole("button", { name: /me@example.com/ }).click();
@@ -94,6 +96,14 @@ test("signed in: Home, account menu, trimmed screens, queue state, sign out, exp
   // Signed out for real: the cookie is gone and the page stays on the sign-in page after a reload.
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("Posted opens in Cloud with nothing posted yet, with no error", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Posted" }).click();
+  await expect(page.getByRole("heading", { name: "Posted", level: 1 })).toBeVisible();
+  await expect(page.getByText("Nothing has been posted yet.")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("an /api answer of 401 sends the page back to sign-in", async ({ page, context }) => {
