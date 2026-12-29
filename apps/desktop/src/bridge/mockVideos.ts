@@ -9,7 +9,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "listClips" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
+  "choices" | "guessType" | "estimateJob" | "findClips" | "listVideos" | "openVideo" | "listClips" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -459,6 +459,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
 
   return {
     choices: async () => CHOICES,
+    estimateJob: async () => ({ usd: 0, credits: 0, minutes: null, approximate: false }),
     guessType: async (input) => (/game|play|stream|elden|minecraft|fortnite|gta/i.test(input) ? "gaming" : "podcast"),
     async findClips(options) {
       if (!options.input.trim()) throw toProblem(problemOf("bad_input", "There is no video link yet.", "Paste a video link, or choose a video file."));

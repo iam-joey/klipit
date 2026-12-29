@@ -1,4 +1,4 @@
-//! The gateway's routes: `/auth/*`, `/api/*` (proxied), `/internal/slot*` (for the workers), `/health`, and the UI.
+//! The gateway's routes: `/auth/*`, `/api/credits`, `/api/*` (proxied), `/internal/slot*` and `/internal/credits/*` (for the workers), `/health`, and the UI.
 
 // A refusal is a whole `Response`, which is what the handlers return, so the `Err` side of these small helpers is large on purpose.
 #![allow(clippy::result_large_err)]
@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::auth::{self, SignupRefusal, Signups};
+use crate::credits::Refusal;
 use crate::db::User;
 use crate::proxy::Via;
 use crate::slots::Answer;
@@ -47,6 +48,10 @@ pub fn router(app: App) -> Router {
         .route("/auth/me", get(me))
         .route("/internal/slot", post(slot))
         .route("/internal/slot/release", post(slot_release))
+        .route("/internal/credits/hold", post(credits_hold))
+        .route("/internal/credits/charge", post(credits_charge))
+        .route("/internal/credits/release", post(credits_release))
+        .route("/api/credits", get(credits))
         .route("/api/{*rest}", any(api))
         // Facebook's way back from the Instagram login: the browser comes with its session cookie, and the worker finishes the login.
         .route("/instagram/callback", get(api))
@@ -181,7 +186,13 @@ async fn signup(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAdd
         return problem(StatusCode::INTERNAL_SERVER_ERROR, "unexpected", "Could not make the account. Try again.");
     };
     match app.db.create_user(&email, &hash, now()) {
-        Ok(Some(id)) => start_session(&app, &headers, &User { id, email, password_hash: hash, disabled: false }),
+        Ok(Some(id)) => {
+            let gift = app.config.credits.signup;
+            if gift > 0 && app.db.credit_grant(id, gift, "signup", None, now()).is_err() {
+                tracing::error!(user_id = id, "could not give the sign-up credits");
+            }
+            start_session(&app, &headers, &User { id, email, password_hash: hash, disabled: false })
+        }
         Ok(None) => problem(StatusCode::CONFLICT, "bad_input", "There is an account with that email already. Sign in instead."),
         Err(_) => problem(StatusCode::INTERNAL_SERVER_ERROR, "unexpected", "Could not make the account. Try again."),
     }
@@ -310,4 +321,95 @@ async fn slot_release(State(app): State<App>, ConnectInfo(peer): ConnectInfo<Soc
         return problem(StatusCode::BAD_REQUEST, "bad_input", "Send {\"job_id\": ...}.");
     };
     Json(json!({ "released": app.slots.release(&(user, job)) })).into_response()
+}
+
+// ---- credits ----
+
+fn refusal(refusal: Refusal) -> Response {
+    let (status, body) = match refusal {
+        Refusal::OutOfCredits { balance, needed } => (StatusCode::PAYMENT_REQUIRED, json!({ "code": "out_of_credits", "message": "Out of credits.", "balance": balance, "needed": needed })),
+        Refusal::DailyCap { spent, cap } => (StatusCode::PAYMENT_REQUIRED, json!({ "code": "daily_cap", "message": "The daily limit of credits is used up.", "spent": spent, "cap": cap })),
+    };
+    (status, Json(body)).into_response()
+}
+
+fn database_error() -> Response {
+    problem(StatusCode::INTERNAL_SERVER_ERROR, "unexpected", "The credits could not be read. Try again.")
+}
+
+/// `GET /api/credits`: the balance, what jobs hold, and the last 50 lines. Served here, not by the worker.
+async fn credits(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(user) = current_user(&app, &headers) else { return not_signed_in() };
+    let read = || -> rusqlite::Result<Value> {
+        let history: Vec<Value> = app.db.credit_history(user.id, 50)?.iter().map(crate::credits::Entry::to_json).collect();
+        Ok(json!({ "balance": app.db.credit_balance(user.id)?, "held": app.db.credit_held(user.id)?, "daily_cap": app.config.credits.daily_cap, "history": history }))
+    };
+    read().map_or_else(|_| database_error(), |body| Json(body).into_response())
+}
+
+#[derive(Deserialize)]
+struct HoldRequest {
+    job_id: Value,
+    /// Credits.
+    estimate: i64,
+}
+
+#[derive(Deserialize)]
+struct ChargeRequest {
+    job_id: Value,
+    kind: String,
+    cost_usd: f64,
+    #[serde(default)]
+    detail: Value,
+}
+
+fn job_text(value: &Value) -> Option<String> {
+    job_key(&SlotRequest { job_id: value.clone() })
+}
+
+async fn credits_hold(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
+    let user = match worker_caller(&app, &headers, peer) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some((job, estimate)) = read::<HoldRequest>(&body).ok().and_then(|request| Some((job_text(&request.job_id)?, request.estimate))).filter(|(_, estimate)| *estimate >= 0) else {
+        return problem(StatusCode::BAD_REQUEST, "bad_input", "Send {\"job_id\": ..., \"estimate\": credits}.");
+    };
+    match app.db.credit_hold(user, &job, estimate, app.config.credits.daily_cap, now()) {
+        Ok(Ok(held)) => Json(json!({ "held": held })).into_response(),
+        Ok(Err(why)) => refusal(why),
+        Err(_) => database_error(),
+    }
+}
+
+async fn credits_charge(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
+    let user = match worker_caller(&app, &headers, peer) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some((job, request)) = read::<ChargeRequest>(&body).ok().and_then(|request| Some((job_text(&request.job_id)?, request))).filter(|(_, request)| crate::credits::CHARGE_KINDS.contains(&request.kind.as_str()) && request.cost_usd.is_finite() && request.cost_usd >= 0.0) else {
+        return problem(StatusCode::BAD_REQUEST, "bad_input", "Send {\"job_id\": ..., \"kind\": \"ai\"|\"speech\"|\"render\"|\"storage\", \"cost_usd\": n}.");
+    };
+    let credits = &app.config.credits;
+    match app.db.credit_charge(user, &job, &request.kind, request.cost_usd, credits.margin, &request.detail, credits.daily_cap, now()) {
+        Ok(charged) => match charged.stop {
+            None => Json(json!({ "balance": charged.balance })).into_response(),
+            Some(why) => refusal(why),
+        },
+        Err(_) => database_error(),
+    }
+}
+
+async fn credits_release(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
+    let user = match worker_caller(&app, &headers, peer) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(job) = read::<SlotRequest>(&body).ok().and_then(|request| job_key(&request)) else {
+        return problem(StatusCode::BAD_REQUEST, "bad_input", "Send {\"job_id\": ...}.");
+    };
+    match app.db.credit_release(user, &job) {
+        Ok(released) => Json(json!({ "released": released })).into_response(),
+        Err(_) => database_error(),
+    }
 }

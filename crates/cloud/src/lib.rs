@@ -2,6 +2,7 @@
 //! The design is in `docs/cloud-foundation.md`.
 
 pub mod auth;
+pub mod credits;
 pub mod db;
 pub mod proxy;
 pub mod routes;
@@ -38,6 +39,8 @@ pub struct Config {
     /// The environment the workers get.
     pub worker_env: Vec<(String, String)>,
     pub worker_start_timeout: Duration,
+    /// Credits: the sign-up gift, the margin and the daily cap.
+    pub credits: credits::CreditsConfig,
 }
 
 pub struct Gateway {
@@ -100,6 +103,7 @@ impl Gateway {
                 if purged.elapsed() > Duration::from_secs(3600) {
                     purged = std::time::Instant::now();
                     let _ = gateway.db.delete_expired_sessions(routes::now());
+                    let _ = gateway.db.credit_prune(routes::now() - 7 * 24 * 3600);
                 }
             }
         });

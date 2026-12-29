@@ -157,6 +157,7 @@ All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase
 | `delete_old_videos` | `days`: `u32` | `Freed` |
 | `delete_video` | `key`: `String` | `Freed` |
 | `download_model` | `id`: `String` | `()` |
+| `estimate_job` | `options`: `FindOptions` | `Estimate` |
 | `export_clips` | `key`: `String`, `ids`: `Vec<String>`, `size`: `String` | `JobView` |
 | `export_place` | `key`: `String` | `ExportPlace` |
 | `find_clips` | `options`: `FindOptions` | `JobView` |

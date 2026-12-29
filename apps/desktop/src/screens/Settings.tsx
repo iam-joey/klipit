@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption, ThisMac, VideosAtOnce } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { chatChoice, chatModelLine, modelLine } from "../lib/cost";
-import { has } from "../lib/cloud";
+import { has, isCloud } from "../lib/cloud";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Reveal } from "../ui/web";
@@ -10,6 +10,7 @@ import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
 import { InstagramCard } from "./InstagramCard";
 import { BoostLimitCard } from "./posted/BoostLimitCard";
+import { CreditsCard } from "./CreditsCard";
 import { StorageCard } from "./StorageCard";
 import { UsageCard } from "./Usage";
 import { musicEnabled } from "../lib/flags";
@@ -233,6 +234,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
         </span>
       </div>
       {problem ? <ErrorNotice problem={problem} /> : null}
+
+      {isCloud() ? <CreditsCard /> : null}
 
       <Card>
         {has("aiSetup") ? (

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Choices, ContentType, JobView, Problem, VideoSummary } from "../bridge/types";
 import { useBridge } from "../context";
+import { isCloud } from "../lib/cloud";
+import { creditsText, refreshCredits, useCreditsView } from "../lib/credits";
 import { buildOptions, emptyForm, kindOf, rememberFind, type FindForm } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { APP_NAME } from "../lib/steps";
@@ -50,6 +52,26 @@ export function Home({ onOpen, startKind = null }: { onOpen: (target: ResultsTar
     return () => clearTimeout(wait);
   }, [bridge, form.input]);
 
+  // Cloud: what the job would cost, on the button. Looked up a moment after the person stops typing, since it may ask the site how long the video is.
+  const cloud = isCloud();
+  const [estimate, setEstimate] = useState<{ credits: number; approximate: boolean } | null>(null);
+  const credits = useCreditsView();
+  const outOfCredits = cloud && credits !== null && credits.balance <= 0;
+  const built = buildOptions(form);
+  const optionsKey = "options" in built ? JSON.stringify(built.options) : null;
+  useEffect(() => {
+    if (!cloud || optionsKey === null || !looksLikeVideo(form.input)) return setEstimate(null);
+    let current = true;
+    const wait = setTimeout(
+      () => void bridge.estimateJob(JSON.parse(optionsKey)).then((got) => current && setEstimate(got.credits > 0 ? { credits: got.credits, approximate: got.approximate } : null), () => current && setEstimate(null)),
+      500,
+    );
+    return () => {
+      current = false;
+      clearTimeout(wait);
+    };
+  }, [bridge, cloud, optionsKey, form.input]);
+
   async function find() {
     const built = buildOptions(form);
     if ("problem" in built) return setProblem(built.problem);
@@ -62,6 +84,7 @@ export function Home({ onOpen, startKind = null }: { onOpen: (target: ResultsTar
     } catch (thrown) {
       setProblem(toProblem(thrown));
     } finally {
+      void refreshCredits();
       setBusy(false);
     }
   }
@@ -135,9 +158,10 @@ export function Home({ onOpen, startKind = null }: { onOpen: (target: ResultsTar
           {more ? <MoreOptions form={form} set={set} choices={choices} /> : null}
           {problem ? <ProblemPanel problem={problem} /> : null}
           <div className="row">
-            <Button variant="primary" large busy={busy} disabled={!form.input.trim()} onClick={() => void find()}>
-              Find clips
+            <Button variant="primary" large busy={busy} disabled={!form.input.trim() || outOfCredits} onClick={() => void find()}>
+              Find clips{estimate ? ` · ${estimate.approximate ? "about " : "~"}${creditsText(estimate.credits)}` : ""}
             </Button>
+            {outOfCredits ? <span className="muted small" role="status">You are out of credits. Your finished clips are still here.</span> : null}
           </div>
         </div>
       </Card>

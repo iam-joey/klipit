@@ -442,6 +442,19 @@ pub fn peek_title(input: &str) -> Option<String> {
     .filter(|title| !title.trim().is_empty())
 }
 
+/// How long a video is, in seconds, without bringing it in: a file's own length, the length of a video already fetched, or else what the site says.
+pub fn peek_duration(input: &str) -> Option<f64> {
+    match parse_source(input).ok()? {
+        Source::File(path) => media::probe(&path).ok().map(|probe| probe.duration),
+        Source::Link(url) => links()
+            .get(&url)
+            .and_then(|key| load(&paths::videos_dir().join(key)))
+            .map(|manifest| manifest.info.duration)
+            .or_else(|| downloader_for(&url).info(&url).ok().map(|info| info.duration)),
+    }
+    .filter(|seconds| *seconds > 0.0)
+}
+
 fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     let meta = path.metadata()?;
     let stamp = meta

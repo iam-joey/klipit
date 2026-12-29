@@ -77,8 +77,13 @@ impl ApiChat {
         let mut shown = 0usize;
         let mut usage = Usage::default();
         let mut cost = 0.0;
+        // In Cloud a message is paid for in credits: an empty account cannot send one, and one that runs out mid-answer stops.
+        let credits = crate::credits::begin_turn()?;
         let outcome = (|| -> Result<()> {
             for round_number in 0..MOST_ROUNDS {
+                if let Some(problem) = credits.as_ref().and_then(crate::credits::Turn::stopped) {
+                    return Err(problem.into());
+                }
                 if cancel.load(Ordering::Relaxed) {
                     record.stopped = true;
                     return Ok(());

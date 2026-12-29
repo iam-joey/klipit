@@ -192,6 +192,50 @@ job ends for any reason (done, failed, cancelled), and also to leave the line wh
 While a worker holds a slot it is not stopped as idle. A worker with a running job that holds no slot (a light one) is not known to
 the gateway: only open requests (the event stream counts) and held slots keep a worker alive.
 
+## Credits
+
+The design is in `cloud-ai-and-credits.md` (part 2). **1 credit = 1 US cent of what the user is charged**; the user is charged what we were charged times
+`CLIPKIT_CREDIT_MARGIN` (default `3`). The gateway owns all the money (`cloud.db`: `credit_ledger`, an append-only list whose `delta`s add up to the
+balance, and `credit_holds`, one row per job with what it holds, what it has used in dollars and the credits charged so far). Workers only ask. Nothing
+here runs unless `CLIPKIT_MODE=cloud` and `CLIPKIT_GATEWAY_URL` is set; self-hosted and desktop never charge, hold or show credits.
+
+Operator settings (the gateway's): `CLIPKIT_SIGNUP_CREDITS` (100), `CLIPKIT_CREDIT_MARGIN` (3; the gateway hands it to its workers, which use it to
+estimate), `CLIPKIT_DAILY_CREDIT_CAP` (credits one user may spend in 24 hours; unset: no cap). Worker setting: `CLIPKIT_RENDER_COST_PER_MIN` (0.002 US
+dollars per minute of finished clip). Until payments exist: `clipkit-cloud --data <dir> credits grant <email> <n> [--note "..."]` (a negative `n` takes
+credits away) and `credits show <email>` (balance, what is held, the last 10 lines); neither needs the gateway to be running.
+
+**`GET /api/credits`** (browser, signed in; served by the gateway, not proxied): `{"balance": n, "held": n, "daily_cap": n|null, "history": [{"id", "delta",
+"kind", "job_id", "detail", "created_at"} ...last 50, newest first]}`. `kind` is `signup`, `grant`, `ai`, `speech`, `render` or `storage`. A new account is
+given `CLIPKIT_SIGNUP_CREDITS` (kind `signup`) when it is made.
+
+The **internal API** follows the Slot API's rules: `POST`, JSON body, `Authorization: Bearer <CLIPKIT_TOKEN>`, loopback only, refused (`404`) behind a
+proxy header, `401` for a token that is not a running worker's. `job_id` is the worker's id of the job (string or number).
+
+- **`POST /internal/credits/hold`** `{"job_id", "estimate": <credits>}`: sets the estimate aside. `200 {"held": n}`; asking again for the same job replaces its
+  hold. `402 {"code": "out_of_credits", "balance", "needed"}` when the balance less what the user's other jobs still hold is below the estimate, or
+  `402 {"code": "daily_cap", "spent", "cap"}` when the hold would pass the daily cap. The worker refuses the job with `out_of_credits`.
+- **`POST /internal/credits/charge`** `{"job_id", "kind": "ai"|"speech"|"render"|"storage", "cost_usd": <what we were charged>, "detail": {...}}`: `200 {"balance"}`.
+  The job's dollars add up; the job has been charged `ceil(dollars x margin x 100)` credits in all (at least 1 once it used anything), and each call adds only
+  the difference, so fractions of a credit carry within a job and a ledger line is written when a whole credit is crossed. The ledger is always debited (the
+  money is spent). `402` (same bodies) when the job has used more than it held and the balance, less other jobs' holds, is below zero, or when the user is
+  past the daily cap: the worker stops the job like a cancel, keeps what is finished, and the job ends `failed` with the problem `out_of_credits`. A job may
+  use more than it held while the balance covers it (the hold never grows). A charge with no hold is allowed (chat, strays: job `other`).
+  `400` for an unknown `kind` or a negative or missing `cost_usd`.
+- **`POST /internal/credits/release`** `{"job_id"}`: `200 {"released": true|false}`. The job ended (done, failed, cancelled): what it held and did not use is free.
+
+The worker side is `crates/engine/src/credits.rs`: `hold` in `Runner::submit` (so a refused job never starts and `submit` answers the problem), `register`/`enter`
+in `run_job` (the job's switch and which job a thread works for; `parallel` carries it to its threads), `end` in `finish`. Charges: `prices::report_usage` calls
+`credits::on_usage` for every AI request that reports a `Usage` (a usage with no `cost_usd` is charged at Sonnet 5.5's rate; one `included_in_plan` is free),
+`speech::transcribe` charges a cloud service by the minute of sound (`prices::speech_cost`), `export::render` charges each finished clip. A charge the gateway
+could not receive is kept and goes with the next one. The `estimate_job` command (`options: FindOptions` -> `{usd, credits, minutes, approximate}`; `credits`
+is 0 outside Cloud) looks the video's length up (a file is probed, a link asked of the site; unknown is taken as 30 minutes and `approximate` is true) and
+prices the chosen model's tokens per minute, the speech and the renders. The per-minute figures are hand-set constants, not measured.
+
+UI (Cloud only): the sidebar shows the balance ("Out of credits" at 0 or less; it links to Settings), the Find button reads "Find clips · ~12 credits" and is
+off at 0, and Settings has a Credits card with the history.
+
+Chat messages: each message is a small job of its own (`chat-<pid>-<n>` in the history). It holds 2 credits before it is sent (an empty account cannot chat), every request is charged to it, and a `402` stops the message before its next request.
+
 ## Running the gateway
 
 ```

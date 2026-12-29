@@ -301,6 +301,10 @@ pub fn transcribe(
     let mut heard = model.hear(&audio, language, &mut |done| {
         on_progress(done * FIRST_LISTEN)
     })?;
+    // Clipkit Cloud: a cloud speech service is charged to the user's credits by the minute of sound.
+    if let (Some(seconds), Some(service)) = (seconds, services::find(model.id())) {
+        crate::credits::charge_speech(service.label, seconds / 60.0);
+    }
     if language.is_none() {
         heard = hear_again_if_hindi(model, &audio, heard, seconds);
         // Heard as English, Hindi said somewhere the few listens did not reach is still left out: listen to where talk has no words

@@ -87,6 +87,7 @@ pub fn run() {
             commands::save_my_style,
             commands::clear_my_style,
             commands::guess_type,
+            commands::estimate_job,
             commands::find_clips,
             commands::list_videos,
             commands::open_video,

@@ -256,6 +256,7 @@ pub fn render(
         let _ = std::fs::remove_file(&partial);
     })?;
     paths::finish(inputs.out)?;
+    crate::credits::charge_render(report.seconds);
     Ok(Rendered {
         took: started.elapsed(),
         report,

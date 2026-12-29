@@ -628,6 +628,11 @@ impl Runner {
             .and_then(|key| library.video(key).ok().flatten())
             .map(|video| video.title)
             .or_else(|| placeholder_title(&request));
+        // Clipkit Cloud: what the job is expected to cost is set aside first; an account that cannot cover it does not start one.
+        if let Err(problem) = crate::credits::hold(id, &request) {
+            let _ = library.set_job(id, JobState::Failed, None, Some(&problem));
+            return Err(problem.into());
+        }
         tracing::info!(id, video, request = request.for_log(), "job queued");
         self.enqueue(id, request.clone(), view);
         self.0.wake.notify_all();
@@ -999,6 +1004,9 @@ impl Runner {
             .checked_sub(earlier)
             .unwrap_or_else(Instant::now);
         tracing::info!(request = request.for_log(), line = stage.name(), "job started");
+        // What the job uses from here on is charged to it, and an account that runs dry stops it (see `credits`).
+        let _credits = crate::credits::enter(id);
+        crate::credits::register(id, cancel);
         let library = match Library::open() {
             Ok(library) => library,
             Err(error) => return self.finish(id, request, Err(error), None, began),
@@ -1132,6 +1140,12 @@ impl Runner {
             })
             .or_else(|| request.video().map(str::to_string));
         let problem = result.err().map(|error| Problem::of(&error));
+        // A job stopped because the account ran out of credits says so, and keeps what was finished like any other that ends early.
+        let problem = match problem {
+            Some(stopped) if stopped.code == Code::Cancelled => Some(crate::credits::stopped(id).unwrap_or(stopped)),
+            other => other,
+        };
+        crate::credits::end(id);
         let state = match &problem {
             None => JobState::Done,
             Some(problem) if problem.code == Code::Cancelled => JobState::Cancelled,
@@ -3243,6 +3257,53 @@ mod tests {
             let asked = gateway.seen.lock().unwrap().clone();
             assert_eq!(asked.iter().filter(|call| call.starts_with("/internal/slot/release")).count(), 1, "{asked:?}");
             assert!(asked.iter().all(|call| call.contains(&format!("\"job_id\":{}", job.id))));
+            std::env::remove_var("CLIPKIT_GATEWAY_URL");
+        });
+    }
+
+    #[test]
+    fn with_credits_a_job_is_held_charged_and_stopped_with_its_finished_work_when_the_account_runs_out() {
+        with_home("runner-credits", || {
+            at_once(VideosAtOnce::One);
+            // The gateway holds and releases, and refuses the second charge.
+            let gateway = crate::slot::tests::fake(|path, _| match path {
+                "/internal/slot" => (200, r#"{"granted":true}"#),
+                "/internal/credits/charge" => (402, r#"{"code":"out_of_credits","balance":-2,"needed":30}"#),
+                _ => (200, "{}"),
+            });
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            std::env::set_var("CLIPKIT_GATEWAY_URL", &gateway.address);
+            let (_, sink) = collect();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(|_, _, stage, cancel| {
+                    // One AI request in the make line, then on to the next step, which the stop interrupts.
+                    if stage == Stage::Make {
+                        crate::credits::charge("ai", 0.05, serde_json::json!({}));
+                        cancel.check()?;
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            let job = runner.submit(find("https://a.example/1")).unwrap();
+            wait_until("it to end", || ended(&runner, job.id));
+            let ended = runner.job(job.id).unwrap();
+            assert_eq!(ended.state, JobState::Failed);
+            assert_eq!(ended.problem.as_ref().map(|problem| problem.code), Some(Code::OutOfCredits));
+            let asked = gateway.seen.lock().unwrap().clone();
+            let id = format!("\"job_id\":{}", job.id);
+            assert!(asked.iter().any(|call| call.starts_with("/internal/credits/hold") && call.contains(&id)), "{asked:?}");
+            assert!(asked.iter().any(|call| call.starts_with("/internal/credits/charge") && call.contains("\"job_id\":\"")), "{asked:?}");
+            assert_eq!(asked.iter().filter(|call| call.starts_with("/internal/credits/release") && call.contains(&id)).count(), 1, "{asked:?}");
+
+            // An account that cannot hold the estimate does not start a job at all.
+            let refusing = crate::slot::tests::fake(|_, _| (402, r#"{"code":"out_of_credits","balance":0,"needed":9}"#));
+            std::env::set_var("CLIPKIT_GATEWAY_URL", &refusing.address);
+            let refused = runner.submit(find("https://a.example/2")).unwrap_err();
+            assert_eq!(Problem::of(&refused).code, Code::OutOfCredits);
+            assert!(runner.line().is_empty());
+            std::env::remove_var("CLIPKIT_MODE");
             std::env::remove_var("CLIPKIT_GATEWAY_URL");
         });
     }
