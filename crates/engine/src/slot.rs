@@ -28,8 +28,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Where the gateway is and who this worker is to it.
 #[derive(Debug, Clone)]
 pub struct Gateway {
-    url: String,
-    token: Option<String>,
+    pub(crate) url: String,
+    pub(crate) token: Option<String>,
 }
 
 /// The gateway named by `CLIPKIT_GATEWAY_URL`, with this worker's `CLIPKIT_TOKEN`. None: no limit.

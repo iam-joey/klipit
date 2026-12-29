@@ -278,6 +278,12 @@ impl Core {
         blocking(move || Ok(guess::content_type(&input).to_string())).await
     }
 
+    /// What "Find clips" would cost in credits (Clipkit Cloud; `credits` is 0 everywhere else), shown on the button. Looks the video's length up,
+    /// so not on the caller's thread.
+    pub async fn estimate_job(&self, options: FindOptions) -> Reply<clipkit_engine::credits::Estimate> {
+        blocking(move || Ok(clipkit_engine::credits::estimate(&Request::Find(options)))).await
+    }
+
     /// "Find clips". Returns at once; the job reports with events.
     pub async fn find_clips(&self, mut options: FindOptions) -> Reply<JobView> {
         if let Some(subtitles) = options.subtitles.as_deref().filter(|path| !path.trim().is_empty()) {

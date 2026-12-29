@@ -161,6 +161,8 @@ thread_local! {
 /// A provider says what its request just used. It is read by whoever called the provider, on the same thread (see
 /// [`last_usage`]): the providers' common signature returns only the reply.
 pub fn report_usage(usage: Usage) {
+    // Clipkit Cloud: what a request used is charged to the user's credits as it is reported (nothing happens anywhere else).
+    crate::credits::on_usage(&usage);
     LAST.with(|last| *last.borrow_mut() = Some(usage));
 }
 

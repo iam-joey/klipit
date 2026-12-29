@@ -13,10 +13,13 @@ pub fn map_parallel<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn
 /// `work` with each item that thread takes.
 pub fn map_parallel_with<T: Sync, R: Send, S>(items: &[T], workers: usize, init: impl Fn() -> S + Sync, work: impl Fn(&mut S, &T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
+    // The threads work for the job the caller works for (what they use is charged to it, see `credits`).
+    let job = crate::credits::current();
     let mut made: Vec<(usize, R)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers.max(1).min(items.len()))
             .map(|_| {
                 scope.spawn(|| {
+                    let _credits = crate::credits::enter_as(job.clone());
                     let mut state = init();
                     let mut mine = Vec::new();
                     loop {

@@ -30,6 +30,7 @@ export function commandMethods(ask: Ask): CommandMethods {
     showInFinder: (path) => ask("show_in_finder", { path }),
     choices: () => ask("choices"),
     guessType: (input) => ask("guess_type", { input }),
+    estimateJob: (options) => ask("estimate_job", { options }),
     findClips: (options) => ask("find_clips", { options }),
     listVideos: () => ask("list_videos"),
     openVideo: (key) => ask("open_video", { key }),

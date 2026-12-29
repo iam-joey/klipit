@@ -34,6 +34,28 @@ const MIGRATIONS: &[&str] = &["
         expires_at INTEGER NOT NULL
     );
     CREATE INDEX sessions_user ON sessions(user_id);
+", "
+    -- 1 credit = 1 US cent of what the user is charged. Balance = sum of delta.
+    CREATE TABLE credit_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        delta INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        job_id TEXT,
+        detail_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX credit_ledger_user ON credit_ledger(user_id, id);
+    -- One row per job that holds or is charged: what is held, what the job has used (US dollars at cost) and how many credits that has been charged so far.
+    CREATE TABLE credit_holds (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        job_id TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        used_usd REAL NOT NULL DEFAULT 0,
+        charged INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, job_id)
+    );
 "];
 
 impl Db {
@@ -55,7 +77,7 @@ impl Db {
         Ok(Db { conn: Mutex::new(conn) })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 

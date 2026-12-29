@@ -3,6 +3,7 @@ import { Link, Outlet, Route, Routes, useLocation, useNavigate } from "react-rou
 import type { Problem } from "./bridge/types";
 import { DownloadsProvider, OpenSettingsProvider, OpenSetupProvider, useBridge, useNavigation } from "./context";
 import { has, isCloud, noteServerMode } from "./lib/cloud";
+import { creditsText, useCredits } from "./lib/credits";
 import { needsSetup } from "./lib/needsSetup";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
@@ -32,9 +33,16 @@ const NAV: { to: string; label: string; icon: ReactNode; on: (path: string) => b
 
 const SETTINGS_ICON = icon(<><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" /></>);
 
-/** Where Cloud will show what is left of the person's credits. Nothing yet (there is nothing to count); the place is kept so the sidebar does not move when it arrives. */
+/** Cloud: what is left of the person's credits, above the account. Out of credits says so. */
 function Credits() {
-  return null;
+  const view = useCredits();
+  if (!view) return null;
+  const out = view.balance <= 0;
+  return (
+    <Link to={`${paths.settings}#credits`} className={`credits-badge${out ? " out" : ""}`} title={view.held > 0 ? `${creditsText(view.held)} set aside for videos being made` : "Your credits"}>
+      {out ? "Out of credits" : creditsText(view.balance)}
+    </Link>
+  );
 }
 
 /** The brand, the pages, and at the bottom the account (Cloud: credits to come, then the menu with Settings and Sign out) or Settings alone. */

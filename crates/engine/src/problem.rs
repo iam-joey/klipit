@@ -42,6 +42,8 @@ pub enum Code {
     KeyRefused,
     /// The account behind the key has run out of credit.
     NoCredit,
+    /// Clipkit Cloud: the user's own credits ran out (or the day's limit was reached).
+    OutOfCredits,
     /// The service is turning requests away for now: too many, or a usage limit.
     Busy,
     TookTooLong,

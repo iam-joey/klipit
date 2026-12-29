@@ -15,6 +15,7 @@ pub mod ty {
     pub use clipkit_engine::chat::claude::Availability;
     pub use clipkit_engine::clips::Rect;
     pub use clipkit_engine::costs::UsageReport;
+    pub use clipkit_engine::credits::Estimate;
     pub use clipkit_engine::health::Health;
     pub use clipkit_engine::library::VideoSummary;
     pub use clipkit_engine::machine::ThisMac;
@@ -94,6 +95,7 @@ macro_rules! command_table {
             save_my_style(choice: $crate::ty::StyleChoice) -> $crate::ty::StyleChoice;
             clear_my_style() -> ();
             guess_type(input: String) -> String;
+            estimate_job(options: $crate::ty::FindOptions) -> $crate::ty::Estimate;
             find_clips(options: $crate::ty::FindOptions) -> $crate::ty::JobView;
             list_videos() -> Vec<$crate::ty::VideoSummary>;
             open_video(key: String) -> $crate::ty::Results;

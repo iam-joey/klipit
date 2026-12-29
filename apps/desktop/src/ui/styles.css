@@ -3003,3 +3003,41 @@ kbd {
   padding: 4px 6px 8px;
   overflow-wrap: anywhere;
 }
+
+/* ---- Clipkit Cloud: credits ---- */
+.credits-badge {
+  margin-top: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--card, rgba(127, 127, 127, 0.12));
+  text-decoration: none;
+}
+
+.credits-badge + .account {
+  margin-top: 0;
+}
+
+.credits-badge.out {
+  color: #b42318;
+}
+
+.credit-history {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.credit-history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.credit-history .minus {
+  color: var(--text-3);
+}

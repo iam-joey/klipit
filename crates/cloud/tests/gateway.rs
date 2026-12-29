@@ -58,6 +58,7 @@ fn base_config(dir: &std::path::Path, server_bin: PathBuf) -> Config {
         slot_poll: Duration::from_secs(1),
         worker_env: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default()), ("DEEPGRAM_API_KEY".into(), "operator-key".into())],
         worker_start_timeout: Duration::from_secs(30),
+        credits: Default::default(),
     }
 }
 
@@ -445,6 +446,68 @@ async fn only_a_worker_from_this_machine_may_ask_for_slots_and_a_dead_workers_sl
     let status = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("C is granted once A's slot is freed").unwrap();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h.gateway.slots.held_by(1), 0);
+}
+
+// ---- credits ----
+
+impl Harness {
+    async fn credit(&self, token: &str, what: &str, body: Value) -> (StatusCode, Value) {
+        let auth = format!("Bearer {token}");
+        self.call(Method::POST, &format!("/internal/credits/{what}"), None, &[("authorization", auth.as_str())], Body::from(body.to_string())).await.json().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_user_has_the_gift_and_a_job_holds_is_charged_and_releases_and_the_ledger_adds_up() {
+    let h = start_with(|config| config.credits.signup = 50).await;
+    let a = h.signup("a@example.com").await;
+    let token = h.whoami(&a).await["token"].as_str().unwrap().to_string();
+    let (status, body) = h.get("/api/credits", Some(&a)).await.json().await;
+    assert_eq!((status, body["balance"].clone(), body["held"].clone()), (StatusCode::OK, json!(50), json!(0)));
+    assert_eq!(h.get("/api/credits", None).await.status, StatusCode::UNAUTHORIZED);
+
+    // More than the balance cannot be held; less can.
+    let (status, body) = h.credit(&token, "hold", json!({ "job_id": 3, "estimate": 80 })).await;
+    assert_eq!((status, body["code"].clone(), body["balance"].clone(), body["needed"].clone()), (StatusCode::PAYMENT_REQUIRED, json!("out_of_credits"), json!(50), json!(80)));
+    assert_eq!(h.credit(&token, "hold", json!({ "job_id": 3, "estimate": 30 })).await, (StatusCode::OK, json!({ "held": 30 })));
+    assert_eq!(h.get("/api/credits", Some(&a)).await.json().await.1["held"], 30);
+
+    // $0.05 at the default margin of 3 is 15 credits; $0.01 more is 18 in all.
+    assert_eq!(h.credit(&token, "charge", json!({ "job_id": "3", "kind": "ai", "cost_usd": 0.05, "detail": { "model": "Sonnet 5.5" } })).await, (StatusCode::OK, json!({ "balance": 35 })));
+    assert_eq!(h.credit(&token, "charge", json!({ "job_id": 3, "kind": "render", "cost_usd": 0.01 })).await.1["balance"], 32);
+    assert_eq!(h.credit(&token, "release", json!({ "job_id": 3 })).await, (StatusCode::OK, json!({ "released": true })));
+    let (_, body) = h.get("/api/credits", Some(&a)).await.json().await;
+    assert_eq!((body["balance"].clone(), body["held"].clone()), (json!(32), json!(0)));
+    let history = body["history"].as_array().unwrap();
+    assert_eq!(history.iter().map(|line| line["delta"].as_i64().unwrap()).sum::<i64>(), 32, "the lines add up to the balance");
+    assert_eq!((history[0]["kind"].clone(), history[0]["job_id"].clone()), (json!("render"), json!("3")));
+
+    // Over the hold with nothing left: told to stop, and charged all the same.
+    assert_eq!(h.credit(&token, "hold", json!({ "job_id": 4, "estimate": 5 })).await.0, StatusCode::OK);
+    let (status, body) = h.credit(&token, "charge", json!({ "job_id": 4, "kind": "ai", "cost_usd": 0.2 })).await;
+    assert_eq!((status, body["code"].clone()), (StatusCode::PAYMENT_REQUIRED, json!("out_of_credits")));
+    assert_eq!(h.get("/api/credits", Some(&a)).await.json().await.1["balance"], 32 - 60);
+    assert_eq!(h.credit(&token, "hold", json!({ "job_id": 5, "estimate": 1 })).await.0, StatusCode::PAYMENT_REQUIRED, "no credits, no new job");
+
+    // Bad input, and nobody but a worker.
+    assert_eq!(h.credit(&token, "charge", json!({ "job_id": 4, "kind": "tea", "cost_usd": 1.0 })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(h.credit(&token, "charge", json!({ "job_id": 4, "kind": "ai", "cost_usd": -1.0 })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(h.credit("made-up", "hold", json!({ "job_id": 1, "estimate": 1 })).await.0, StatusCode::UNAUTHORIZED);
+    let auth = format!("Bearer {token}");
+    let proxied = h.call(Method::POST, "/internal/credits/hold", None, &[("authorization", &auth), ("x-forwarded-for", "8.8.8.8")], Body::from("{\"job_id\":1,\"estimate\":1}")).await;
+    assert_eq!(proxied.status, StatusCode::NOT_FOUND);
+    assert_eq!(h.call(Method::POST, "/internal/credits/hold", Some(&a), &[], Body::from("{\"job_id\":1,\"estimate\":1}")).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_daily_cap_refuses_a_hold_that_would_pass_it() {
+    let h = start_with(|config| config.credits.daily_cap = Some(40)).await;
+    let a = h.signup("a@example.com").await;
+    let token = h.whoami(&a).await["token"].as_str().unwrap().to_string();
+    assert_eq!(h.credit(&token, "charge", json!({ "job_id": 1, "kind": "ai", "cost_usd": 0.1 })).await.0, StatusCode::OK);
+    let (status, body) = h.credit(&token, "hold", json!({ "job_id": 2, "estimate": 11 })).await;
+    assert_eq!((status, body["code"].clone(), body["cap"].clone()), (StatusCode::PAYMENT_REQUIRED, json!("daily_cap"), json!(40)));
+    assert_eq!(h.credit(&token, "hold", json!({ "job_id": 2, "estimate": 10 })).await.0, StatusCode::OK);
 }
 
 // ---- the real server ----

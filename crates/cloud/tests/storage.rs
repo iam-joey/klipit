@@ -219,6 +219,7 @@ async fn videos_live_in_the_bucket_come_back_for_the_next_job_are_served_by_redi
         .map(|(name, value)| (name.to_string(), value))
         .collect(),
         worker_start_timeout: Duration::from_secs(60),
+        credits: Default::default(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

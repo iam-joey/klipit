@@ -15,6 +15,18 @@ export interface Problem {
   detail: string | null;
 }
 
+/** What a job is expected to cost (crates/engine/src/credits.rs). */
+export interface JobEstimate {
+  /** What it costs the service, in US dollars. */
+  usd: number;
+  /** What the person is charged: 1 credit is 1 US cent of that. 0 when credits are not in force. */
+  credits: number;
+  /** The video's length, when it could be found out. */
+  minutes: number | null;
+  /** The length could not be told and was assumed. */
+  approximate: boolean;
+}
+
 export interface AppInfo {
   home: string;
   models_folder: string;
@@ -1300,6 +1312,8 @@ export interface Bridge {
   choices(): Promise<Choices>;
   /** The app's guess for the Podcast / Gaming switch, from the link or file. */
   guessType(input: string): Promise<ContentType>;
+  /** What "Find clips" would cost, for the button: `credits` is 0 outside Clipkit Cloud (nothing is shown then). Looks the video's length up. */
+  estimateJob(options: FindOptions): Promise<JobEstimate>;
   /** "Find clips": returns at once; the job reports with `job` events. A video already being made is refused. */
   findClips(options: FindOptions): Promise<JobView>;
   /** Every past video, newest first. */
