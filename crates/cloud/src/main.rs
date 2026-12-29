@@ -128,7 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         credits: clipkit_cloud::credits::CreditsConfig { signup: args.signup_credits, margin: args.credit_margin, daily_cap: args.daily_credit_cap.filter(|cap| *cap > 0) },
     };
     if !config.ui.join("index.html").is_file() {
-        eprintln!("Note: {} has no index.html. Build the web UI (npm run build:web in apps/desktop) or pass --ui <folder>.", config.ui.display());
+        eprintln!("Note: {} has no index.html. Build the web UI (npm run build:web in apps/web) or pass --ui <folder>.", config.ui.display());
     }
     if config.signups == Signups::Invite && config.invite_codes.is_empty() {
         eprintln!("Note: sign-ups need an invite code and CLIPKIT_INVITE_CODES is empty, so nobody can sign up.");

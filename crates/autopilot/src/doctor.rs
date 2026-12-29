@@ -61,7 +61,7 @@ pub fn run(home: &std::path::Path, config: &Config, store: &Store, secrets: &Sec
     for name in ["ffmpeg", "ffprobe", "node", "yt-dlp"] {
         match clipkit_engine::tools::find(name) {
             Some(path) => report.line(Mark::Good, format!("{name}: {}", path.display())),
-            None => report.line(Mark::Bad, format!("{name} not found. Install the Clipkit app, or set CLIPKIT_RESOURCES to its Resources folder")),
+            None => report.line(Mark::Bad, format!("{name} not found. Set CLIPKIT_RESOURCES to the folder that holds the `tools` folder, or put the program on the PATH")),
         }
     }
     if clipkit_engine::tools::find("whisper-cli").is_none() {
@@ -76,12 +76,7 @@ pub fn run(home: &std::path::Path, config: &Config, store: &Store, secrets: &Sec
     match sources.iter().find(|source| source.ready) {
         Some(source) => report.line(Mark::Good, format!("speech to text ready: {}", source.label)),
         None => {
-            let app_models = clipkit_engine::paths::user_home().join("Library/Application Support/Clipkit/models/speech");
-            let hint = if app_models.is_dir() {
-                format!(" (the Clipkit app has models: you can share them with: ln -s \"{}\" \"{}\")", app_models.display(), clipkit_engine::paths::speech_models_dir().display())
-            } else {
-                " (save a Deepgram key with `clipkit keys set deepgram`, or download a model with `clipkit models download <id>`)".to_string()
-            };
+            let hint = " (save a Deepgram key with `clipkit keys set deepgram`, or download a model with `clipkit models download <id>`)".to_string();
             report.line(Mark::Bad, format!("no speech to text is ready{hint}"));
         }
     }

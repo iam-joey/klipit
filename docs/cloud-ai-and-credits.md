@@ -1,6 +1,6 @@
 # Clipkit Cloud: AI gateway and credits
 
-Two pieces, built side by side on top of `cloud-foundation.md`. Self-hosted Clipkit and the desktop app behave exactly as
+Two pieces, built side by side on top of `cloud-foundation.md`. Self-hosted Clipkit behaves exactly as
 today when `CLIPKIT_MODE` is not `cloud` (Claude Code, Codex and `providers.json` keep working; no credits anywhere).
 
 ## 1. AI gateway (branch `ai-gateway`): our own API keys, any model
@@ -55,7 +55,7 @@ user is charged. Rounded up to whole credits per job, never below 1 for a job th
 - **Hard limits:** `CLIPKIT_DAILY_CREDIT_CAP` per user (default off), and a job never holds more than its estimate × 2 without
   asking again.
 - **UI:** balance in the header (cloud only), cost estimate on the start button ("Find clips · ~12 credits"), an
-  "Out of credits" state, Settings → Credits with history. Nothing of this in self-hosted or desktop.
+  "Out of credits" state, Settings → Credits with history. Nothing of this in self-hosted.
 
 ## Seam between the two
 
@@ -69,4 +69,4 @@ seam; `prices.rs` gets new prices from `ai-gateway` only.
   editor, no Claude Code on the machine.
 - A new user starts with 100 credits; a job shows its estimate, holds, charges per request, releases; the ledger adds up;
   a user with 0 credits cannot start a job; a job that runs out stops cleanly with parts kept.
-- Self-hosted and desktop: all existing tests pass, nothing changes.
+- Self-hosted: all existing tests pass, nothing changes.

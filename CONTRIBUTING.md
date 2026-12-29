@@ -10,12 +10,12 @@ Thanks for wanting to help. Clipkit is early software, so small, focused changes
 
 ## Setting up
 
-You need Rust (stable), a recent Node.js, and, for the Mac app, macOS on Apple silicon with the Xcode command line tools. See the README for the commands.
+You need Rust (stable), a recent Node.js and ffmpeg. See the README for the commands.
 
 ```sh
 cargo test --workspace                       # the engine and the Rust crates
 cd packages/captions && npm install && npm test
-cd apps/desktop && npm install && npx tsc --noEmit && npx vitest run
+cd apps/web && npm install && npx tsc --noEmit && npx vitest run
 ```
 
 Tests do not need an internet connection, an API key or a real video. Please keep it that way: a test that needs one should be marked `#[ignore]` and say why.

@@ -3,14 +3,13 @@ Clipkit: third-party notices (draft)
 
 Clipkit is free software under the GNU Affero General Public License version 3 or any later version (see LICENSE).
 It uses and, in some builds, ships the following. Full detail and the reasoning are in docs/oss/third-party.md.
-The Mac app shows its own, longer list on its Licences page (apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt).
+The web app shows its own, longer list on its Licences page (crates/engine/notices/THIRD_PARTY_NOTICES.txt).
 
 Programs Clipkit runs as separate programs (not linked into it)
 ---------------------------------------------------------------
 FFmpeg and ffprobe        GPL-3.0 (a GPL build with libx264 and libx265). https://ffmpeg.org
                           Source: https://ffmpeg.org/releases/ . x264: https://code.videolan.org/videolan/x264
-                          The Mac app bundles a static build by Martin Riedl (https://ffmpeg.martin-riedl.de); a Docker
-                          image uses the distribution's ffmpeg package. You may ask for the source of the exact build you received.
+                          The Docker images use the distribution's ffmpeg package. You may ask for the source of the exact build you received.
 whisper.cpp and ggml      MIT. Copyright (c) 2023-2026 The ggml authors. https://github.com/ggml-org/whisper.cpp
 yt-dlp                    Unlicense (public domain); the standalone build also contains Python (PSF licence) and other libraries.
                           https://github.com/yt-dlp/yt-dlp

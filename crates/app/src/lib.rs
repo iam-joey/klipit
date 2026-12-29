@@ -1,6 +1,6 @@
 //! The app core: what the screens ask of Clipkit, with no window in it.
 //!
-//! The desktop shell (`apps/desktop/src-tauri`) and the web server (`crates/server`) are both thin wrappers around [`Core`]: each
+//! The desktop shell (`apps/web/src-tauri`) and the web server (`crates/server`) are both thin wrappers around [`Core`]: each
 //! command is a method of it (`commands.rs`, `instagram.rs`, `boost.rs`, `chat.rs`, `about.rs`, `logs.rs`), and the list of
 //! them, with their arguments and answers, is written once in [`command_table`]. Everything that takes time reports back through
 //! the [`Events`] the shell gives: the desktop emits them to its window, the server sends them to every browser.
@@ -29,7 +29,7 @@ pub use clipkit_instagram as instagram_api;
 pub use commands::AppInfo;
 pub use events::{Browser, Events, Host, CHANNEL as ENGINE_CHANNEL, CHAT_CHANNEL};
 pub use instagram::PostRequest;
-pub use table::{ty, DESKTOP_ONLY};
+pub use table::ty;
 
 /// What every command answers with when it fails: the engine's [`Problem`], as it is.
 pub type Reply<T> = Result<T, Problem>;

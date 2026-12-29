@@ -111,7 +111,7 @@ needs a sign-in (age, private, members) cannot be fetched this way: download it 
 - Text on screen is not found on Linux (Apple Vision only): the gaming template's "avoid on-screen text" step is skipped.
 - Face and person finding use open networks (YuNet, MODNet); the person matte is rougher at hair and with a second person at the edge than Apple's on a Mac (see `docs/portability.md`).
 - No hardware encoding: x264 on the CPU.
-- The Mac-only features are absent: Claude Code / Codex sign-in, the Mac's folders (use upload and download), app updates (use `clipkit update`), music folders and the song edits (the public build has no songs).
+- Not in the web app: signing in to Claude Code / Codex from the browser (use an API key, or sign in in a terminal on the server), the server's own folders as pickers (use upload and download), app updates (use `clipkit update`), music folders and the song edits (the public build has no songs).
 - Instagram posting needs a public HTTPS address for the Facebook login to come back to (`CLIPKIT_PUBLIC_URL`, see `docs/web-api.md`).
 - Windows install script: not tested.
 
@@ -120,7 +120,7 @@ needs a sign-in (age, private, members) cannot be fetched this way: download it 
 ```sh
 docker build -f docker/Dockerfile -t clipkit:local .
 docker build -f docker/tests.Dockerfile -t clipkit-tests .
-docker run --rm --init -v "$PWD":/src -v clipkit-test-target:/target clipkit-tests     # cargo test --workspace, without the Tauri shell
+docker run --rm --init -v "$PWD":/src -v clipkit-test-target:/target clipkit-tests     # cargo test --workspace
 docker volume rm clipkit-test-target                                            # it holds several GB
 ```
 

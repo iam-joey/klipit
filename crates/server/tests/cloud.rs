@@ -95,9 +95,6 @@ async fn in_the_cloud_paths_stay_in_the_home_and_the_operators_setup_is_refused_
     refused(call(&backend, "restyle", json!({ "key": "k", "options": { "studio": { "bgImage": format!("{out}/logo.png") } } })).await, "a background outside (restyle)");
     refused(call(&backend, "save_my_style", json!({ "choice": { "logo": format!("{out}/logo.png") } })).await, "a logo outside (my style)");
     refused(call(&backend, "instagram_post", json!({ "request": { "video_key": "k", "clip_id": "c", "title": "t", "accounts": [], "caption": "", "cover": format!("{out}/logo.png"), "share_to_feed": true, "post_at": null } })).await, "a cover outside");
-    // `save_cover` is not a web command, but the core method (the desktop's) refuses too.
-    let save = refused(core.save_cover("k".into(), "c".into(), format!("{out}/cover.png").into()).await.map(|()| Value::Null), "saving a cover to a folder");
-    assert!(save.message.contains("Clipkit Cloud"), "{save:?}");
 
     // the operator's AI and speech
     for (name, args) in [

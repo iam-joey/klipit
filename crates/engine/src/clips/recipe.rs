@@ -940,7 +940,7 @@ impl Recipe {
 
     /// Whether the look is drawn with the clip's matte (`crate::matte`: which pixels are the speaker): the speaker has a line round them, or the captions
     /// are on and go behind the speaker. The one place that says so: a look that needs the matte is added here (and to `drawsWithMatte` in
-    /// `apps/desktop/src/lib/studio.ts`, which the guard file holds to this).
+    /// `apps/web/src/lib/studio.ts`, which the guard file holds to this).
     pub fn draws_with_matte(&self) -> bool {
         self.cutout.is_some() || (!self.captions.off && self.captions.place == Some(CaptionPlace::Behind))
     }

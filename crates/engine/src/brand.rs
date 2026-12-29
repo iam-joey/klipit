@@ -2,7 +2,7 @@
 //!
 //! "Clipkit" is a working name. The display name, the bundle id and the name of the folders on the Mac
 //! (Application Support, Movies) all come from that one file, and the app's window title and bundle are made from it
-//! too (`apps/desktop/scripts/sync-name.mjs`), so renaming is a one-line change there.
+//! too (`apps/web/scripts/sync-name.mjs`), so renaming is a one-line change there.
 
 use std::sync::OnceLock;
 

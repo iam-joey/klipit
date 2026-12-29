@@ -1,13 +1,13 @@
 # Clipkit web API
 
 `clipkit-server` runs the Clipkit engine as an HTTP server and serves the web UI, so a browser is the whole app. The API is
-the desktop app's own commands over HTTP: the same names, the same arguments, the same answers and the same errors.
+the app's commands over HTTP: one `POST` per command, with its arguments as JSON and the same errors everywhere.
 
 ## Running it
 
 ```sh
-npm run build:web          # in apps/desktop: builds the browser UI into apps/desktop/dist-web
-cargo run -p clipkit-server -- --ui apps/desktop/dist-web
+npm run build:web          # in apps/web: builds the browser UI into apps/web/dist-web
+cargo run -p clipkit-server -- --ui apps/web/dist-web
 # Clipkit is at http://127.0.0.1:47820/
 ```
 
@@ -15,7 +15,7 @@ cargo run -p clipkit-server -- --ui apps/desktop/dist-web
 |---|---|---|---|
 | `--host` | `CLIPKIT_HOST` | `127.0.0.1` | Address to listen on. Anything but this machine needs a token. |
 | `--port` | `CLIPKIT_PORT` | `47820` | |
-| `--ui <dir>` | `CLIPKIT_UI` | `ui` beside the program, else `apps/desktop/dist-web` | The built web UI. A missing folder is a warning, the API still runs. |
+| `--ui <dir>` | `CLIPKIT_UI` | `ui` beside the program, else `apps/web/dist-web` | The built web UI. A missing folder is a warning, the API still runs. |
 | `--token` | `CLIPKIT_TOKEN` | none | See Security. |
 | `--public-url` | `CLIPKIT_PUBLIC_URL` | none | Where the server is reached from outside. See Instagram login. |
 | `--cors-origin <origin>` | | none | A page of another site that may call the API from the browser. Repeatable. Off by default. |
@@ -35,31 +35,31 @@ Everything the app keeps (settings, videos, uploads) is in the engine's home fol
 
 ### `POST /api/cmd/{name}`
 
-`{name}` is the exact Tauri command name. The body is the JSON object the UI passes to `invoke(name, args)`, with camelCase keys as Tauri takes them (snake_case is accepted too); no body is `{}`.
+`{name}` is the command's name (the table below). The body is the JSON object of its arguments, with camelCase keys (snake_case is accepted too); no body is `{}`.
 
 - Success: `200`, the command's return value as JSON (`null` for a command that returns nothing).
-- Failure: the same `Problem` JSON the Tauri command rejects with, `{ code, message, fix, subject, detail }` (see `crates/engine/src/problem.rs` for the codes), with a status that fits: `400` bad input, `404` not found / no such command, `409` busy or cancelled, `502` an outside service failed, `504` took too long, `500` anything else. A command that is not available in the web app answers `501`.
+- Failure: the `Problem` JSON, `{ code, message, fix, subject, detail }` (see `crates/engine/src/problem.rs` for the codes), with a status that fits: `400` bad input, `404` not found / no such command, `409` busy or cancelled, `502` an outside service failed, `504` took too long, `500` anything else.
 - A wrong or missing argument is `400` with code `bad_input`.
 
-Commands that take time return at once with a job and report with events (below), as on the desktop.
+Commands that take time return at once with a job and report with events (below).
 
 ### `GET /api/events`
 
-Server-Sent Events. Every event the desktop emits to its window is sent as `event: <name>` / `data: <the same JSON>`. Names:
+Server-Sent Events. Every event the engine emits is sent as `event: <name>` / `data: <the same JSON>`. Names:
 
 | Event | Payload |
 |---|---|
-| `engine` | Job, clip, transcript, camera, download and Instagram events (`{ "type": ..., ... }`), as the desktop's `engine` channel. |
-| `chat` | The chat editor's messages (`started`, `event`, `done`, `failed`), as the desktop's `chat` channel. |
+| `engine` | Job, clip, transcript, camera, download and Instagram events (`{ "type": ..., ... }`). |
+| `chat` | The chat editor's messages (`started`, `event`, `done`, `failed`). |
 | `web` | Web app only: `{ "type": "open_url", "url": "https://..." }`: the server wants the person's browser to open this page (the Facebook login). Open it in a new tab. |
 
-The desktop's `update` events (the app's own updater) are not sent. A keep-alive comment (`: ping`) comes every 15 seconds. A listener that falls far behind misses events: ask the commands again (`job_line`, `get_job`) after reconnecting.
+A keep-alive comment (`: ping`) comes every 15 seconds. A listener that falls far behind misses events: ask the commands again (`job_line`, `get_job`) after reconnecting.
 
 ### `GET /api/file?path=<absolute path>[&download=1]`
 
-Streams a file the app made: videos with HTTP `Range` (`206`, `Content-Range`, `Accept-Ranges: bytes`) so that seeking works, pictures and sound. Replaces the desktop's asset protocol (`convertFileSrc`). With `download=1` it sends `Content-Disposition: attachment; filename=<basename>`.
+Streams a file the app made: videos with HTTP `Range` (`206`, `Content-Range`, `Accept-Ranges: bytes`) so that seeking works, pictures and sound. With `download=1` it sends `Content-Disposition: attachment; filename=<basename>`.
 
-Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, ogg, flac, jpg, png, webp, gif) inside the app's folders are served: each video's work folder (`videos`), the studio's pictures (`art`, `pictures`), the uploads folder, and the export folders (the one in Settings, and the default movies folder). The path must be absolute, with no `..`; links are resolved first, so one that leads outside does not get through. Anything else is `404` with a `Problem`.
+Only files of a known kind (mp4, m4v, mov, webm, mkv, avi, mp3, m4a, aac, wav, ogg, flac, jpg, png, webp, gif) inside the app's folders are served: each video's work folder (`videos`), the studio's pictures (`art`, `pictures`), the uploads folder, the export folders (the one in Settings, and the default movies folder), and the `reports` folder (the zip `send_report` makes, the only zip served). The path must be absolute, with no `..`; links are resolved first, so one that leads outside does not get through. Anything else is `404` with a `Problem`.
 
 **With object storage** (`CLIPKIT_STORAGE=s3`, see `cloud-foundation.md`, "Storage"): for a file the bucket holds (and that is not newer on the disk), the answer is instead `302 Found` with `Location` set to a presigned link to the bucket (good for `CLIPKIT_URL_TTL` seconds, 1 hour by default; with `download=1` it carries the `Content-Disposition` name) and `Cache-Control: no-store`. `<video>`, `<img>` and links follow it as they are; `Range` requests then go straight to the bucket. The path is checked as above first, so a path outside the caller's home is `404` and never gets a link. Files not in the bucket are streamed as described. The bucket needs a CORS rule that allows `GET` (and the `Range` header) from the app's address only if a page fetches a file with `fetch()`; plain `<video src>` and `<img src>` need none.
 
@@ -77,7 +77,7 @@ The built web UI (`--ui`), with `index.html` for any address that is not a file 
 
 ### The app's pages
 
-The web UI has real addresses (react-router, `apps/desktop/src/routes.ts` and `App.tsx`). The desktop app's window keeps them after a `#` (`#/videos/abc`) because its own asset protocol has no fallback to the index; a browser gets plain paths.
+The web UI has real addresses (react-router, `apps/web/src/routes.ts` and `App.tsx`).
 
 | Address | Page |
 |---|---|
@@ -112,7 +112,7 @@ Set by the Clipkit Cloud gateway on every worker it starts (`docs/cloud-foundati
 
 ## Instagram login
 
-Facebook Login only accepts an `https` address to send the browser back to (plain `http` only for `localhost`). In the server the way back is a route of the server itself, `GET /instagram/callback`, which finishes the login in the same process: it checks `state` against the login that waits, hands over the code (or Facebook's "cancelled"), waits for the code to be swapped and the accounts found, and shows a small page, "Instagram is connected" or "Instagram was not connected" and why. The page also says so to the tab that has Clipkit open (`BroadcastChannel("clipkit-instagram")`, message `{type:"instagram-login", ok}`), and the Settings screen looks at the accounts again. The route needs no token (Facebook's redirect carries none); `state` is its secret. There is no second listener on 47813 in the server (the desktop app keeps its own).
+Facebook Login only accepts an `https` address to send the browser back to (plain `http` only for `localhost`). In the server the way back is a route of the server itself, `GET /instagram/callback`, which finishes the login in the same process: it checks `state` against the login that waits, hands over the code (or Facebook's "cancelled"), waits for the code to be swapped and the accounts found, and shows a small page, "Instagram is connected" or "Instagram was not connected" and why. The page also says so to the tab that has Clipkit open (`BroadcastChannel("clipkit-instagram")`, message `{type:"instagram-login", ok}`), and the Settings screen looks at the accounts again. The route needs no token (Facebook's redirect carries none); `state` is its secret.
 
 The address Facebook is sent back to (`redirect_url` in `instagram_status`, which is what goes into the Meta app's "Valid OAuth Redirect URIs") is, in this order:
 
@@ -129,7 +129,7 @@ Instagram's files (accounts, post queue, stats, boosts) are in the data folder. 
 <!-- commands:begin (made by crates/server/tests/docs.rs; do not edit by hand) -->
 ### Commands
 
-All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase` or `snake_case`); a type written `Option<T>` may be left out. Types are the Rust types of the app core (`crates/app`, `crates/engine`, `crates/instagram`); they serialize exactly as the desktop app's commands do.
+All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase` or `snake_case`); a type written `Option<T>` may be left out. Types are the Rust types of the app core (`crates/app`, `crates/engine`, `crates/instagram`); they serialize as JSON.
 
 | Command | Arguments | Returns |
 |---|---|---|
@@ -229,22 +229,4 @@ All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase
 | `this_mac` | none | `ThisMac` |
 | `transcript_text` | `key`: `String` | `String` |
 | `usage_report` | none | `UsageReport` |
-
-### Not available in the web app
-
-These answer `501` with the problem "This is not available in the web app." (11 commands).
-
-| Command | Why |
-|---|---|
-| `allow_picture` | lets the desktop window open one picture file; the web app serves pictures from its own folders (upload one with `/api/upload`) |
-| `check_for_update` | the desktop app's own updater |
-| `copy_text` | the Mac's clipboard; the browser has its own (`navigator.clipboard`) |
-| `install_update` | the desktop app's own updater |
-| `open_logs_folder` | opens Finder; use `recent_logs` or `send_report` |
-| `open_sign_in` | opens Terminal on the Mac; sign in to the thinking model on the machine the server runs on |
-| `open_url` | opens the Mac's browser; the browser opens links itself |
-| `save_cover` | writes to a path chosen in a native save dialog; use `make_cover` and download the picture from `/api/file?...&download=1` |
-| `show_in_finder` | opens Finder |
-| `ui_probe_report` | the desktop window's test probe |
-| `update_status` | the desktop app's own updater |
 <!-- commands:end -->

@@ -310,20 +310,6 @@ pub fn make_cover(key: &str, id: &str) -> Result<PathBuf> {
     cover::ensure(&paths::home(), &folder, &intake::open(&folder)?, &clip)
 }
 
-/// Copies the cover of a clip to `dest`, which a person chose in a save dialog. Only a picture file is written.
-pub fn save_cover(key: &str, id: &str, dest: &Path) -> Result<()> {
-    let is_picture = dest
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg"));
-    if !is_picture || dest.is_dir() {
-        return Err(Problem::new(Code::BadInput, "A cover is saved as a .jpg file.").fix("Choose a file name that ends in .jpg.").into());
-    }
-    let made = make_cover(key, id)?;
-    std::fs::copy(made, dest)?;
-    Ok(())
-}
-
 fn layout_of(clip: &ClipFile) -> String {
     let mut names: Vec<&str> = clip.parts.iter().map(|part| part.layout.as_str()).collect();
     names.dedup();

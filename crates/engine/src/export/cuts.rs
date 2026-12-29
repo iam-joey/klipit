@@ -151,7 +151,7 @@ pub fn over_all(kind: Cuts, cuts: &[i64], frame: Frame) -> Option<String> {
 }
 
 /// How far the slide has left to go on the frame `after` the cut (0 for its first frame), as a share of the height: the filter's expression worked out in
-/// Rust, for the tests here to hold the filter to. The window's copy (`cutMoveAt` in `apps/desktop/src/lib/studioFrame.ts`) has the same numbers in a test
+/// Rust, for the tests here to hold the filter to. The window's copy (`cutMoveAt` in `apps/web/src/lib/studioFrame.ts`) has the same numbers in a test
 /// of its own; where the cuts are is what the guard file ties the window to (`cutTimes` against `frames_of`).
 #[cfg(test)]
 pub fn slide_left(after: i64, fps: f64) -> f64 {

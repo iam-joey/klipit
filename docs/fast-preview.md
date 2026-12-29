@@ -1,6 +1,6 @@
 # Fast preview (the quick look)
 
-Branch `fastpreview`, from main 581bf74. Code: `crates/engine/src/preview/` (`mod.rs`, `pieces.rs`, `tests.rs`), plus small changes to the planner (`export/plan.rs`, `export/effects.rs`), the caption program (`packages/captions`), the sound mix (`sounds/mix.rs`) and the app (`apps/desktop`: one command, one bridge method).
+Branch `fastpreview`, from main 581bf74. Code: `crates/engine/src/preview/` (`mod.rs`, `pieces.rs`, `tests.rs`), plus small changes to the planner (`export/plan.rs`, `export/effects.rs`), the caption program (`packages/captions`), the sound mix (`sounds/mix.rs`) and the app (`apps/web`: one command, one bridge method).
 
 **Verdict.** (Measured before the merge with main; see the last sections for styles, music and the chat editor.) After an edit the person sees the updated clip in **0.5 to 1.0 s when the edit touches one stretch** (an effect, a sticker, a new title), **1.7 to 4.8 s when it touches the whole clip** (a look, a caption style) and 2 to 3 s for a cut, against 13 to 70 s before, on this Mac mini while other jobs kept its load average between 12 and 30 (see "Numbers"). A change of layout is the slowest (5 s for a 42 s podcast clip, 14 s for a 57 s 1080p60 gaming clip) because it changes the picture of every piece. The picture is the final video's picture at 540 x 960: 34 to 38 dB PSNR and SSIM 0.96 against the 1080p final video scaled down, same frames, same length, same loudness. The final video is still made only on export.
 

@@ -23,6 +23,11 @@ pub fn content_type(path: &Path) -> Option<&'static str> {
     clipkit_engine::objects::media_type(path)
 }
 
+/// What a download is called on the wire: the kinds a screen shows, and the zip of "Send report" (served for download only; it is not an upload kind).
+fn served_type(path: &Path) -> Option<&'static str> {
+    content_type(path).or_else(|| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")).then_some("application/zip"))
+}
+
 /// The real file for `requested`, when it is a file of a kind that is shown inside one of `roots`.
 pub fn resolve(requested: &str, roots: &[PathBuf]) -> Result<PathBuf, Problem> {
     let refuse = || Problem::new(Code::NotFound, "That file is not one the app shows.");
@@ -32,7 +37,7 @@ pub fn resolve(requested: &str, roots: &[PathBuf]) -> Result<PathBuf, Problem> {
     }
     // Links are followed before the check, so that one inside a folder that leads outside it does not get through.
     let real = path.canonicalize().map_err(|_| refuse())?;
-    if !real.is_file() || content_type(&real).is_none() {
+    if !real.is_file() || served_type(&real).is_none() {
         return Err(refuse());
     }
     // Cloud: whatever the folders are, nothing outside the person's own home folder is served.
@@ -52,7 +57,7 @@ pub fn resolve(requested: &str, roots: &[PathBuf]) -> Result<PathBuf, Problem> {
 /// path exists.
 fn resolve_stored(requested: &str, roots: &[PathBuf]) -> Option<PathBuf> {
     let path = Path::new(requested);
-    if requested.contains('\0') || !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) || content_type(path).is_none() {
+    if requested.contains('\0') || !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) || served_type(path).is_none() {
         return None;
     }
     let mut existing = path.to_path_buf();
@@ -150,7 +155,7 @@ fn redirect_response(url: &str) -> Response {
 async fn send(path: &Path, headers: &HeaderMap, download: bool) -> std::io::Result<Response> {
     let mut file = tokio::fs::File::open(path).await?;
     let len = file.metadata().await?.len();
-    let kind = content_type(path).unwrap_or("application/octet-stream");
+    let kind = served_type(path).unwrap_or("application/octet-stream");
     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(|value| parse_range(value, len));
     let mut response = Response::builder()
         .header(header::CONTENT_TYPE, kind)

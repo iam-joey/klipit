@@ -29,37 +29,35 @@ Scan results on the working tree (the checks the export script runs): no API key
 | `research/` (49 files) | The reel studies: scrapers and downloaders for other people's reels (`download.py`, `import_sheet.py`...), a vote sheet importer, the 1,188-line `studio/reference-reels.json` (115 Instagram creator pages, with links to their reels), picker evals that hard-code `/Users/joey/...`, and `songrec-lite` (GPL-3 code from SongRec talking to Shazam's private API, research only). None of it is product. |
 | `docs/research/` (5 files) | Internal research on AI harnesses, T3 Code, Instagram boost API. Planning notes, one names the founder's paths. |
 | `examples/` (4 files) | Clip files the prototype made from four test videos (other people's podcasts and streams). The engine's tests only mention the folder in comments. |
-| `docs/RELEASING.md` | The founder's Apple account steps, the private repository name and a plan for a separate releases repository. Write a public one when releases exist. |
-| `site/` | Download page that links to the private repository's releases. Rebuild once the public repository exists. |
 | `oss-exclude.txt`, `scripts/oss-*`, `docs/oss/audit.md` | The export tooling and this file; they name private paths. |
 
 ## Replace
 
 | Path | Problem | How |
 |---|---|---|
-| `app.json` (`website`), `apps/desktop/src-tauri/tauri.conf.json` (updater `endpoints`) | The private repository `iam-joey/klipit` (a GitHub username). The updater endpoint also decides where installed apps look for updates. | Export swaps in `CLIPKIT_PUBLIC_REPO` (`owner/name`). Without it the scan fails. **Owed by the founder:** the public repository name, and a decision whether the updater `pubkey` stays (it is public by nature, but updates are signed with the founder's key). |
-| `apps/desktop/src/bridge/mockVideos.ts`, `screens/results/ClipCard.test.tsx`, `crates/engine/src/results.rs` (test), `crates/engine/src/music/library.rs` (test ids) | Real commercial song and artist names used as sample data (Aloboi, Ravyn Lenae, Max Richter, ICEDMANE...) and the private track ids. | `scripts/oss-replace.txt` swaps them for "Sample Song One" and the like in the copy (tests were run on the copy and pass). Better long term: change the source (left alone here because `apps/desktop/src/bridge` is another lane's area). |
+| `app.json` (`website`) | The private repository `iam-joey/klipit` (a GitHub username). | Export swaps in `CLIPKIT_PUBLIC_REPO` (`owner/name`). Without it the scan fails. **Owed by the founder:** the public repository name. |
+| `apps/web/src/bridge/mockVideos.ts`, `screens/results/ClipCard.test.tsx`, `crates/engine/src/results.rs` (test), `crates/engine/src/music/library.rs` (test ids) | Real commercial song and artist names used as sample data (Aloboi, Ravyn Lenae, Max Richter, ICEDMANE...) and the private track ids. | `scripts/oss-replace.txt` swaps them for "Sample Song One" and the like in the copy (tests were run on the copy and pass). Better long term: change the source (left alone here because `apps/web/src/bridge` is another lane's area). |
 | `crates/engine/src/chat/fixtures/trim_trace.py` | Named `/Users/joey` in a string. | Fixed in source (any `/Users/<name>` becomes `/Users/someone`). |
 | `docs/autopilot.md` | `/Users/joey/clipkit/work/my-music`. | Fixed in source. |
 | `crates/engine/tests/fixtures/twitch_comments.json`, `kick_history.json` | Real chat messages and user names from public broadcasts (4 Twitch and 1 Kick commenter, 7 KB). Public data, but other people's. | **Owed:** anonymise (names, ids, text) and keep the shape; they are `include_str!`ed by the intake tests so they stay for now. Low risk. |
 | `packages/captions/test/fixtures/podcast.json`, `gaming.json` | Transcript words from a real podcast and a real stream, a few sentences each (third-party speech). | **Owed:** replace with written sample text. Low risk (short, test-only), but not ours. |
-| `apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt` | Listed the music beds. | Fixed in source. |
+| `crates/engine/notices/THIRD_PARTY_NOTICES.txt` | Listed the music beds. | Fixed in source. |
 
 ## Keep, but worth knowing
 
 | Path | Note |
 |---|---|
-| `crates/autopilot/`, `docs/autopilot.md` | A personal Telegram-to-Instagram helper ("not part of the Mac app"). No secrets in it (tokens are read from the Keychain; fake ones in tests are allow-listed). The founder decides whether it belongs in the public repository; it works without the music feature. |
+| `crates/autopilot/`, `docs/autopilot.md` | A personal Telegram-to-Instagram helper ("not part of the web app"). No secrets in it (tokens are read from the Keychain; fake ones in tests are allow-listed). The founder decides whether it belongs in the public repository; it works without the music feature. |
 | `crates/instagram/` | Meta Graph API client. Meta app id and secret are entered by the user and kept in the Keychain; none in the tree. |
 | `docs/chat-spike.md`, `docs/fast-preview.md`, `docs/SECURITY-REVIEW.md` | Developer notes with branch names and commit ids, nothing private. `SECURITY.md` links the review. |
 | `models/*.onnx` | Face models, licences in `models/` (see third-party.md). |
 | `prototype/` | The Python prototype the engine was ported from, reference only, no private data. |
-| `apps/desktop/src/bridge/servedCatalog.json`, `servedGaming.json`, `lib/studioGuard.json` | Generated copies of the Style Studio catalog. They contain the word "music" (the Music step) only. |
+| `apps/web/src/bridge/servedCatalog.json`, `servedGaming.json`, `lib/studioGuard.json` | Generated copies of the Style Studio catalog. They contain the word "music" (the Music step) only. |
 | `.gitignore` | Mentions `music-test/` and `*.private.m4a` (private test songs). Harmless; ignore rules for files nobody else has. |
 
 ## Music out of the public build
 
-The feature is `private-music` in `crates/engine` (default **off**; `apps/desktop/src-tauri` and `crates/autopilot` forward it). The UI flag is `VITE_CLIPKIT_MUSIC=1` (`apps/desktop/src/lib/flags.ts`), and `CLIPKIT_MUSIC=1` makes `bundle-music.mjs` ship the beds. All three are needed for the founder's own build.
+The feature is `private-music` in `crates/engine` (default **off**; `crates/server` and `crates/autopilot` forward it). The UI flag is `VITE_CLIPKIT_MUSIC=1` (`apps/web/src/lib/flags.ts`). Both are needed for the founder's own build (`cargo build -p clipkit-server --features private-music`, then `VITE_CLIPKIT_MUSIC=1 npm run build:web`).
 
 **Gated (compiled out or hidden when off)**
 

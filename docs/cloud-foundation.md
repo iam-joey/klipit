@@ -54,7 +54,7 @@ browser ──► clipkit-cloud (gateway, one process)          ──► clipki
 - `get_settings` reports `mode: "cloud"` so the UI can hide what does not apply.
 - Heavy jobs take a slot from the gateway when `CLIPKIT_GATEWAY_URL` is set (see above); no gateway set = no limit, as today.
 
-## Web UI changes (`apps/desktop/src`, web build)
+## Web UI changes (`apps/web/src`)
 
 - When `/auth/me` is 401: a sign-in / sign-up page (email, password, invite code when asked). On 401 from any `/api` call,
   go back to it. Token gate (`TokenGate`) is only for self-hosted mode.
@@ -73,7 +73,7 @@ browser ──► clipkit-cloud (gateway, one process)          ──► clipki
 - Two accounts sign up, each uploads a video, each sees only their own library; user B cannot fetch user A's file by
   path or id (tested).
 - Workers start on demand and stop when idle; a third heavy job waits for a slot.
-- Self-hosted `clipkit-server` and the desktop app behave exactly as before (all existing tests pass).
+- Self-hosted `clipkit-server` behaves exactly as before (all existing tests pass).
 
 ## Storage
 
@@ -81,7 +81,7 @@ Videos are big. In Clipkit Cloud they should not sit on the server's disk for lo
 (recommended: no fee for downloads), Backblaze B2, AWS S3, or MinIO (or another S3-compatible server) for trying it at home. It is one module
 (`crates/engine/src/objects`, a small `ObjectStore` trait with `put`, `get`, `presigned_get`, `delete`, `list`) with two ways to run, set by the environment:
 
-- `CLIPKIT_STORAGE` not set, or `local`: **nothing changes**. Files stay on the disk exactly as before (the desktop app, a self-hosted server).
+- `CLIPKIT_STORAGE` not set, or `local`: **nothing changes**. Files stay on the disk exactly as before (a self-hosted server).
 - `CLIPKIT_STORAGE=s3`: the bucket below is used.
 
 | Variable | Meaning |
@@ -197,7 +197,7 @@ the gateway: only open requests (the event stream counts) and held slots keep a 
 The design is in `cloud-ai-and-credits.md` (part 2). **1 credit = 1 US cent of what the user is charged**; the user is charged what we were charged times
 `CLIPKIT_CREDIT_MARGIN` (default `3`). The gateway owns all the money (`cloud.db`: `credit_ledger`, an append-only list whose `delta`s add up to the
 balance, and `credit_holds`, one row per job with what it holds, what it has used in dollars and the credits charged so far). Workers only ask. Nothing
-here runs unless `CLIPKIT_MODE=cloud` and `CLIPKIT_GATEWAY_URL` is set; self-hosted and desktop never charge, hold or show credits.
+here runs unless `CLIPKIT_MODE=cloud` and `CLIPKIT_GATEWAY_URL` is set; self-hosted never charges, hold or show credits.
 
 Operator settings (the gateway's): `CLIPKIT_SIGNUP_CREDITS` (100), `CLIPKIT_CREDIT_MARGIN` (3; the gateway hands it to its workers, which use it to
 estimate), `CLIPKIT_DAILY_CREDIT_CAP` (credits one user may spend in 24 hours; unset: no cap). Worker setting: `CLIPKIT_RENDER_COST_PER_MIN` (0.002 US
@@ -240,16 +240,16 @@ Chat messages: each message is a small job of its own (`chat-<pid>-<n>` in the h
 
 ```
 cargo build -p clipkit-cloud -p clipkit-server
-clipkit-cloud --data ./cloud-data --ui apps/desktop/dist-web --port 47900 --server-bin target/debug/clipkit-server
+clipkit-cloud --data ./cloud-data --ui apps/web/dist-web --port 47900 --server-bin target/debug/clipkit-server
 ```
 
 To try it locally with invite sign-up and the test fakes (no outside service is called; `ffmpeg` and `ffprobe` must be on the `PATH`):
 
 ```
 export CARGO_TARGET_DIR=target   # or wherever the build goes
-cargo build -p clipkit-cloud -p clipkit-server && (cd apps/desktop && npm run build:web)
+cargo build -p clipkit-cloud -p clipkit-server && (cd apps/web && npm run build:web)
 CLIPKIT_SIGNUPS=invite CLIPKIT_INVITE_CODES=my-invite CLIPKIT_FAKE_PICKER=1 CLIPKIT_FAKE_SPEECH=1 CLIPKIT_SECRET_STORE=env \
-  $CARGO_TARGET_DIR/debug/clipkit-cloud --data /tmp/cloud-data --ui apps/desktop/dist-web --port 47900 --server-bin $CARGO_TARGET_DIR/debug/clipkit-server
+  $CARGO_TARGET_DIR/debug/clipkit-cloud --data /tmp/cloud-data --ui apps/web/dist-web --port 47900 --server-bin $CARGO_TARGET_DIR/debug/clipkit-server
 # open http://127.0.0.1:47900 and sign up with the invite code my-invite
 ```
 

@@ -241,9 +241,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::InstallService => {
             let exe = std::env::current_exe()?;
-            let resources = service::find_resources(&exe);
+            let resources = service::find_resources();
             if resources.is_none() {
-                println!("Note: I did not find the Clipkit programs (ffmpeg, yt-dlp ...). Install the Clipkit app in /Applications, or set CLIPKIT_RESOURCES, then install again.");
+                println!("Note: I did not find the Clipkit programs (ffmpeg, yt-dlp ...). Set CLIPKIT_RESOURCES to the folder that holds their `tools` folder, then install again.");
             }
             let spec = service::Spec {
                 exe,

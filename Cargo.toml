@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/engine", "crates/autopilot", "crates/instagram", "crates/app", "crates/server", "crates/cloud", "apps/desktop/src-tauri"]
-# A plain `cargo test` is the engine's. The app is built with `npm run tauri:build` in apps/desktop (and tested with `cargo test --workspace`).
+members = ["crates/engine", "crates/autopilot", "crates/instagram", "crates/app", "crates/server", "crates/cloud"]
+# A plain `cargo test` is the engine's; `cargo test --workspace` tests everything.
 default-members = ["crates/engine"]
 resolver = "2"

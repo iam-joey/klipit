@@ -132,7 +132,7 @@ Claude path first, behind the same `Provider` interface the tests already imply 
 ## Running it
 
 ```
-CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=apps/desktop/src-tauri/resources \
+CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=apps/web/src-tauri/resources \
   target/release/clipkit chat <home>/videos/<video> <clip-name-start> [--model claude-sonnet-5-5] [--resume auto|session|summary]
 ```
 

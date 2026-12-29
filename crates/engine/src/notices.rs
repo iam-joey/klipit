@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn the_notices_that_ship_list_every_bundled_program_with_a_licence() {
         let shipped =
-            include_str!("../../../apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt");
+            include_str!("../notices/THIRD_PARTY_NOTICES.txt");
         let licences = parse(shipped);
         for needed in [
             "FFmpeg",

@@ -1,7 +1,7 @@
 # Third-party licences
 
 What Clipkit ships, downloads or builds with, under which licence, and what needs care when the source is released under the **AGPL-3.0-or-later**.
-The short notice for the repository is [`THIRD_PARTY_NOTICES`](../../THIRD_PARTY_NOTICES); the one inside the Mac app (shown on its Licences page) is `apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt`.
+The short notice for the repository is [`THIRD_PARTY_NOTICES`](../../THIRD_PARTY_NOTICES); the one the web app shows on its Licences page is `crates/engine/notices/THIRD_PARTY_NOTICES.txt` (the Docker images copy it to `/opt/clipkit`).
 Checked on branch `oss-clean`. "Not checked" means I could not verify it from the repository and it needs a human.
 
 ## Verdict
@@ -16,7 +16,7 @@ No licence in the tree conflicts with the AGPL-3.0. Things that need a decision 
 6. **Fonts:** all OFL 1.1, fine. Keep each licence text next to its font (done). Do not sell the fonts on their own.
 7. **Twemoji stickers are CC BY 4.0**: attribution is required wherever the pictures are shared; the app's Licences page and `packages/captions/stickers/NOTICE` do it. They are art, not code, and CC BY 4.0 is compatible with distributing alongside AGPL code. Exported videos carry no credit line (CC BY asks for credit where the *pictures* are shared; a video with an emoji sticker burnt in is a borderline case: if you want to be strict, add credit to the project page).
 
-## Programs the app runs (bundled in the Mac app, fetched at build time by `apps/desktop/scripts/fetch-tools.mjs`, pinned with SHA-256 in `scripts/tools.json`)
+## Programs the app runs (installed in the Docker images; ffmpeg and Node from Debian and Node's image, whisper.cpp and yt-dlp pinned with SHA-256 in `docker/Dockerfile`)
 
 | Program | Version | Licence | Notes |
 |---|---|---|---|
@@ -46,7 +46,6 @@ Inter (Bold, Medium), Nunito Sans (SemiBold, Bold, ExtraBold), League Gothic, Ge
 | `packages/captions/stickers/*.svg` (18 emoji pictures) | Twemoji 15.1.0 (jdecked fork), CC BY 4.0; `LICENSE-CC-BY-4.0.txt` and `NOTICE` are next to them | OK with attribution (verdict 7). Apple and system emoji are deliberately not used. |
 | `sounds/sfx/*.wav` (7 sound effects) | Made by `sounds/make_sfx.py` from sine waves and noise, no samples | OK. Covered by the repository's licence (say "AGPL-3.0, or CC0 if you prefer" in `sounds/sfx/README` if you want them reusable; optional). |
 | `crates/engine/src/studio/art/head.png` | Our own drawing, made by `packages/captions/scripts/make-head-art.mjs` | OK |
-| App icon `apps/desktop/src-tauri/icon-source.png`, `icons/*`, `dmg/background.png` | Drawn by `make-icon.mjs` and `make-dmg-background.mjs`: a placeholder, ours | OK. Replace when a real logo exists. The name "Clipkit" is not a registered mark; check for a clash before a launch (not done). |
 | `packages/captions/test/golden/*.png` (200) | Drawn by the caption library in its own tests | OK |
 | LUTs, overlays, video effects, stock video | None in the repository (`layouts/overlays.rs` is code that draws a frame, no files) | OK |
 | `sounds/music/*` | Founder's music: removed from the public tree | See `audit.md` |
@@ -71,7 +70,7 @@ No Rust dependency is GPL-only, AGPL, SSPL or proprietary. MPL-2.0 is file-level
 
 | Package set | Packages | Licences |
 |---|---|---|
-| `apps/desktop` (React 19, Vite, Vitest, Tauri API; dev tools included) | 245 | MIT (208), ISC (7), Apache-2.0 and "Apache-2.0 OR MIT" (18), BSD-2/3 (4), BlueOak-1.0.0 (3, `lru-cache`), MIT-0 (2), CC-BY-4.0 (`caniuse-lite`, data only, dev tool), CC0-1.0 (`mdn-data`, dev tool) |
+| `apps/web` (React 19, Vite, Vitest, Tauri API; dev tools included) | 245 | MIT (208), ISC (7), Apache-2.0 and "Apache-2.0 OR MIT" (18), BSD-2/3 (4), BlueOak-1.0.0 (3, `lru-cache`), MIT-0 (2), CC-BY-4.0 (`caniuse-lite`, data only, dev tool), CC0-1.0 (`mdn-data`, dev tool) |
 | `packages/captions` (`@napi-rs/canvas`, `puppeteer-core`, TypeScript) | 40 | MIT (30), Apache-2.0 (5), ISC (4), BSD-3-Clause (1) |
 
 Only `react`, `react-dom` and the `@tauri-apps/*` packages end up in the app's page; the rest are build and test tools. `@napi-rs/canvas` (MIT) brings Skia (BSD-3-Clause) into the caption program, as the app notice says.

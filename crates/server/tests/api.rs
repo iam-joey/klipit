@@ -165,16 +165,6 @@ async fn a_failed_command_answers_with_its_problem_and_a_status_that_fits() {
 }
 
 #[tokio::test]
-async fn a_desktop_only_command_says_it_is_not_in_the_web_app() {
-    let h = harness("desktop", None);
-    for name in clipkit_app::DESKTOP_ONLY {
-        let (status, _, bytes) = send(&h.app, cmd(name, "{}")).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{name}");
-        assert_eq!(json_of(&bytes)["message"], "This is not available in the web app.", "{name}");
-    }
-}
-
-#[tokio::test]
 async fn health_and_the_web_ui() {
     let h = harness("ui", None);
     let (status, _, bytes) = send(&h.app, get("/api/health")).await;

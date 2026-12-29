@@ -7,8 +7,7 @@
 //! 0. the program the person names in an environment variable, when one is set and is a file: `CLIPKIT_FFMPEG`, `CLIPKIT_FFPROBE`, `CLIPKIT_YTDLP`,
 //!    `CLIPKIT_NODE`, `CLIPKIT_WHISPER_CLI` (for a Linux or Windows install, or a container, where nothing ships inside an app);
 //! 1. the app's own `Resources` folder: next to the running program (`../Resources`), or the folder in
-//!    `CLIPKIT_RESOURCES` when that is set. A development build (not a release one) also knows the folder
-//!    `apps/desktop/src-tauri/resources` in this repository, which `npm run fetch-tools` fills;
+//!    `CLIPKIT_RESOURCES` when that is set (the Docker image sets it to `/opt/clipkit`);
 //! 2. the `tools` folder in Clipkit's home folder (where the managed copy of yt-dlp lives);
 //! 3. the programs installed on this Mac (the development command line, with `brew install ffmpeg whisper-cpp`),
 //!    unless `CLIPKIT_BUNDLED_ONLY` is set, which turns this step off to prove nothing depends on the Mac.
@@ -47,8 +46,6 @@ fn shipped_dirs(sub: &str) -> Vec<PathBuf> {
     {
         dirs.push(here.join("../Resources"));
     }
-    #[cfg(debug_assertions)]
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources"));
     dirs.into_iter()
         .map(|dir| dir.join(sub))
         .filter(|dir| dir.is_dir())

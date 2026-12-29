@@ -40,4 +40,4 @@ otherwise the preview plays a shipped CC0 bed of the mood.
 For listening to samples that sound like the real reels there is a folder of the study's commercial songs outside this
 repository (`~/clipkit-research/music-test`, licence "private test only"). A development build reads it only when
 `CLIPKIT_MUSIC_TEST` names it; a release build ignores the variable; `.gitignore` excludes `music-test/`; and
-`apps/desktop/scripts/check-bundle.mjs` fails an app that holds such a track. Never copy those files here.
+`apps/web/scripts/check-bundle.mjs` fails an app that holds such a track. Never copy those files here.

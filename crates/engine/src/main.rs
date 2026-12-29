@@ -45,12 +45,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Save a report to send to the team (logs, settings, recent jobs: no keys, no video words) on the Desktop.
+    /// Save a report to send to the team (logs, settings, recent jobs: no keys, no video words) in the home folder's reports folder.
     Report {
         /// What went wrong, in your words.
         #[arg(long, default_value = "")]
         note: String,
-        /// Write the zip here instead of delivering it to the Desktop.
+        /// Write the zip here instead of delivering it to the reports folder.
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -680,7 +680,7 @@ fn main() {
     }
 }
 
-/// Saves the report for the team, on the Desktop or at `out`.
+/// Saves the report for the team, in the reports folder or at `out`.
 fn report(note: &str, out: Option<PathBuf>) -> Result<()> {
     let version = env!("CARGO_PKG_VERSION");
     match out {

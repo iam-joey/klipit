@@ -115,11 +115,6 @@ macro_rules! dispatch_table {
 
 clipkit_app::command_table!(dispatch_table);
 
-/// The answer for a command that only means something in the desktop window.
-pub fn unavailable(name: &str) -> Problem {
-    Problem::new(Code::BadInput, "This is not available in the web app.").detail(name.to_string())
-}
-
 /// The HTTP status of a failed command: the reason, as far as a status says it. The body is always the `Problem`.
 pub fn status_of(problem: &Problem) -> u16 {
     match problem.code {

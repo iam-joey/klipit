@@ -14,8 +14,8 @@
 //! Every piece of text goes through [`logging::tidy`] (keys, tokens, web-address queries and the home folder taken out) on its way
 //! in. No transcript or caption text is ever gathered: the pieces above never hold any.
 //!
-//! [`send`] is the whole of what the button does: [`build`] the zip, then [`deliver`] it. There is no server yet, so `deliver` saves
-//! the file on the Desktop and shows it in Finder. When there is one, `deliver` is the one function that changes.
+//! [`send`] is the whole of what the button does: [`build`] the zip, then [`deliver`] it. `deliver` saves
+//! the file in the home folder's `reports` folder, and the web page offers it as a download. When reports are uploaded, `deliver` is the one function that changes.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ const NOTE_AT_MOST: usize = 4000;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Sent {
     pub path: PathBuf,
-    /// "saved": the file is on this Mac and the person sends it; a later version that uploads says "uploaded".
+    /// "saved": the file is in the `reports` folder and the person downloads and sends it; a later version that uploads says "uploaded".
     pub how: &'static str,
 }
 
@@ -55,16 +55,13 @@ pub fn send(app_version: &str, note: &str) -> Result<Sent> {
     sent
 }
 
-/// The one place that decides where a finished report goes. Today: the Desktop, shown in Finder. Later: an upload.
+/// The one place that decides where a finished report goes: the `reports` folder of Clipkit's home, from where the page offers it as a download
+/// (`/api/file`). Later: an upload.
 fn deliver(zip: &Path) -> Result<Sent> {
-    let desktop = paths::user_home().join("Desktop");
-    let folder = if desktop.is_dir() { desktop } else { paths::user_home() };
+    let folder = paths::private_dir(&paths::home().join("reports"))?;
     let to = free_name(&folder.join(zip.file_name().unwrap_or_default()));
     std::fs::copy(zip, &to).with_context(|| format!("could not save the report in {}", folder.display()))?;
-    // Shown, never opened: `open -R` only selects the file in Finder (there is no Finder to show it in elsewhere).
-    #[cfg(target_os = "macos")]
-    let _ = crate::process::run(std::process::Command::new("/usr/bin/open").arg("-R").arg(&to), None, std::time::Duration::from_secs(10));
-    tracing::info!("report saved on the Desktop");
+    tracing::info!("report saved");
     Ok(Sent { path: to, how: "saved" })
 }
 

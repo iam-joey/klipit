@@ -1475,7 +1475,7 @@ fn the_hook_is_on_by_default_for_gaming_only_and_no_other_kind_or_ready_made_sty
 
 /// The list as the engine serves it to the window (`style_catalog`): the file the mock engine in the window reads, so that the mock has no copy of what the
 /// engine works out (a ready-made style's status, the limits of typed words). `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
-const SERVED: &str = "../../apps/desktop/src/bridge/servedCatalog.json";
+const SERVED: &str = "../../apps/web/src/bridge/servedCatalog.json";
 
 #[test]
 fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
@@ -1489,7 +1489,7 @@ fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
 
 /// What the list is served with for a gaming video besides the list itself (the kind, and what each pick brings along): the mock engine puts it on the list
 /// above when the window asks for a gaming video's.
-const SERVED_GAMING: &str = "../../apps/desktop/src/bridge/servedGaming.json";
+const SERVED_GAMING: &str = "../../apps/web/src/bridge/servedGaming.json";
 
 #[test]
 fn what_a_gaming_video_is_served_besides_the_list_is_the_file_the_mock_engine_reads() {
@@ -1525,9 +1525,9 @@ fn the_window_is_told_what_picking_each_option_brings_along_with_the_list() {
 }
 
 /// What the engine writes into a clip for a choice (its recipe, caption look and effects), for about a dozen varied choices on one clip: the file the window's own
-/// rebuilding of a clip from a choice (`previewClip`, in `apps/desktop/src/lib/studio.ts`) is checked against, so that the preview cannot drift from the export.
+/// rebuilding of a clip from a choice (`previewClip`, in `apps/web/src/lib/studio.ts`) is checked against, so that the preview cannot drift from the export.
 /// `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
-const GUARD: &str = "../../apps/desktop/src/lib/studioGuard.json";
+const GUARD: &str = "../../apps/web/src/lib/studioGuard.json";
 
 /// The clip the guard is made on: three kept stretches, and two punchlines apart enough for two emphasis moments.
 fn guard_clip() -> ClipFile {

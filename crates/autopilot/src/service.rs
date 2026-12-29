@@ -87,17 +87,9 @@ fn launchctl(args: &[&str]) -> Result<std::process::Output> {
     Command::new("/bin/launchctl").args(args).output().context("could not run launchctl")
 }
 
-/// The engine's programs: `CLIPKIT_RESOURCES` when it is set, the installed app's, or this repository's (when run from a build in it).
-pub fn find_resources(exe: &Path) -> Option<PathBuf> {
-    let has_tools = |dir: &Path| dir.join("tools").is_dir();
-    if let Some(dir) = std::env::var_os("CLIPKIT_RESOURCES").map(PathBuf::from).filter(|dir| has_tools(dir)) {
-        return Some(dir);
-    }
-    let app = PathBuf::from(format!("/Applications/{}.app/Contents/Resources", clipkit_engine::brand::name()));
-    if has_tools(&app) {
-        return Some(app);
-    }
-    exe.ancestors().map(|dir| dir.join("apps/desktop/src-tauri/resources")).find(|dir| has_tools(dir))
+/// The engine's programs: the folder `CLIPKIT_RESOURCES` names, when it holds a `tools` folder (the Docker image's `/opt/clipkit` is one).
+pub fn find_resources() -> Option<PathBuf> {
+    std::env::var_os("CLIPKIT_RESOURCES").map(PathBuf::from).filter(|dir| dir.join("tools").is_dir())
 }
 
 pub fn install(spec: &Spec) -> Result<PathBuf> {
@@ -137,7 +129,7 @@ mod tests {
             exe: "/Users/me/bin/clipkit-autopilot".into(),
             home: "/Users/me/Library/Application Support/Clipkit Autopilot".into(),
             logs: "/Users/me/Library/Logs/Clipkit Autopilot".into(),
-            resources: Some("/Applications/Clipkit.app/Contents/Resources".into()),
+            resources: Some("/opt/clipkit".into()),
             path: "/opt/homebrew/bin:/usr/bin:/bin".into(),
         });
         assert!(text.contains("<string>com.clipkit.autopilot</string>"));

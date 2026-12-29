@@ -2,8 +2,7 @@
 //!
 //! `command_table!(callback)` calls `callback!` with every command both shells share, as
 //! `name(arg: Type, ...) -> ReturnType;` lines. Each is a method of [`Core`](crate::Core) with the same name and arguments, answering
-//! `Reply<ReturnType>`. The desktop makes a Tauri command of each; the server makes a branch of its `POST /api/cmd/{name}` of each.
-//! A command that only means something in the desktop window is in [`DESKTOP_ONLY`].
+//! `Reply<ReturnType>`. The server makes a branch of its `POST /api/cmd/{name}` of each.
 
 /// The types the commands take and give, under one roof so that the table (and the docs made from it) can name them.
 pub mod ty {
@@ -39,22 +38,6 @@ pub mod ty {
     pub use clipkit_instagram::stats::PostStats;
     pub use std::path::PathBuf;
 }
-
-/// The commands that only make sense in the desktop window (open Finder, the Mac's clipboard and Keychain sign-in, a save dialog, the
-/// app's own updates, the window probe). The desktop answers them itself; the web server answers "not available in the web app".
-pub const DESKTOP_ONLY: &[&str] = &[
-    "allow_picture",
-    "check_for_update",
-    "copy_text",
-    "install_update",
-    "open_logs_folder",
-    "open_sign_in",
-    "open_url",
-    "save_cover",
-    "show_in_finder",
-    "ui_probe_report",
-    "update_status",
-];
 
 /// Calls `$callback!` with the shared commands. See the module's docs.
 #[macro_export]

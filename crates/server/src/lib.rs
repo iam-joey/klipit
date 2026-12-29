@@ -61,6 +61,7 @@ pub fn default_roots() -> Roots {
             clipkit_engine::paths::videos_dir(),
             home.join("art"),
             home.join("pictures"),
+            home.join("reports"),
             clipkit_app::uploads_dir(),
             clipkit_engine::settings::load().export_folder(),
             clipkit_engine::export::batch::movies_folder(),
@@ -209,9 +210,6 @@ async fn command(State(state): State<AppState>, Path(name): Path<String>, header
         if let Some(origin) = origin_of(&headers, state.trust_proxy) {
             state.backend.note_origin(&origin, state.trust_proxy);
         }
-    }
-    if clipkit_app::DESKTOP_ONLY.contains(&name.as_str()) {
-        return (StatusCode::NOT_IMPLEMENTED, Json(dispatch::unavailable(&name))).into_response();
     }
     let args = if body.iter().all(u8::is_ascii_whitespace) {
         serde_json::Map::new()

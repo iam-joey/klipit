@@ -154,17 +154,17 @@ impl Styler {
 //   limits of a cut-out are shared: `two_up::cells_fit`), its case in `layouts::plan::grouped`, its pieces in `export::plan::pieces_of`, and an option in the
 //   group for that many people (`frame2`, `frame3`, `frame4`) with `two`, `three` or `four` in its `maps_to`. What it does not go with is said in
 //   `choice.rs` (`conflict_in`: a logo where a headline sits above cut-out people, captions anywhere but below with side by side), and mirrored in the mock
-//   engine (`apps/desktop/src/bridge/mockStudio.ts`). The window asks for the plan of a mix it has not got (`look_for_video` with `keys`). Which of those groups a clip is offered comes from
+//   engine (`apps/web/src/bridge/mockStudio.ts`). The window asks for the plan of a mix it has not got (`look_for_video` with `keys`). Which of those groups a clip is offered comes from
 //   the clip (`Look::groups` and `Look::blocked`), and a shot whose people are too small to cut out shows whole and is counted (`Planned::uncut`).
 // * A place for the captions: a name in `clips::CaptionPlace` and a row in `PLACES` (`packages/captions/src/animations.ts`), with the same name. A caption
 //   look is a file in `packages/captions/styles`, and a title look a name in `clips::TitleLook` and a row in `TITLE_LOOKS` (the same file as `PLACES`).
 // * A way for the caption words to arrive: a name in `clips::CaptionAnim` and a row in `ANIMATIONS` (the same file as `PLACES`), with the same name.
 // * An emphasis (what happens at the clip's big moments): a name in `clips::Emph`, the effects it makes in `recipes::emphasis_effects`, and the same effects in
-//   the window's copy (`emphasisEffects` in `apps/desktop/src/lib/studio.ts`), which the guard file checks against the engine. What it does not go with is said
+//   the window's copy (`emphasisEffects` in `apps/web/src/lib/studio.ts`), which the guard file checks against the engine. What it does not go with is said
 //   in `choice.rs` (`conflict_in`).
 // * A move at the cuts: a name in `clips::Cuts`. One drawn on the picture (the dissolve, the slide, the dip) is filters in `export/cuts.rs`, which also says
 //   where a clip's cuts are (`frames_of`: the source jumps or the shot changes; a zoom punch is no cut), and the same in the window's copy (`cutTimes`,
-//   `cutMoveAt`, `slideArea` in `apps/desktop/src/lib/studioFrame.ts`, drawn by `drawCutMove` in the preview), which the guard file holds to the engine's list
+//   `cutMoveAt`, `slideArea` in `apps/web/src/lib/studioFrame.ts`, drawn by `drawCutMove` in the preview), which the guard file holds to the engine's list
 //   (`tests::guard_cuts`: add a clip there for a new rule); one drawn with the captions (the light leak) is a scene item in `packages/captions`, and `Cuts::with_captions` says which it is. A move that needs
 //   the frames on both sides of a cut says how many in `cuts::reach`, so that a draft's piece before the cut runs on until the move is over.
 // * An ending card: its lengths in the option's `end_card` (`catalog::EndCard`: how long, the handle's fade in and out, the picture's fade before it,
@@ -188,11 +188,11 @@ impl Styler {
 //   recipe and the effects of that part are the clip's own (`Keep::on`, `Keep::effects`). The screen sends it for "Apply to all clips" when no template
 //   was picked, and for a clip whose own is not an option of the list (`choiceOfClip`).
 // * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
-//   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
+//   window (`fromBeforeMarks` in `apps/web/src/lib/studio.ts`) for the choice a clip file has recorded.
 //
 // * A look that needs to know which pixels are the speaker (words behind the speaker, a line round them): the clip's matte is `crate::matte`, made once for
 //   a clip and kept in the video's `mattes` folder; `matte::of` is the one place that reads it. The next such look must do four things. (1) Say so in
-//   `Recipe::draws_with_matte` (and its mirror `drawsWithMatte` in `apps/desktop/src/lib/studio.ts`; the guard file holds the two together): the matte is
+//   `Recipe::draws_with_matte` (and its mirror `drawsWithMatte` in `apps/web/src/lib/studio.ts`; the guard file holds the two together): the matte is
 //   then made for it (`make.rs` with the job's cancel and a "Cutting out the speaker" note, the captions step for every other caller), is in every
 //   fingerprint (`captions::stamp_of`, `Held::print` in the export's and the draft's), and the screen's stills are drawn with the frame's matte. (2) Lay
 //   itself under the speaker in the export (`export::plan`: a kind of `Laid` if it needs the matte in another shape, laid out by `standing` from the same

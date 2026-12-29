@@ -1,13 +1,13 @@
 # Testing the web app in a browser
 
-`npm run test:e2e` (in `apps/desktop`) drives the real web UI in a real browser (Chromium, through Playwright) against the real
+`npm run test:e2e` (in `apps/web`) drives the real web UI in a real browser (Chromium, through Playwright) against the real
 `clipkit-server`. Nothing is mocked in the page or the server except the two things that cost money or need a big download: the model
 that picks clips and the speech-to-text (below).
 
 ## Running it
 
 ```sh
-cd apps/desktop
+cd apps/web
 npm install
 npx playwright install --only-shell chromium     # once: about 220 MB
 npm run test:e2e
@@ -67,7 +67,7 @@ that it expects one (a refused token, a server that is down).
 
 ## Clipkit Cloud UI (`npm run test:e2e:cloud`)
 
-`apps/desktop/e2e-cloud/` drives the sign-in page and the trimmed Cloud screens in Chromium against `e2e-cloud/mock-gateway.mjs`, a small stand-in for the
+`apps/web/e2e-cloud/` drives the sign-in page and the trimmed Cloud screens in Chromium against `e2e-cloud/mock-gateway.mjs`, a small stand-in for the
 gateway and one worker. **It is a mock, not `clipkit-cloud`**: it speaks the contract of `cloud-foundation.md` (`/auth/me|signup|login|logout`, `/api` answering
 401 JSON when signed out, `mode: "cloud"` in the settings, a job waiting for a free slot) so the UI can be tested without the Rust crates. A second copy of it
 plays a plain `clipkit-server` (no `/auth`, a token on `/api`) to show that the self-hosted token screen is unchanged. Run `npm run build:web` first; set

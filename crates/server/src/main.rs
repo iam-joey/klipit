@@ -19,7 +19,7 @@ struct Args {
     host: String,
     #[arg(long, default_value_t = 47820, env = "CLIPKIT_PORT")]
     port: u16,
-    /// The folder of the built web UI (`npm run build:web` in apps/desktop makes `dist-web`).
+    /// The folder of the built web UI (`npm run build:web` in apps/web makes `dist-web`).
     #[arg(long, env = "CLIPKIT_UI")]
     ui: Option<PathBuf>,
     /// The token every request needs (`Authorization: Bearer`, or the cookie that opening `/?token=...` sets). Made up and printed
@@ -43,7 +43,7 @@ fn default_ui() -> PathBuf {
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("ui")));
     match beside {
         Some(dir) if dir.join("index.html").is_file() => dir,
-        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dist-web"),
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/dist-web"),
     }
 }
 
@@ -81,7 +81,7 @@ async fn main() -> anyhow_free::Result {
 
     let ui_dir = args.ui.clone().unwrap_or_else(default_ui);
     if !ui_dir.join("index.html").is_file() {
-        eprintln!("Note: {} has no index.html. Build the web UI (npm run build:web in apps/desktop) or pass --ui <folder>.", ui_dir.display());
+        eprintln!("Note: {} has no index.html. Build the web UI (npm run build:web in apps/web) or pass --ui <folder>.", ui_dir.display());
     }
 
     let events = Arc::new(Broadcast::default());

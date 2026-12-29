@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clipkit_engine::adjust::Restyle;
-use clipkit_engine::clips::{self, Rect};
+use clipkit_engine::clips::Rect;
 use clipkit_engine::guess;
 use clipkit_engine::library::{Library, VideoSummary};
 use clipkit_engine::paths;
@@ -268,16 +268,6 @@ impl Core {
         .await
     }
 
-    /// Checks that `path` is a picture the screen may show (a logo or a background for the Style Studio preview): only a picture file.
-    /// The desktop then lets its window open that one file; the web app shows only pictures inside its folders (see `GET /api/file`).
-    pub fn check_picture(&self, path: &std::path::Path) -> Reply<()> {
-        let path = &cloud::confine_path(path.to_path_buf())?;
-        if !path.to_str().is_some_and(clips::is_picture_path) || !path.is_file() {
-            return Err(Problem::new(Code::BadInput, "That is not a picture Clipkit can show.").fix("Pick a PNG, JPEG or WebP file."));
-        }
-        Ok(())
-    }
-
     /// The style the person saved as their own for new videos, if any.
     pub async fn my_style(&self) -> Reply<Option<StyleChoice>> {
         Ok(studio::my_style(&paths::home()))
@@ -422,13 +412,6 @@ impl Core {
             results::make_cover(&key, &clip).map_err(problem)
         })
         .await
-    }
-
-    /// Saves the cover of one clip as the file `dest`, which the person chose in the save dialog (desktop only).
-    pub async fn save_cover(&self, key: String, clip: String, dest: PathBuf) -> Reply<()> {
-        // Cloud: the picture is downloaded from the page, never written to a place of the server's disk.
-        clipkit_engine::mode::not_in_cloud("Saving a cover to a folder")?;
-        blocking(move || results::save_cover(&key, &clip, &dest).map_err(problem)).await
     }
 
     /// A quick look at one clip as it is now (a small video made in a second or two, from the clip file; see the engine's `preview`):
