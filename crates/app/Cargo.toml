@@ -2,7 +2,7 @@
 name = "clipkit-app"
 version = "0.1.0"
 edition = "2021"
-description = "App core: everything the Clipkit screens ask for (jobs, library, settings, studio, Instagram, chat, logs), with no window in it. Used by the desktop shell and by the web server."
+description = "App core: everything the Clipkit screens ask for (jobs, library, settings, studio, Instagram, chat, logs), with no window in it. Used by the web server."
 
 [dependencies]
 anyhow = "1"
