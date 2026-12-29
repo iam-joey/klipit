@@ -32,6 +32,9 @@ pub struct Settings {
     pub thinking_models: BTreeMap<String, String>,
     /// The model the chat editor uses, by full id (see `chat::driver::CHAT_MODELS`). `None` is Sonnet.
     pub chat_model: Option<String>,
+    /// What the chat editor runs on: `claude` (the person's Claude Code) or an API provider's id (`anthropic`, `gemini`, `openrouter`).
+    /// `None` is Claude Code, or in the cloud the first provider with a key.
+    pub chat_provider: Option<String>,
     /// Where finished videos go. `None` is `~/Movies/<the product's folder name>`.
     pub export_folder: Option<PathBuf>,
     /// The folder of the person's own songs (audio files, and a `tracks.json` that says what each is). The clips' music is chosen
@@ -65,6 +68,7 @@ impl Default for Settings {
             thinking_model: None,
             thinking_models: BTreeMap::new(),
             chat_model: None,
+            chat_provider: None,
             export_folder: None,
             music_folder: None,
             export_songs: Songs::default(),
@@ -90,18 +94,15 @@ impl Settings {
         self
     }
 
-    /// The model the chat editor runs on: the one chosen, when it is one the chat offers, else Sonnet.
+    /// The model the chat editor runs on: the one chosen, when it is one the chat offers on the provider it runs on, else that
+    /// provider's first (Sonnet).
     pub fn chat_model(&self) -> String {
-        self.chat_model
-            .as_deref()
-            .map(|model| crate::model::normalize("claude", model))
-            .filter(|model| {
-                crate::chat::driver::CHAT_MODELS
-                    .iter()
-                    .any(|(id, _, _)| id == model)
-            })
-            .unwrap_or(crate::chat::driver::DEFAULT_MODEL)
-            .to_string()
+        crate::chat::driver::chat_choice(self).1
+    }
+
+    /// The provider the chat editor runs on (see [`Settings::chat_provider`]).
+    pub fn chat_provider(&self) -> String {
+        crate::chat::driver::chat_choice(self).0
     }
 
     /// The folder videos go in.
@@ -132,18 +133,17 @@ impl Settings {
                 .into());
             }
         }
+        if let Some(provider) = &self.chat_provider {
+            if provider != "claude" && !crate::model::KEYED.contains(&provider.as_str()) {
+                return Err(Problem::new(Code::BadInput, format!("\"{provider}\" cannot run the chat editor.")).fix("Pick one from the list in Settings.").into());
+            }
+        }
         if let Some(model) = &self.chat_model {
             let model = crate::model::normalize("claude", model);
-            if !crate::chat::driver::CHAT_MODELS
-                .iter()
-                .any(|(id, _, _)| *id == model)
-            {
-                return Err(Problem::new(
-                    Code::BadInput,
-                    format!("\"{model}\" is not a model the chat editor offers."),
-                )
-                .fix("Pick Sonnet or Haiku in Settings.")
-                .into());
+            // The model has to be one of the provider it is chosen with (Claude Code's when no provider is).
+            let provider = self.chat_provider.as_deref().unwrap_or("claude");
+            if !crate::chat::driver::chat_models_of(provider).iter().any(|option| option.model == model) {
+                return Err(Problem::new(Code::BadInput, format!("\"{model}\" is not a model the chat editor offers.")).fix("Pick one from the list in Settings.").into());
             }
         }
         if self

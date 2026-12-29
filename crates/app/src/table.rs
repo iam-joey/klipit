@@ -77,6 +77,8 @@ macro_rules! command_table {
             check_thinking(live: bool) -> $crate::ty::Thinking;
             save_speech_key(service: String, key: String) -> ();
             remove_speech_key(service: String) -> bool;
+            save_ai_key(service: String, key: String) -> ();
+            remove_ai_key(service: String) -> bool;
             api_presets() -> Vec<&'static $crate::ty::ApiPreset>;
             add_api_provider(preset: String, model: Option<String>, key: String) -> ();
             library() -> Vec<$crate::ty::LocalModel>;

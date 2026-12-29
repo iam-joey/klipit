@@ -47,6 +47,8 @@ export interface Settings {
   thinking_model: string | null;
   /** The model chosen on each thinking provider, by provider id. Missing or "": Sonnet for Claude Code, Codex's own for Codex, the service's own for an API key. */
   thinking_models: Record<string, string>;
+  /** What the chat editor runs on: "claude" (Claude Code) or an API service's id; null: Claude Code, or in Cloud the first service with a key. */
+  chat_provider?: string | null;
   /** null: the app's default export folder. */
   export_folder: string | null;
   /** The folder of your own songs the clips' music is chosen from; null: no music. */
@@ -100,6 +102,10 @@ export interface ModelChoice {
   price: Price | null;
   /** An earlier model: Settings lists it only after "Show older models". */
   older: boolean;
+  /** What it costs relative to the others: "$", "$$" or "$$$"; empty for a model a plan pays for. */
+  cost?: string;
+  /** What it is good for: "pick" (finding clips), "chat" (the chat editor), "vision" (looking at pictures). */
+  jobs?: string[];
 }
 
 /** US dollars per million tokens. */
@@ -180,6 +186,8 @@ export interface ThinkingOption {
   models: ModelChoice[];
   problem: Problem | null;
   sign_in: string | null;
+  /** Its key can be typed in Settings (an API service on your own computer; in Cloud the operator sets it). */
+  key_here?: boolean;
 }
 
 export interface Thinking {
@@ -1185,9 +1193,14 @@ export interface ChatAvailability {
 }
 
 export interface ChatModel {
+  /** Claude Code's model id as it always was, else "provider:model". */
   id: string;
   label: string;
   note: string;
+  /** Where it runs: "claude" (Claude Code) or an API service's id. */
+  provider?: string;
+  /** "$", "$$" or "$$$"; empty for Claude Code, which a plan pays for. */
+  cost?: string;
 }
 
 /** One thing the model did, as a friendly line ("Added zoom at 0:12"). `ok` is false for a call that did not work. */
@@ -1287,6 +1300,9 @@ export interface Bridge {
   checkThinking(live: boolean): Promise<Thinking>;
   saveSpeechKey(service: string, key: string): Promise<void>;
   removeSpeechKey(service: string): Promise<boolean>;
+  /** Keeps the API key of Anthropic, Gemini or OpenRouter and asks the service whether it works. */
+  saveAiKey(service: string, key: string): Promise<void>;
+  removeAiKey(service: string): Promise<boolean>;
   apiPresets(): Promise<ApiPreset[]>;
   addApiProvider(preset: string, model: string | null, key: string): Promise<void>;
   library(): Promise<LocalModel[]>;

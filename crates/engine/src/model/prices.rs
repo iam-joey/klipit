@@ -1,6 +1,7 @@
 //! What the language models and the cloud speech service cost, in one place that is easy to update.
 //!
-//! Prices are US dollars per million tokens, the Anthropic API rates as of 2026-11-03. Change a number here and the Settings
+//! Prices are US dollars per million tokens: the Anthropic API rates as of 2026-11-03, the Gemini API rates as of 2026-12-29
+//! (from Google's own pricing page; OpenRouter reports its own cost in each reply, so it has no entries here). Change a number here and the Settings
 //! menus, the cost shown for each video and the log all follow. Nothing here is a bill: a person on a Claude plan is not charged
 //! these amounts, and a service's own price list is the last word.
 
@@ -53,8 +54,15 @@ pub const SONNET_5: Price = price("claude-sonnet-5", "Sonnet 5", 2.00, 10.00, No
 pub const SONNET_4_6: Price = price("claude-sonnet-4-6", "Sonnet 4.6", 3.00, 15.00, None);
 pub const HAIKU_4_5: Price = price("claude-haiku-4-5", "Haiku 4.5", 1.00, 5.00, None);
 
+// Gemini, from https://aistudio.google.com/docs/pricing on 2026-12-29. The Flash models are half price until 2026-12-31 and
+// the rate from 2027-01-01 is used here, so a bill is never under-counted. The Pro rate is for prompts up to 200k tokens
+// (a clip's prompt is far below that).
+pub const GEMINI_3_8_FLASH: Price = price("gemini-3.8-flash", "Gemini 3.8 Flash", 1.50, 7.50, Some(0.15));
+pub const GEMINI_3_5_FLASH_LITE: Price = price("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", 0.30, 2.50, Some(0.03));
+pub const GEMINI_3_1_PRO: Price = price("gemini-3.1-pro-preview", "Gemini 3.1 Pro", 2.00, 12.00, Some(0.20));
+
 /// Every model with a price.
-pub const PRICES: [&Price; 13] = [
+pub const PRICES: [&Price; 16] = [
     &SONNET_5_5,
     &HAIKU_5_5,
     &OPUS_5_5,
@@ -68,6 +76,9 @@ pub const PRICES: [&Price; 13] = [
     &SONNET_5,
     &SONNET_4_6,
     &HAIKU_4_5,
+    &GEMINI_3_8_FLASH,
+    &GEMINI_3_5_FLASH_LITE,
+    &GEMINI_3_1_PRO,
 ];
 
 /// What the short names the app used to save (and `claude --model` still takes) mean now: the current model of each family.
@@ -90,10 +101,11 @@ pub fn full_id(name: &str) -> &str {
 /// `claude-sonnet-5-5-20261103`, `anthropic/claude-sonnet-5-5`), or one of the short names. Where one id is the start of another
 /// (`claude-opus-5`, `claude-opus-5-5`) the longer one wins.
 pub fn price_of(name: &str) -> Option<&'static Price> {
-    let name = full_id(name).trim().to_lowercase();
+    // OpenRouter writes the versions with a dot (`anthropic/claude-sonnet-5.5`), Anthropic with a dash.
+    let name = full_id(name).trim().to_lowercase().replace('.', "-");
     PRICES
         .into_iter()
-        .filter(|price| name.contains(price.id))
+        .filter(|price| name.contains(&price.id.replace('.', "-")))
         .max_by_key(|price| price.id.len())
 }
 
@@ -137,11 +149,17 @@ impl Usage {
     }
 }
 
-/// What `usage` costs at `price`, in US dollars. Tokens written to the cache are counted as ordinary input (the price list
-/// does not give them), which is a little under what they cost.
+/// What Anthropic charges for a token written to the 5-minute cache, as a multiple of the input price. The other services
+/// cache without charging for the write.
+const ANTHROPIC_CACHE_WRITE: f64 = 1.25;
+
+/// What `usage` costs at `price`, in US dollars. Tokens written to the cache cost 1.25 times input on Anthropic and as
+/// ordinary input elsewhere.
 pub fn cost(price: &Price, usage: &Usage) -> f64 {
     let per_million = |tokens: u64, rate: f64| tokens as f64 * rate / 1_000_000.0;
-    per_million(usage.input_tokens + usage.cache_write_tokens, price.input)
+    let write = if price.id.starts_with("claude-") { price.input * ANTHROPIC_CACHE_WRITE } else { price.input };
+    per_million(usage.input_tokens, price.input)
+        + per_million(usage.cache_write_tokens, write)
         + per_million(usage.output_tokens, price.output)
         + per_million(
             usage.cache_read_tokens,
@@ -190,6 +208,9 @@ mod tests {
             ("claude-fable-5", "Fable 5"),
             ("claude-haiku-4-5", "Haiku 4.5"),
             ("anthropic/claude-sonnet-5-5", "Sonnet 5.5"),
+            ("anthropic/claude-sonnet-5.5", "Sonnet 5.5"),
+            ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            ("google/gemini-3.8-flash", "Gemini 3.8 Flash"),
         ] {
             assert_eq!(
                 price_of(name).map(|price| price.label),
@@ -220,6 +241,9 @@ mod tests {
                 ("claude-sonnet-5", 2.0, 10.0, None),
                 ("claude-sonnet-4-6", 3.0, 15.0, None),
                 ("claude-haiku-4-5", 1.0, 5.0, None),
+                ("gemini-3.8-flash", 1.5, 7.5, Some(0.15)),
+                ("gemini-3.5-flash-lite", 0.30, 2.5, Some(0.03)),
+                ("gemini-3.1-pro-preview", 2.0, 12.0, Some(0.20)),
             ]
         );
     }
@@ -247,6 +271,13 @@ mod tests {
         // No cache price (Haiku): cached tokens cost as input.
         assert!((cost(&HAIKU_5_5, &usage) - (0.0038 + 0.003 + 0.01)).abs() < 1e-9);
         assert_eq!(cost(&OPUS_5_5, &Usage::default()), 0.0);
+    }
+
+    #[test]
+    fn a_cache_write_costs_a_quarter_more_on_anthropic_and_the_same_as_input_elsewhere() {
+        let written = Usage { cache_write_tokens: 1_000_000, ..Usage::default() };
+        assert!((cost(&SONNET_5_5, &written) - 2.5).abs() < 1e-9);
+        assert!((cost(&GEMINI_3_8_FLASH, &written) - 1.5).abs() < 1e-9);
     }
 
     #[test]

@@ -195,3 +195,43 @@ describe("Settings: checklist and report", () => {
     expect(screen.getByRole("dialog", { name: "Send a report" })).toBeTruthy();
   });
 });
+
+describe("Settings: an API key typed here", () => {
+  const apiOption = (state: "ready" | "not_signed_in") => ({
+    id: "anthropic", label: "Anthropic API", state, plan: null, model: "claude-sonnet-5-5", model_label: "Sonnet 5.5", problem: null, sign_in: null, key_here: true,
+    models: [
+      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", note: "Recommended.", price: null, older: false, cost: "$$", jobs: ["pick", "chat", "vision"] },
+      { id: "claude-haiku-5-5", label: "Haiku 5.5", note: "Cheap.", price: null, older: false, cost: "$", jobs: ["chat"] },
+    ],
+  });
+
+  it("is saved after the service accepts it, and the menus then offer the service's models with their cost marks", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("ready", { fast: true, freeze: true });
+    let state: "ready" | "not_signed_in" = "not_signed_in";
+    vi.spyOn(bridge, "checkThinking").mockImplementation(async () => ({ options: [apiOption(state)], using: null, fix: null }));
+    const saveKey = vi.spyOn(bridge, "saveAiKey").mockImplementation(async () => void (state = "ready"));
+    vi.spyOn(bridge, "chatModels").mockImplementation(async () => (state === "ready" ? [{ id: "anthropic:claude-sonnet-5-5", label: "Sonnet 5.5", note: "n", provider: "anthropic", cost: "$$" }] : []));
+    render(<BridgeProvider bridge={bridge}><DownloadsProvider><Settings onOpenSetup={vi.fn()} /></DownloadsProvider></BridgeProvider>);
+    await user.type(await screen.findByLabelText("Anthropic API key"), "sk-ant-abc");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(saveKey).toHaveBeenCalledWith("anthropic", "sk-ant-abc"));
+    expect(await screen.findByRole("button", { name: "Remove key" })).toBeTruthy();
+    // Only the models made for picking clips are in the thinking model menu; the chat menu names the service and the cost.
+    const pick = screen.getByLabelText("Anthropic API model") as HTMLSelectElement;
+    expect(choices(pick).map((line) => line?.split(":")[0])).toEqual(["Sonnet 5.5 $$"]);
+    const chat = (await screen.findByLabelText("Chat editing model")) as HTMLSelectElement;
+    await waitFor(() => expect(choices(chat)).toEqual(["Sonnet 5.5 via Anthropic · $$"]));
+  });
+
+  it("says why when the service refuses the key, and keeps nothing", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("ready", { fast: true, freeze: true });
+    vi.spyOn(bridge, "checkThinking").mockResolvedValue({ options: [apiOption("not_signed_in")], using: null, fix: null });
+    render(<BridgeProvider bridge={bridge}><DownloadsProvider><Settings onOpenSetup={vi.fn()} /></DownloadsProvider></BridgeProvider>);
+    await user.type(await screen.findByLabelText("Anthropic API key"), "bad-key");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    expect(await screen.findByText(/did not accept the key/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove key" })).toBeNull();
+  });
+});

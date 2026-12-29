@@ -1,5 +1,6 @@
 //! The chat editor: a conversation per clip that edits it through tools. See `docs/chat-spike.md`.
 
+pub mod api_loop;
 pub mod chips;
 pub mod claude;
 pub mod driver;

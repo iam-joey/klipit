@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption, ThisMac, VideosAtOnce } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
-import { modelLine } from "../lib/cost";
+import { chatChoice, chatModelLine, modelLine } from "../lib/cost";
 import { has } from "../lib/cloud";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
@@ -55,7 +55,9 @@ function useSettings(setProblem: (problem: Problem | null) => void) {
 }
 
 /** Which model one thinking provider uses. The model is always passed on, so the app never runs the plan's priciest one by surprise. */
-function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; saved: string | undefined; onChange: (model: string) => void }) {
+function ModelSetting({ option: whole, saved, onChange }: { option: ThinkingOption; saved: string | undefined; onChange: (model: string) => void }) {
+  // Picking clips is what this menu is for: a model made only for quick checks is left out of it.
+  const option = { ...whole, models: whole.models.filter((choice) => !choice.jobs || choice.jobs.includes("pick")) };
   const title = `${option.label} model`;
   const [showOlder, setShowOlder] = useState(false);
   // A service set up by hand has no list: its model is typed.
@@ -86,6 +88,44 @@ function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; sav
           {older ? "Hide older models" : "Show older models"}
         </Button>
       ) : null}
+    </Setting>
+  );
+}
+
+/** The API key of one service (Anthropic, Gemini, OpenRouter), typed here on your own computer. The service is asked whether it works before the key is kept. */
+function KeyEntry({ option, onChanged, onProblem }: { option: ThinkingOption; onChanged: () => void; onProblem: (problem: Problem | null) => void }) {
+  const bridge = useBridge();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const saved = option.state === "ready";
+  const title = `${option.label} key`;
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    onProblem(null);
+    try {
+      await work();
+      setKey("");
+      onChanged();
+    } catch (thrown) {
+      onProblem(toProblem(thrown));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Setting title={title} help={saved ? "A key is saved. It is not shown again." : "Paste your API key to use this service. It is kept in the Mac's Keychain (or Clipkit's encrypted file), never in a plain file."}>
+      {saved ? (
+        <Button variant="plain" disabled={busy} onClick={() => void run(() => bridge.removeAiKey(option.id))}>
+          Remove key
+        </Button>
+      ) : (
+        <>
+          <input className="field" type="password" aria-label={title} autoComplete="off" spellCheck={false} placeholder="Paste the key" value={key} onChange={(event) => setKey(event.target.value)} />
+          <Button disabled={busy || !key.trim()} onClick={() => void run(() => bridge.saveAiKey(option.id, key.trim()))}>
+            {busy ? "Checking…" : "Save key"}
+          </Button>
+        </>
+      )}
     </Setting>
   );
 }
@@ -154,7 +194,17 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const exportFolder = settings.export_folder ?? info.default_export_folder;
   // Every choice is listed; the ones not set up yet show why and can't be picked, so the menu never looks broken.
   const speechChoices = sources;
-  const thinkingChoices = thinking?.options ?? [];
+  const cloud = !has("aiSetup");
+  const thinkingChoices = (thinking?.options ?? []).filter((option) => !cloud || option.state === "ready");
+  const chatValue = chatModels.find((choice) => choice.id === (settings.chat_provider && settings.chat_provider !== "claude" ? `${settings.chat_provider}:${settings.chat_model}` : settings.chat_model))?.id ?? chatModels[0]?.id ?? "";
+  const refreshThinking = () => void bridge.checkThinking(false).then(setThinking, (thrown) => setProblem(toProblem(thrown)));
+  function chooseChat(id: string) {
+    const choice = chatModels.find((candidate) => candidate.id === id);
+    if (choice) {
+      const picked = chatChoice(choice);
+      update({ chat_model: picked.model, chat_provider: picked.provider });
+    }
+  }
 
   async function chooseFolder() {
     try {
@@ -184,20 +234,22 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       </div>
       {problem ? <ErrorNotice problem={problem} /> : null}
 
-      {has("aiSetup") ? <Card>
-        <Setting title="Speech model" help="What turns speech into words.">
-          <select className="field" aria-label="Speech model" value={settings.speech_model ?? ""} onChange={(event) => update({ speech_model: event.target.value || null })}>
-            <option value="">Automatic (first one that is ready)</option>
-            {speechChoices.map((source) => (
-              <option key={source.id} value={source.id} disabled={!source.ready}>
-                {source.ready ? source.label : `${source.label} (not set up)`}
-              </option>
-            ))}
-          </select>
-        </Setting>
+      <Card>
+        {has("aiSetup") ? (
+          <Setting title="Speech model" help="What turns speech into words.">
+            <select className="field" aria-label="Speech model" value={settings.speech_model ?? ""} onChange={(event) => update({ speech_model: event.target.value || null })}>
+              <option value="">Automatic (first one that is ready)</option>
+              {speechChoices.map((source) => (
+                <option key={source.id} value={source.id} disabled={!source.ready}>
+                  {source.ready ? source.label : `${source.label} (not set up)`}
+                </option>
+              ))}
+            </select>
+          </Setting>
+        ) : null}
         <Setting title="Thinking model" help="What picks the clips.">
           <select className="field" aria-label="Thinking model" value={settings.thinking_model ?? ""} onChange={(event) => update({ thinking_model: event.target.value || null })}>
-            <option value="">Automatic (Claude Code first, then Codex)</option>
+            <option value="">{cloud ? "Automatic" : "Automatic (Claude Code first, then Codex, then your API keys)"}</option>
             {thinkingChoices.map((option) => (
               <option key={option.id} value={option.id} disabled={option.state !== "ready"}>
                 {option.state === "ready" ? option.label : `${option.label} (not set up)`}
@@ -206,11 +258,11 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           </select>
         </Setting>
         {chatModels.length > 0 ? (
-          <Setting title="Chat editing model" help={chatModels.find((choice) => choice.id === (settings.chat_model ?? chatModels[0].id))?.note}>
-            <select className="field" aria-label="Chat editing model" value={settings.chat_model ?? chatModels[0].id} onChange={(event) => update({ chat_model: event.target.value })}>
+          <Setting title="Chat editing model" help={chatModels.find((choice) => choice.id === chatValue)?.note}>
+            <select className="field" aria-label="Chat editing model" value={chatValue} onChange={(event) => chooseChat(event.target.value)}>
               {chatModels.map((choice) => (
                 <option key={choice.id} value={choice.id} title={choice.note}>
-                  {choice.label}
+                  {chatModelLine(choice)}
                 </option>
               ))}
             </select>
@@ -219,7 +271,10 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
         {thinkingChoices.map((option) => (
           <ModelSetting key={option.id} option={option} saved={settings.thinking_models[option.id]} onChange={(model) => update({ thinking_models: { ...settings.thinking_models, [option.id]: model } })} />
         ))}
-      </Card> : null}
+        {thinkingChoices.filter((option) => option.key_here).map((option) => (
+          <KeyEntry key={option.id} option={option} onChanged={() => { refreshThinking(); void bridge.chatModels().then(setChatModels, (thrown) => setProblem(toProblem(thrown))); }} onProblem={setProblem} />
+        ))}
+      </Card>
 
       <Card>
         {has("exportFolder") ? (

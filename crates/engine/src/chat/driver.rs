@@ -13,6 +13,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::api_loop::ApiChat;
 use super::chips::Chip;
 use super::claude::{self, Claude, Launch, Session};
 use super::guard::{self, Verdict};
@@ -39,8 +40,94 @@ pub const CHAT_MODELS: [(&str, &str, &str); 2] = [
         "Fastest and lightest on your plan; its edits can be a little rougher.",
     ),
 ];
+/// One model the chat editor can run on, with the provider it runs through.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatOption {
+    /// `claude` (the person's Claude Code) or an API provider's id.
+    pub provider: &'static str,
+    pub model: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    /// `$`, `$$` or `$$$`; empty for Claude Code, which a plan pays for.
+    pub cost: &'static str,
+}
+
+impl ChatOption {
+    /// What the screen and the settings call this choice: the model's id alone for Claude Code (as it always was), else
+    /// `provider:model`.
+    pub fn value(&self) -> String {
+        if self.provider == "claude" {
+            self.model.to_string()
+        } else {
+            format!("{}:{}", self.provider, self.model)
+        }
+    }
+}
+
+/// Splits a [`ChatOption::value`] into the provider and the model.
+pub fn split_choice(value: &str) -> (String, String) {
+    for provider in crate::model::KEYED {
+        if let Some(model) = value.strip_prefix(provider).and_then(|rest| rest.strip_prefix(':')) {
+            return (provider.to_string(), model.to_string());
+        }
+    }
+    ("claude".to_string(), value.to_string())
+}
+
+/// The chat models of one provider, the first the default.
+pub fn chat_models_of(provider: &str) -> Vec<ChatOption> {
+    if provider == "claude" {
+        return CHAT_MODELS.iter().map(|(model, label, note)| ChatOption { provider: "claude", model, label, note, cost: "" }).collect();
+    }
+    let Some(id) = crate::model::KEYED.iter().find(|id| **id == provider) else { return Vec::new() };
+    crate::model::model_choices(id)
+        .iter()
+        .filter(|choice| choice.jobs.contains(&crate::model::CHAT))
+        .map(|choice| ChatOption { provider: id, model: choice.id, label: choice.label, note: choice.note, cost: choice.cost })
+        .collect()
+}
+
+/// The API providers whose key is set (each is a look at the environment, and on a Mac the Keychain: asked once a call).
+fn ready_keyed() -> Vec<&'static str> {
+    crate::model::KEYED.into_iter().filter(|id| crate::model::keyed(id).is_some_and(|provider| provider.status().ready())).collect()
+}
+
+/// Every model the chat can run on now, the default first: Claude Code's (not in the cloud), then those of each API provider that has a key.
+pub fn chat_options() -> Vec<ChatOption> {
+    let mut all = Vec::new();
+    if !crate::mode::is_cloud() {
+        all.extend(chat_models_of("claude"));
+    }
+    for provider in ready_keyed() {
+        all.extend(chat_models_of(provider));
+    }
+    all
+}
+
+/// The provider and model the chat runs on, from the settings: what was chosen when it can still be used, else the first of
+/// [`chat_options`] (in the cloud the first provider with a key; elsewhere Claude Code and Sonnet).
+pub fn chat_choice(settings: &crate::settings::Settings) -> (String, String) {
+    let ready = ready_keyed();
+    let usable = |provider: &str| if provider == "claude" { !crate::mode::is_cloud() } else { ready.contains(&provider) };
+    let provider = settings
+        .chat_provider
+        .clone()
+        .filter(|provider| usable(provider))
+        .or_else(|| ["claude"].into_iter().chain(crate::model::KEYED).find(|provider| usable(provider) && !chat_models_of(provider).is_empty()).map(str::to_string))
+        .unwrap_or_else(|| "claude".to_string());
+    let models = chat_models_of(&provider);
+    let model = settings
+        .chat_model
+        .as_deref()
+        .map(|model| crate::model::normalize(&provider, model))
+        .filter(|model| models.iter().any(|option| option.model == *model))
+        .or_else(|| models.first().map(|option| option.model))
+        .unwrap_or(DEFAULT_MODEL);
+    (provider, model.to_string())
+}
+
 /// How long a turn may take before it is given up, in seconds.
-const TURN_LIMIT: u64 = 240;
+pub(super) const TURN_LIMIT: u64 = 240;
 /// How many earlier turns a new session is told about.
 const SUMMARISED_TURNS: usize = 8;
 /// The most of a reply that is shown and kept, in characters. The system prompt asks for two short sentences; this is the
@@ -100,6 +187,8 @@ pub struct Options {
     pub budget: f64,
     /// Whether a picture is made after a turn that changed the clip. Off for the evals, which make many changes and look at none.
     pub previews: bool,
+    /// The API provider the chat runs on (`anthropic`, `gemini`, `openrouter`), through [`ApiChat`]; `None` is the person's Claude Code.
+    pub via: Option<String>,
 }
 
 impl Options {
@@ -110,7 +199,14 @@ impl Options {
             wrong_secret: false,
             budget: 2.0,
             previews: true,
+            via: None,
         }
+    }
+
+    /// Runs the chat on `provider` over its API; `claude` (or nothing) is Claude Code.
+    pub fn via(mut self, provider: &str) -> Self {
+        self.via = (provider != "claude" && !provider.is_empty()).then(|| provider.to_string());
+        self
     }
 }
 
@@ -281,6 +377,8 @@ pub struct Driver {
     server: Option<Arc<McpServer>>,
     http: Option<HttpServer>,
     claude: Option<Claude>,
+    /// The conversation, when the chat runs over an API.
+    api: Option<ApiChat>,
     pub history: History,
     history_file: PathBuf,
     options: Options,
@@ -304,7 +402,7 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn cut(text: &str, most: usize) -> String {
+pub(super) fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         text.to_string()
     } else {
@@ -564,6 +662,7 @@ impl Driver {
             server: None,
             http: None,
             claude: None,
+            api: None,
             history,
             history_file,
             options,
@@ -587,6 +686,24 @@ impl Driver {
 
     pub fn model(&self) -> &str {
         &self.options.model
+    }
+
+    /// The model as the screen names it (see [`ChatOption::value`]).
+    pub fn choice(&self) -> String {
+        match &self.options.via {
+            Some(provider) => format!("{provider}:{}", self.options.model),
+            None => self.options.model.clone(),
+        }
+    }
+
+    /// Changes the model (and the provider it runs on) for the turns to come: it is started again before the next one.
+    pub fn set_engine(&mut self, provider: &str, model: &str) {
+        let via = (provider != "claude" && !provider.is_empty()).then(|| provider.to_string());
+        if self.options.via != via {
+            self.options.via = via;
+            self.options.model.clear();
+        }
+        self.set_model(model);
     }
 
     /// Changes the model for the turns to come: the program is started again with it before the next one.
@@ -653,6 +770,14 @@ impl Driver {
 
     /// Starts the tool server and the program, if they are not running.
     fn ensure_running(&mut self) -> Result<()> {
+        if let Some(provider) = self.options.via.clone() {
+            if self.api.is_none() {
+                self.api = Some(ApiChat::new(&provider, &self.options.model)?);
+                // Nothing of an earlier conversation is in memory: the model is told what was said from the history.
+                self.pending_summary = self.summary();
+            }
+            return Ok(());
+        }
         if self.claude.is_some() {
             return Ok(());
         }
@@ -713,6 +838,7 @@ impl Driver {
 
     /// Stops the program (and the tool server). The chat can be opened again.
     pub fn close(&mut self) {
+        self.api = None;
         if let Some(claude) = self.claude.take() {
             claude.stop();
             tracing::info!("chat program stopped");
@@ -843,8 +969,9 @@ impl Driver {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let had_program = self.claude.is_some();
+            let had_program = self.claude.is_some() || self.api.is_some();
             let resumed = !had_program
+                && self.options.via.is_none()
                 && self.history.session.is_some()
                 && self.options.resume != ResumeMode::Summary;
             self.ensure_running()?;
@@ -905,7 +1032,7 @@ impl Driver {
                     self.close();
                 }
             }
-            if record.stopped {
+            if record.stopped && self.options.via.is_none() {
                 // The program was ended mid-turn: its own session may be half a turn, so the next one starts fresh.
                 self.history.session = None;
                 self.pending_summary = self.summary();
@@ -942,6 +1069,10 @@ impl Driver {
         record: &mut TurnRecord,
         show: &mut dyn FnMut(Event),
     ) -> Result<()> {
+        if let Some(api) = self.api.as_mut() {
+            api.turn(&self.chat, message, record, show, &self.cancel, self.options.budget)?;
+            return Ok(());
+        }
         let mut reader = Reader::new();
         let claude = self.claude.as_mut().expect("the program is running");
         claude.send(message)?;
@@ -1136,6 +1267,7 @@ mod tests {
             server: None,
             http: None,
             claude: None,
+            api: None,
             options: Options::new(DEFAULT_MODEL),
             seen_rev: 0,
             spent: 0.0,
@@ -1468,5 +1600,72 @@ mod tests {
         let result = json!({"type": "result", "result": "", "usage": {}, "num_turns": 1});
         reader.finish(&result, &mut record, 0.0).unwrap();
         assert!(record.assistant.chars().count() <= MOST_REPLY_CHARS + 3);
+    }
+
+    fn text_stream(text: &str) -> crate::model::http::fake::Reply {
+        use serde_json::json;
+        crate::model::http::fake::Reply::sse(&[
+            ("message_start", json!({"type": "message_start", "message": {"usage": {"input_tokens": 100, "output_tokens": 1}}})),
+            ("content_block_start", json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+            ("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})),
+            ("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 12}})),
+        ])
+    }
+
+    #[test]
+    fn a_chat_runs_over_an_api_key_with_no_claude_code_and_keeps_its_history() {
+        crate::process::with_home("chat-over-api", || {
+            let server = crate::model::http::fake::serve(vec![text_stream("Nothing to change."), text_stream("Still nothing.")]);
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            std::env::set_var("CLIPKIT_ANTHROPIC_BASE_URL", &server.url);
+            std::env::set_var("CLIPKIT_ANTHROPIC_API_KEY", "sk-ant-fake");
+            // No program is looked for: the PATH has no `claude` in it.
+            let mut chat = driver("chat-over-api-clip");
+            chat.options = Options::new("claude-sonnet-5-5").via("anthropic");
+            let mut shown = Vec::new();
+            let first = chat.turn("what is in the clip", &mut |event| shown.push(event));
+            let second = chat.turn("and now", &mut |_| {});
+            for name in ["CLIPKIT_MODE", "CLIPKIT_ANTHROPIC_BASE_URL", "CLIPKIT_ANTHROPIC_API_KEY"] {
+                std::env::remove_var(name);
+            }
+            let first = first.unwrap();
+            assert_eq!((first.assistant.as_str(), first.error.clone()), ("Nothing to change.", None));
+            assert!(shown.iter().any(|event| matches!(event, Event::Text { delta } if delta == "Nothing to change.")));
+            assert!(first.cost_usd > 0.0 && first.usage.input == 100, "{first:?}");
+            assert_eq!(second.unwrap().assistant, "Still nothing.");
+            assert_eq!(chat.history.turns.len(), 2);
+            // The second request carried the whole conversation so far.
+            let body = server.request(1);
+            assert!(body.contains("what is in the clip") && body.contains("Nothing to change.") && body.contains("and now"), "{body}");
+        });
+    }
+
+    #[test]
+    fn the_chat_model_is_claude_code_on_a_persons_computer_and_an_api_provider_with_a_key_in_the_cloud() {
+        crate::process::with_home("chat-choice", || {
+            let saved = crate::settings::Settings::default();
+            assert_eq!(chat_choice(&saved), ("claude".to_string(), DEFAULT_MODEL.to_string()));
+            assert_eq!(split_choice("claude-haiku-5-5"), ("claude".to_string(), "claude-haiku-5-5".to_string()));
+            assert_eq!(split_choice("openrouter:anthropic/claude-sonnet-5.5"), ("openrouter".to_string(), "anthropic/claude-sonnet-5.5".to_string()));
+            // A chosen API provider without a key is not used.
+            let chose_gemini = crate::settings::Settings { chat_provider: Some("gemini".into()), chat_model: Some("gemini-3.8-flash".into()), ..Default::default() };
+            assert_eq!(chat_choice(&chose_gemini).0, "claude");
+            assert!(chat_options().iter().all(|option| option.provider == "claude"));
+            std::env::set_var("CLIPKIT_GEMINI_API_KEY", "k");
+            assert_eq!(chat_choice(&chose_gemini), ("gemini".to_string(), "gemini-3.8-flash".to_string()));
+            assert!(chat_options().iter().any(|option| option.value() == "gemini:gemini-3.8-flash" && option.cost == "$"));
+            // A model that is not the provider's is its first.
+            let wrong = crate::settings::Settings { chat_provider: Some("gemini".into()), chat_model: Some("claude-haiku-5-5".into()), ..Default::default() };
+            assert_eq!(chat_choice(&wrong).1, "gemini-3.8-flash");
+            // The cloud: no Claude Code; with nothing chosen, the first provider with a key.
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            let cloud = chat_choice(&saved);
+            let options = chat_options();
+            for name in ["CLIPKIT_MODE", "CLIPKIT_GEMINI_API_KEY"] {
+                std::env::remove_var(name);
+            }
+            assert_eq!(cloud, ("gemini".to_string(), "gemini-3.8-flash".to_string()));
+            assert!(options.iter().all(|option| option.provider == "gemini"));
+        });
     }
 }

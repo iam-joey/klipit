@@ -234,7 +234,10 @@ describe("what Cloud hides", () => {
   it("Settings in Cloud: none of those", async () => {
     setCloud(true);
     await inSettings();
-    for (const label of ["Speech model", "Thinking model", "Export folder", "Videos made at the same time", "Where things are kept", "Checklist"]) expect(screen.queryByText(label), label).toBeNull();
+    for (const label of ["Speech model", "Export folder", "Videos made at the same time", "Where things are kept", "Checklist"]) expect(screen.queryByText(label), label).toBeNull();
+    // The model picker stays (only providers with a key are in it); typing a key does not: the operator sets those.
+    expect(screen.getAllByText("Thinking model").length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText(/ key$/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Choose…" })).toBeNull();
     expect(screen.getByText("Swear words")).toBeTruthy();
   });

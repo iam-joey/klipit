@@ -110,6 +110,27 @@ impl Core {
         .await
     }
 
+    /// Keeps an API key for one of the built-in AI services (Anthropic, Gemini, OpenRouter) and asks it whether it works.
+    pub async fn save_ai_key(&self, service: String, key: String) -> Reply<()> {
+        cloud::operator_only("The AI service")?;
+        blocking(move || {
+            // The key itself is never logged.
+            let saved = setup::save_ai_key(&service, &key).map_err(problem);
+            tracing::info!(service, saved = saved.is_ok(), "AI key saved");
+            saved
+        })
+        .await
+    }
+
+    pub async fn remove_ai_key(&self, service: String) -> Reply<bool> {
+        cloud::operator_only("The AI service")?;
+        blocking(move || {
+            tracing::info!(service, "AI key removed");
+            setup::remove_ai_key(&service).map_err(problem)
+        })
+        .await
+    }
+
     pub async fn api_presets(&self) -> Reply<Vec<&'static ApiPreset>> {
         Ok(setup::API_PRESETS.iter().collect())
     }

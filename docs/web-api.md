@@ -202,11 +202,13 @@ All are `POST /api/cmd/{name}`. Arguments are the JSON object's keys (`camelCase
 | `open_video` | `key`: `String` | `Results` |
 | `pause_download` | `id`: `String` | `bool` |
 | `recent_logs` | none | `String` |
+| `remove_ai_key` | `service`: `String` | `bool` |
 | `remove_model` | `id`: `String` | `bool` |
 | `remove_speech_key` | `service`: `String` | `bool` |
 | `render_preview` | `key`: `String`, `clip`: `String`, `size`: `Option<u32>` | `Preview` |
 | `restyle` | `key`: `String`, `options`: `Restyle` | `JobView` |
 | `run_details` | `key`: `String` | `Vec<String>` |
+| `save_ai_key` | `service`: `String`, `key`: `String` | `()` |
 | `save_my_style` | `choice`: `StyleChoice` | `StyleChoice` |
 | `save_settings` | `settings`: `Settings` | `Settings` |
 | `save_speech_key` | `service`: `String`, `key`: `String` | `()` |

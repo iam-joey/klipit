@@ -1,7 +1,7 @@
 // What the AI cost, in the words the screens use. The numbers come from the engine (crates/engine/src/costs.rs); nothing here
 // adds them up. All amounts are API prices: a Claude plan is not charged them, and the screens say so.
 
-import type { AiCost, ModelChoice, ModelUsage, Price, SpeechCost, UsagePeriod, VideoCost } from "../bridge/types";
+import type { AiCost, ChatModel, ModelChoice, ModelUsage, Price, SpeechCost, UsagePeriod, VideoCost } from "../bridge/types";
 
 /** US dollars for a person: "$0.42", "$12.30", "less than $0.01". */
 export function money(usd: number): string {
@@ -34,10 +34,24 @@ export function cheapest(models: ModelChoice[]): ModelChoice | null {
   return priced.reduce((best, choice) => (total(choice) < total(best) ? choice : best));
 }
 
+const SERVICES: Record<string, string> = { anthropic: "Anthropic", gemini: "Gemini", openrouter: "OpenRouter" };
+
+/** A chat model in a menu: "Sonnet" for Claude Code, "Sonnet 5.5 via Anthropic · $$" for an API service. */
+export function chatModelLine(model: ChatModel): string {
+  const via = model.provider && model.provider !== "claude" ? ` via ${SERVICES[model.provider] ?? model.provider}` : "";
+  return `${model.label}${via}${model.cost ? ` · ${model.cost}` : ""}`;
+}
+
+/** The provider and model a chat menu choice means (its id is "provider:model" for an API service). */
+export function chatChoice(model: ChatModel): { provider: string; model: string } {
+  const provider = model.provider && model.provider !== "claude" ? model.provider : "claude";
+  return { provider, model: provider === "claude" ? model.id : model.id.slice(provider.length + 1) };
+}
+
 /** One line of a model menu: "Sonnet 5.5: $2 in / $10 out per 1M tokens (default, cheapest)". */
 export function modelLine(choice: ModelChoice, models: ModelChoice[]): string {
   const marks = [choice === models[0] && choice.price ? "default" : null, choice === cheapest(models) ? "cheapest" : null].filter(Boolean);
-  return `${choice.label}: ${priceText(choice.price)}${marks.length ? ` (${marks.join(", ")})` : ""}`;
+  return `${choice.label}${choice.cost ? ` ${choice.cost}` : ""}: ${priceText(choice.price)}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
 /** "71k in (41k cached), 37k out": everything sent to the model (what was new, what was saved to the cache and what was read back from it), and how much of that came from the cache. */

@@ -128,8 +128,9 @@ fn find_saved(service: &str, account: &str) -> Option<String> {
 }
 
 /// The names a person's keys are commonly kept under in the environment, besides the ones Clipkit's own services name.
-const COMMON_KEY_VARIABLES: [&str; 5] = [
+const COMMON_KEY_VARIABLES: [&str; 6] = [
     "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
     "DEEPSEEK_API_KEY",
     "OPENROUTER_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -143,6 +144,7 @@ pub fn scrub(command: &mut Command) {
     let names = COMMON_KEY_VARIABLES
         .iter()
         .map(|name| name.to_string())
+        .chain(crate::model::KEYED.iter().flat_map(|account| variables_for(account)))
         .chain(
             crate::speech::services::CATALOGUE
                 .iter()

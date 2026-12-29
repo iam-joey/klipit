@@ -19,6 +19,8 @@ export function commandMethods(ask: Ask): CommandMethods {
     checkThinking: (live) => ask("check_thinking", { live }),
     saveSpeechKey: (service, key) => ask("save_speech_key", { service, key }),
     removeSpeechKey: (service) => ask("remove_speech_key", { service }),
+    saveAiKey: (service, key) => ask("save_ai_key", { service, key }),
+    removeAiKey: (service) => ask("remove_ai_key", { service }),
     apiPresets: () => ask("api_presets"),
     addApiProvider: (preset, model, key) => ask("add_api_provider", { preset, model, key }),
     library: () => ask("library"),

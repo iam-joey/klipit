@@ -5,13 +5,19 @@
 //! as Codex) or one entry in the user's `providers.json` (for any service with
 //! an OpenAI-style API, such as DeepSeek, OpenRouter or a local Ollama).
 
+pub mod anthropic;
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod compat;
 pub mod fake;
+pub mod gemini;
 pub mod heuristic;
+pub mod http;
+pub mod openrouter;
 pub mod prices;
 pub mod schema;
+pub mod turn;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,6 +28,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::problem::{Code, Problem};
+
+/// The jobs a model can be picked for (see [`ModelChoice::jobs`]).
+pub const PICK: &str = "pick";
+pub const CHAT: &str = "chat";
+pub const VISION: &str = "vision";
+
+/// The providers that are used with an API key (the key is typed in Settings, or in Clipkit Cloud set by the operator).
+pub const KEYED: [&str; 3] = [anthropic::ID, gemini::ID, openrouter::ID];
 
 /// One model a person can pick for a provider. `id` is exactly what is passed to the program's `--model`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -34,6 +48,10 @@ pub struct ModelChoice {
     pub price: Option<&'static prices::Price>,
     /// An earlier model, kept for anyone who wants it: Settings lists it only after "Show older models".
     pub older: bool,
+    /// What it costs relative to the others: `$`, `$$` or `$$$`; empty for a model that is paid for by a plan.
+    pub cost: &'static str,
+    /// What it is a good choice for: [`PICK`] (finding clips), [`CHAT`] (the chat editor), [`VISION`] (looking at pictures).
+    pub jobs: &'static [&'static str],
 }
 
 /// A Claude model, by its price entry (which has its full id and name).
@@ -44,6 +62,8 @@ const fn claude(price: &'static prices::Price, note: &'static str, older: bool) 
         note,
         price: Some(price),
         older,
+        cost: "",
+        jobs: &[PICK, CHAT, VISION],
     }
 }
 
@@ -96,6 +116,8 @@ pub const CODEX_MODELS: [ModelChoice; 3] = [
         note: "Whatever your Codex is set to use.",
         price: None,
         older: false,
+        cost: "",
+        jobs: &[PICK],
     },
     ModelChoice {
         id: "gpt-6-luna",
@@ -103,6 +125,8 @@ pub const CODEX_MODELS: [ModelChoice; 3] = [
         note: "OpenAI's most efficient model: the lightest on your plan.",
         price: None,
         older: false,
+        cost: "",
+        jobs: &[PICK],
     },
     ModelChoice {
         id: "gpt-6.2-sol",
@@ -110,6 +134,8 @@ pub const CODEX_MODELS: [ModelChoice; 3] = [
         note: "Everyday work; costs more of your plan than Luna.",
         price: None,
         older: false,
+        cost: "",
+        jobs: &[PICK],
     },
 ];
 
@@ -128,6 +154,11 @@ pub fn model_choices(provider_id: &str) -> &'static [ModelChoice] {
     match provider_id {
         "claude" => &CLAUDE_MODELS,
         "codex" => &CODEX_MODELS,
+        // A service of the same name set up by hand in `providers.json` keeps its own, typed, model.
+        id if KEYED.contains(&id) && api::configured().iter().any(|provider| provider.id == id) => &[],
+        anthropic::ID => &anthropic::MODELS,
+        gemini::ID => &gemini::MODELS,
+        openrouter::ID => &openrouter::MODELS,
         _ => &[],
     }
 }
@@ -146,6 +177,8 @@ pub fn chosen(provider_id: &str, saved: &BTreeMap<String, String>) -> Option<Str
     match (provider_id, known) {
         (_, Some(id)) => Some(id.to_string()),
         ("claude", None) => Some(CLAUDE_MODELS[0].id.to_string()),
+        // A service that is paid for by the token always has a model of its own picked from a short list: the first.
+        (id, None) if KEYED.contains(&id) && !allowed.is_empty() => Some(allowed[0].id.to_string()),
         _ => None,
     }
 }
@@ -252,21 +285,49 @@ impl Default for AskOptions {
     }
 }
 
+/// The built-in services that are used with a key (Anthropic, Gemini, OpenRouter), by id.
+pub fn keyed(id: &str) -> Option<Box<dyn ModelProvider>> {
+    match id {
+        anthropic::ID => Some(Box::new(anthropic::Anthropic)),
+        gemini::ID => Some(Box::new(gemini::provider())),
+        openrouter::ID => Some(Box::new(openrouter::provider())),
+        _ => None,
+    }
+}
+
+/// A provider that can hold a conversation with tools (the chat editor's loop), when `id` is one.
+pub fn chatter(id: &str) -> Option<Box<dyn turn::Chatter>> {
+    match id {
+        anthropic::ID => Some(Box::new(anthropic::Anthropic)),
+        gemini::ID => Some(Box::new(gemini::provider())),
+        openrouter::ID => Some(Box::new(openrouter::provider())),
+        _ => None,
+    }
+}
+
 /// Every provider Clipkit knows, in the order it prefers them: the user's
-/// subscriptions first, then the API services they have configured.
+/// subscriptions first, then the API services they have configured, then the
+/// built-in ones that take a key.
+///
+/// In Clipkit Cloud there is no Claude Code, Codex or `providers.json`: only the built-in keyed services, and only the ones whose key the
+/// operator has set.
 pub fn providers() -> Vec<Box<dyn ModelProvider>> {
     let mut list: Vec<Box<dyn ModelProvider>> = Vec::new();
     // Only for the browser tests: never on unless CLIPKIT_FAKE_PICKER is set.
     if fake::enabled() {
         list.push(Box::new(fake::FakePicker));
     }
-    list.push(Box::new(claude::ClaudeCode));
-    list.push(Box::new(codex::Codex));
-    list.extend(
-        api::configured()
-            .into_iter()
-            .map(|provider| Box::new(provider) as Box<dyn ModelProvider>),
-    );
+    if crate::mode::is_cloud() {
+        list.extend(KEYED.iter().filter_map(|id| keyed(id)).filter(|provider| provider.status().ready()));
+    } else {
+        list.push(Box::new(claude::ClaudeCode));
+        list.push(Box::new(codex::Codex));
+        let configured = api::configured();
+        let by_hand: Vec<String> = configured.iter().map(|provider| provider.id.clone()).collect();
+        list.extend(configured.into_iter().map(|provider| Box::new(provider) as Box<dyn ModelProvider>));
+        // A service set up by hand under the same name is the person's own and wins.
+        list.extend(KEYED.iter().filter(|id| !by_hand.iter().any(|name| name == *id)).filter_map(|id| keyed(id)));
+    }
     // Last, so that any real model that is ready wins, and only when it was asked for (see `heuristic`).
     if heuristic::enabled() {
         list.push(Box::new(heuristic::Offline));
@@ -659,5 +720,65 @@ mod tests {
         ];
         assert_eq!(first_ready(&all), Some("deepseek"));
         assert_eq!(first_ready(&all[..2]), None);
+    }
+
+    #[test]
+    fn in_the_cloud_only_the_api_providers_whose_key_is_set_are_listed_and_a_clip_search_runs_on_them() {
+        crate::process::with_home("cloud-providers", || {
+            let reply = |line: i64| {
+                http::fake::Reply::json("200 OK", json!({"content": [{"type": "text", "text": format!("{{\"line\": {line}}}")}], "usage": {"input_tokens": 100, "output_tokens": 20}}))
+            };
+            let server = http::fake::serve(vec![reply(7)]);
+            std::env::set_var("CLIPKIT_MODE", "cloud");
+            std::env::set_var("CLIPKIT_ANTHROPIC_BASE_URL", &server.url);
+            // Nothing set: nothing to ask, and no Claude Code or Codex to fall back on.
+            let none: Vec<String> = providers().iter().map(|provider| provider.id().to_string()).collect();
+            let problem = default_provider().err().map(|error| Problem::of(&error));
+            std::env::set_var("CLIPKIT_ANTHROPIC_API_KEY", "sk-ant-fake");
+            let some: Vec<String> = providers().iter().map(|provider| provider.id().to_string()).collect();
+            prices::reset_usage();
+            let answer = default_provider().and_then(|provider| ask_json(provider.as_ref(), "pick", &schema(), &AskOptions::default()));
+            let used = prices::last_usage();
+            for name in ["CLIPKIT_MODE", "CLIPKIT_ANTHROPIC_BASE_URL", "CLIPKIT_ANTHROPIC_API_KEY"] {
+                std::env::remove_var(name);
+            }
+            assert_eq!(none, Vec::<String>::new());
+            assert!(problem.is_some());
+            assert_eq!(some, ["anthropic"]);
+            assert_eq!(answer.unwrap(), json!({"line": 7}));
+            assert!(used.unwrap().cost_usd.unwrap() > 0.0, "the request reported what it cost");
+        });
+    }
+
+    #[test]
+    fn on_a_persons_own_computer_the_api_providers_come_after_claude_code_and_codex_and_a_hand_made_entry_wins() {
+        crate::process::with_home("local-providers", || {
+            let ids = |all: Vec<Box<dyn ModelProvider>>| all.iter().map(|provider| provider.id().to_string()).collect::<Vec<_>>();
+            assert_eq!(ids(providers()), ["claude", "codex", "anthropic", "gemini", "openrouter"]);
+            crate::paths::write_atomic(&crate::paths::home().join("providers.json"), r#"[{"id": "openrouter", "label": "My OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "x"}]"#).unwrap();
+            assert_eq!(ids(providers()), ["claude", "codex", "openrouter", "anthropic", "gemini"]);
+            // Its model is still the one typed in, not the built-in list's.
+            assert!(model_choices("openrouter").is_empty());
+            assert_eq!(chosen("openrouter", &BTreeMap::new()), None);
+            assert_eq!(model_choices("anthropic").len(), 3);
+        });
+    }
+
+    #[test]
+    fn every_api_model_has_a_cost_mark_a_job_and_a_price_the_default_is_the_first_and_checks_use_a_cheap_one() {
+        for provider in KEYED {
+            let choices = model_choices(provider);
+            assert!(!choices.is_empty(), "{provider}");
+            assert_eq!(chosen(provider, &BTreeMap::new()).as_deref(), Some(choices[0].id), "{provider}");
+            for choice in choices {
+                assert!(["$", "$$", "$$$"].contains(&choice.cost) && !choice.jobs.is_empty() && !choice.note.is_empty(), "{choice:?}");
+                assert!(choice.jobs.iter().all(|job| [PICK, CHAT, VISION].contains(job)));
+            }
+            assert!(choices[0].jobs.contains(&PICK) && choices[0].jobs.contains(&CHAT), "{provider}'s default does the main jobs");
+        }
+        assert_eq!(anthropic::MODELS[0].id, "claude-sonnet-5-5");
+        assert_eq!(anthropic::Anthropic.check_model().as_deref(), Some("claude-haiku-5-5"));
+        assert!(anthropic::MODELS.iter().all(|choice| choice.price.is_some_and(|price| price.id == choice.id)));
+        assert!(gemini::MODELS.iter().all(|choice| choice.price.is_some_and(|price| price.id == choice.id)));
     }
 }

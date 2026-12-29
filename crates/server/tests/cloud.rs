@@ -103,6 +103,8 @@ async fn in_the_cloud_paths_stay_in_the_home_and_the_operators_setup_is_refused_
     for (name, args) in [
         ("save_speech_key", json!({ "service": "deepgram", "key": "dg-1" })),
         ("remove_speech_key", json!({ "service": "deepgram" })),
+        ("save_ai_key", json!({ "service": "anthropic", "key": "sk-1" })),
+        ("remove_ai_key", json!({ "service": "anthropic" })),
         ("add_api_provider", json!({ "preset": "openai", "key": "sk-1" })),
         ("download_model", json!({ "id": "whisper-small" })),
         ("remove_model", json!({ "id": "whisper-small" })),

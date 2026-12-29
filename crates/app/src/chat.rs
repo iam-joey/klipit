@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use clipkit_engine::chat::claude::{self, Availability};
-use clipkit_engine::chat::driver::{Driver, Event, Options, Spread, TurnRecord, CHAT_MODELS};
+use clipkit_engine::chat::api_loop;
+use clipkit_engine::chat::driver::{chat_options, split_choice, Driver, Event, Options, Spread, TurnRecord};
 use clipkit_engine::chat::spread;
 use clipkit_engine::paths;
 use clipkit_engine::problem::{Code, Problem};
@@ -165,16 +166,18 @@ impl TurnView {
 
 #[derive(Serialize)]
 pub struct ChatModel {
-    id: &'static str,
+    /// What is saved and sent back: Claude Code's model id as it always was, else `provider:model`.
+    id: String,
     label: &'static str,
     note: &'static str,
+    /// Where it runs: `claude` (Claude Code) or an API provider's id.
+    provider: &'static str,
+    /// `$`, `$$`, `$$$`; empty for Claude Code, which a plan pays for.
+    cost: &'static str,
 }
 
 fn models() -> Vec<ChatModel> {
-    CHAT_MODELS
-        .iter()
-        .map(|(id, label, note)| ChatModel { id, label, note })
-        .collect()
+    chat_options().into_iter().map(|option| ChatModel { id: option.value(), label: option.label, note: option.note, provider: option.provider, cost: option.cost }).collect()
 }
 
 /// Everything the window shows when a chat opens.
@@ -206,7 +209,7 @@ fn view(key: &str, handle: &Handle) -> ChatView {
         key: key.to_string(),
         clip: handle.clip.clone(),
         title: chat.clip().hook.lines.join(" "),
-        model: driver.model().to_string(),
+        model: driver.choice(),
         models: models(),
         turns: driver.history.turns.iter().map(TurnView::of).collect(),
         can_undo: chat.can_undo(),
@@ -220,7 +223,14 @@ fn view(key: &str, handle: &Handle) -> ChatView {
 impl Core {
     /// Whether the chat can be used: Claude Code installed, new enough, signed in. Takes a second or so (it asks the program).
     pub async fn chat_status(&self) -> Reply<Availability> {
-        blocking(|| Ok(claude::check())).await
+        blocking(|| {
+            let saved = settings::load();
+            Ok(match saved.chat_provider().as_str() {
+                "claude" => claude::check(),
+                provider => api_loop::check(provider),
+            })
+        })
+        .await
     }
 
     /// The models the chat can run on, and which is chosen.
@@ -245,7 +255,8 @@ impl Core {
                 previous.handle.cancel.store(true, Ordering::Relaxed);
                 previous.handle.driver().close();
             }
-            let driver = Driver::open(&paths::home(), &folder, &format!("{opened_clip}.json"), Options::new(settings::load().chat_model())).map_err(problem)?;
+            let saved = settings::load();
+            let driver = Driver::open(&paths::home(), &folder, &format!("{opened_clip}.json"), Options::new(saved.chat_model()).via(&saved.chat_provider())).map_err(problem)?;
             Ok(Arc::new(Handle { cancel: driver.cancel_flag(), driver: Mutex::new(driver), busy: AtomicBool::new(false), folder, clip: opened_clip }))
         })
         .await?;
@@ -285,13 +296,15 @@ impl Core {
     /// Chooses the model the chat runs on (Sonnet or Haiku). Takes effect from the next message.
     pub async fn chat_set_model(&self, model: String) -> Reply<settings::Settings> {
         let mut saved = settings::load();
+        let (provider, model) = split_choice(&model);
         saved.chat_model = Some(model);
+        saved.chat_provider = Some(provider);
         settings::save(&saved).map_err(problem)?;
         let saved = settings::load();
         if let Some(open) = self.chats.open().as_ref() {
             // A turn that is running goes on with the model it began with.
             if !open.handle.busy.load(Ordering::Relaxed) {
-                open.handle.driver().set_model(&saved.chat_model());
+                open.handle.driver().set_engine(&saved.chat_provider(), &saved.chat_model());
             }
         }
         Ok(saved)

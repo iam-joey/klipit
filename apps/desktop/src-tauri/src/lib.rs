@@ -63,6 +63,8 @@ pub fn run() {
             commands::health_check,
             commands::check_thinking,
             commands::save_speech_key,
+            commands::save_ai_key,
+            commands::remove_ai_key,
             commands::remove_speech_key,
             commands::api_presets,
             commands::add_api_provider,

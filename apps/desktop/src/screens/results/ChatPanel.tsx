@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { Card, ChatTurn, Problem } from "../../bridge/types";
+import type { Card, ChatModel, ChatTurn, Problem } from "../../bridge/types";
 import { useBridge, useSubscription } from "../../context";
+import { chatModelLine } from "../../lib/cost";
 import { apply, EMPTY, fromView, sending, systemLine, type ChatState } from "../../lib/chat";
 import { versioned } from "../../lib/platform";
 import { toProblem } from "../../lib/problem";
@@ -37,7 +38,7 @@ export function ChatPanel({
   const [state, setState] = useState<ChatState>(EMPTY);
   const [available, setAvailable] = useState<Availability>({ state: "checking" });
   const [opened, setOpened] = useState(false);
-  const [models, setModels] = useState<{ id: string; label: string; note: string }[]>([]);
+  const [models, setModels] = useState<ChatModel[]>([]);
   const [model, setModel] = useState("");
   const [others, setOthers] = useState(0);
   const [title, setTitle] = useState(card.title);
@@ -148,7 +149,7 @@ export function ChatPanel({
         {models.length > 0 ? (
           <select className="field" value={model} onChange={(e) => void choose(e.target.value)} disabled={busy} aria-label="Model the chat runs on" title={models.find((m) => m.id === model)?.note}>
             {models.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
+              <option key={m.id} value={m.id}>{chatModelLine(m)}</option>
             ))}
           </select>
         ) : null}

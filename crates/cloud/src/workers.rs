@@ -30,7 +30,7 @@ pub struct WorkerConfig {
 }
 
 /// Other variables the workers get besides `CLIPKIT_*` ones.
-const PASS: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "RUST_LOG", "ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"];
+const PASS: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "RUST_LOG", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"];
 /// The gateway's own settings and the ones the gateway sets per worker: never handed on.
 const HOLD_BACK: &[&str] = &[
     "CLIPKIT_DATA_DIR", "CLIPKIT_HOME", "CLIPKIT_TOKEN", "CLIPKIT_HOST", "CLIPKIT_PORT", "CLIPKIT_UI", "CLIPKIT_MODE", "CLIPKIT_GATEWAY_URL", "CLIPKIT_SIGNUPS", "CLIPKIT_INVITE_CODES",

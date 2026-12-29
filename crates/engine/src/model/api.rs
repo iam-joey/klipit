@@ -177,6 +177,15 @@ fn parse_usage(response: &Value, model: &str) -> Option<Usage> {
     )
 }
 
+/// A picture file for a request: its media type and its bytes in base64.
+pub fn read_picture(file: &std::path::Path) -> Result<(&'static str, String)> {
+    let bytes = std::fs::read(file).map_err(|error| {
+        Problem::new(crate::problem::Code::BadFile, format!("The picture {} could not be read.", file.display())).detail(error.to_string())
+    })?;
+    let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
+    Ok((kind, super::claude::base64(&bytes)))
+}
+
 /// The JSON value in a model's reply, with or without a Markdown code fence around it.
 pub fn extract_json(text: &str) -> Option<Value> {
     let text = text.trim();

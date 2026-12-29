@@ -118,6 +118,7 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
 
 export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready", studioLook, instagram = "empty", instagramAt, boost = "off" }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"]; studioLook?: string; instagram?: InstagramScenario; instagramAt?: InstagramState; boost?: BoostScenario } = {}): Bridge {
   let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: scenario === "music_ok" ? "/Users/you/Music/Clips" : scenario === "music_missing" ? "/Volumes/Songs/Clips" : null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
+  const aiKeys = new Set<string>();
   let keySaved = scenario === "key_saved" || CHECKLIST.includes(scenario) || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;
@@ -186,6 +187,14 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
       const had = keySaved;
       keySaved = false;
       return had;
+    },
+    async saveAiKey(service, key) {
+      await delay(300);
+      if (key.trim().toLowerCase().startsWith("bad")) throw toProblem({ code: "key_refused", message: "That service did not accept the key.", fix: "Check the key, or save a new one.", subject: service, detail: "HTTP 401" });
+      aiKeys.add(service);
+    },
+    async removeAiKey(service) {
+      return aiKeys.delete(service);
     },
     apiPresets: async () => [
       { id: "openai", label: "OpenAI", model: "gpt-4o", keys_at: "https://platform.openai.com/api-keys" },

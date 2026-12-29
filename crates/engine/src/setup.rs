@@ -53,6 +53,9 @@ pub struct ThinkingOption {
     pub problem: Option<Problem>,
     /// The command that signs in to it, shown to the person and typed into Terminal for them.
     pub sign_in: Option<String>,
+    /// Its key can be typed in Settings (an API service on a person's own computer; in the cloud the operator sets it).
+    #[serde(default)]
+    pub key_here: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,6 +137,7 @@ fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool)
         models: Vec::new(),
         problem,
         sign_in: sign_in_command(&status.id, status.path.as_deref()),
+        key_here: false,
     };
     add_model(&mut option, provider);
     option
@@ -141,6 +145,7 @@ fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool)
 
 /// Fills in the model that will be used, and the ones to pick from.
 fn add_model(option: &mut ThinkingOption, provider: &dyn ModelProvider) {
+    option.key_here = model::KEYED.contains(&option.id.as_str()) && !crate::mode::is_cloud();
     option.models = model::model_choices(&option.id).to_vec();
     option.model = provider
         .chosen_model()
@@ -196,6 +201,7 @@ fn simulated_option(provider: &dyn ModelProvider, state: State) -> ThinkingOptio
         models: Vec::new(),
         problem,
         sign_in: sign_in_command(id, Some(Path::new(id))),
+        key_here: false,
     };
     add_model(&mut option, provider);
     option
@@ -390,6 +396,32 @@ pub fn add_api_provider(preset: &str, model: Option<&str>, key: &str) -> Result<
     entries.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(preset.id));
     entries.push(json!({"id": preset.id, "label": preset.label, "base_url": preset.base_url, "model": model}));
     paths::write_atomic(&file, &serde_json::to_string_pretty(&entries)?)
+}
+
+/// The service `id` is one of the built-in ones that take a key (see [`model::KEYED`]).
+fn keyed_service(id: &str) -> Result<&'static str> {
+    model::KEYED.iter().copied().find(|known| *known == id).ok_or_else(|| Problem::new(Code::BadInput, "That service is not one Clipkit knows.").fix("Pick one from the list.").into())
+}
+
+/// Saves the person's API key for `service` (`anthropic`, `gemini`, `openrouter`) and asks it one tiny question to see that the key
+/// works. A key the service refuses is not kept.
+pub fn save_ai_key(service: &str, key: &str) -> Result<()> {
+    let service = keyed_service(service)?;
+    secrets::save(service, key)?;
+    let providers = model::providers();
+    let Some(provider) = providers.iter().find(|provider| provider.id() == service) else { return Ok(()) };
+    match probe(provider.as_ref()) {
+        Err(problem) if problem.code == Code::KeyRefused => {
+            let _ = secrets::remove(service);
+            Err(problem.into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Removes the saved API key. Says whether there was one.
+pub fn remove_ai_key(service: &str) -> Result<bool> {
+    secrets::remove(keyed_service(service)?)
 }
 
 /// A speech model on the Library screen.
@@ -817,6 +849,31 @@ mod tests {
                 (done.installed, done.bytes, done.partial_bytes),
                 (true, Some(99), 0)
             );
+        });
+    }
+
+    #[test]
+    fn an_api_key_typed_in_settings_is_kept_when_the_service_takes_it_and_not_when_it_refuses_it() {
+        use crate::model::http::fake::{serve, Reply};
+        with_home("save-ai-key", || {
+            std::env::set_var("CLIPKIT_SECRET_STORE", "file");
+            let ok = json!({"content": [{"type": "text", "text": "{\"ok\": true}"}], "usage": {"input_tokens": 5, "output_tokens": 5}});
+            let server = serve(vec![Reply::json("200 OK", ok), Reply::json("401 Unauthorized", json!({"error": {"type": "authentication_error", "message": "invalid x-api-key"}}))]);
+            std::env::set_var("CLIPKIT_ANTHROPIC_BASE_URL", &server.url);
+            assert!(save_ai_key("nonsense", "k").is_err());
+            save_ai_key("anthropic", "sk-ant-good").unwrap();
+            let kept = secrets::find("anthropic", None);
+            let refused = save_ai_key("anthropic", "sk-ant-bad").unwrap_err();
+            let after = secrets::find("anthropic", None);
+            std::env::remove_var("CLIPKIT_ANTHROPIC_BASE_URL");
+            std::env::remove_var("CLIPKIT_SECRET_STORE");
+            assert_eq!(kept.as_deref(), Some("sk-ant-good"));
+            assert_eq!(Problem::of(&refused).code, Code::KeyRefused);
+            assert_eq!(after, None, "a key the service refused is not kept");
+            // The checklist says a key can be typed here for these services and not for Claude Code.
+            let thinking = check_thinking(false);
+            let typed: Vec<_> = thinking.options.iter().filter(|option| option.key_here).map(|option| option.id.as_str()).collect();
+            assert_eq!(typed, ["anthropic", "gemini", "openrouter"]);
         });
     }
 }
