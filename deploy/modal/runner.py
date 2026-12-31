@@ -31,7 +31,7 @@ BASE = frozenset(
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
 AI_STEPS = ("transcript", "pick")
 #: The steps that open no media and are handed the bucket's keys.
-TRUSTED = ("grant", "cache", "spent")
+TRUSTED = ("grant", "cache", "spent", "sweep")
 #: The steps that ask YouTube for something, and so need the proxy (`CLIPKIT_YTDLP_*`), for a link.
 ASKING = ("fetch", "probe", "render")
 #: The bucket's keys, which only the trusted steps are handed; and the API's, which no step is.
@@ -85,7 +85,8 @@ def _processes() -> List[tuple]:
             except (OSError, KeyError, ValueError):
                 continue
     else:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+        # Named in full: whatever PATH this process was given.
+        out = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
         for line in out.splitlines():
             parts = line.split()
             if len(parts) == 3:

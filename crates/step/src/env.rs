@@ -22,6 +22,11 @@ pub fn unwanted(step: Step, name: &str) -> bool {
     !NOT_SECRET.contains(&name.as_str()) && SECRET_WORDS.iter().any(|word| name.contains(word))
 }
 
+/// All that a program a step starts (ffmpeg, ffprobe, yt-dlp, Node) inherits, in every step: where things are and nothing
+/// else. So an ffmpeg that reads the job's sound in `transcript` or `pick` has none of the keys those steps hold. What one
+/// program needs besides (yt-dlp's proxy) is set on its own command.
+pub const PASSED_ON: &[&str] = &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+
 /// Takes them out. Call before any thread is started.
 pub fn scrub(step: Step) {
     for (name, _) in std::env::vars_os() {
@@ -37,7 +42,7 @@ mod tests {
 
     #[test]
     fn only_the_steps_that_call_a_model_keep_its_keys() {
-        for step in [Step::Fetch, Step::Render, Step::Finish, Step::Probe, Step::Cache, Step::Spent] {
+        for step in [Step::Fetch, Step::Render, Step::Finish, Step::Probe, Step::Cache, Step::Spent, Step::Sweep] {
             for name in ["CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY", "CLIPKIT_SECRET_X", "GITHUB_TOKEN"] {
                 assert!(unwanted(step, name), "{step:?} {name}");
             }

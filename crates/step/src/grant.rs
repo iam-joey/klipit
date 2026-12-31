@@ -46,7 +46,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend(input.clips.iter().filter_map(|clip| clip["n"].as_u64()).filter(|n| (1..=MOST_CLIPS as u64).contains(n)).map(|n| own(&format!("clips/{n}.mp4"))));
             writes.push(own("result.json"));
         }
-        Step::Probe | Step::Grant | Step::Cache | Step::Spent => return Err(anyhow!("a grant for that is not made from a job")),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
     if matches!(step, Step::Transcript | Step::Pick) {

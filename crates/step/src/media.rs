@@ -119,9 +119,12 @@ fn parse_look(json: &str) -> Option<Look> {
     })
 }
 
-/// Whether ffmpeg's words say it could not get the file, rather than that the file is not one.
-fn out_of_reach(said: &str) -> bool {
-    let said = said.to_ascii_lowercase();
+/// Whether ffmpeg's words say it could not get the file, rather than that the file is not one. They name `source`, whose
+/// file name is the uploader's: it is taken out first, so that only what ffmpeg itself says is read.
+fn out_of_reach(said: &str, source: &str) -> bool {
+    let said = said.replace(source, "").to_ascii_lowercase();
+    // And any other address it names.
+    let said = said.split(' ').filter(|word| !word.contains("://")).collect::<Vec<_>>().join(" ");
     ["http error", "server returned", "connection", "timed out", "input/output error", "network", "tls", "resolve"].iter().any(|sign| said.contains(sign))
 }
 
@@ -158,7 +161,7 @@ pub fn look(source: &str) -> Result<Look> {
     command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic"]).arg(source);
     let out = run(&mut command, None, Duration::from_secs(15))?;
     // A file that could not be got is not a bad file: the API throws a bad file away.
-    if !out.success && out_of_reach(&out.stderr) {
+    if !out.success && out_of_reach(&out.stderr, source) {
         return Err(Problem::new(Code::ServiceDown, "The file could not be read from the store just now.").into());
     }
     // Its own words may name the signed address: they are not passed on.
@@ -226,8 +229,10 @@ mod tests {
 
     #[test]
     fn a_store_that_cannot_be_reached_is_not_a_bad_file() {
-        assert!(out_of_reach("https://x: Server returned 503 Service Unavailable") && out_of_reach("Connection refused"));
-        assert!(!out_of_reach("moov atom not found") && !out_of_reach("Invalid data found when processing input"));
+        let source = "https://x/u/a/uploads/1/connection.mp4?sig=tls";
+        let said = |words: &str| out_of_reach(&format!("{source}: {words}"), source);
+        assert!(said("Server returned 503 Service Unavailable") && said("Connection refused"));
+        assert!(!said("moov atom not found") && !said("Invalid data found when processing input"));
     }
 
     #[test]

@@ -99,14 +99,26 @@ engine counts the job's spending limit from those files, so each step is given t
 `clipkit-ai`; 3 USD when not set). A step saves them while it works, and `clipkit-step spent` tells what a killed one had
 used. Every step runs with `CLIPKIT_MODE=cloud`, on Modal and here.
 
-### What is left open
+Every program a step starts (ffmpeg, ffprobe, yt-dlp, Node) inherits only `PATH`, `HOME`, `TMPDIR`, the locale and
+the certificate file (`crates/step/src/env.rs`), so the ffmpeg that reads a job's sound in `transcript` and `pick` has no key.
 
-- The parsing steps keep the network on (security E1/E8): Modal can switch a function's network off, not narrow it, and each
-  step needs the store. Modal Sandboxes could narrow it.
-- A signed PUT address cannot limit the size of what is put; reads are capped.
-- A `fetch` taken over by a YouTube file could spoil the shared copy of that one video (not another's).
-- Who asks `probe` about an upload is checked against the key only when the body has `userId`.
-- `start_job` and `probe` count calls per container (200 at once, 120 a minute); Modal proxy auth is not used.
+### The size of what a job stores
+
+A signed PUT address cannot limit what is put there. After each step, and when the job ends, the orchestrator runs
+`clipkit-step sweep`: it lists the job's files, removes what is larger than the paid length can need (`sweep.rs`), and the
+job then fails. The size found is told once as `usage` of kind `storage`, in GB. An address lives for an hour, so a taken-over
+step could still put a file after the job's last sweep; R2's lifecycle rule removes it with the job's files.
+
+### Accepted risks (Phase 1)
+
+- **The parsing steps keep the network on** (security E1/E8): each needs the store, and Modal can only switch a function's
+  network off, not narrow it. A step taken over has its own job's addresses for an hour and, for a link, the proxy password:
+  set a spend limit at the proxy. Modal Sandboxes with outbound rules are the follow-up.
+- **A `fetch` taken over by a YouTube file can spoil the shared copy of that one video** (not another's). It takes an
+  exploit carried in YouTube's own encoding, and `cache/` is deleted after 30 days. On a report, delete `cache/yt/<id>/`.
+
+Also open: who asks `probe` about an upload is checked against the key only when the body has `userId` (the API checks
+ownership itself); `start_job` and `probe` count calls per container (200 at once, 120 a minute), Modal proxy auth is not used.
 
 ## Before a job: `probe`
 

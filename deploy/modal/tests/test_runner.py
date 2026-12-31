@@ -92,7 +92,7 @@ class Environment(unittest.TestCase):
             self.assertEqual(self.given(name, link=False), plain, name)
         for name in ("transcript", "pick"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY"}, name)
-        for name in ("grant", "cache", "spent"):
+        for name in ("grant", "cache", "spent", "sweep"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"}, name)
 
     def test_the_step_that_is_started_sees_nothing_else(self):
