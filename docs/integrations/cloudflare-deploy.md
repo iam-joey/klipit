@@ -17,6 +17,11 @@ allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloud
    offline place, not on a server.
 5. By hand on GitHub and Cloudflare: branch protection on `main` with the CI's checks required, and an expiry date on the
    Cloudflare token.
+6. **Before anyone's video is taken**, so that the services keep nothing (why: [retention.md](retention.md)):
+   - Groq, Console > Settings > Data Controls: turn on **Zero Data Retention**.
+   - OpenRouter, [privacy settings](https://openrouter.ai/settings/privacy): choose **"ZDR only"**, and leave input/output
+     logging and "use of inputs/outputs" off.
+   - Give the engine no Anthropic or Gemini key: those follow their own account's terms.
 
 ### Then
 

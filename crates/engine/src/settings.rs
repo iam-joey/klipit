@@ -87,6 +87,9 @@ impl Settings {
     fn normalized(mut self) -> Self {
         for (provider, model) in &mut self.thinking_models {
             *model = crate::model::normalize(provider, model).to_string();
+            if provider == crate::model::openrouter::ID {
+                crate::model::privacy::replace_earlier_default(model);
+            }
         }
         self.chat_model = self
             .chat_model

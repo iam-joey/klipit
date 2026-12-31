@@ -39,3 +39,4 @@ At $0.0058 a minute a Hindi podcast costs about $0.35 an hour for speech alone.
 |---|---|
 | `CLIPKIT_DEEPGRAM_API_KEY` (or `DEEPGRAM_API_KEY`) | The key. |
 | `CLIPKIT_DEEPGRAM_BASE_URL` | Another address (tests use a fake server). |
+| `CLIPKIT_DEEPGRAM_MIP_OPT_OUT` | On; see [retention.md](retention.md). |

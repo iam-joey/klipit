@@ -199,7 +199,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     apiPresets: async () => [
       { id: "openai", label: "OpenAI", model: "gpt-4o", keys_at: "https://platform.openai.com/api-keys" },
       { id: "deepseek", label: "DeepSeek", model: "deepseek-chat", keys_at: "https://platform.deepseek.com/api_keys" },
-      { id: "openrouter", label: "OpenRouter", model: "openai/gpt-4o", keys_at: "https://openrouter.ai/keys" },
+      { id: "openrouter", label: "OpenRouter", model: "anthropic/claude-sonnet-5.5", keys_at: "https://openrouter.ai/keys" },
     ],
     addApiProvider: async () => {
       await delay(300);

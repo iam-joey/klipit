@@ -17,6 +17,7 @@ pub mod heuristic;
 pub mod http;
 pub mod openrouter;
 pub mod prices;
+pub mod privacy;
 pub mod schema;
 pub mod tiers;
 pub mod turn;
@@ -161,7 +162,7 @@ pub fn model_choices(provider_id: &str) -> &'static [ModelChoice] {
         id if KEYED.contains(&id) && api::configured().iter().any(|provider| provider.id == id) => &[],
         anthropic::ID => &anthropic::MODELS,
         gemini::ID => &gemini::MODELS,
-        openrouter::ID => &openrouter::MODELS,
+        openrouter::ID => openrouter::offered(),
         _ => &[],
     }
 }
