@@ -80,3 +80,35 @@ setting stays a manual step). Not checkable here: what Modal, Resend, Cloudflare
 API tests 185/185 and `npm run check`; web tests 692/692 (one failed once in a first full run and passed on the next) and
 `npm run check`; `tools/security-tests` against `wrangler dev`: 60 pass, 1 expected skip. New tests: 3 API and 5 web
 fail, as intended. `node_modules` cloned from the main checkout (same lock files). Merging into `main` has no conflict.
+
+## Re-check of 202aa62 (2027-01-01)
+
+**Verdict: gate passed.** No critical, high or medium finding open.
+
+| Finding | Now |
+|---|---|
+| M1 browser signal overridden | Fixed: `load` and `chooseAnalytics` obey the signal; /privacy says it stays off, with no button. |
+| M2 web Sentry and policy claims | Fixed: messages, breadcrumbs and exception values are scrubbed; the policy names what speech and AI services get. Upload keys are `video.<ext>`, so no file name reaches the engine. |
+| L1 staff notes | Fixed: scrubbed on the way in and in the disable log; removed at account deletion (credit history and personal invite). |
+| L2 other tabs | Fixed: a `storage` event stops or starts analytics. |
+| Cache and staff-access claims | Fixed in the text. |
+
+**Upload keys (`.../video.<ext>`)**: `crates/step` (key check, probe, fetch) and `deploy/modal` depend only on the
+`u/<user>/uploads/<id>/` shape. The job list and export keep the person's file name (from `uploads.name`); the engine
+titles an upload "video".
+
+**Migration 0006**: tried on SQLite. Every column of `credit_ledger` is still locked against `UPDATE` (also `rowid`,
+`UPDATE OR REPLACE` and upsert); the one change allowed is removing `$.reason`, whole and nothing else.
+
+**Test merge with main 4b08454** (aborted afterwards): no conflict; API 188/188 and `npm run check`; web 697/697 and
+check; `cargo test -p clipkit-step` 38/38; `deploy/modal` tests 49 run, 4 skipped, OK; `tools/security-tests` 60 pass,
+1 expected skip.
+
+Left open, both low, neither blocking:
+
+- **L3 (new, from the merge).** `deploy/cloudflare/RESTORE.md`, step A5: deleting accounts again after a restore does not
+  take their staff notes out again, though the policy says they are removed. Fix: add the two `UPDATE` statements of
+  `apps/api/src/deletion.ts` (ledger `reason`, personal invite `note`) before the `DELETE FROM users`. Path B's repeated
+  deletions should go through the product's own deletion.
+- **L4 (older than this branch).** The database never refused `DELETE FROM credit_ledger` or `INSERT OR REPLACE` on it
+  (only `UPDATE`). No code does either. A `BEFORE DELETE` trigger would close the first; `RESTORE.md` would be unaffected.
