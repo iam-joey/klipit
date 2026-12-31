@@ -29,7 +29,7 @@ const PATTERNS: [RegExp, string | ((...found: string[]) => string)][] = [
   [/\bcache\/yt\/[^\s"'`]*/g, "cache/yt/[video]"],
   [/[^\s"'`<>(),;:=[\]{}@]{1,64}(?:@|%40)[^\s"'`<>(),;:=[\]{}%@]{1,255}\.\p{L}{2,}/gu, "[email]"],
   [/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]"],
-  [/\b(clipkit_session|authorization|set-cookie|cookie|password|passwd|secret|token|api[_-]?key|signature|x-amz-[a-z-]+)(["']?\s*[=:]\s*)(?!\[|Bearer )[^\s,;&"']+/gi, "$1$2[redacted]"],
+  [/\b((?:__Host-)?clipkit_session|authorization|set-cookie|cookie|password|passwd|secret|token|api[_-]?key|signature|x-amz-[a-z-]+)(["']?\s*[=:]\s*)(?!\[|Bearer )[^\s,;&"']+/gi, "$1$2[redacted]"],
   // What is quoted is often what was typed. A plain name of one word (a column, a property) is left, as it says where.
   [/(?<![\p{L}\p{N}])(["'`])((?:(?!\1)[^\n])*)\1/gu, (all, quote, inside) => (/^[A-Za-z_$][\w$]{0,30}$/.test(inside!) ? all! : `${quote}…${quote}`)],
   [FILE_NAME, (all) => `${/^\s*/.exec(all!)![0]}[file]`],

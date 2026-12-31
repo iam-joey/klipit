@@ -23,7 +23,7 @@ export async function raise(env: Env, name: string, every: number, details: obje
   console.error("alert", JSON.stringify({ alert: name, ...details }));
   if (!env.ALERT_EMAIL) return;
   try {
-    await sendMail(env, { to: env.ALERT_EMAIL, key: `${name}-${Math.floor((from ?? at) / every)}`, ...email() });
+    await sendMail(env, { to: env.ALERT_EMAIL, key: `${name}-${Math.floor((from ?? at) / every)}`, alert: true, ...email() });
   } catch (error) {
     // 409: this key was taken already, with the counts as they then were. It went.
     if ((error as Error).message === "Resend answered 409") return;

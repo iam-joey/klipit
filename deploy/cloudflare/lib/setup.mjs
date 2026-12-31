@@ -14,7 +14,7 @@ export async function setup(argv, log = console.log) {
   // What the Worker already holds need not be in the file, and must not be made anew.
   if (apply) tools.install('apps/api');
   const have = values.CLOUDFLARE_API_TOKEN ? tools.secretsOn(n.API_WORKER) : [];
-  const state = check(values, have);
+  const state = check(values, environment, have);
   const complete = report(log, envFile, state);
   const ready = !state.problems.length && !state.missing.some((key) => SETUP_NEEDS.includes(key));
   const made = GENERATED.filter((key) => !values[key] && !have.includes(key));

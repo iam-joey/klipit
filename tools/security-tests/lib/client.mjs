@@ -84,10 +84,10 @@ export class Client {
   del = (path, options) => this.request('DELETE', path, options);
 
   keepCookie(response) {
-    const set = response.headers.getSetCookie().find((line) => line.startsWith('clipkit_session='));
+    const set = response.headers.getSetCookie().find((line) => line.startsWith('__Host-clipkit_session='));
     if (set) {
       this.cookie = set.split(';')[0];
-      canary(this.cookie.slice('clipkit_session='.length) || 'CANARY-EMPTY');
+      canary(this.cookie.slice('__Host-clipkit_session='.length) || 'CANARY-EMPTY');
     }
     return set;
   }

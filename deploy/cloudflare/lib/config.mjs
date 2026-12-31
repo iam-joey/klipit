@@ -48,6 +48,7 @@ export const API_SECRETS = [
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
   'MODAL_START_TOKEN',
+  'MODAL_START_TOKEN_PREVIOUS',
   'ENGINE_EVENTS_SECRET',
   'ENGINE_EVENTS_SECRET_PREVIOUS',
   'SIGNUP_HASH_SECRET',
@@ -55,11 +56,17 @@ export const API_SECRETS = [
   'RESEND_API_KEY',
   'ADMIN_SECRET',
 ];
+/** Set only while a key is being changed: the value before the new one (docs/security/incident-plan.md). */
+export const PREVIOUS = ['MODAL_START_TOKEN_PREVIOUS', 'ENGINE_EVENTS_SECRET_PREVIOUS'];
 const DEFAULTS = {
   SIGNUPS: 'invite',
   SIGNUP_CREDITS: '100',
   CREDIT_MARGIN: '3',
   DAILY_COST_CAP_USD: '100',
+  USER_DAILY_COST_CAP_USD: '10',
+  NEW_USER_DAILY_COST_CAP_USD: '1',
+  MAIL_DAILY_CAP: '500',
+  SIGNUP_CREDITS_DAILY_CAP: '5000',
   MAX_RUNNING_GLOBAL: '200',
 };
 
@@ -92,15 +99,17 @@ export function load(envFile) {
   // The file holds every secret: a copy of env.example is readable by others until this.
   if (existsSync(envFile)) chmodSync(envFile, 0o600);
   const file = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
-  const keys = new Set(Object.keys(parseEnv(readFileSync(join(HERE, 'env.example'), 'utf8'))).concat('ENGINE_EVENTS_SECRET_PREVIOUS', Object.keys(file)));
+  const keys = new Set(Object.keys(parseEnv(readFileSync(join(HERE, 'env.example'), 'utf8'))).concat(Object.keys(file)));
   const values = {};
   for (const key of keys) values[key] = file[key] || DEFAULTS[key] || '';
   return values;
 }
 
 /** What still has to be filled in (`missing`) and what is filled in wrongly (`problems`). `have`: secrets already on the Worker. */
-export function check(values, have = []) {
+export function check(values, environment, have = []) {
   const missing = REQUIRED.filter((key) => !values[key] && !have.includes(key));
+  // Without it nobody is told that the day's limits are nearly used.
+  if (environment === 'production' && !values.ALERT_EMAIL) missing.push('ALERT_EMAIL');
   const problems = [];
   const bad = (key, test, why) => values[key] && !test(values[key]) && problems.push(`${key} ${why}`);
   bad('CLOUDFLARE_ACCOUNT_ID', (v) => /^[0-9a-f]{32}$/.test(v), 'is 32 hex characters');
@@ -112,8 +121,19 @@ export function check(values, have = []) {
   bad('MAIL_FROM', (v) => v.includes('@') && !v.includes('@example.com'), 'needs a sender on your own verified domain');
   for (const key of ['MODAL_START_URL', 'MODAL_PROBE_URL']) bad(key, (v) => v.startsWith('https://'), 'must be https');
   bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
-  for (const key of [...GENERATED, 'ENGINE_EVENTS_SECRET_PREVIOUS']) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
-  for (const key of ['SIGNUP_CREDITS', 'CREDIT_MARGIN', 'DAILY_COST_CAP_USD', 'MAX_RUNNING_GLOBAL']) bad(key, (v) => Number(v) >= 0, 'is a number');
+  for (const key of [...GENERATED, ...PREVIOUS]) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
+  const numbers = [
+    'SIGNUP_CREDITS',
+    'CREDIT_MARGIN',
+    'DAILY_CREDIT_CAP',
+    'DAILY_COST_CAP_USD',
+    'USER_DAILY_COST_CAP_USD',
+    'NEW_USER_DAILY_COST_CAP_USD',
+    'MAIL_DAILY_CAP',
+    'SIGNUP_CREDITS_DAILY_CAP',
+    'MAX_RUNNING_GLOBAL',
+  ];
+  for (const key of numbers) bad(key, (v) => Number(v) >= 0, 'is a number');
   return { missing, problems };
 }
 
@@ -150,7 +170,7 @@ export function renderAll(environment, values, extra = {}) {
   const folder = join(HERE, '.generated', environment);
   mkdirSync(folder, { recursive: true });
   const vars = { ...names(environment, values), ...extra };
-  for (const [key, value] of Object.entries(values)) if (value || ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS'].includes(key)) vars[key] ??= value;
+  for (const [key, value] of Object.entries(values)) if (value || ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS', 'DAILY_CREDIT_CAP'].includes(key)) vars[key] ??= value;
   const files = {
     'wrangler.api.toml': 'wrangler.api.toml',
     'backup/wrangler.template.toml': 'wrangler.backup.toml',

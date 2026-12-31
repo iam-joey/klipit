@@ -2,8 +2,9 @@
 // only: no address, id, title or link. `requireAdmin` is the one door, also for the actions of adminActions.ts: without
 // the right secret there is nothing there, like any other unknown path.
 import { audit } from "./audit";
-import { spentToday } from "./costcap";
+import { probesToday, spentToday } from "./costcap";
 import { sameSecret } from "./crypto";
+import { mailsToday } from "./email";
 import { limits, now, secretIsGood } from "./env";
 import { addressKey, clientIp, json, notFound, type Context } from "./http";
 import { attempt, unattempt } from "./ratelimit";
@@ -74,5 +75,11 @@ export async function metrics(context: Context): Promise<Response> {
   )
     .bind(now() - DAY)
     .first<{ jobsToday: number; running: number; queued: number; failedToday: number }>();
-  return json({ ...jobs!, spendTodayUsd: Math.round((await spentToday(env)) * 100) / 100, capUsd: limits(env).dailyCostCapUsd });
+  return json({
+    ...jobs!,
+    spendTodayUsd: Math.round((await spentToday(env)) * 100) / 100,
+    capUsd: limits(env).dailyCostCapUsd,
+    probesToday: await probesToday(env),
+    mailsToday: await mailsToday(env),
+  });
 }

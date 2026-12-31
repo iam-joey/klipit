@@ -77,8 +77,22 @@ export const accountDeletedEmail = (appUrl: string) =>
 /** To the founder. */
 export const costAlertEmail = (appUrl: string, percent: number, usd: number, capUsd: number) =>
   write(appUrl, `Clipkit: ${percent}% of the daily cost cap is used`, [
-    `Spent in the last 24 hours: ${usd.toFixed(2)} USD of ${capUsd} USD.`,
-    "At 100% no new videos are taken. To raise the cap, set DAILY_COST_CAP_USD.",
+    `Spent in the last 24 hours, with what running videos may still cost: ${usd.toFixed(2)} USD of ${capUsd} USD.`,
+    "At 100% no new videos are taken or started. To raise the cap, set DAILY_COST_CAP_USD.",
+  ]);
+
+/** To the founder. */
+export const mailAlertEmail = (appUrl: string, sent: number, cap: number) =>
+  write(appUrl, "Clipkit: the daily limit of emails is nearly used", [
+    `Sent in the last 24 hours: ${sent} of ${cap}.`,
+    "At the limit nobody can confirm an address or reset a password. To raise it, set MAIL_DAILY_CAP.",
+  ]);
+
+/** To the founder. */
+export const signupCreditsAlertEmail = (appUrl: string, given: number, cap: number) =>
+  write(appUrl, "Clipkit: the daily limit of welcome credits is reached", [
+    `Given in the last 24 hours: ${given} of ${cap} credits.`,
+    "Accounts confirmed now get none; give them by hand (admin credits grant), or set SIGNUP_CREDITS_DAILY_CAP.",
   ]);
 
 /** To the founder: something is wrong. `lines` are counts and our own words only. */

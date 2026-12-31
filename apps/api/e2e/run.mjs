@@ -32,7 +32,7 @@ const vars = {
   MODAL_PROBE_URL: `${fake.url}/probe`,
   MODAL_START_TOKEN: DEV.token,
   ENGINE_EVENTS_SECRET: DEV.secret,
-  SIGNUP_HASH_SECRET: "local-signup-hash-secret-000000000000",
+  SIGNUP_HASH_SECRET: "local-made-up-signup-secret-000000",
   TURNSTILE_VERIFY_URL: `${fake.url}/turnstile`,
   // Cloudflare's published always-pass test secret.
   TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",

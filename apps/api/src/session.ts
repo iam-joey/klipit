@@ -2,7 +2,8 @@ import { randomHex, sha256Hex } from "./crypto";
 import { now, type Env } from "./env";
 import { Problem, type Context } from "./http";
 
-export const COOKIE = "clipkit_session";
+/** `__Host-`: the browser takes it only from this very host, over https, so no other host of the zone can plant one. */
+export const COOKIE = "__Host-clipkit_session";
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 export interface User {

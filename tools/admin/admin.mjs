@@ -18,6 +18,7 @@ const HELP = `usage: node tools/admin/admin.mjs <staging|production|-> <command>
   credits refund <job id> [credits] --reason "..." [--ref X]      all of what was charged when no number
   disable <email|id> --reason "..."                signs out, cancels their jobs
   enable <email|id>
+  delete <email|id> --confirm <their address>      the account, its rows and files; cannot be undone
   metrics                                          jobs and spend of the last 24 hours
   --json    print the answer as it came
 
@@ -73,6 +74,7 @@ export function command(words, options) {
   }
   if (first === 'disable') return { action: 'disable', body: { user: need(second, 'an address or id'), reason: need(options.reason, '--reason') } };
   if (first === 'enable') return { action: 'enable', body: { user: need(second, 'an address or id') } };
+  if (first === 'delete') return { action: 'delete', body: { user: need(second, 'an address or id'), confirm: need(options.confirm, '--confirm') } };
   if (first === 'metrics') return { action: 'metrics' };
   throw new Usage(HELP);
 }
@@ -107,7 +109,7 @@ export async function run(argv, { processEnv = process.env, log = console.log, f
     allowPositionals: true,
     options: {
       code: { type: 'string' }, uses: { type: 'string' }, days: { type: 'string' }, note: { type: 'string' },
-      reason: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' },
+      reason: { type: 'string' }, confirm: { type: 'string' }, ref: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' },
     },
   });
   if (values.help || positionals.length < 2) throw new Usage(HELP);

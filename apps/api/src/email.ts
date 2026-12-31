@@ -1,10 +1,25 @@
+import { sha256Hex } from "./crypto";
 import type { Email } from "./emails";
-import type { Env } from "./env";
+import { limits, now, type Env } from "./env";
+import { attempt } from "./ratelimit";
 
 interface Mail extends Email {
   to: string;
   /** Resend sends a repeat of the same key only once. */
   key: string;
+  /** To the founder: neither counted nor held back by the daily total. */
+  alert?: boolean;
+}
+
+/** The name under which `rate_events` counts every email. */
+const ALL_MAIL = "mail:all";
+const DAY = 24 * 60 * 60;
+
+export async function mailsToday(env: Env): Promise<number> {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE key = ?1 AND at > ?2")
+    .bind(await sha256Hex(ALL_MAIL), now() - DAY)
+    .first<{ n: number }>();
+  return row!.n;
 }
 
 export async function sendMail(env: Env, mail: Mail): Promise<void> {
@@ -14,6 +29,10 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     return;
   }
   if (!env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
+  // The provider's allowance is everybody's: many addresses together cannot use it up past this.
+  if (!mail.alert && !(await attempt(env.DB, ALL_MAIL, limits(env).mailDailyCap, DAY))) {
+    throw new Error("the daily limit of emails is reached");
+  }
   const response = await fetch(`${env.RESEND_API_URL ?? "https://api.resend.com"}/emails`, {
     method: "POST",
     headers: {

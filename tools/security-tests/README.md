@@ -33,6 +33,9 @@ R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key
 MAX_RUNNING_GLOBAL=1000         # the suite's fake engine never finishes a job
 DAILY_COST_CAP_USD=100000       # the event tests report made-up costs; the real cap would pause admission
+USER_DAILY_COST_CAP_USD=100000  # the same for one account
+NEW_USER_DAILY_COST_CAP_USD=100000
+SIGNUP_CREDITS_DAILY_CAP=1000000  # the suite makes many accounts
 ```
 
 ```

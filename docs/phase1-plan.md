@@ -99,7 +99,7 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   twice (unique key per job and clip). `usage` comes on each step and clip, so that what was spent is known even if the
   job ends early.
 
-## Website ↔ API (JSON, cookie `clipkit_session`, HttpOnly, Secure, SameSite=Lax)
+## Website ↔ API (JSON, cookie `__Host-clipkit_session`, HttpOnly, Secure, SameSite=Lax)
 
 Accounts:
 - `POST /api/auth/signup {email,password,invite,turnstile}` (password 10 to 128 characters). Same answer for a taken address.

@@ -34,7 +34,7 @@ The plan is followed everywhere else. These six points leave a hole if built exa
   rules. *Test:* Suite (`10-auth`): 9 characters and 10,000 characters refused.
 - **A3 (P0, 3) Session token.** 32 random bytes from `crypto.getRandomValues`; D1 stores only its SHA-256; a new token at
   each sign-in; expires after 30 days at most. *Test:* review the schema; Suite (`10-auth`).
-- **A4 (P0, 3) Cookie.** `clipkit_session`; `HttpOnly; Secure; SameSite=Lax; Path=/`; **no `Domain`**; `Max-Age` <= 30 days.
+- **A4 (P0, 3) Cookie.** `__Host-clipkit_session`; `HttpOnly; Secure; SameSite=Lax; Path=/`; **no `Domain`**; `Max-Age` <= 30 days.
   *Test:* Suite (`10-auth`).
 - **A5 (P0, 3) Sign-out and revocation** delete the session row. A password reset and account deletion delete all of the
   user's sessions. *Test:* Suite (`10-auth`, `80-delete`): an old cookie answers 401.

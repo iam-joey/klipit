@@ -5,9 +5,9 @@ R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key
 MODAL_START_URL=http://127.0.0.1:8799/start_job
 MODAL_PROBE_URL=http://127.0.0.1:8799/probe
-MODAL_START_TOKEN=local-modal-start-token-000000000000
-ENGINE_EVENTS_SECRET=local-engine-events-secret-000000000
-SIGNUP_HASH_SECRET=local-signup-hash-secret-000000000000
+MODAL_START_TOKEN=local-made-up-modal-start-token-0000
+ENGINE_EVENTS_SECRET=local-made-up-events-secret-000000
+SIGNUP_HASH_SECRET=local-made-up-signup-secret-000000
 # Cloudflare's published always-pass test secret.
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 TURNSTILE_VERIFY_URL=http://127.0.0.1:8799/turnstile
