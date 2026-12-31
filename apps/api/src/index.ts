@@ -4,6 +4,7 @@ import { admit } from "./admission";
 import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
+import { createEdit, deleteEdit, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
 import { health } from "./health";
@@ -42,6 +43,13 @@ export const router = new Router()
   .on("GET", "/api/jobs", listJobs)
   .on("GET", "/api/jobs/:id", getJob)
   .on("DELETE", "/api/jobs/:id", cancelJob)
+  .on("POST", "/api/edits", createEdit)
+  .on("GET", "/api/edits/:id", getEdit)
+  .on("PATCH", "/api/edits/:id", patchEdit)
+  .on("DELETE", "/api/edits/:id", deleteEdit)
+  .on("POST", "/api/edits/:id/undo", undoEdit)
+  .on("POST", "/api/edits/:id/redo", redoEdit)
+  .on("POST", "/api/edits/:id/render", renderEdit)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/api/admin/metrics", metrics)
   .on("GET", "/__test/outbox", outbox)
@@ -104,8 +112,8 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-methods": "GET, POST, DELETE",
-          "access-control-allow-headers": "content-type",
+          "access-control-allow-methods": "GET, POST, PATCH, DELETE",
+          "access-control-allow-headers": "content-type, if-match",
           "access-control-max-age": "86400",
         },
       });
