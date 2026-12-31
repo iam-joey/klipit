@@ -37,6 +37,7 @@ class Events(unittest.TestCase):
         self.assertTrue(events.callback_allowed("https://api.example.com/x", "api.example.com"))
         for url in ("https://evil.com/x", "http://api.example.com/x", "https://a@api.example.com/x", "file:///etc/passwd"):
             self.assertFalse(events.callback_allowed(url, "api.example.com"), url)
+        self.assertFalse(events.callback_allowed("https://api.example.com/x"))
 
 
 if __name__ == "__main__":

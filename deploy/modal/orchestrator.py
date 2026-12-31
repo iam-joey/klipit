@@ -5,6 +5,8 @@ they give it is a way to run a step (a backend) and a way to send an event.
 A backend has:
 
 * ``run(function, step, payload) -> result`` (see `runner.py`), on the machine `sizes.SIZES[function]`;
+* ``grant(step, payload) -> {key: {get?, put?}}``, the addresses that step of this job may use (`clipkit-step grant`),
+  made here, where the bucket's keys are, since the steps have none;
 * ``fan_out(function, step, payloads) -> generator of (index, result)``, in the order they finish; closing it early
   stops what is still running or waiting.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 import time
 from typing import Callable, List, Optional
 
@@ -99,8 +102,11 @@ class Job:
                 event[name] = value
         self.send(event)
 
-    def payload(self, **more) -> dict:
-        return {"job": self.job, **more}
+    def payload(self, step: str, **more) -> dict:
+        """A step's input: the job, and the files it may use."""
+        payload = {"job": self.job, **more}
+        payload["grant"] = self.backend.grant(step, payload)
+        return payload
 
     def again(self, function: str, step: str, payload: dict, result: dict):
         """A failed step's second try: a bigger machine after running out of memory, the same one for a passing fault.
@@ -134,14 +140,14 @@ class Job:
 
     def simple(self, step: str) -> dict:
         self.emit("step_started", step)
-        result, usage = self.step(step, self.payload())
+        result, usage = self.step(step, self.payload(step))
         self.emit("step_done", step, usage=usage)
         return result["output"]
 
     def render(self, clips: List[dict], function: str) -> tuple:
         """All the clips at once, best first. Each is told of as soon as it is ready; the ones that failed get their
         second try after. Returns (outputs, numbers that failed, usage not told of yet)."""
-        payloads = [self.payload(clip=clip["n"]) for clip in clips]
+        payloads = [self.payload("render", clip=clip["n"]) for clip in clips]
         done, failed, unsaid, later = [], [], [], []
 
         def ready(function, result):
@@ -203,7 +209,7 @@ class Job:
             self.emit("step_done", step, usage=unsaid)
             step = "finish"
             self.emit("step_started", step)
-            result, usage = self.step("finish", self.payload(clips=done, failed=[n for n, _ in failed]))
+            result, usage = self.step("finish", self.payload("finish", clips=done, failed=[n for n, _ in failed]))
             self.emit("step_done", step, usage=usage)
             self.emit("done")
             return {"status": "done", "clips": len(done), "failed": [n for n, _ in failed]}
@@ -248,6 +254,15 @@ def check_start(body) -> tuple:
         raise ValueError("source is youtube or upload")
     if body.get("options") is not None and not isinstance(body["options"], dict):
         raise ValueError("options is an object")
+    # Ids as the API makes them, and nothing of anyone else's. Every step checks this again.
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,100}", body[name]) for name in ("jobId", "userId")):
+        raise ValueError("jobId and userId are letters, digits, - and _")
+    if body["r2Prefix"].rstrip("/") != f"u/{body['userId']}/j/{body['jobId']}":
+        raise ValueError("r2Prefix is not this user's job")
+    if source["type"] == "upload":
+        key = source.get("key")
+        if not isinstance(key, str) or not key.startswith(f"u/{body['userId']}/uploads/") or ".." in key.split("/"):
+            raise ValueError("the upload is not this user's")
     most = body.get("maxSeconds")
     if most is not None and (isinstance(most, bool) or not isinstance(most, (int, float)) or not most > 0):
         raise ValueError("maxSeconds is a number of seconds")

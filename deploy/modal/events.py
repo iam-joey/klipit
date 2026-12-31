@@ -27,8 +27,8 @@ def sign(secret: str, body: bytes) -> str:
 
 
 def callback_allowed(url: str, allowed_hosts: str = "", local: bool = False) -> bool:
-    """Whether events may be sent to `url`: https (to one of `allowed_hosts`, a comma list, when given); plain http only
-    to this computer, and only for local runs."""
+    """Whether events may be sent to `url`: https to one of `allowed_hosts` (a comma list; with none, nowhere); plain
+    http only to this computer, and only for local runs."""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     if not host or parts.username or parts.password:
@@ -36,7 +36,7 @@ def callback_allowed(url: str, allowed_hosts: str = "", local: bool = False) -> 
     if local and host in ("localhost", "127.0.0.1", "::1"):
         return parts.scheme in ("http", "https")
     hosts = [item.strip().lower() for item in allowed_hosts.split(",") if item.strip()]
-    return parts.scheme == "https" and (not hosts or host in hosts)
+    return parts.scheme == "https" and host in hosts
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

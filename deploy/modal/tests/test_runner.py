@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import unittest
+import warnings
 from unittest import mock
 
 import common
@@ -45,6 +46,32 @@ class Runner(unittest.TestCase):
         self.assertEqual(step("slow", stop=stop)["error"]["code"], "cancelled")
 
 
+class Environment(unittest.TestCase):
+    OURS = {
+        "CLIPKIT_S3_SECRET_ACCESS_KEY": "bucket", "CLIPKIT_S3_ENDPOINT": "https://r2", "CLIPKIT_STORAGE": "s3",
+        "CLIPKIT_CALLBACK_SECRET": "api", "MODAL_START_TOKEN": "api", "MODAL_TOKEN_SECRET": "api", "AWS_SECRET_ACCESS_KEY": "x",
+        "CLIPKIT_DEEPGRAM_API_KEY": "speech", "OPENROUTER_API_KEY": "ai", "HTTPS_PROXY": "http://proxy", "SOMETHING_ELSE": "x",
+        "CLIPKIT_VISION": "onnx", "PATH": "/usr/bin",
+    }
+
+    def given(self, step):
+        return set(runner.step_env(step, self.OURS))
+
+    def test_each_step_gets_only_what_it_needs(self):
+        plain = {"CLIPKIT_VISION", "PATH"}
+        for name in ("render", "finish"):
+            self.assertEqual(self.given(name), plain, name)
+        self.assertEqual(self.given("fetch"), plain | {"HTTPS_PROXY"})
+        for name in ("transcript", "pick"):
+            self.assertEqual(self.given(name), plain | {"CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY"}, name)
+        self.assertEqual(self.given("grant"), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"})
+
+    def test_the_step_that_is_started_sees_nothing_else(self):
+        with mock.patch.dict(os.environ, self.OURS):
+            seen = runner.run_step("render", {"job": common.job("env")}, env={"PATH": os.environ["PATH"]})["output"]["env"]
+        self.assertFalse([name for name in seen if name.startswith(("CLIPKIT_S3", "MODAL", "AWS")) or "SECRET" in name or "KEY" in name])
+
+
 class Local(unittest.TestCase):
     def run_job(self, job_id, answer):
         receiver = common.Receiver(answer)
@@ -68,6 +95,22 @@ class Local(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("modal"), "the modal package is not installed")
 class Modal(unittest.TestCase):
+    def test_each_function_has_the_secrets_and_the_walls_it_should(self):
+        import app
+        import sizes
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            specs = {name: function._spec_ for name, function in app.app.registered_functions.items()}
+        self.assertEqual(set(specs), set(sizes.SECRETS))
+        for name, spec in specs.items():
+            found = tuple(repr(secret).split("'")[1] for secret in spec.secrets)
+            self.assertEqual(found, sizes.SECRETS[name], name)
+        # What opens a stranger's file has no secret at all.
+        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big"})
+        self.assertEqual(app._on("render")["restrict_modal_access"], True)
+        self.assertEqual([app._on(name)["single_use_containers"] for name in ("fetch", "render_big", "finish")], [True, True, False])
+
     def test_start_job_takes_a_request_and_spawns_the_job(self):
         from fastapi.testclient import TestClient
 
@@ -79,11 +122,20 @@ class Modal(unittest.TestCase):
             spawned.append(what)
 
         body = {**common.job(maxSeconds=100), "callbackUrl": "https://api.example.com/e"}
-        with mock.patch.dict(os.environ, {"MODAL_START_TOKEN": "tok"}), mock.patch.object(app, "run_job") as run_job:
+        seen = {}
+
+        async def put(key, value, skip_if_exists=False):
+            return seen.setdefault(key, value) is value
+
+        secrets = {"MODAL_START_TOKEN": "tok", "CLIPKIT_CALLBACK_HOSTS": "api.example.com"}
+        with mock.patch.dict(os.environ, secrets), mock.patch.object(app, "run_job") as run_job, mock.patch.object(app.modal.Dict, "from_name") as named:
             run_job.spawn.aio = spawn
+            named.return_value.put.aio = put
             client = TestClient(app.start_job.local())
             self.assertEqual(client.post("/", json=body).status_code, 401)
-            self.assertEqual(client.post("/", json=body, headers={"Authorization": "Bearer tok"}).status_code, 202)
+            # Asked twice, started once.
+            for _ in range(2):
+                self.assertEqual(client.post("/", json=body, headers={"Authorization": "Bearer tok"}).status_code, 202)
         self.assertEqual([(job["jobId"], job["maxSeconds"], url) for job, url in spawned], [("j1", 100, "https://api.example.com/e")])
 
     def test_closing_the_fan_out_cancels_what_has_not_finished(self):

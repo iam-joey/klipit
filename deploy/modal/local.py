@@ -47,6 +47,12 @@ class LocalBackend:
         with open(self.logs / f"{payload['job']['jobId']}-{name}.log", "ab") as out:
             return runner.run_step(step, payload, env=self.env, stderr=out, stop=stop)
 
+    def grant(self, step: str, payload: dict) -> dict:
+        result = runner.run_step("grant", {**payload, "for": step})
+        if not result["ok"]:
+            raise RuntimeError(f"no grant for {step}: {result['error']['message']}")
+        return result["output"]["grant"]
+
     def fan_out(self, function: str, step: str, payloads: list):
         stop = threading.Event()
         waiting = {self.pool.submit(self.run, function, step, payload, stop): index for index, payload in enumerate(payloads)}
@@ -89,7 +95,7 @@ def sender(callback: str, secret: str, show: bool):
 def run(body: dict, backend: LocalBackend, show: bool) -> dict:
     callback = body.get("callbackUrl") or ""
     job, _ = orchestrator.check_start({**body, "callbackUrl": callback or "-"})
-    if callback and not events.callback_allowed(callback, local=True):
+    if callback and not events.callback_allowed(callback, os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""), local=True):
         raise ValueError("callbackUrl is https, or http on this computer")
     began = time.monotonic()
     outcome = orchestrator.run_job(job, backend, sender(callback, os.environ.get("CLIPKIT_CALLBACK_SECRET", "local-secret"), show))
@@ -112,6 +118,7 @@ def report(outcome: dict) -> str:
 
 def serve(port: int, backend: LocalBackend, show: bool) -> None:
     token = os.environ.get("MODAL_START_TOKEN", "local-token")
+    started, lock = set(), threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status: int, body: dict):
@@ -128,10 +135,15 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
             authorization = self.headers.get("Authorization", "")
 
             def start(job: dict, callback: str):
+                # Asked twice for one job, it is run once.
+                with lock:
+                    if job["jobId"] in started:
+                        return
+                    started.add(job["jobId"])
                 body = {**job, "callbackUrl": callback}
                 threading.Thread(target=lambda: log.info("%s", report(run(body, backend, show))), daemon=True).start()
 
-            self.answer(*orchestrator.handle_start(authorization, raw, token, start, local=True))
+            self.answer(*orchestrator.handle_start(authorization, raw, token, start, os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""), local=True))
 
     log.info("start_job stand-in on http://127.0.0.1:%s (Authorization: Bearer %s)", port, "MODAL_START_TOKEN" if "MODAL_START_TOKEN" in os.environ else token)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

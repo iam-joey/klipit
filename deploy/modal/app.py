@@ -9,7 +9,9 @@ See `deploy/modal/README.md` for the secrets it needs. Read first: docs/integrat
 # No `from __future__ import annotations` here: FastAPI must see `Request` itself, not its name.
 import logging
 import os
+import resource
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -43,17 +45,34 @@ def _engine_image() -> modal.Image:
 
 
 engine_image = _engine_image().add_local_python_source(*SOURCE)
-small_image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]").add_local_python_source(*SOURCE)
+small_image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]==0.170.9").add_local_python_source(*SOURCE)
 
-#: The store (CLIPKIT_STORAGE=s3, CLIPKIT_S3_*) and the AI and speech keys: only the steps get these.
-engine_secret = modal.Secret.from_name("clipkit-engine")
-#: MODAL_START_TOKEN, CLIPKIT_CALLBACK_SECRET, CLIPKIT_CALLBACK_HOSTS: only the endpoint and the orchestrator.
-api_secret = modal.Secret.from_name("clipkit-api")
+# No step leaves a core file behind: it would hold a stranger's video, or a key.
+resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+
+
+def _secrets(name: str) -> list:
+    """The secrets `sizes.SECRETS` lists for a function, and a proxy for the fetches when one is named at deploy time."""
+    names = list(sizes.SECRETS[name])
+    if name.startswith("fetch") and os.environ.get("CLIPKIT_PROXY_SECRET"):
+        names.append(os.environ["CLIPKIT_PROXY_SECRET"])
+    return [modal.Secret.from_name(secret) for secret in names]
 
 
 def _on(name: str) -> dict:
     size = sizes.SIZES[name]
-    return dict(image=engine_image, secrets=[engine_secret], cpu=size.cpu, memory=(size.memory, size.limit), timeout=size.timeout, max_containers=size.containers)
+    return dict(
+        image=engine_image,
+        secrets=_secrets(name),
+        cpu=size.cpu,
+        memory=(size.memory, size.limit),
+        timeout=size.timeout,
+        max_containers=size.containers,
+        # A step gets no other Modal function, dictionary or secret, whatever takes it over. (The network stays on: each
+        # reads and writes its files at their signed addresses, and Modal can only switch all of it off.)
+        restrict_modal_access=True,
+        single_use_containers=name.split("_")[0] in sizes.SINGLE_USE,
+    )
 
 
 def _run(function: str, step: str, payload: dict) -> dict:
@@ -125,6 +144,13 @@ class ModalBackend:
         """A step Modal itself gave up on: a timeout or a container that kept crashing."""
         return runner.failed("crashed", f"The machine running this step stopped ({type(error).__name__}).")
 
+    def grant(self, step: str, payload: dict) -> dict:
+        """Made here, in the orchestrator, which holds the bucket's keys and opens no one's video."""
+        result = runner.run_step("grant", {**payload, "for": step})
+        if not result["ok"]:
+            raise RuntimeError(f"no grant for {step}: {result['error']['message']}")
+        return result["output"]["grant"]
+
     def run(self, function: str, step: str, payload: dict) -> dict:
         try:
             return self.functions[function].remote(step, payload)
@@ -167,14 +193,15 @@ STEP_FUNCTIONS = {
 }
 
 
-@app.function(image=small_image, secrets=[api_secret], cpu=0.25, memory=512, timeout=3600, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
+# The engine's image for `clipkit-step grant`; no video is ever opened here.
+@app.function(image=engine_image, secrets=_secrets("run_job"), cpu=0.25, memory=512, timeout=3600, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
 @modal.concurrent(max_inputs=sizes.ORCHESTRATOR_JOBS_PER_CONTAINER)
 def run_job(job: dict, callback_url: str) -> dict:
     secret = os.environ["CLIPKIT_CALLBACK_SECRET"]
     return orchestrator.run_job(job, ModalBackend(STEP_FUNCTIONS), lambda event: events.post(callback_url, secret, event))
 
 
-@app.function(image=small_image, secrets=[api_secret], cpu=0.125, memory=256, max_containers=sizes.WEB_CONTAINERS)
+@app.function(image=small_image, secrets=_secrets("start_job"), cpu=0.125, memory=256, max_containers=sizes.WEB_CONTAINERS)
 @modal.concurrent(max_inputs=100)
 @modal.asgi_app()
 def start_job():
@@ -199,7 +226,15 @@ def start_job():
             hosts=os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""),
         )
         for job, callback in jobs:
-            await run_job.spawn.aio(job, callback)
+            # The API asks again when it got no answer: one job is started once.
+            started = modal.Dict.from_name("clipkit-started-jobs", create_if_missing=True)
+            if not await started.put.aio(job["jobId"], time.time(), skip_if_exists=True):
+                continue
+            try:
+                await run_job.spawn.aio(job, callback)
+            except Exception:
+                await started.pop.aio(job["jobId"])
+                raise
         return JSONResponse(body, status_code=status)
 
     return web

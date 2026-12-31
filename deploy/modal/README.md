@@ -12,6 +12,7 @@ in on stdin, JSON comes out on stdout, and files are read and written only in th
 | `events.py` | signs and posts events |
 | `sizes.py` | the machine for each step, the cap on containers, compute prices |
 | `local.py` | the same job with no Modal account |
+| `tests/` | the glue's tests |
 | `Dockerfile` | the image the steps run in |
 
 ## Run a job on this computer
@@ -50,6 +51,27 @@ export CLIPKIT_STORAGE=s3 CLIPKIT_S3_ENDPOINT=http://127.0.0.1:9000 CLIPKIT_S3_B
 
 For `wrangler dev` the endpoint is `http://127.0.0.1:8787/cdn-cgi/local/r2/s3`.
 
+## Who holds what
+
+A step is never given the bucket. The orchestrator asks `clipkit-step grant` for the files one step of one job may use and
+hands it those, each as a signed address for that one method (`crates/step/src/grant.rs`). The environment of a step is a
+short list (`runner.step_env`): no bucket or API keys anywhere, speech and AI keys only in `transcript` and `pick`, so ffmpeg,
+ffprobe and yt-dlp have nothing to leak.
+
+| Modal function | Secrets | Reads |
+|---|---|---|
+| `fetch`, `render` | none | the person's file or the YouTube video |
+| `transcript`, `pick` | `clipkit-ai` | the sound, encoded again by `fetch` |
+| `finish` | none | nothing of theirs |
+| `run_job` | `clipkit-api`, `clipkit-store` | no video |
+| `start_job` | `clipkit-api` | no video |
+
+Step functions have `restrict_modal_access`, a timeout and a memory limit, and (but for `finish`) a container of their own for
+each input. Their network is on: Modal can switch a function's network off, not narrow it, and each step needs the store.
+
+Between `transcript` and `pick` the engine's usage files and the models' saved answers go along under the job's prefix, and the
+job's spending limit (`CLIPKIT_JOB_MAX_USD`, 3 USD unless set in `clipkit-ai`) is what is left of it.
+
 ## Events
 
 Posted to `callbackUrl` with `X-Clipkit-Signature` = hex HMAC-SHA256 of the raw body:
@@ -65,12 +87,15 @@ longer than `start_job`'s `maxSeconds` fails in `fetch` with `too_long_for_credi
 ## Deploy (needs a Modal account)
 
 1. `pip install modal`, `modal token new`.
-2. Two secrets, so that the machines that open other people's videos never hold the API's:
-   - `clipkit-engine`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
-     `CLIPKIT_S3_SECRET_ACCESS_KEY`, and the speech and AI keys (`CLIPKIT_<NAME>_API_KEY`).
-   - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name: events go
-     nowhere else).
-3. `modal deploy deploy/modal/app.py`. The `start_job` URL it prints is the API's `MODAL_START_URL`.
+2. Three secrets:
+   - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
+     `CLIPKIT_S3_SECRET_ACCESS_KEY`.
+   - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY`).
+   - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
+     no job is taken).
+3. `modal deploy deploy/modal/app.py`. The `start_job` URL it prints is the API's `MODAL_START_URL`. At deploy time,
+   `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 300; 250 on the Starter plan), and `CLIPKIT_PROXY_SECRET`
+   names a secret with `HTTPS_PROXY` for the fetches.
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
@@ -78,10 +103,9 @@ registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
 ## To check on a real account
 
 - The image builds and a job runs end to end.
-- YouTube: it often refuses downloads from data centres. `yt-dlp` follows `HTTPS_PROXY`, so a proxy can be set in
-  `clipkit-engine`; uploads are not affected.
-- The Starter plan allows 250 containers over the whole workspace (`sizes.GLOBAL_MAX_CONTAINERS`). That is not 100 long videos
-  at once: their renders wait in line. The Team plan raises it.
+- YouTube: it often refuses downloads from data centres. A proxy can be set (above); uploads are not affected.
+- The Starter plan allows 250 containers over the whole workspace, under the default cap of 300. 100 people at once need about
+  that; the Team plan allows it.
 - How long a container takes to start, and the sizes in `sizes.py` against what the steps really use.
 
 ## Tests

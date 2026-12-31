@@ -20,6 +20,34 @@ from typing import Dict, List, Optional
 #: The share of the limit at which the step is stopped.
 STOP_AT = 0.92
 
+#: All a step is handed of our environment: where its programs are and how to run them. No key is in it. ffmpeg, ffprobe,
+#: yt-dlp and Node inherit from the step, so what is not here they cannot see either.
+BASE = frozenset(
+    "PATH HOME TMPDIR LANG LC_ALL SSL_CERT_FILE SSL_CERT_DIR CLIPKIT_FFMPEG CLIPKIT_FFPROBE CLIPKIT_YTDLP CLIPKIT_NODE "
+    "CLIPKIT_CAPTIONS CLIPKIT_RESOURCES CLIPKIT_VISION CLIPKIT_STEP_SPEED CLIPKIT_STEP_WORK CLIPKIT_FFMPEG_THREADS CLIPKIT_LOG "
+    "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER".split()
+)
+#: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
+AI_STEPS = ("transcript", "pick")
+#: The bucket's keys, which only `grant` is handed; and the API's, which no step is.
+STORE = ("CLIPKIT_STORAGE", "CLIPKIT_S3_", "CLIPKIT_STEP_STORE")
+NEVER = STORE + ("CLIPKIT_CALLBACK",)
+
+
+def step_env(step: str, environ) -> dict:
+    """What `clipkit-step <step>` is started with, of `environ`."""
+
+    def wanted(name: str) -> bool:
+        if name in BASE:
+            return True
+        if step == "grant":
+            return name.startswith(STORE)
+        if step == "fetch":
+            return name.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+        return step in AI_STEPS and not name.startswith(NEVER) and (name.startswith("CLIPKIT_") or name.endswith("_API_KEY"))
+
+    return {name: value for name, value in environ.items() if wanted(name)}
+
 
 def binary() -> str:
     return os.environ.get("CLIPKIT_STEP_BIN", "clipkit-step")
@@ -88,7 +116,7 @@ def run_step(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=stderr,
-            env={**os.environ, **(env or {})},
+            env=step_env(step, {**os.environ, **(env or {})}),
             # A group of its own, so that the ffmpeg and node it starts are stopped with it.
             start_new_session=True,
         )

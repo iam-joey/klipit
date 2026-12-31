@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import time
 import unittest
 
@@ -21,6 +24,9 @@ class Backend:
     def __init__(self, fail=None, clips=3, width=1920, cached=False):
         self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
         self.calls, self.closed, self.payloads = [], False, []
+
+    def grant(self, step, payload):
+        return {f"{step}-{payload.get('clip') or 'job'}": {"get": "x"}}
 
     def run(self, function, step, payload):
         which = payload.get("clip") or step
@@ -113,6 +119,15 @@ class Orchestrator(unittest.TestCase):
         # What the refused fetch cost is still told.
         self.assertGreater(events[-1]["usage"][0]["costUsd"], 0)
 
+    def test_every_step_is_handed_the_addresses_of_its_own_files(self):
+        backend = Backend()
+        run(backend)
+        handed = [list(payload["grant"]) for payload in backend.payloads]
+        self.assertEqual(
+            handed,
+            [["fetch-job"], ["transcript-job"], ["pick-job"], ["render-1"], ["render-2"], ["render-3"], ["finish-job"]],
+        )
+
     def test_cancelled_while_rendering_stops_the_renders_and_says_nothing_more(self):
         backend = Backend()
 
@@ -148,7 +163,7 @@ class Start(unittest.TestCase):
         import json
 
         began = []
-        answer = orchestrator.handle_start(authorization, json.dumps(body).encode(), "t", lambda *what: began.append(what), local=local)
+        answer = orchestrator.handle_start(authorization, json.dumps(body).encode(), "t", lambda *what: began.append(what), hosts="api.example.com", local=local)
         return answer[0], began
 
     def body(self, **more):
@@ -163,6 +178,16 @@ class Start(unittest.TestCase):
         for bad in ("900", 0, -1, True):
             self.assertEqual(self.start(self.body(maxSeconds=bad))[0], 400, bad)
 
+    def test_nothing_of_anyone_else_is_taken(self):
+        for more in (
+            {"jobId": "../j2"},
+            {"r2Prefix": "u/u2/j/j1/"},
+            {"source": {"type": "upload", "key": "u/u2/uploads/a1/talk.mp4"}},
+            {"source": {"type": "upload", "key": "u/u1/uploads/../../u2/x"}},
+            {"callbackUrl": "https://evil.example/internal/jobs/j1/events"},
+        ):
+            self.assertEqual(self.start(self.body(**more)), (400, []), more)
+
     def test_events_go_over_https(self):
         body = self.body(callbackUrl="http://127.0.0.1:8787/x")
         self.assertEqual(self.start(body)[0], 400)
@@ -171,7 +196,20 @@ class Start(unittest.TestCase):
 
 class Cap(unittest.TestCase):
     def test_every_function_together_stays_under_the_global_cap(self):
-        self.assertLessEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
+        self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
+
+    def test_the_cap_is_300_unless_set(self):
+        def renders(cap):
+            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers)"
+            env = {key: value for key, value in os.environ.items() if key != "CLIPKIT_MAX_CONTAINERS"}
+            if cap:
+                env["CLIPKIT_MAX_CONTAINERS"] = cap
+            folder = os.path.dirname(sizes.__file__)
+            return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
+
+        self.assertEqual(renders(None), ["300", "200"])
+        self.assertEqual(renders("250"), ["250", "150"])
+        self.assertEqual(renders("50"), [])
 
 
 if __name__ == "__main__":

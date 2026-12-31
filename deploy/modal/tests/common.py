@@ -52,6 +52,13 @@ job = payload["job"]
 usage = []
 def say(value):
     print(json.dumps(value))
+if step == "grant":
+    say({"grant": {f"{job['r2Prefix']}for-{payload['for']}": {"get": "/tmp/x"}}})
+    sys.exit(0)
+if job["jobId"] == "env":
+    import os
+    say({"env": dict(os.environ), "usage": usage})
+    sys.exit(0)
 if job["jobId"] == "crash":
     sys.exit(3)
 if job["jobId"] == "error":

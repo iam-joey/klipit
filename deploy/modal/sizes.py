@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,8 @@ SIZES = {
     "fetch": Size(cpu=1, memory=1024, limit=4096, timeout=1200, containers=30),
     "transcript": Size(cpu=1, memory=1024, limit=3072, timeout=900, containers=20),
     "pick": Size(cpu=0.5, memory=1024, limit=3072, timeout=900, containers=20),
-    "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=150),
+    # As many as the global cap leaves (set below).
+    "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=0),
     "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
     "transcript_big": Size(cpu=2, memory=4096, limit=12288, timeout=1800, containers=2),
@@ -36,9 +38,33 @@ ORCHESTRATOR_CONTAINERS = 3
 ORCHESTRATOR_JOBS_PER_CONTAINER = 50
 WEB_CONTAINERS = 1
 
-#: The most containers over the whole app: the sum of every function's cap stays at or under it. The Starter plan allows
-#: 250; raise it (and the caps above) on the Team plan.
-GLOBAL_MAX_CONTAINERS = 250
+#: The most containers over the whole app: the sum of every function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
+#: time. 100 people at once needed about 300; the Starter plan allows 250 in a workspace, the Team plan 10,000.
+GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 300)
+
+_others = sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_CONTAINERS
+if GLOBAL_MAX_CONTAINERS <= _others:
+    raise ValueError(f"CLIPKIT_MAX_CONTAINERS must be more than {_others}: that many are not renders")
+SIZES["render"] = replace(SIZES["render"], containers=GLOBAL_MAX_CONTAINERS - _others)
+
+#: Which Modal secrets each function is given, and no other. A function that opens a stranger's file (`fetch`, `render`)
+#: has none: the files it may reach come to it as signed addresses (`clipkit-step grant`).
+SECRETS = {
+    "fetch": (),
+    "transcript": ("clipkit-ai",),
+    "pick": ("clipkit-ai",),
+    "render": (),
+    "finish": (),
+    "fetch_big": (),
+    "transcript_big": ("clipkit-ai",),
+    "pick_big": ("clipkit-ai",),
+    "render_big": (),
+    "run_job": ("clipkit-api", "clipkit-store"),
+    "start_job": ("clipkit-api",),
+}
+#: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
+#: next: every one that reads something of theirs.
+SINGLE_USE = ("fetch", "transcript", "pick", "render")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131
