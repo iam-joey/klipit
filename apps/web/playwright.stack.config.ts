@@ -11,14 +11,15 @@ import { defineConfig } from "@playwright/test";
 process.env.STACK_STATE ??= join(tmpdir(), `clipkit-stack-e2e-${process.pid}`);
 const port = Number(process.env.STACK_PORT_BASE ?? 8940);
 
-// An 18 minute video, so that the picker reads it in two parts and there are two clips: noise for sound (the engine finds a
-// part of a video by its sound) and one flat dark colour for picture, so that anything bright in a clip was drawn on it.
+// A 25 minute video, which the picker reads in three parts: two clips (the fake picker's first is dropped as a teaser).
+// Noise for sound (the engine finds a part of a video by its sound), and one flat dark colour for picture, so that
+// anything bright in a clip was drawn on it.
 const fixtures = process.env.E2E_FIXTURES ?? join(tmpdir(), "clipkit-stack-fixtures");
-const video = join(fixtures, "stack-18min.mp4");
+const video = join(fixtures, "stack-25min.mp4");
 if (!existsSync(video)) {
   mkdirSync(fixtures, { recursive: true });
-  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x1c2b4a:size=1280x720:rate=25:duration=1080",
-    "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.2:seed=7:duration=1080",
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x1c2b4a:size=1280x720:rate=25:duration=1500",
+    "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.2:seed=7:duration=1500",
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", video]);
 }
 process.env.STACK_VIDEO = video;

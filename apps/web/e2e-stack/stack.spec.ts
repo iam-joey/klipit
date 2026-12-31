@@ -82,7 +82,8 @@ async function checkClip(clip: Clip): Promise<void> {
     writeFileSync(file, await answer.body());
     const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-of", "json", "-show_format", "-show_streams", file]).toString());
     const picture = probe.streams.find((stream: { codec_type: string }) => stream.codec_type === "video");
-    expect([picture.codec_name, picture.width, picture.height]).toEqual(["h264", 1080, 1920]);
+    // The source is 720 rows, so the engine exports at 720 wide rather than blowing it up.
+    expect([picture.codec_name, picture.width, picture.height]).toEqual(["h264", 720, 1280]);
     expect(probe.streams.some((stream: { codec_type: string }) => stream.codec_type === "audio")).toBe(true);
     expect(Math.abs(Number(probe.format.duration) - clip.seconds)).toBeLessThan(1);
     // The source is one flat dark colour, so a bright pixel in the lower half is a caption's. A frame every 2 s, small and grey.
@@ -156,8 +157,8 @@ test("an upload is priced, made into clips with captions, downloaded and paid fo
   await page.getByLabel("Video file").setInputFiles(process.env.STACK_VIDEO!);
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 120_000 });
   const price = await priceShown();
-  // 18 minutes: (18 / 60 x 0.45 + 0.02) x 3 = 46.5 cents.
-  expect(price).toBe(47);
+  // 25 minutes: (25 / 60 x 0.45 + 0.02) x 3 = 62.25 cents.
+  expect(price).toBe(63);
   await page.getByRole("button", { name: "Make clips" }).click();
   const { jobId, clips } = await finished();
   expect(clips.length).toBeGreaterThanOrEqual(2);
