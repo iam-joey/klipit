@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type { EditDoc, Patch } from "@editdoc/index.ts";
+import type { EditDoc, Patch, Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
@@ -16,7 +16,7 @@ import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
 import type { Edit, EditMedia, EditsApi } from "./edits";
-import { clock, partAt, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
+import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
 import { Timeline } from "./Timeline";
 import { Words } from "./Words";
 import "./editor.css";
@@ -175,15 +175,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   }
 
   /** Makes a change to the document: `make` says it from the document as it is when its turn comes. */
-  function change(label: string, make: (doc: EditDoc) => Patch | null, then?: number) {
+  function change(label: string, make: (doc: EditDoc) => Patch | null) {
     inTurn({
       label,
       again: true,
       work: async (now) => {
         const patch = make(now.doc);
-        if (!patch) return null;
-        if (then !== undefined) goTo.current = then;
-        return api.patch(now.id, now.rev, patch, label);
+        return patch ? api.patch(now.id, now.rev, patch, label) : null;
       },
     });
   }
@@ -226,26 +224,29 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     setTime((was) => (now && Math.abs(t - was) < 0.1 && partAt(now, t).id === partAt(now, was).id ? was : t));
   }, []);
 
-  // The buttons act on the part the player is in, at the moment it is at.
-  const here = () => preview.current?.time() ?? time;
-  const cut = () => {
-    const t = here();
-    change("Cut in two", (now) => split(now, t), t);
-  };
-  const startHere = () => {
-    const t = here();
-    const part = doc && partAt(doc, t);
-    if (part) change("Start the part here", (now) => trim(now, part.id, "in", part.in + (t - part.start)), part.start);
-  };
-  const endHere = () => {
-    const t = here();
-    const part = doc && partAt(doc, t);
-    if (part) change("End the part here", (now) => trim(now, part.id, "out", part.in + (t - part.start)), Math.max(part.start, t - 0.01));
-  };
-  const deletePart = () => {
-    const part = doc && partAt(doc, here());
-    if (part) change("Delete a part", (now) => remove(now, part.id), part.start);
-  };
+  // The buttons act on the part the player is in, at the moment it is at. That moment is noted when the button is pressed, and its part is looked for when
+  // the change's turn comes: pressed right after another change that is still being saved, it acts on what that change leaves.
+  function atPlayer(label: string, make: (now: EditDoc, part: Placed, moment: number, t: number) => Patch | null, then: (part: Placed, t: number) => number) {
+    const shown = latest.current?.doc;
+    if (!shown) return;
+    const moment = momentAt(shown, preview.current?.time() ?? time);
+    inTurn({
+      label,
+      again: true,
+      work: async (now) => {
+        const found = partOf(now.doc, moment);
+        const patch = found && make(now.doc, found.part, moment, found.t);
+        if (!found || !patch) return null;
+        goTo.current = then(found.part, found.t);
+        return api.patch(now.id, now.rev, patch, label);
+      },
+    });
+  }
+  const cut = () => atPlayer("Cut in two", (now, _part, _moment, t) => split(now, t), (_part, t) => t);
+  const startHere = () => atPlayer("Start the part here", (now, part, moment) => trim(now, part.id, "in", moment), (part) => part.start);
+  // (A little before the new end, so that the player stays in the part it was in.)
+  const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment), (part, t) => Math.max(part.start, t - 0.05));
+  const deletePart = () => atPlayer("Delete a part", (now, part) => remove(now, part.id), (part) => part.start);
 
   useShortcuts("editor", {
     play: () => preview.current?.togglePlay(),

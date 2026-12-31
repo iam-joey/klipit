@@ -200,7 +200,9 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
   items('texts');
   const stickers = Object.values(doc.effects ?? {}).flatMap((e) => (e.kind === 'sticker' ? (range(lay, e.from, e.to) ?? []) : []));
   if (atOnce(stickers) > AT_ONCE.stickers) issues.add('effects', `at most ${AT_ONCE.stickers} stickers can be on at once`);
-  if (seconds(stickers) * doc.canvas.fps > MOST_STICKER_PICTURES + 1e-6) issues.add('effects', `stickers can be on screen for ${Math.floor(MOST_STICKER_PICTURES / doc.canvas.fps)} seconds in all`);
+  // (The export draws at the source's rate, which may be higher than the canvas's.)
+  const fps = Math.max(doc.canvas.fps, doc.assets[lay.asset]?.fps ?? 0);
+  if (seconds(stickers) * fps > MOST_STICKER_PICTURES + 1e-6) issues.add('effects', `stickers can be on screen for ${Math.floor(MOST_STICKER_PICTURES / fps)} seconds in all`);
   const sounds = Object.values(doc.audio?.sfx ?? {}).flatMap((sound) => at(lay, sound.at) ?? []);
   if (crowded(sounds, PER_SECOND.sounds)) issues.add('audio.sfx', `at most ${PER_SECOND.sounds} sounds can begin in one second`);
 }
