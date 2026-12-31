@@ -15,15 +15,15 @@ Tests, each failing until fixed: `apps/api/test/review/dodo.test.ts` (L1) and `a
 ## Low
 
 ### L1. The one email about a payment that gave no credits can be lost
-- Where: `apps/api/src/payments.ts:206` and `:210` (`tell` then `return`), `:261` (the dispute and refund email);
-  `apps/api/src/alerts.ts:36` (a failed send is swallowed and left for "the next run").
+- Where: `apps/api/src/payments.ts:212` and `:216` (`tell` then `return`), `:248` (the dispute and refund email);
+  `apps/api/src/alerts.ts:27` (a failed send is swallowed and left for "the next run").
 - What happens: the webhook has no next run. It answers 200 and notes the message as done, so Dodo does not send it again.
   A buyer has paid and got nothing, or a dispute has 10 days to be answered, and only a log line says so.
 - Fix: let a failed alert email make the webhook answer non-2xx (the ledger work is safe to repeat), or keep what is still
   to be told and send it from `maintain`.
 
 ### L2. The buyer's email address stays in the website's address after paying
-- Where: `apps/web/src/cloud/BuyCredits.tsx:25`; `payments.ts:100` (`return_url`).
+- Where: `apps/web/src/cloud/BuyCredits.tsx:26`; `payments.ts:87` (`return_url`).
 - What happens: Dodo appends `payment_id`, `status` and `email` to `return_url`
   (https://docs.dodopayments.com/developer-resources/checkout-session). The address with the email stays in the address bar
   and the browser's history, and the host of the website sees it. PostHog and Sentry strip the query already.
