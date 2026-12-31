@@ -152,3 +152,24 @@ Nothing was sent to a real service.
   as read; lane 2 must keep one running step a job.
 - A request to a slow service that is turned away and tried again can take longer than the 15 minutes (3 tries of up to 600
   s); a second request waiting for room would then fail the job though the first would have finished. Fails closed.
+
+## Re-check 3: 191d3d0 (2027-01-01)
+
+**Merge gate: passed.** M3, M4 and L8 are fixed; no critical, high or medium is open.
+
+All 8 `security_lane1` tests pass, and the engine's `picks`, `model`, `speech`, `gaming`, `post` and `credits` unit tests
+(542, 3 ignored). Extra probes (not kept) used stand-ins and listeners on this computer only.
+
+| Finding | State |
+|---|---|
+| M1, M3 one ceiling a job | Fixed. A meter takes the job of the thread that makes it, so any thread asking through it counts there. Every engine thread that asks a model was looked at: `parallel`, `picks/run.rs`, `speech/groq.rs`, `gaming/blind.rs` and `gaming/standalone.rs` carry the job, `proofread` now uses `map_parallel`. No rayon or async tasks; no other crate here asks a model |
+| M4 note left in the log | Fixed: removed by an id of its own (process, time, count). 400 requests from 8 threads left none |
+| Settling | Success, error, time-out (counted as 8,000 written tokens) and panic (the same, then the panic goes on) all settle; a note that cannot be written sends nothing and spends nothing; a process that dies leaves the worst price counted |
+| L8 closing the block | Fixed: every `<` in video text, and five look-alikes, becomes `(`, so capitals, spaces, line breaks and unseen characters do not help. The engine's own `<< CLIP ENDS HERE` mark is kept and cannot be built into a tag |
+
+### Noted, not blocking
+
+- Other look-alikes (`‹`, `˂`) and `&lt;` pass as they are. They are not the tag; replies stay held to the schema, no tools.
+- A connection that closes after the request was taken, with no reply, reads as "no internet" and is counted as $0 though
+  the service may bill it. Not in a stranger's hands.
+- For lane 2: a thread added later that asks a model must be given the job (`credits::enter_as`) if it also makes the meter.
