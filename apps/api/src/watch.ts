@@ -2,7 +2,7 @@
 // (docs/monitoring.md). Stuck jobs and the cost cap are raised where they are dealt with (maintenance.ts, costcap.ts).
 import { raise } from "./alerts";
 import { note, readChecks, type Checks } from "./checks";
-import { microPerCredit, spentToday, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
+import { spentToday, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
 import { alertEmail, summaryEmail } from "./emails";
 import { limits, now, watchLimits, type Env } from "./env";
 import { failureWords, NOT_OUR_FAULT } from "./failures";
@@ -27,9 +27,9 @@ export async function waitingTooLong(env: Env): Promise<{ waiting: number; oldes
     `SELECT COUNT(*) AS waiting, MIN(j.created_at) AS oldest FROM jobs j
      WHERE j.status = 'queued' AND j.created_at <= ?1
        AND (SELECT COUNT(*) FROM jobs r WHERE r.user_id = j.user_id AND r.status IN ('starting', 'running')) < ?2
-       AND ${userSpentSql("j.user_id", "?3", "?4")} < ${userCapSql("j.user_id", "?5", "?6")}`,
+       AND ${userSpentSql(env, "j.user_id", "?3")} < ${userCapSql("j.user_id", "?4", "?5")}`,
   )
-    .bind(at - watchLimits(env).queueMinutes * 60, limits(env).maxRunningPerUser, at, microPerCredit(env), ...userCapsMicro(env))
+    .bind(at - watchLimits(env).queueMinutes * 60, limits(env).maxRunningPerUser, at, ...userCapsMicro(env))
     .first<{ waiting: number; oldest: number | null }>();
   return { waiting: row!.waiting, oldestSeconds: row!.oldest === null ? 0 : at - row!.oldest };
 }

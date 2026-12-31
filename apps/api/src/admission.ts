@@ -1,7 +1,7 @@
 // Fair share. Jobs are taken lane by lane, oldest first. A new job's lane is the one being served now, or one behind the
 // same person's last job: so everybody's first job goes before anybody's second, and no job is passed for ever.
 // It is admitted while there is room, for the person and in all, and while neither daily cost cap is reached.
-import { microPerCredit, onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
+import { onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
 import { callEngine, unknownToEngine } from "./engine";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
@@ -36,12 +36,12 @@ async function claim(env: Env): Promise<StartingJob | null> {
          AND EXISTS (SELECT 1 FROM users u WHERE u.id = j.user_id AND u.disabled = 0)
          AND (SELECT COUNT(*) FROM jobs r WHERE ${onAMachine("r", "?1")}) < ?2
          AND (SELECT COUNT(*) FROM jobs r WHERE r.user_id = j.user_id AND ${onAMachine("r", "?1")}) < ?3
-         AND ${spentSql("?1", "?4", "?5")} < ?6
-         AND ${userSpentSql("j.user_id", "?1", "?4")} < ${userCapSql("j.user_id", "?7", "?8")}
+         AND ${spentSql(env, "?1", "?4")} < ?5
+         AND ${userSpentSql(env, "j.user_id", "?1")} < ${userCapSql("j.user_id", "?6", "?7")}
        ORDER BY j.lane, j.created_at, j.rowid LIMIT 1)
      RETURNING id, user_id, source_json, options_json, start_attempts`,
   )
-    .bind(now(), maxRunningGlobal, maxRunningPerUser, microPerCredit(env), await probeKey(), Math.round(dailyCostCapUsd * 1_000_000), ...userCapsMicro(env))
+    .bind(now(), maxRunningGlobal, maxRunningPerUser, await probeKey(), Math.round(dailyCostCapUsd * 1_000_000), ...userCapsMicro(env))
     .first<StartingJob>();
 }
 

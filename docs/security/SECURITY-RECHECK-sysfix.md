@@ -75,3 +75,10 @@ The fixes above were tried on a scratch copy of the code and then removed: all 1
   `__Host-clipkit_session`. The Rust self-host gateway keeps `clipkit_session`; it is a different server.
 - The API's vitest reads `.dev.vars`: with the file the security suite's README asks for, 19 unit tests fail. Move it away
   before `npm test`, or give the test runtime its own values.
+
+## Fixed (2027-01-01)
+
+R1: the tier counts grants that are not refunds, net of what was taken back. R2: a cancelled job counts until the engine
+is heard from or `STUCK_JOB_MINUTES`; its running slot is still freed after 15. R3: Gmail dots and `googlemail.com` count
+as one mailbox. A job failed as `took_too_long` has been silent that long already and is left as it was.
+

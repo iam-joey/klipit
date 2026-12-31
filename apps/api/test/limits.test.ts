@@ -64,6 +64,23 @@ describe("the daily cost caps", () => {
     expect((await job(second)).status).toBe("running");
   });
 
+  it("stop counting a cancelled job once the engine has been heard, and go back to small when a grant is taken back", async () => {
+    const who = await account();
+    // Two minutes of video: about 0.037 USD still to come, over this cap.
+    outside.probeAnswer = { durationSeconds: 120 };
+    const over = { NEW_USER_DAILY_COST_CAP_USD: "0.02" };
+    const id = await made(who, over);
+    await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie, env: over });
+    expect((await create(who, over)).status).toBe(429);
+    await grant(who.id, 100);
+    expect((await create(who, over)).status).toBe(200);
+    await env.DB.prepare("INSERT INTO credit_ledger (user_id, delta, kind, key, created_at) VALUES (?1, -100, 'grant', ?1 || ':back', 0)").bind(who.id).run();
+    await env.DB.prepare("DELETE FROM jobs WHERE id <> ?1").bind(id).run();
+    expect((await create(who, over)).status).toBe(429);
+    await fail(id, 0.01, over);
+    expect((await create(who, over)).status).toBe(200);
+  });
+
   it("is no reason for the watchdog to say that videos wait too long", async () => {
     const who = await account();
     outside.probeAnswer = { durationSeconds: 120 };

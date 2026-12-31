@@ -21,5 +21,14 @@ export function isDisposable(email: string): boolean {
   return labels.some((_, at) => DISPOSABLE.has(labels.slice(at).join(".")));
 }
 
-/** The address without `+tag`, which most services deliver to the same mailbox: one welcome for all of them. */
-export const mailbox = (email: string): string => email.replace(/(?!^)\+[^@]*@/, "@");
+/**
+ * The mailbox a clean address reaches, for counting only (mail goes to the address as given): without `+tag`, which most
+ * services deliver to the same place, and for Gmail without dots and with one domain. One welcome for all spellings. A
+ * change here gives the addresses it touches a second welcome, as only a hash of this is remembered.
+ */
+export function mailbox(email: string): string {
+  const at = email.lastIndexOf("@");
+  const name = email.slice(0, at).replace(/(?!^)\+.*/, "");
+  const domain = email.slice(at + 1);
+  return domain === "gmail.com" || domain === "googlemail.com" ? `${name.replaceAll(".", "")}@gmail.com` : `${name}@${domain}`;
+}

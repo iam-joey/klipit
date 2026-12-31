@@ -84,10 +84,11 @@ Limits on one person: 20 jobs an hour and 50 a day, 5 waiting, 2 on a machine (a
 has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept. After 5 jobs in a day cancelled or failed with
 work done and nothing charged (our own faults aside), no new job until the next day.
 
-**Cost caps.** What counts is what the engine reported in the last 24 hours, plus what the jobs on a machine may still
-cost (their hold without the margin), plus 0.002 USD a probe. In all: `DAILY_COST_CAP_USD`. For one account:
-`NEW_USER_DAILY_COST_CAP_USD` while it has only its welcome credits, `USER_DAILY_COST_CAP_USD` once it has been given
-more. Both are checked when a job is made and again when it is started: a waiting job stays waiting at a cap.
+**Cost caps.** What counts is what the engine reported in the last 24 hours, plus what the jobs that may still be
+spending can cost (their hold without the margin), plus 0.002 USD a probe. A cancelled job may still be spending until
+the engine has been heard from, at most `STUCK_JOB_MINUTES`. In all: `DAILY_COST_CAP_USD`. For one account:
+`NEW_USER_DAILY_COST_CAP_USD` while it has only its welcome credits, `USER_DAILY_COST_CAP_USD` once credits were paid
+for (until there are payments: added by hand with `credits grant`; a refund does not count). Both are checked when a job is made and again when it is started: a waiting job stays waiting at a cap.
 
 **For the founder, before `SIGNUPS = "open"`:** a job that fails or is cancelled before its first clip costs us and not
 the person. The caps stop one account; many together are stopped only by the cap in all (`SECURITY-REVIEW-lane3.md`,
