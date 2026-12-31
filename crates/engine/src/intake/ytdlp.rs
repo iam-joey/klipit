@@ -3,6 +3,7 @@
 //! Clipkit keeps its own copy of yt-dlp in its tools folder, starting from the one that ships inside the app,
 //! and refreshes it once a day, because video sites change often and an old copy stops working.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -12,6 +13,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
+use super::route::{self, Net, Route};
 use super::{
     age_restricted, blocked, download_failed, geo_blocked, gone, link_key, media, no_internet,
     kick, not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
@@ -78,11 +80,10 @@ impl Downloader for YtDlp {
         folder: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf> {
-        let out = download(url, &NEVER, on_progress, &|command| {
-            // A site that has no sound-only stream (a Twitch clip) gives its smallest whole video, and the sound is taken from it.
+        let out = download(url, &NEVER, on_progress, &|command, route| {
             command.args([
                 "-f",
-                "ba[ext=m4a]/ba/w",
+                audio_format(route.proxied()),
                 "--max-filesize",
                 MOST_AUDIO,
                 "--print",
@@ -93,7 +94,7 @@ impl Downloader for YtDlp {
             if site_tag_of(url) == "kick" {
                 command.args(["--concurrent-fragments", "6"]);
             }
-        })?;
+        }, &|| Ok(()))?;
         out.stdout
             .lines()
             .find_map(|line| line.strip_prefix(FILE_MARK))
@@ -111,14 +112,14 @@ impl Downloader for YtDlp {
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<()> {
         let format = section_format(want);
-        retrying_stalls(STALL_TRIES, url, || {
+        let configure = |command: &mut Command, _: &Route| {
             // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
             let _ = std::fs::remove_file(dest);
-            download(url, cancel, on_progress, &|command| {
-                command.args(["-f", &format, "--merge-output-format", "mp4"]);
-                command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
-                command.arg("-o").arg(dest.with_extension("%(ext)s"));
-            })?;
+            command.args(["-f", &format, "--merge-output-format", "mp4"]);
+            command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
+            command.arg("-o").arg(dest.with_extension("%(ext)s"));
+        };
+        download(url, cancel, on_progress, &configure, &|| {
             if !dest.is_file() {
                 return Err(anyhow!(
                     "yt-dlp finished without saving that part of the video."
@@ -130,14 +131,15 @@ impl Downloader for YtDlp {
                 return Err(cut_off(got, end - start));
             }
             Ok(())
-        })
+        })?;
+        Ok(())
     }
 
     fn captions(&self, url: &str, language: &str, dest: &Path) -> Result<bool> {
         // The "-orig" track is the speech as spoken; the plain one can be a translation.
         let tracks = [format!("{language}-orig"), language.to_string()];
         let base = dest.with_extension("");
-        download(url, &NEVER, &mut |_| {}, &|command| {
+        download(url, &NEVER, &mut |_| {}, &|command, _| {
             command.args([
                 "--skip-download",
                 "--write-auto-subs",
@@ -147,7 +149,7 @@ impl Downloader for YtDlp {
                 &tracks.join(","),
             ]);
             command.arg("-o").arg(&base);
-        })?;
+        }, &|| Ok(()))?;
         // yt-dlp adds the track's name to each file it saves: captions.en-orig.json3
         let saved = tracks.map(|track| base.with_extension(format!("{track}.json3")));
         let Some(best) = saved.iter().find(|file| file.is_file()) else {
@@ -158,6 +160,17 @@ impl Downloader for YtDlp {
             let _ = std::fs::remove_file(file);
         }
         Ok(true)
+    }
+}
+
+/// What to download for the sound alone. A site that has no sound-only stream (a Twitch clip) gives its smallest whole
+/// video, and the sound is taken from it. Through a paid proxy (`lean`) the smaller stream is taken first, about 25 MB an
+/// hour instead of 60: plenty for speech.
+fn audio_format(lean: bool) -> &'static str {
+    if lean {
+        "ba[abr<=80][ext=m4a]/ba[abr<=80]/ba[ext=m4a]/ba/w"
+    } else {
+        "ba[ext=m4a]/ba/w"
     }
 }
 
@@ -193,25 +206,28 @@ fn section_format(want: Want) -> String {
 /// where to put it.
 ///
 /// The details saved by [`YtDlp::info`] are tried first, which skips a round
-/// trip to the site. If they have gone stale the site is asked again.
+/// trip to the site. If they have gone stale the site is asked again. `check`
+/// looks at what a try saved: one it finds cut off is made again.
 fn download(
     url: &str,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
-    configure: &dyn Fn(&mut Command),
+    configure: &dyn Fn(&mut Command, &Route),
+    check: &dyn Fn() -> Result<()>,
 ) -> Result<Output> {
     ensure_link(url)?;
-    retrying_stalls(STALL_TRIES, url, || {
+    let net = Net::from_env();
+    persist(&net, url, |route| {
         let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
-            let mut command = base_command()?;
+            let mut command = base_command(route)?;
             // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
             command.args(["--progress", "--newline", "--progress-template"]);
             command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
-            configure(&mut command);
+            configure(&mut command, route);
             source(&mut command);
             let out = run_watched(
                 &mut command,
-                Duration::from_secs(2 * 3600),
+                net.download_limit(url, Duration::from_secs(2 * 3600)),
                 STALL_AFTER,
                 cancel,
                 |line| {
@@ -227,15 +243,16 @@ fn download(
             if out.success {
                 Ok(out)
             } else {
-                Err(classify(&out.stderr).into())
+                Err(route.explain(&out.stderr).into())
             }
         };
         let details = details_file(url);
+        let mut saved = None;
         if age(&details).is_some_and(|age| age < DETAILS_LAST) {
             match attempt(&|command| {
                 command.arg("--load-info-json").arg(&details);
             }) {
-                Ok(out) => return Ok(out),
+                Ok(out) => saved = Some(out),
                 // Starting again from the site's own answer is for details gone stale; a stall, or a stop asked for, is told as it is.
                 Err(error) if is_stall(&error) || Problem::is_cancelled(&error) => {
                     return Err(error)
@@ -243,17 +260,63 @@ fn download(
                 Err(_) => {}
             }
         }
-        attempt(&|command| {
-            // After `--` it is a link and nothing else, whatever it looks like.
-            command.arg("--").arg(url);
-        })
+        let out = match saved {
+            Some(out) => out,
+            None => attempt(&|command| {
+                // After `--` it is a link and nothing else, whatever it looks like.
+                command.arg("--").arg(url);
+            })?,
+        };
+        check()?;
+        Ok(out)
     })
+}
+
+/// The try that last worked for each link fetched through a route, so that its later downloads start there.
+static WORKED: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+fn worked(url: &str) -> usize {
+    WORKED.lock().unwrap_or_else(PoisonError::into_inner).get(url).copied().unwrap_or(0)
+}
+
+/// Runs `once` until it works. With nothing set in `net` (a person's own computer) only a stall is tried again. From a server
+/// each further try takes another route (proxy address, player client), a few times at most, and only for what another route
+/// could get past.
+fn persist<T>(net: &Net, url: &str, mut once: impl FnMut(&Route) -> Result<T>) -> Result<T> {
+    if !net.applies(url) {
+        let direct = Route::default();
+        return retrying_stalls(STALL_TRIES, url, || once(&direct));
+    }
+    let first = worked(url);
+    let mut tried = 1;
+    loop {
+        let attempt = first + tried - 1;
+        let route = net.route(url, attempt)?;
+        match once(&route) {
+            Ok(done) => {
+                WORKED.lock().unwrap_or_else(PoisonError::into_inner).insert(url.to_string(), attempt);
+                return Ok(done);
+            }
+            Err(error) if tried < net.tries() && route::worth_another(&error, &route) => {
+                tracing::warn!(
+                    host = crate::logging::host_of(url),
+                    attempt = tried,
+                    tries = net.tries(),
+                    "trying another way: {error:#}"
+                );
+                std::thread::sleep(net.pause * tried as u32);
+                tried += 1;
+            }
+            Err(error) if is_stall(&error) => return Err(stuck(url, &error)),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// Runs `once` again when it got stuck (said nothing, or came out cut off), up to `tries` times in all, and then says so
 /// plainly. Anything else it fails with is returned as it is.
 fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<T>) -> Result<T> {
-    let mut stuck = None;
+    let mut last = None;
     for attempt in 1..=tries {
         match once() {
             Err(error) if is_stall(&error) => {
@@ -263,14 +326,21 @@ fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<
                     tries,
                     "download stalled: {error:#}"
                 );
-                stuck = Some(error)
+                last = Some(error)
             }
             other => return other,
         }
     }
+    Err(match last {
+        Some(error) => stuck(url, &error),
+        None => anyhow!("no try was made"),
+    })
+}
+
+/// What the person is told when every try got stuck.
+fn stuck(url: &str, error: &anyhow::Error) -> anyhow::Error {
     let site = site_label(site_tag_of(url));
-    let detail = stuck.map(|error| format!("{error:#}")).unwrap_or_default();
-    Err(Problem::new(Code::Interrupted, format!("{site} stopped sending the video, and did not start again.")).fix("Check the internet connection and press Try again. A busy site often carries on a minute later.").detail(detail).into())
+    Problem::new(Code::Interrupted, format!("{site} stopped sending the video, and did not start again.")).fix("Check the internet connection and press Try again. A busy site often carries on a minute later.").detail(format!("{error:#}")).into()
 }
 
 /// yt-dlp's name for the site a link is on ("youtube", "twitch", "kick"), or nothing when it is not one that is known.
@@ -329,12 +399,16 @@ pub fn details(url: &str) -> Result<Value> {
             return Ok(value);
         }
     }
-    let mut command = base_command()?;
-    command.args(["--dump-single-json", "--"]).arg(url);
-    let out = run(&mut command, None, Duration::from_secs(180))?;
-    if !out.success {
-        return Err(classify(&out.stderr).into());
-    }
+    let net = Net::from_env();
+    let out = persist(&net, url, |route| {
+        let mut command = base_command(route)?;
+        command.args(["--dump-single-json", "--"]).arg(url);
+        let out = run(&mut command, None, net.details_limit(url, Duration::from_secs(180)))?;
+        if !out.success {
+            return Err(route.explain(&out.stderr).into());
+        }
+        Ok(out)
+    })?;
     let json = out.stdout.trim();
     let mut value: Value =
         serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
@@ -418,7 +492,8 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
     if no_chat_marked(folder) || chat_failed_lately(folder) {
         return Ok(None);
     }
-    let mut command = base_command()?;
+    let route = Net::from_env().route(url, worked(url))?;
+    let mut command = base_command(&route)?;
     command
         .args(["--no-warnings", "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o"])
         .arg(folder.join("chat"))
@@ -436,7 +511,7 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
         // No replay is not a failure; a refusal from the site is.
         if !out.success {
             failed();
-            return Err(classify(&out.stderr).into());
+            return Err(route.explain(&out.stderr).into());
         }
         mark_no_chat(folder);
         return Ok(None);
@@ -494,10 +569,12 @@ fn network_flags_for(seconds: u64) -> Vec<String> {
 }
 
 /// yt-dlp with the options every call shares.
-fn base_command() -> Result<Command> {
+fn base_command(route: &Route) -> Result<Command> {
     let mut command = Command::new(binary()?);
     // Nothing but what Clipkit asks for: not a config file (which can carry `--exec`) or a plugin that this Mac has lying around.
     command.args(["--ignore-config", "--no-plugin-dirs", "--no-playlist"]);
+    // After `--no-plugin-dirs`: the one plugin folder a server names is added back.
+    route.apply(&mut command);
     command.args(network_flags());
     tools::trust_shipped_certificates(&mut command);
     if let Some(folder) = media::tool("ffmpeg")?.parent() {
@@ -874,7 +951,9 @@ pub fn classify(stderr: &str) -> Problem {
         gone("Twitch")
     } else if has("not a bot") {
         blocked(&site_name(error.unwrap_or_default()))
-    } else if has("rate-limited") || has("rate limited") || has("too many requests") || has("http error 429") {
+    } else if has("rate-limited") || has("rate limited") || has("too many requests") || has("http error 429")
+        || has("content isn't available, try again later")
+    {
         rate_limited(&site_name(error.unwrap_or_default()))
     } else if has("available in your country")
         || has("geo restrict")
@@ -883,14 +962,14 @@ pub fn classify(stderr: &str) -> Problem {
         || has("from your location")
     {
         geo_blocked()
-    } else if has("video unavailable") || has("has been removed") || has("been terminated") {
+    } else if has("video unavailable") || has("has been removed") || has("been terminated") || has("video is no longer available") {
         match site_name(error.unwrap_or_default()).as_str() {
             "The site" => gone("site"),
             site => gone(site),
         }
     } else if has("confirm your age") || has("age-restricted") || has("age restricted") {
         age_restricted()
-    } else if has("private video") || has("this video is private") || has("members-only") {
+    } else if has("private video") || has("this video is private") || has("members-only") || has("channel's members") {
         private()
     } else if has("getaddrinfo")
         || has("name or service not known")
@@ -1304,6 +1383,9 @@ mod tests {
             ("ERROR: [youtube] abc: Video unavailable. This video contains content from X, who has blocked it in your country on copyright grounds", Code::GeoBlocked, "This video is not available in your country."),
             ("ERROR: [youtube] abc: This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour", Code::Busy, "YouTube is limiting downloads from this Mac for now."),
             ("ERROR: unable to download video data: HTTP Error 429: Too Many Requests", Code::Busy, "The site is limiting downloads from this Mac for now."),
+            ("ERROR: [youtube] abc: This content isn't available, try again later.", Code::Busy, "YouTube is limiting downloads from this Mac for now."),
+            ("ERROR: [youtube] abc: This video is no longer available due to a copyright claim", Code::NotFound, "That YouTube video is not available any more."),
+            ("ERROR: [youtube] abc: This video is available to this channel's members on level: X", Code::Private, "This video is private."),
             ("ERROR: something nobody has seen before", Code::Unexpected, "The download failed: something nobody has seen before"),
         ];
         for (stderr, code, message) in cases {
@@ -1370,6 +1452,67 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!((calls, Problem::of(&error).code), (1, Code::NotAVideo));
+    }
+
+    fn server(pairs: &[(&str, &str)]) -> Net {
+        let mut net = Net::from_vars(|name| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string()));
+        net.pause = Duration::ZERO;
+        net
+    }
+
+    /// Runs [`persist`] with a download that fails as `failures` say, one a try, and then works. Gives what became of it and how many tries there were.
+    fn tries(net: &Net, url: &str, failures: &[&str]) -> (Result<()>, usize) {
+        let mut calls = 0;
+        let outcome = persist(net, url, |route| {
+            calls += 1;
+            match failures.get(calls - 1) {
+                Some(&"stall") => Err(cut_off(1.0, 10.0)),
+                Some(stderr) => Err(route.explain(stderr).into()),
+                None => Ok(()),
+            }
+        });
+        (outcome, calls)
+    }
+
+    #[test]
+    fn from_a_server_a_refusal_is_tried_again_a_few_times_and_the_video_itself_is_not() {
+        let net = server(&[(route::PROXY, "http://u:secretpw@gate.example:80")]);
+        let bot = "ERROR: [youtube] abc: Sign in to confirm you're not a bot";
+
+        let (outcome, calls) = tries(&net, "https://youtu.be/retry-once", &[bot]);
+        assert!(outcome.is_ok() && calls == 2);
+
+        let (outcome, calls) = tries(&net, "https://youtu.be/always-bot", &[bot; 9]);
+        assert_eq!((calls, Problem::of(&outcome.unwrap_err()).code), (3, Code::Blocked));
+
+        let (outcome, calls) = tries(&net, "https://youtu.be/private", &["ERROR: [youtube] abc: Private video"; 9]);
+        assert_eq!((calls, Problem::of(&outcome.unwrap_err()).code), (1, Code::Private));
+
+        let (outcome, calls) = tries(&net, "https://youtu.be/stalls", &["stall"; 9]);
+        let problem = Problem::of(&outcome.unwrap_err());
+        assert_eq!((calls, problem.code), (3, Code::Interrupted));
+        assert!(problem.message.starts_with("YouTube stopped sending"), "{}", problem.message);
+    }
+
+    #[test]
+    fn the_route_that_worked_is_where_the_next_download_of_that_video_starts() {
+        let net = server(&[(route::PROXY, "http://first.example:80,http://second.example:80")]);
+        let url = "https://youtu.be/remembered";
+        assert!(tries(&net, url, &["ERROR: [youtube] abc: Sign in to confirm you're not a bot"]).0.is_ok());
+        assert_eq!(worked(url), 1);
+        assert_eq!(worked("https://youtu.be/never-fetched"), 0);
+    }
+
+    #[test]
+    fn on_a_persons_own_computer_a_refusal_is_told_at_once() {
+        let (outcome, calls) = tries(&server(&[]), "https://youtu.be/at-home", &["ERROR: [youtube] abc: Sign in to confirm you're not a bot"; 9]);
+        assert_eq!((calls, Problem::of(&outcome.unwrap_err()).code), (1, Code::Blocked));
+    }
+
+    #[test]
+    fn through_a_paid_proxy_the_smaller_sound_is_asked_for_first() {
+        assert_eq!(audio_format(false), "ba[ext=m4a]/ba/w");
+        assert!(audio_format(true).starts_with("ba[abr<=80]") && audio_format(true).ends_with(audio_format(false)));
     }
 
     /// A site that sends the first part of a video and then goes silent with the connection open (what a real stall is).
