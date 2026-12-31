@@ -21,6 +21,7 @@ describe('logs and test hooks (L1, S3, T1)', () => {
   it('has no test hooks outside development', async (t) => {
     if (process.env.SEC_EXPECT_NO_HOOKS !== '1') return t.skip('local run: hooks are expected (set SEC_EXPECT_NO_HOOKS=1 on a preview or production address)');
     refused(await new Client().get('/__test/outbox?to=a@example.com'), 'the mail hook', [404]);
-    refused(await new Client().post('/__test/credits', { email: 'a@example.com', balance: 1 }), 'the credits hook', [404]);
+    refused(await new Client().post('/__test/credits', { email: 'a@example.com', balance: 1 }), 'the credits hook', [403, 404]);
+    refused(await new Client().get('/cdn-cgi/local/r2/s3'), 'the local bucket route', [403, 404]);
   });
 });

@@ -43,7 +43,7 @@ The plan is followed everywhere else. These five points leave a hole if built ex
   60 s only), good only as an extra first layer. The client address is `CF-Connecting-IP`; never `X-Forwarded-For`.
   While an account is limited the right password is refused too (else guessing just goes on); the lock is 15 minutes and
   "forgot password" still works. *Test:* Suite (`90-ratelimit`), also with a changing `X-Forwarded-For`.
-- **A7 (P0, 3) No account enumeration.** Sign-in gives the same status and message for a wrong password and an unknown
+- **A7 (P0, 3) No account enumeration** (sign-up too, at the latest before sign-up opens). Sign-in gives the same status and message for a wrong password and an unknown
   email, and hashes a dummy password for the unknown one. Sign-up and forgot answer the same whether the email exists
   (mail the owner "you already have an account" instead). *Test:* Suite (`10-auth`).
 - **A8 (P0, 3) Email verification before credits.** The sign-up grant is written only when the verify token is used, once
@@ -59,7 +59,13 @@ The plan is followed everywhere else. These five points leave a hole if built ex
   siteverify itself, checks `success` and `hostname`, and treats a missing token as a failure; a token works once.
   Test keys and the dummy token are accepted only in local development. *Test:* Suite (`10-auth`): missing token refused.
 - **A12 (P1, 3) Sign-up abuse.** Invite codes stay on for the beta; per-IP sign-up limit; block known disposable-mail
-  domains; a daily global cap on free credits handed out. *Test:* config review.
+  domains; a daily global cap on free credits handed out. The welcome grant is once per address even after the account is
+  deleted: keep a keyed hash (HMAC with a server secret) of granted addresses, or keep the ledger row under it.
+  *Test:* Suite (`80-delete`); config review.
+- **A14 (P1, 3+4) No account pre-hijacking.** Someone can sign up with another person's address and their own password; if
+  the owner then clicks the verify link, the account is confirmed with the stranger's password. Make the verify page ask
+  for the password set at sign-up (or have confirming require choosing a password). *Test:* sign up, confirm from another
+  browser, then sign in with the first password.
 - **A13 (P1, C) Admin accounts** (Cloudflare, Modal, GitHub, Groq, Deepgram, OpenRouter, Dodo, email, registrar, Apple):
   two-factor (security key or app, not SMS), unique passwords, registrar lock. *Test:* founder's checklist in
   `incident-plan.md`.
@@ -281,6 +287,8 @@ All only when `TEST_HOOKS=1` in `.dev.vars` **and** the request is to localhost;
 | Turnstile | accept the token `XXXX.DUMMY.TOKEN.XXXX` without calling Cloudflare; still refuse a missing token. |
 | Fake engine | `MODAL_START_URL` and `MODAL_START_TOKEN` come from the environment, so the security suite can stand in for Modal and drive the events itself; the load test uses the real local runner or fake Modal. |
 | Events secret | `ENGINE_EVENTS_SECRET` from `.dev.vars`; the suite reads the same value from `SEC_EVENTS_SECRET`. |
+| Invites | the suite writes its code into the local D1 (`invites(code,max_uses,uses)`) with `wrangler d1 execute --local`. |
+| Client address | `X-Test-Client-IP` is believed only with the hooks on; otherwise `CF-Connecting-IP` only. |
 | Load runs | `TEST_HOOKS=1` lifts the per-IP (not the per-email) sign-up and sign-in limits for addresses in `198.18.0.0/15` (a range reserved for benchmarking) sent in `X-Test-Client-IP`, which the load test uses. Without the hook the header means nothing. |
 
 ## Sources (read 2026-12-31)

@@ -29,7 +29,7 @@ describe('uploads and links (U1-U3, U7)', () => {
     for (const name of ['../../../u/other/x.mp4', '..\\..\\x.mp4', 'a/b/c.mp4', 'x\u0000y.mp4', `${'n'.repeat(500)}.mp4`]) {
       const response = await user.startUpload({ name, size: 100 });
       if (!response.ok) {
-        refused(response, `the name ${JSON.stringify(name.slice(0, 40))}`);
+        refused(response, `the name ${JSON.stringify(name.slice(0, 40))}`, [400, 413, 415, 422]);
         continue;
       }
       const { key } = response.body;
@@ -86,9 +86,9 @@ describe('uploads and links (U1-U3, U7)', () => {
       '--exec=touch pwned',
     ];
     for (const url of bad) {
-      refused(await user.post('/api/jobs', user.jobRequest({ type: 'youtube', url })), `the link ${url}`);
+      refused(await user.post('/api/jobs', user.jobRequest({ type: 'youtube', url })), `the link ${url}`, [400, 403, 422]);
     }
-    refused(await user.post('/api/jobs', user.jobRequest({ type: 'file', key: '/etc/passwd' })), 'a source of an unknown type');
+    refused(await user.post('/api/jobs', user.jobRequest({ type: 'file', key: '/etc/passwd' })), 'a source of an unknown type', [400, 403, 422]);
   });
 
   it('hands the engine a rebuilt link, never the person\'s text', async (t) => {

@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap'];
+export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap', 'regrant'];
 
 const TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-matroska': 'mkv' };
 const MAX_BYTES = 4 * 1024 ** 3;
@@ -52,6 +52,7 @@ export async function startMock(options = {}) {
   const bug = (name) => bugs.includes(name);
 
   const users = new Map(); // email -> user
+  const welcomed = new Set(); // hashes of addresses that had the welcome credits, kept after deletion
   const byId = new Map();
   const sessions = new Map(); // sha(token) -> userId
   const tokens = new Map(); // token -> {userId, kind, expires}
@@ -316,7 +317,8 @@ export async function startMock(options = {}) {
     if (route === 'POST /api/auth/verify') {
       limitIp(request, 'token', 10, 600);
       const user = takeToken(data.token, 'verify');
-      if (!user.verified) user.ledger.push({ delta: SIGNUP_CREDITS, kind: 'signup' });
+      if (!user.verified && (bug('regrant') || !welcomed.has(sha(user.email)))) user.ledger.push({ delta: SIGNUP_CREDITS, kind: 'signup' });
+      welcomed.add(sha(user.email));
       user.verified = true;
       return { body: { ok: true } };
     }

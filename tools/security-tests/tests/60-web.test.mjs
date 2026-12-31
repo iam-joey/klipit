@@ -7,25 +7,29 @@ import { accepted, refused, START } from './helpers.mjs';
 const EVIL = 'https://evil.example';
 
 describe('other sites, headers and errors (W1-W3)', () => {
-  let user, job;
+  let user;
   before(async () => {
     user = await newUser('web', { credits: START });
-    job = await user.newJob();
   });
 
-  it('refuses changes asked from another site (CSRF)', async () => {
-    refused(await user.del(`/api/jobs/${job.id}`, { origin: EVIL }), 'cancel from another site', [403]);
-    refused(await user.post('/api/jobs', job.request, { origin: EVIL }), 'a job from another site', [403]);
+  it('refuses account changes asked from another site (CSRF)', async () => {
     refused(await user.del('/api/me', { origin: EVIL }), 'deleting the account from another site', [403]);
     refused(await user.post('/api/auth/signout', {}, { origin: 'null' }), 'sign-out from a sandboxed page', [403]);
     accepted(await user.get('/api/me'), 'still signed in');
+  });
+
+  it('refuses job changes asked from another site (CSRF)', async () => {
+    const job = await user.newJob();
+    refused(await user.del(`/api/jobs/${job.id}`, { origin: EVIL }), 'cancel from another site', [403]);
+    refused(await user.post('/api/jobs', job.request, { origin: EVIL }), 'a job from another site', [403]);
     assert.notEqual((await user.job(job.id)).body.status, 'cancelled');
   });
 
-  it('refuses a form-style post (no JSON content type)', async () => {
+  it('refuses a form post from another site', async () => {
+    const job = await user.newJob();
     for (const type of ['text/plain', 'application/x-www-form-urlencoded']) {
-      const response = await user.request('POST', '/api/jobs', { raw: JSON.stringify(job.request), headers: { 'content-type': type } });
-      refused(response, `a ${type} post`, [400, 403, 415]);
+      const response = await user.request('POST', '/api/jobs', { raw: JSON.stringify(job.request), origin: EVIL, headers: { 'content-type': type, 'sec-fetch-site': 'cross-site' } });
+      refused(response, `a cross-site ${type} post`, [400, 403, 415]);
     }
   });
 

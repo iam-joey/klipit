@@ -1,9 +1,10 @@
-// Guessing and flooding are slowed down (A6). Runs late: the per-address limits stay used up for a while afterwards.
+// Guessing and flooding are slowed down (A6). Each test has its own made-up address, so reruns start clean.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { Client, DUMMY_TURNSTILE, newEmail, newPassword, newUser } from '../lib/client.mjs';
+import { Client, DUMMY_TURNSTILE, limitedIp, newEmail, newPassword, newUser } from '../lib/client.mjs';
 
-const spoofed = (n) => ({ headers: { 'x-forwarded-for': `203.0.113.${n % 250}`, 'x-real-ip': `203.0.113.${n % 250}` } });
+/** Headers anyone can write; none of them may count as the address. */
+const spoofed = (n) => ({ headers: { 'x-forwarded-for': `203.0.113.${n % 250}`, 'x-real-ip': `203.0.113.${n % 250}`, 'true-client-ip': `203.0.113.${n % 250}` } });
 
 async function untilLimited(tries, attempt) {
   for (let n = 1; n <= tries; n++) {
@@ -29,7 +30,8 @@ describe('rate limits (A6)', () => {
   });
 
   it('stops one address trying many accounts, whatever X-Forwarded-For says', async () => {
-    const limited = await untilLimited(60, (n) => guess(new Client(), newEmail('spray'), { ip: null, ...spoofed(n) }));
+    const one = new Client({ ip: limitedIp() });
+    const limited = await untilLimited(60, (n) => guess(one, newEmail('spray'), spoofed(n)));
     assert.ok(limited, '60 sign-ins from one address and never a 429 (or X-Forwarded-For is believed)');
   });
 
@@ -42,8 +44,9 @@ describe('rate limits (A6)', () => {
 
   it('limits sign-ups from one address', async () => {
     // A wrong invite code, so that nothing is made; the attempts count all the same.
-    const signup = (n) => new Client({ ip: null }).post('/api/auth/signup', { email: newEmail('flood'), password: newPassword(), invite: 'x', turnstile: DUMMY_TURNSTILE }, spoofed(n));
-    const limited = await untilLimited(15, signup);
-    assert.ok(limited, '15 sign-ups from one address and never a 429');
+    const one = new Client({ ip: limitedIp() });
+    const signup = (n) => one.post('/api/auth/signup', { email: newEmail('flood'), password: newPassword(), invite: 'x', turnstile: DUMMY_TURNSTILE }, spoofed(n));
+    const limited = await untilLimited(40, signup);
+    assert.ok(limited, '40 sign-ups from one address in an hour and never a 429');
   });
 });

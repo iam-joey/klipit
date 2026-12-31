@@ -32,6 +32,12 @@ export function testIp() {
   return `198.${18 + (a & 1)}.${b}.${1 + (c % 254)}`;
 }
 
+/** An ordinary pretend address, for which the per-address limits apply. */
+export function limitedIp() {
+  const [a, b, c] = randomBytes(3);
+  return `100.${64 + (a & 63)}.${b}.${1 + (c % 254)}`;
+}
+
 export const newEmail = (tag = 'u') => canary(`sectest-${tag}-${randomBytes(6).toString('hex')}@example.com`);
 export const newPassword = () => canary(`CANARY-PW-${randomBytes(9).toString('hex')}`);
 

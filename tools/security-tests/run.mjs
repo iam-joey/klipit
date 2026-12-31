@@ -3,7 +3,7 @@
 //   node run.mjs                against API_BASE_URL (default http://127.0.0.1:8787, `wrangler dev`)
 //   node run.mjs --mock         against the built-in mock: proves the suite itself runs
 //   node run.mjs --self-test    against the mock with one protection at a time switched off: proves the suite notices
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,14 @@ const files = readdirSync(join(here, 'tests')).filter((name) => name.endsWith('.
 const args = process.argv.slice(2);
 const only = args.filter((arg) => !arg.startsWith('--'));
 const chosen = only.length ? files.filter((name) => only.some((part) => name.includes(part))) : files;
+
+/** Writes the invite code into the local D1 of `wrangler dev` (SEC_API_DIR = .../apps/api). There is no remote option. */
+function addInvite(env) {
+  const code = env.SEC_INVITE || 'test-invite';
+  if (!/^[A-Za-z0-9-]{1,100}$/.test(code)) throw new Error('SEC_INVITE: letters, digits and dashes only');
+  const sql = `INSERT OR REPLACE INTO invites (code, max_uses, uses) VALUES ('${code}', 1000000, 0)`;
+  execFileSync('npx', ['wrangler', 'd1', 'execute', env.SEC_D1_NAME || 'clipkit', '--local', '--command', sql], { cwd: env.SEC_API_DIR, stdio: ['ignore', 'ignore', 'inherit'] });
+}
 
 /** Runs one test file in its own process. */
 function runFile(file, env, quiet) {
@@ -41,6 +49,7 @@ async function suite({ mockBugs, quiet = false, files: list }) {
     mock = await startMock({ bugs: mockBugs, modalUrl: `${fake.url}/start_job`, urlTtl: 4, log: (line) => appendFileSync(log, `${line}\n`) });
     Object.assign(env, { API_BASE_URL: mock.url, SEC_ORIGIN: mock.url, SEC_EVENTS_SECRET: mock.eventsSecret, SEC_MODAL_TOKEN: mock.modalToken, SEC_INVITE: 'test-invite', SEC_LOG_FILE: log });
   }
+  if (!mockBugs && env.SEC_API_DIR) addInvite(env);
   const failed = [];
   for (const file of list) if (!(await runFile(file, env, quiet))) failed.push(file);
   mock?.close();
@@ -58,6 +67,7 @@ const EXPECTED = {
   types: '30-uploads',
   race: '40-credits',
   nocap: '40-credits',
+  regrant: '80-delete',
   unsigned: '50-events',
   replay: '50-events',
   crossjob: '50-events',

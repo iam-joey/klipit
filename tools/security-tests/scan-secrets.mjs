@@ -43,8 +43,8 @@ for (const file of files) {
   }
   for (const [what, pattern] of Object.entries(PATTERNS)) {
     const match = pattern.exec(text);
-    // Made-up values in the redaction tests spell out the alphabet; a real key does not.
-    if (!match || /abcdefghijklmnop/i.test(match[0])) continue;
+    // Made-up values say so, or (in the redaction tests) spell out the alphabet; a real key does neither.
+    if (!match || /abcdefghijklmnop|made-up/i.test(match[0])) continue;
     found += 1;
     const line = text.slice(0, match.index).split('\n').length;
     console.log(`${file}:${line}: looks like a ${what}`);

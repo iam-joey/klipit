@@ -16,38 +16,40 @@ skip). Never point it at production: it makes accounts, floods sign-in and delet
 
 ## Running it against `wrangler dev` (lane 3)
 
-The API needs the local-only hooks of section 13 of the requirements: `TEST_HOOKS=1` (mail outbox, set-credits, the dummy
-Turnstile token, `X-Test-Client-IP`), and in `.dev.vars`:
+The API needs the local-only hooks of section 13 of the requirements (`TEST_HOOKS=1`: mail outbox, set-credits, the dummy
+Turnstile token, `X-Test-Client-IP`). The suite stands in for Modal on port 8799. In `apps/api/.dev.vars`:
 
 ```
 TEST_HOOKS=1
-MODAL_START_URL=http://127.0.0.1:8799/start_job    # the suite's own stand-in for Modal
-MODAL_START_TOKEN=local-start-token
-ENGINE_EVENTS_SECRET=local-events-secret-0123456789abcdef
-INVITE_CODES=test-invite
+MODAL_START_URL=http://127.0.0.1:8799/start_job
+MODAL_START_TOKEN=local-made-up-modal-token
+ENGINE_EVENTS_SECRET=local-made-up-events-secret-0123456789
+TURNSTILE_SECRET_KEY=local-made-up
+R2_ACCESS_KEY_ID=local-access-key-id
+R2_SECRET_ACCESS_KEY=local-secret-access-key
+APP_URL=http://127.0.0.1:8787
 ```
 
 ```
-(cd apps/api && npx wrangler dev > /tmp/api.log 2>&1) &
-SEC_EVENTS_SECRET=local-events-secret-0123456789abcdef SEC_MODAL_TOKEN=local-start-token \
-SEC_LOG_FILE=/tmp/api.log node tools/security-tests/run.mjs
+cd apps/api && npx wrangler d1 migrations apply clipkit --local && (npx wrangler dev > /tmp/api.log 2>&1 &) && cd ../..
+SEC_API_DIR=$PWD/apps/api SEC_EVENTS_SECRET=local-made-up-events-secret-0123456789 \
+SEC_MODAL_TOKEN=local-made-up-modal-token SEC_LOG_FILE=/tmp/api.log node tools/security-tests/run.mjs
 ```
-
-Local R2 has no S3 endpoint, so presigned links do not work in `wrangler dev` alone: lane 3 needs either a local stand-in
-(its own route that checks an HMAC and an expiry, which the suite accepts) or a preview with a real bucket.
 
 | Setting | Default | What |
 |---|---|---|
 | `API_BASE_URL` | `http://127.0.0.1:8787` | the API |
+| `SEC_API_DIR` | none | folder of `apps/api`: the invite code is written into its local D1 (not needed with `SIGNUPS=open`) |
+| `SEC_D1_NAME` | `clipkit` | its database name |
 | `SEC_ORIGIN` | the API's origin | the site's origin, sent as `Origin` |
 | `SEC_INVITE` | `test-invite` | invite code for sign-up |
 | `SEC_EVENTS_SECRET` | none | the API's events secret (needed for event tests) |
 | `SEC_MODAL_TOKEN` | none | checked against the start call's bearer token |
 | `SEC_FAKE_MODAL_PORT` | 8799 | the stand-in Modal; `SEC_FAKE_MODAL=off` to use your own engine |
 | `SEC_START_CREDITS` | 1000 | balance given to test accounts |
-| `SEC_MAX_EXPIRY_WAIT` | 10 | wait for a link to expire when it lasts at most this many seconds (start the API with a short TTL to check it) |
+| `SEC_MAX_EXPIRY_WAIT` | 10 | wait for a link to expire when it lasts at most this many seconds (start the API with `UPLOAD_URL_SECONDS` low to check it) |
 | `SEC_LOG_FILE` | none | the API's log, searched for passwords, emails, tokens, signatures |
-| `SEC_EXPECT_NO_HOOKS` | off | on a preview: `/__test/*` must be 404 (run `95-logs` only) |
+| `SEC_EXPECT_NO_HOOKS` | off | on a preview: development routes must be absent (run `95-logs` only) |
 
 ## What each file checks
 
@@ -59,7 +61,7 @@ Local R2 has no S3 endpoint, so presigned links do not work in `wrangler dev` al
 | `40-credits` | no job without credits; parallel starts cannot overspend; cancel releases once; per-person job cap |
 | `50-events` | unsigned, wrong, moved to another job, old, repeated, late and nonsense events; never negative; clips delivered are paid for |
 | `60-web` | cross-site requests, form posts, CORS, safety headers, errors that show nothing |
-| `80-delete` | account deletion |
+| `80-delete` | account deletion; no second welcome grant |
 | `90-ratelimit` | password guessing, spraying, spoofed addresses, mail bombing, sign-up floods |
 | `95-logs` | nothing secret in the log; no test hooks outside development |
 

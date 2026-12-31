@@ -68,12 +68,17 @@ describe('sign-up, verification and passwords (A2, A8, A9, A11)', () => {
     const wrong = await new Client().post('/api/auth/signin', { email: user.email, password: newPassword(), turnstile: DUMMY_TURNSTILE });
     const unknown = await new Client().post('/api/auth/signin', { email: newEmail(), password: newPassword(), turnstile: DUMMY_TURNSTILE });
     assert.deepEqual(shape(unknown), shape(wrong), 'sign-in: unknown email and wrong password must look the same');
-    const taken = await new Client().signup(user.email, newPassword());
-    const fresh = await new Client().signup(newEmail(), newPassword());
-    assert.deepEqual(shape(taken), shape(fresh), 'sign-up: a taken email must look like a new one');
     const known = await new Client().post('/api/auth/forgot', { email: user.email, turnstile: DUMMY_TURNSTILE });
     const nobody = await new Client().post('/api/auth/forgot', { email: newEmail(), turnstile: DUMMY_TURNSTILE });
     assert.deepEqual(shape(nobody), shape(known), 'forgot: must answer the same for an unknown email');
+  });
+
+  it('does not say at sign-up that an email is taken (A7, needed before sign-up opens)', async () => {
+    const user = await newUser('taken');
+    const shape = (response) => ({ status: response.status, code: response.body?.code, message: response.body?.message });
+    const taken = await new Client().signup(user.email, newPassword());
+    const fresh = await new Client().signup(newEmail(), newPassword());
+    assert.deepEqual(shape(taken), shape(fresh), 'sign-up: a taken email must look like a new one');
     accepted(await user.signin(), 'the second sign-up must not have changed the password');
   });
 });
