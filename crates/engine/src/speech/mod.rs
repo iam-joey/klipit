@@ -8,6 +8,7 @@
 pub mod captions;
 pub mod deepgram;
 pub mod fake;
+pub mod groq;
 pub mod hindi;
 pub mod keyterms;
 pub mod models;
@@ -17,6 +18,7 @@ pub mod services;
 pub mod sources;
 pub mod speakers;
 pub mod subtitles;
+pub mod usage;
 pub mod whisper_cpp;
 
 use std::path::{Path, PathBuf};
@@ -24,6 +26,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::model::prices::SpeechUsage;
 use crate::problem::{Code, Problem};
 use crate::{intake, paths};
 
@@ -147,6 +150,12 @@ pub trait SpeechModel {
     /// Names and subjects of the video (its guests, its show, its places) for a model that can be told what to listen for: it then
     /// writes them as they are spelled here. Most models cannot, and this does nothing.
     fn listen_for(&self, _terms: &[String]) {}
+
+    /// The requests a paid service has answered since this was last called, with what each costs. A model on this computer
+    /// has none.
+    fn take_usage(&self) -> Vec<SpeechUsage> {
+        Vec::new()
+    }
 
     /// Listens to `audio`. `language` is the spoken language as a two-letter
     /// code, or `None` for the model to work it out. `on_progress` gets how
@@ -291,42 +300,10 @@ pub fn transcribe(
         requested_language = language,
         "transcription started"
     );
-    let seconds = intake::media::probe(&audio).ok().map(|probe| probe.duration);
-    // Hinglish is found out before the whole is listened to: left to find the language itself, a model calls it English and
-    // writes only the English words.
-    let language = match language {
-        None if hindi_among_english(model, &audio, seconds) => Some(hindi::HINDI),
-        language => language,
-    };
-    let mut heard = model.hear(&audio, language, &mut |done| {
-        on_progress(done * FIRST_LISTEN)
-    })?;
-    // Clipkit Cloud: a cloud speech service is charged to the user's credits by the minute of sound.
-    if let (Some(seconds), Some(service)) = (seconds, services::find(model.id())) {
-        crate::credits::charge_speech(service.label, seconds / 60.0);
-    }
-    if language.is_none() {
-        heard = hear_again_if_hindi(model, &audio, heard, seconds);
-        // Heard as English, Hindi said somewhere the few listens did not reach is still left out: listen to where talk has no words
-        // (only English: it is what Hinglish is taken for, and other languages do not get the extra listens).
-        if heard.language == "en" && model.keeps_mixed_languages() {
-            if let Some(loudness) = seconds.and_then(|seconds| loudness_of(&audio, seconds)) {
-                heard = hear_hindi_left_out(model, &audio, heard, &loudness);
-            }
-        }
-    }
-    let Heard {
-        language,
-        mut words,
-    } = heard;
-    put_in_order(&mut words);
-    // A stretch where the model got stuck is heard again on its own, so that
-    // nothing said before it can lead the model astray a second time.
-    let mut words = repair(
-        words,
-        &mut |range| model.hear_between(&audio, &language, range),
-        &mut |done| on_progress(FIRST_LISTEN + done * (1.0 - FIRST_LISTEN)),
-    );
+    let heard = listen(model, &audio, language, on_progress);
+    // What was billed is noted however the listening ended.
+    note_usage(folder, model);
+    let (language, mut words) = heard?;
     if words.is_empty() {
         return Err(Problem::no_speech("No speech was found in this video.").into());
     }
@@ -347,6 +324,57 @@ pub fn transcribe(
     proofread::ensure(folder, &mut transcript, info.as_ref())?;
     on_progress(1.0);
     Ok((file, transcript))
+}
+
+/// Listens to the whole of `audio`, and again to what was heard badly. Returns the language and the words.
+fn listen(model: &dyn SpeechModel, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<(String, Vec<Word>)> {
+    let seconds = intake::media::probe(audio).ok().map(|probe| probe.duration);
+    // Hinglish is found out before the whole is listened to: left to find the language itself, a model calls it English and
+    // writes only the English words.
+    let language = match language {
+        None if hindi_among_english(model, audio, seconds) => Some(hindi::HINDI),
+        language => language,
+    };
+    let mut heard = model.hear(audio, language, &mut |done| {
+        on_progress(done * FIRST_LISTEN)
+    })?;
+    if language.is_none() {
+        heard = hear_again_if_hindi(model, audio, heard, seconds);
+        // Heard as English, Hindi said somewhere the few listens did not reach is still left out: listen to where talk has no words
+        // (only English: it is what Hinglish is taken for, and other languages do not get the extra listens).
+        if heard.language == "en" && model.keeps_mixed_languages() {
+            if let Some(loudness) = seconds.and_then(|seconds| loudness_of(audio, seconds)) {
+                heard = hear_hindi_left_out(model, audio, heard, &loudness);
+            }
+        }
+    }
+    let Heard {
+        language,
+        mut words,
+    } = heard;
+    put_in_order(&mut words);
+    // A stretch where the model got stuck is heard again on its own, so that
+    // nothing said before it can lead the model astray a second time.
+    let words = repair(
+        words,
+        &mut |range| model.hear_between(audio, &language, range),
+        &mut |done| on_progress(FIRST_LISTEN + done * (1.0 - FIRST_LISTEN)),
+    );
+    Ok((language, words))
+}
+
+/// Saves what the listening was billed for with the video, and charges it (Clipkit Cloud charges a user's credits).
+fn note_usage(folder: &Path, model: &dyn SpeechModel) {
+    let used = model.take_usage();
+    if used.is_empty() {
+        return;
+    }
+    let (seconds, usd) = used.iter().fold((0.0, 0.0), |(seconds, usd), one| (seconds + one.seconds, usd + one.cost_usd));
+    tracing::info!(speech = model.id(), requests = used.len(), billed_secs = seconds, cost_usd = usd, "speech billed");
+    crate::credits::charge_speech(model.id(), seconds / 60.0, usd);
+    if let Err(error) = usage::add(folder, used) {
+        tracing::warn!("what the speech service was billed for was not saved: {error:#}");
+    }
 }
 
 /// Whether the speech has Hindi in it, Hinglish or Hindi among English: a few short stretches are listened to, by a model

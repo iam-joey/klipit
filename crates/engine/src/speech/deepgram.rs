@@ -17,6 +17,7 @@ use super::services::{with_upload_copy, Counted, ServiceSpec};
 use super::speakers::{self, Voice};
 use super::{ms, Heard, SpeechModel, Word};
 use crate::intake::media;
+use crate::model::prices::{self, SpeechUsage};
 use crate::problem::{Code, Problem};
 
 const ADDRESS: &str = "https://api.deepgram.com";
@@ -37,15 +38,29 @@ pub struct Deepgram {
     address: String,
     /// Names and subjects of the video, which it is told to listen for (nova-3's key terms).
     terms: Mutex<Vec<String>>,
+    /// The requests answered since they were last asked for (see [`SpeechModel::take_usage`]).
+    used: Mutex<Vec<SpeechUsage>>,
 }
 
 impl Deepgram {
     pub fn connect(spec: &'static ServiceSpec) -> Box<dyn SpeechModel> {
-        Box::new(Self {
-            spec,
-            address: ADDRESS.to_string(),
-            terms: Mutex::new(Vec::new()),
-        })
+        Box::new(Self::new(spec))
+    }
+
+    pub(super) fn new(spec: &'static ServiceSpec) -> Self {
+        Self::at(spec, crate::model::http::base_url("CLIPKIT_DEEPGRAM_BASE_URL", ADDRESS))
+    }
+
+    pub(super) fn at(spec: &'static ServiceSpec, address: String) -> Self {
+        Self { spec, address, terms: Mutex::new(Vec::new()), used: Mutex::new(Vec::new()) }
+    }
+
+    /// Notes what a request that was answered is billed for: the seconds the reply says it heard.
+    fn note_usage(&self, reply: &str, language: Option<&str>) {
+        let seconds = serde_json::from_str::<Value>(reply).ok().and_then(|reply| reply["metadata"]["duration"].as_f64()).unwrap_or_default();
+        if let Ok(mut used) = self.used.lock() {
+            used.push(prices::deepgram_usage(MODEL, language == Some(hindi::HINDI), seconds));
+        }
     }
 
     fn agent(&self) -> ureq::Agent {
@@ -273,6 +288,7 @@ impl SpeechModel for Deepgram {
         let reply = with_upload_copy(audio, |upload| {
             self.listen(&key, upload, language, on_progress)
         })?;
+        self.note_usage(&reply, language);
         let (heard, voices) = self.parse(&reply, language)?;
         // The voices are kept next to the sound; not having them only costs the layouts a clue.
         if let Some(folder) = audio.parent() {
@@ -281,6 +297,10 @@ impl SpeechModel for Deepgram {
             }
         }
         Ok(heard)
+    }
+
+    fn take_usage(&self) -> Vec<SpeechUsage> {
+        self.used.lock().map(|mut used| std::mem::take(&mut *used)).unwrap_or_default()
     }
 }
 
@@ -351,22 +371,14 @@ mod tests {
     ) -> (Deepgram, std::thread::JoinHandle<String>) {
         let (address, server) = serve_once(move |_| json_reply(status, body));
         (
-            Deepgram {
-                spec: services::find("deepgram").unwrap(),
-                address,
-                terms: Mutex::new(Vec::new()),
-            },
+            Deepgram::at(services::find("deepgram").unwrap(), address),
             server,
         )
     }
 
     /// Deepgram pointed at nothing at all.
     fn offline() -> Deepgram {
-        Deepgram {
-            spec: services::find("deepgram").unwrap(),
-            address: "http://127.0.0.1:9".into(),
-            terms: Mutex::new(Vec::new()),
-        }
+        Deepgram::at(services::find("deepgram").unwrap(), "http://127.0.0.1:9".into())
     }
 
     fn sound(name: &str) -> std::path::PathBuf {
@@ -682,7 +694,7 @@ mod tests {
         // Names that are not on the page, to see whether the service takes them up at all.
         terms.extend(std::env::var("CLIPKIT_PROBE_EXTRA").unwrap_or_default().split(',').filter(|term| !term.is_empty()).map(str::to_owned));
         let language = std::env::var("CLIPKIT_PROBE_LANGUAGE").unwrap_or_else(|_| "hi".into());
-        let deepgram = Deepgram { spec: services::find("deepgram").unwrap(), address: ADDRESS.into(), terms: Mutex::new(Vec::new()) };
+        let deepgram = Deepgram::at(services::find("deepgram").unwrap(), ADDRESS.into());
         let mut out = std::fs::File::create(std::env::var("CLIPKIT_PROBE_OUT").unwrap()).unwrap();
         writeln!(out, "{}", serde_json::json!({"terms": terms})).unwrap();
         for range in std::env::var("CLIPKIT_PROBE_RANGES").unwrap().split(',') {

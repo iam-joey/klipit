@@ -286,9 +286,9 @@ pub fn on_usage(usage: &Usage) {
     );
 }
 
-/// A cloud speech service listened to `minutes` of sound.
-pub fn charge_speech(service: &str, minutes: f64) {
-    charge("speech", prices::speech_cost(minutes), json!({ "service": service, "minutes": minutes }));
+/// A cloud speech service listened to `minutes` of sound, which cost `usd`.
+pub fn charge_speech(service: &str, minutes: f64, usd: f64) {
+    charge("speech", usd, json!({ "service": service, "minutes": minutes }));
 }
 
 /// A clip of `seconds` was rendered.
