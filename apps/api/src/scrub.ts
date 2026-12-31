@@ -27,7 +27,7 @@ const PATTERNS: [RegExp, string | ((...found: string[]) => string)][] = [
   // The bucket's keys: whose it is, and the name of an upload.
   [/\bu\/[^/\s"'`]+\/uploads\/[^"'`\n]*/g, "u/[id]/uploads/[file]"],
   [/\bcache\/yt\/[^\s"'`]*/g, "cache/yt/[video]"],
-  [/[^\s"'`<>(),;:=[\]{}]+(?:@|%40)[^\s"'`<>(),;:=[\]{}%]+\.\p{L}{2,}/gu, "[email]"],
+  [/[^\s"'`<>(),;:=[\]{}@]{1,64}(?:@|%40)[^\s"'`<>(),;:=[\]{}%@]{1,255}\.\p{L}{2,}/gu, "[email]"],
   [/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]"],
   [/\b(clipkit_session|authorization|set-cookie|cookie|password|passwd|secret|token|api[_-]?key|signature|x-amz-[a-z-]+)(["']?\s*[=:]\s*)(?!\[|Bearer )[^\s,;&"']+/gi, "$1$2[redacted]"],
   // What is quoted is often what was typed. A plain name of one word (a column, a property) is left, as it says where.
