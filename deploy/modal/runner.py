@@ -10,6 +10,7 @@ A result is a plain dict, so that it travels between containers: ``{"ok", "outpu
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import signal
@@ -158,6 +159,22 @@ def ended(process: subprocess.Popen, wait: float) -> Optional[float]:
         time.sleep(0.02)
 
 
+def left_behind(given: dict, pid: int, step: str) -> int:
+    """The bytes a step that was stopped had downloaded: what is still in its work folder, which it had no time to
+    remove. A `render`'s folder also holds the job's sound from the store, so only its parts of the video are counted."""
+    base = given.get("CLIPKIT_STEP_WORK") or given.get("TMPDIR") or "/tmp"
+    total = 0
+    for work in glob.glob(os.path.join(glob.escape(base), f"clipkit-step-{pid}-*")):
+        for folder, _, names in os.walk(os.path.join(work, "home")):
+            if step == "fetch" or os.path.basename(folder) == "sections":
+                for name in names:
+                    try:
+                        total += os.lstat(os.path.join(folder, name)).st_size
+                    except OSError:
+                        pass
+    return total
+
+
 def failed(code: str, message: str, seconds: float = 0.0, oom: bool = False, fix: Optional[str] = None) -> dict:
     return {"ok": False, "output": None, "error": {"code": code, "message": message, "fix": fix}, "oom": oom, "seconds": seconds}
 
@@ -264,8 +281,13 @@ def run_step(
         if process.returncode != 0 or "error" in output:
             error = output.get("error") if isinstance(output.get("error"), dict) else {}
             code, message, fix = (error.get(name) if isinstance(error.get(name), str) else None for name in ("code", "message", "fix"))
-            return failed(code or "unexpected", message or f"The {step} step failed.", seconds, fix=fix)
+            # What it paid the proxy before it failed.
+            return {**failed(code or "unexpected", message or f"The {step} step failed.", seconds, fix=fix), "usage": output.get("usage")}
         return {"ok": True, "output": output, "error": None, "oom": False, "seconds": seconds}
 
     # What the step used is the price of its machine (`sizes.compute_cost`), however it ended.
-    return {**answer(), "cpuSeconds": round(cpu, 2), "peakMemoryMb": round(peak)}
+    result = {**answer(), "cpuSeconds": round(cpu, 2), "peakMemoryMb": round(peak)}
+    proxied = step in ("fetch", "render") and bool(given.get("CLIPKIT_YTDLP_PROXY"))
+    if proxied and not result["ok"]:
+        result["proxyBytes"] = left_behind(given, process.pid, step)
+    return {**result, "proxied": proxied}

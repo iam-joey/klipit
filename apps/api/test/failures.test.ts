@@ -38,7 +38,7 @@ describe("why a job failed", () => {
 
   it("puts each on the video or on us", () => {
     expect(NOT_OUR_FAULT).toEqual(expect.arrayContaining(["too_long", "private", "too_long_for_credits"]));
-    expect(OURS_ALONE).toEqual(expect.arrayContaining(["no_space", "service_down", "unexpected"]));
-    for (const code of ["spend_limit", "took_too_long", "crashed"]) expect([...NOT_OUR_FAULT, ...OURS_ALONE]).not.toContain(code);
+    expect(OURS_ALONE).toEqual(expect.arrayContaining(["no_space", "service_down"]));
+    for (const code of ["spend_limit", "took_too_long", "crashed", "unexpected"]) expect([...NOT_OUR_FAULT, ...OURS_ALONE]).not.toContain(code);
   });
 });

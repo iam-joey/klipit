@@ -123,7 +123,11 @@ fn a_probe_of_an_upload_reads_only_that_upload() {
     let said = r#"{"streams":[{"codec_type":"video","width":1280,"height":720},{"codec_type":"audio"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"600.5","nb_streams":2}}"#;
     script(&ffprobe, &format!("echo '{said}'"));
     let ffprobe_path = ffprobe.display().to_string();
-    let vars = [("CLIPKIT_FFPROBE", ffprobe_path.as_str())];
+    // One frame comes out, as of a file that can be decoded.
+    let ffmpeg = root.join("ffmpeg");
+    script(&ffmpeg, "echo '0, 0, 0, 1, 6, 0x0'");
+    let ffmpeg_path = ffmpeg.display().to_string();
+    let vars = [("CLIPKIT_FFPROBE", ffprobe_path.as_str()), ("CLIPKIT_FFMPEG", ffmpeg_path.as_str())];
     let input = json!({ "source": source, "grant": grant });
     assert_eq!(step("probe", &input, &vars)["error"]["code"], "not_found");
     std::fs::create_dir_all(root.join("u/u1/uploads/a1")).unwrap();

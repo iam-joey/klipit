@@ -48,6 +48,22 @@ class Runner(unittest.TestCase):
         self.assertGreaterEqual(stopped["seconds"], 1)
         self.assertIn("cpuSeconds", stopped)
 
+    def test_what_a_failed_or_stopped_link_step_took_through_the_proxy_is_seen(self):
+        link = {"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+
+        def ask(name, job_id, **more):
+            return runner.run_step(name, {"job": common.job(job_id, source=link), "clip": 1}, **more)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"CLIPKIT_YTDLP_PROXY": "http://proxy", "CLIPKIT_STEP_WORK": folder}):
+            said = ask("fetch", "proxied-error")
+            self.assertEqual((said["proxied"], said["usage"]), (True, [{"kind": "proxy", "units": 0.2}]))
+            self.assertEqual(ask("fetch", "part", timeout=2)["proxyBytes"], 2000000)
+            # A render's folder holds the job's sound from the store too: only its parts of the video count.
+            self.assertEqual(ask("render", "part", timeout=2)["proxyBytes"], 1000000)
+            # A step that uses no proxy says nothing of one.
+            self.assertNotIn("proxyBytes", ask("finish", "error"))
+        self.assertFalse(step("error")["proxied"])
+
     def test_a_step_over_its_memory_is_stopped(self):
         result = step("hog", memory_limit_mb=200, timeout=20)
         self.assertEqual((result["oom"], result["error"]["code"]), (True, "out_of_memory"))
