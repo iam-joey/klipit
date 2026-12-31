@@ -41,6 +41,7 @@ Note the time, and keep a log of what you run. When all is done, `rm -r "$R"`.
    ```sh
    wrangler d1 execute clipkit --remote --json --command "SELECT action, user_id, at FROM audit WHERE at > T AND action IN ('account_delete', 'admin_disable', 'admin_enable', 'password_reset')" > "$R/since-audit.json"
    wrangler d1 execute clipkit --remote --json --command "SELECT * FROM credit_ledger WHERE created_at > T" > "$R/since-ledger.json"
+   wrangler d1 export clipkit --remote --table checkouts --no-schema --output "$R/checkouts.sql"   # if credits are sold
    ```
 2. Look, then restore. The command prints a bookmark of the state before: keep it, it undoes the restore.
    ```sh
@@ -60,12 +61,21 @@ Note the time, and keep a log of what you run. When all is done, `rm -r "$R"`.
 5. **Delete again the accounts deleted since T** (the law, and the privacy text, say they are gone). For each
    `account_delete` id in `since-audit.json`:
    ```sh
-   ID=...; for table in clips jobs uploads email_tokens sessions; do
+   ID=...; for table in clips jobs uploads email_tokens sessions probe_failures; do
      wrangler d1 execute clipkit --remote --command "DELETE FROM $table WHERE user_id = '$ID'"; done
+   # What staff wrote about them, on their credits and on an invite that was theirs alone, came back too.
+   wrangler d1 execute clipkit --remote --command "UPDATE credit_ledger SET detail_json = json_remove(detail_json, '\$.reason') WHERE user_id = '$ID' AND json_type(detail_json, '\$.reason') IS NOT NULL"
+   wrangler d1 execute clipkit --remote --command "UPDATE invites SET note = NULL WHERE max_uses = 1 AND code = (SELECT invite_code FROM users WHERE id = '$ID')"
    wrangler d1 execute clipkit --remote --command "DELETE FROM users WHERE id = '$ID'"
    ```
    Disable again those disabled since T (`node tools/admin/admin.mjs production disable <id> --reason restore`), enable
    those enabled since, and give again the grants and refunds listed in `since-ledger.json`, if they were right.
+   **Payments** (`"by":"dodo"` rows) are not given by hand, or they would count twice. Put the checkouts back, then in
+   Dodo's dashboard send again every `payment.succeeded`, `refund.succeeded` and `dispute.*` message since T:
+   ```sh
+   sed 's/^INSERT INTO/INSERT OR IGNORE INTO/' "$R/checkouts.sql" > "$R/checkouts-back.sql"
+   wrangler d1 execute clipkit --remote --file "$R/checkouts-back.sql"
+   ```
 6. Check and resume (below).
 
 ## B. From the daily copy (into a new database)

@@ -92,6 +92,11 @@ export function Privacy() {
           <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
         </li>
         <li>
+          <strong>Dodo Payments</strong> (only if you buy credits): sells them to you as the merchant of record. It receives your email address and what you enter on its payment page, and keeps
+          its own records under its own privacy policy. We receive the amounts and its reference numbers, never your card number, and keep them with our records of credits.{" "}
+          <Confirm>whether credits are on sale, and the data processing terms with Dodo Payments</Confirm>
+        </li>
+        <li>
           <strong>Resend:</strong> sends our emails; receives your email address and the message, and keeps it for 30 days.
         </li>
         <li>

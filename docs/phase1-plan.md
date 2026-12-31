@@ -132,7 +132,11 @@ Jobs and credits:
   `GET /api/jobs/:id` → the same fields and `{steps:[{name,state}], clips:[{n,title,seconds,previewUrl,downloadUrl,thumbnailUrl}], error}`.
   `status` is `queued`, `running`, `done`, `failed` or `cancelled`.
 - `DELETE /api/jobs/:id` (cancel; delivered clips stay and stay charged)
-- `GET /api/credits` → `{balance, held, daily_cap, history}`; `balance` includes what is held.
+- `GET /api/credits` → `{balance, held, daily_cap, history, packs, owed}`; `balance` includes what is held. `packs` is
+  `[{id,credits,priceCents,currency}]`, empty while nothing is sold; `owed` is credits of a refunded or disputed payment
+  that were already used (new jobs then get 402 `payment_reversed`).
+- `POST /api/payments/checkout {pack}` → `{url}`, Dodo Payments' page for it (404 while nothing is sold; 10 an hour).
+  `docs/integrations/dodo.md`.
 
 Other:
 - `GET /api/health` · `GET /api/admin/metrics` with `Authorization: Bearer <ADMIN_SECRET>` →

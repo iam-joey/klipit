@@ -13,6 +13,8 @@ const SECRETS = [
   "TURNSTILE_SECRET_KEY",
   "RESEND_API_KEY",
   "ADMIN_SECRET",
+  "DODO_API_KEY",
+  "DODO_WEBHOOK_SECRET",
 ] as const;
 
 const MOST_IN = 2000;

@@ -82,7 +82,7 @@ describe("the mock API", () => {
     expect(await api.estimate(request)).toEqual({ credits: 12, etaSeconds: 180 });
     const { jobId } = await api.createJob(request);
     expect(await api.job(jobId)).toMatchObject({ status: "queued", queuePosition: 2 });
-    expect(await api.credits()).toEqual({ balance: 100, held: 12 });
+    expect(await api.credits()).toEqual({ balance: 100, held: 12, packs: [], owed: 0 });
     time += 1000 + 3000 + 1500;
     const running = await api.job(jobId);
     expect(running.status).toBe("running");
@@ -98,6 +98,6 @@ describe("the mock API", () => {
     const { jobId } = await api.createJob({ source: { type: "youtube", url: "https://youtu.be/abc" }, options: { contentType: "auto", language: "auto", maxClips: 5 } });
     await api.cancelJob(jobId);
     expect((await api.job(jobId)).status).toBe("canceled");
-    expect(await api.credits()).toEqual({ balance: 100, held: 0 });
+    expect(await api.credits()).toEqual({ balance: 100, held: 0, packs: [], owed: 0 });
   });
 });

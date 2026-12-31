@@ -10,6 +10,7 @@ import { health } from "./health";
 import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
+import { createCheckout, dodoWebhook } from "./payments";
 import { adminAction } from "./adminActions";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
@@ -30,6 +31,8 @@ export const router = new Router()
   .on("DELETE", "/api/me", deleteMe)
   .on("POST", "/api/me/export", exportMe)
   .on("GET", "/api/credits", getCredits)
+  .on("POST", "/api/payments/checkout", createCheckout)
+  .on("POST", "/internal/payments/dodo", dodoWebhook)
   .on("POST", "/api/uploads", createUpload)
   .on("GET", "/api/uploads/:id", getUpload)
   .on("POST", "/api/uploads/:id/complete", completeUpload)

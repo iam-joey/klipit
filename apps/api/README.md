@@ -39,7 +39,8 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 `/api/auth/{signup,verify,signin,signout,forgot,reset}`, `GET|DELETE /api/me`, `POST /api/me/export`, `GET /api/credits`,
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
-`POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`.
+`POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`, `POST /api/payments/checkout`,
+`POST /internal/payments/dodo` (the last two answer 404 until set up: `docs/integrations/dodo.md`).
 
 The session cookie is `__Host-clipkit_session`: the browser takes it from this host only, over https (or on
 `localhost` in Chrome and Firefox; Safari keeps no `Secure` cookie over plain http).
@@ -88,7 +89,7 @@ work done and nothing charged (our own faults aside), no new job until the next 
 spending can cost (their hold without the margin), plus 0.002 USD a probe. A cancelled job may still be spending until
 the engine has been heard from, at most `STUCK_JOB_MINUTES`. In all: `DAILY_COST_CAP_USD`. For one account:
 `NEW_USER_DAILY_COST_CAP_USD` while it has only its welcome credits, `USER_DAILY_COST_CAP_USD` once credits were paid
-for (until there are payments: added by hand with `credits grant`; a refund does not count). Both are checked when a job is made and again when it is started: a waiting job stays waiting at a cap.
+for or added by hand (`credits grant`), less what is taken back; a refund of a job does not count. Both are checked when a job is made and again when it is started: a waiting job stays waiting at a cap.
 
 **For the founder, before `SIGNUPS = "open"`:** a job that fails or is cancelled before its first clip costs us and not
 the person. The caps stop one account; many together are stopped only by the cap in all (`SECURITY-REVIEW-lane3.md`,

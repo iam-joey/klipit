@@ -8,6 +8,7 @@ import { mailsToday } from "./email";
 import { alertEmail, mailAlertEmail, signupCreditsAlertEmail } from "./emails";
 import { limits, now, watchLimits, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { collectOwed, sendNotices } from "./payments";
 import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
 import { scrub } from "./scrub";
 import { removeUpload } from "./uploads";
@@ -20,6 +21,8 @@ const UPLOAD_DAYS = 7;
 const RESULT_DAYS = 30;
 /** How long an account never confirmed, and a failed sign-in in the audit, are kept. */
 const UNCONFIRMED_DAYS = 30;
+/** How long a checkout nobody paid, and the ids of payment messages, are kept. */
+const PAYMENT_NOISE_DAYS = 30;
 const FAILED_SIGNIN_DAYS = 365;
 
 /** The founder is told when a daily limit of the whole service is near (emails) or reached (welcome credits). */
@@ -84,6 +87,9 @@ export async function maintain(env: Env): Promise<void> {
       );
     }
   });
+  // Credits a finished job gave back pay what a refunded or disputed payment left owing.
+  await step("owed credits", () => collectOwed(env));
+  await step("payment notices", () => sendNotices(env));
   await step("admit", () => admit(env));
   await step("cost alert", () => alertOnCost(env));
   await step("limit alerts", () => alertOnLimits(env));
@@ -145,6 +151,11 @@ export async function maintain(env: Env): Promise<void> {
       env.DB.prepare("DELETE FROM probes WHERE at <= ?1").bind(at - PROBE_CACHE_SECONDS),
       env.DB.prepare("DELETE FROM probe_failures WHERE at <= ?1").bind(at - PROBE_FAILURE_SECONDS),
       env.DB.prepare("DELETE FROM audit WHERE action = 'signin_failed' AND at <= ?1").bind(at - FAILED_SIGNIN_DAYS * DAY),
+      env.DB.prepare("DELETE FROM payment_events WHERE at <= ?1").bind(at - PAYMENT_NOISE_DAYS * DAY),
+      // Checkouts nobody paid: a session is open for a day, and a payment begun in it may take some more.
+      env.DB.prepare("DELETE FROM checkouts WHERE created_at <= ?1 AND session_id NOT IN (SELECT session_id FROM payments)").bind(
+        at - PAYMENT_NOISE_DAYS * DAY,
+      ),
     ]),
   );
 

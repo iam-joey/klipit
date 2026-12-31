@@ -13,6 +13,10 @@ export interface MockOptions {
   credits?: number;
   /** Where part URLs and clip files point. */
   filesUrl?: string;
+  /** Offer credit packs, as the API does with PAYMENTS_ENABLED. */
+  selling?: boolean;
+  /** Credits owed after a refunded payment. */
+  owed?: number;
 }
 
 export interface MockRequest {
@@ -69,6 +73,11 @@ interface MockJob {
 export const MOCK_INVITE = "BETA-1";
 export const MOCK_USER = { email: "me@example.com", password: "correct horse battery" };
 
+const MOCK_PACKS = [
+  { id: "small", credits: 500, priceCents: 500, currency: "USD" },
+  { id: "medium", credits: 1000, priceCents: 1000, currency: "USD" },
+  { id: "large", credits: 2500, priceCents: 2500, currency: "USD" },
+];
 const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 const CLIP_TITLES = ["The part nobody tells you", "Why it took ten years", "He said it on air", "The one rule I keep", "What changed my mind", "Start before you are ready"];
 
@@ -266,7 +275,12 @@ export function createMockCloud(options: MockOptions = {}) {
     if (route === "GET /api/credits") {
       const held = [...jobs.values()].filter((j) => j.userId === user.id && ["queued", "running"].includes(view(j).status)).reduce((sum, j) => sum + j.credits, 0);
       // `balance` includes what is held, as the API answers.
-      return ok({ balance: user.balance + held, held });
+      return ok({ balance: user.balance + held, held, packs: options.selling ? MOCK_PACKS : [], owed: options.owed ?? 0 });
+    }
+    if (route === "POST /api/payments/checkout") {
+      // The real API answers with Dodo's payment page; the mock sends the browser straight back.
+      if (!options.selling || !MOCK_PACKS.some((pack) => pack.id === data.pack)) return fail(404, "not_found", "There is nothing here.", "");
+      return ok({ url: "/account?checkout=returned" });
     }
     if (route === "POST /api/uploads") {
       const { name, size, type } = data as unknown as { name: string; size: number; type: string };

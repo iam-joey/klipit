@@ -10,6 +10,7 @@ import { deleteAccount } from "./deletion";
 import { now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { owedCredits } from "./payments";
 import { scrub } from "./scrub";
 
 /** The most one grant or correction moves: 1,000 USD. A larger number is a slip of the finger. */
@@ -96,8 +97,13 @@ async function user(env: Env, body: Body) {
   )
     .bind(found.id)
     .all();
+  const { results: payments } = await env.DB.prepare(
+    "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 20",
+  )
+    .bind(found.id)
+    .all();
   await audit(env, "admin_lookup", found.id);
-  return { user: found, balance: free + held, held, jobs, ledger };
+  return { user: found, balance: free + held, held, owed: await owedCredits(env, found.id), jobs, ledger, payments };
 }
 
 /** Adds credits, or with a negative number takes back free ones (a correction: the ledger is only added to). */

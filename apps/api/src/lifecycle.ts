@@ -67,7 +67,7 @@ export function finishStatements(env: Env, jobId: string, ending: Ending, error:
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
        SELECT user_id, ${JOB_HELD_SQL}, 'release', id, 'job:' || id || ':release', ?3 FROM jobs
        WHERE id = ?1 AND finished_by = ?2 AND ${JOB_HELD_SQL} > 0
-       ON CONFLICT(key) DO NOTHING`,
+         AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = 'job:' || ?1 || ':release')`,
     ).bind(jobId, mark, at),
   );
   return statements;

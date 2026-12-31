@@ -48,6 +48,12 @@ MAIL_DAILY_CAP = "${MAIL_DAILY_CAP}"
 SIGNUP_CREDITS_DAILY_CAP = "${SIGNUP_CREDITS_DAILY_CAP}"
 ALERT_EMAIL = "${ALERT_EMAIL}"
 ADMIN_ALLOWED_IPS = "${ADMIN_ALLOWED_IPS}"
+# Credit packs (docs/integrations/dodo.md): sold only when "true". The API key and webhook secret are Worker secrets.
+PAYMENTS_ENABLED = "${PAYMENTS_ENABLED}"
+DODO_API_URL = "${DODO_API_URL}"
+DODO_PRODUCT_SMALL = "${DODO_PRODUCT_SMALL}"
+DODO_PRODUCT_MEDIUM = "${DODO_PRODUCT_MEDIUM}"
+DODO_PRODUCT_LARGE = "${DODO_PRODUCT_LARGE}"
 # ADMISSION_PAUSED is left out on purpose: `wrangler secret put ADMISSION_PAUSED` (1) pauses, `secret delete` resumes.
 
 [[d1_databases]]

@@ -69,6 +69,17 @@ export interface Credits {
   balance: number;
   /** Set aside for jobs that are running. */
   held: number;
+  /** What can be bought; empty while nothing is sold. */
+  packs: Pack[];
+  /** Credits of a refunded or disputed payment that were already used. */
+  owed: number;
+}
+
+export interface Pack {
+  id: string;
+  credits: number;
+  priceCents: number;
+  currency: string;
 }
 
 export interface UploadPlan {
@@ -138,6 +149,8 @@ export interface CloudApi {
   job(jobId: string): Promise<Job>;
   cancelJob(jobId: string): Promise<void>;
   credits(): Promise<Credits>;
+  /** The address of the payment page for a pack. */
+  checkout(pack: string): Promise<{ url: string }>;
 }
 
 type Body = Record<string, unknown>;
@@ -300,7 +313,17 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     cancelJob: (jobId) => nothing(request("DELETE", `/api/jobs/${id(jobId)}`)),
     async credits() {
       const body = await request("GET", "/api/credits");
-      return { balance: num(body.balance) ?? 0, held: num(body.held) ?? 0 };
+      const packs = list(body.packs)
+        .filter(isBody)
+        .map((pack) => ({ id: text(pack.id) ?? "", credits: num(pack.credits) ?? 0, priceCents: num(pack.priceCents) ?? 0, currency: text(pack.currency) ?? "" }))
+        .filter((pack) => pack.id && pack.credits > 0 && pack.priceCents > 0 && /^[A-Z]{3}$/.test(pack.currency));
+      return { balance: num(body.balance) ?? 0, held: num(body.held) ?? 0, packs, owed: num(body.owed) ?? 0 };
+    },
+    async checkout(pack) {
+      const body = await request("POST", "/api/payments/checkout", { pack });
+      // As with clip links: only a web address is followed.
+      if (!webAddress(body.url)) throw fallback(502);
+      return { url: String(body.url) };
     },
   };
 }

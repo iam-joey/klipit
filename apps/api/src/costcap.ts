@@ -51,8 +51,8 @@ export const userSpentSql = (env: Env, user: string, now: string) => `(
 
 /**
  * The account's own cap in millionths of a dollar. One that has only its welcome credits gets the small one; credits
- * paid for lift it. Until there are payments, those are what the founder adds by hand, less what he takes back; a refund
- * only gives back what was charged and does not count.
+ * paid for lift it. Those are payments and what the founder adds by hand, less what is taken back (a refunded or disputed
+ * payment, a correction); a refund of a job only gives back what was charged and does not count.
  */
 export const userCapSql = (user: string, newCap: string, cap: string) =>
   `(CASE WHEN (SELECT COALESCE(SUM(delta), 0) FROM credit_ledger

@@ -44,9 +44,11 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT job_id, n, title, seconds FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
       "SELECT at, action FROM audit WHERE user_id = ?1 ORDER BY id",
       "SELECT video, at FROM probe_failures WHERE user_id = ?1 ORDER BY at",
+      "SELECT credits, price_cents, currency, created_at FROM checkouts WHERE user_id = ?1 ORDER BY created_at",
+      "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
-  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread] = results.map((result) => result.results);
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments] = results.map((result) => result.results);
   const { free, held } = await balances(env, user.id);
   const prefix = `u/${user.id}/`;
   const body = {
@@ -65,6 +67,16 @@ export async function exportMe(context: Context): Promise<Response> {
       held,
       entries: ledger!.map((row) => ({ at: date(row.created_at), credits: row.delta, kind: row.kind, jobId: row.job_id, reason: row.reason })),
     },
+    // Card details and invoices are with Dodo Payments, the seller; they are not here.
+    checkouts: checkouts!.map((row) => ({ at: date(row.created_at), credits: row.credits, priceCents: row.price_cents, currency: row.currency })),
+    payments: payments!.map((row) => ({
+      id: row.id,
+      at: date(row.created_at),
+      credits: row.credits,
+      paidCents: row.total_cents,
+      refundedCents: row.refunded_cents,
+      currency: row.currency,
+    })),
     uploads: uploads!.map((row) => ({
       id: row.id,
       name: row.name,

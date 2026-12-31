@@ -4,6 +4,7 @@ import { hmacHex } from "./crypto";
 import { isDisposable, mailbox } from "./disposable";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { json, Problem, type Context } from "./http";
+import { offers, owedCredits } from "./payments";
 import { requireUser } from "./session";
 
 /** Held for jobs that have not ended. `?1` is the user. */
@@ -29,7 +30,8 @@ export async function getCredits(context: Context): Promise<Response> {
   )
     .bind(user.id)
     .all();
-  return json({ balance: free + held, held, daily_cap: limits(env).dailyCap, history });
+  // `packs` is empty while nothing is sold.
+  return json({ balance: free + held, held, daily_cap: limits(env).dailyCap, history, packs: offers(env), owed: await owedCredits(env, user.id) });
 }
 
 export const outOfCredits = (balance: number, needed: number) =>
@@ -54,7 +56,6 @@ export async function signupGrant(env: Env, user: { id: string; email: string })
   return env.DB.prepare(
     `INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
      SELECT id, ?2, 'signup', ?3, ?4 FROM users WHERE id = ?1 AND verified_at IS NOT NULL AND CAST(?2 AS INTEGER) > 0
-       AND ${signupGivenSql("?4 - 86400")} + ?2 <= ?5
-     ON CONFLICT(key) DO NOTHING`,
+       AND ${signupGivenSql("?4 - 86400")} + ?2 <= ?5 AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = ?3)`,
   ).bind(user.id, isDisposable(user.email) ? 0 : signupCredits, `signup:${address}`, now(), signupCreditsDailyCap);
 }

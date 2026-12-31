@@ -90,11 +90,13 @@ export function show(action, answer) {
     const { user, jobs, ledger } = answer;
     return [
       `${plain(user.email)}  id=${user.id}  made=${when(user.created_at)}  confirmed=${when(user.verified_at)}  disabled=${user.disabled ? 'YES' : 'no'}  invite=${plain(user.invite_code)}`,
-      `credits: ${answer.balance} (${answer.held} held for running jobs)`,
+      `credits: ${answer.balance} (${answer.held} held for running jobs)${answer.owed ? `, OWES ${answer.owed} after a refund or dispute` : ''}`,
       '\njobs, newest first:',
       rows(jobs, [['id', (j) => j.id], ['at', (j) => when(j.created_at)], ['status', (j) => j.status], ['error', (j) => j.error], ['clips', (j) => j.clips], ['charged', (j) => j.charged], ['refunded', (j) => j.refunded], ['cost_usd', (j) => j.cost_usd], ['video', (j) => j.title]]),
       '\nlast credit rows:',
       rows(ledger, [['at', (l) => when(l.created_at)], ['credits', (l) => l.delta], ['kind', (l) => l.kind], ['job', (l) => l.job_id], ['why', (l) => JSON.parse(l.detail_json ?? '{}').reason]]),
+      '\npayments:',
+      rows(answer.payments ?? [], [['id', (p) => p.id], ['at', (p) => when(p.created_at)], ['credits', (p) => p.credits], ['paid', (p) => `${(p.total_cents / 100).toFixed(2)} ${p.currency}`], ['refunded', (p) => (p.refunded_cents / 100).toFixed(2)]]),
     ].join('\n');
   }
   if (action === 'invites') {
