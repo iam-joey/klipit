@@ -1,11 +1,54 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
+import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
 
 // The product's name comes from one file at the top of the repository (app.json); see crates/engine/src/brand.rs.
 const brandFile = fileURLToPath(new URL("../../app.json", import.meta.url));
 const brand = JSON.parse(readFileSync(brandFile, "utf8")) as { name: string; identifier: string };
+
+/** The origin of an address, for the Content-Security-Policy; nothing for an unset or relative one. */
+const originOf = (url: string | undefined): string[] => (url && URL.canParse(url) ? [new URL(url).origin] : []);
+
+/**
+ * Cloudflare Pages' `_headers` for the Cloud website (docs/security/phase1-requirements.md, W4 and A10). Made at build time because which
+ * other hosts the page may reach depends on the build's settings.
+ */
+export function pagesHeaders(env: Record<string, string>): string {
+  // R2's S3 address: uploads go there, previews and downloads come from there. Name the account's own host when it is known.
+  const files = env.VITE_FILES_ORIGIN || "https://*.r2.cloudflarestorage.com";
+  const bot = "https://challenges.cloudflare.com";
+  const connect = ["'self'", files, ...originOf(env.VITE_API_BASE), ...originOf(env.VITE_POSTHOG_KEY ? env.VITE_POSTHOG_HOST || "https://us.i.posthog.com" : undefined), ...originOf(env.VITE_SENTRY_DSN)];
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' ${bot}`,
+    `frame-src ${bot}`,
+    `connect-src ${connect.join(" ")}`,
+    `img-src 'self' data: ${files}`,
+    `media-src 'self' blob: ${files}`,
+    "style-src 'self' 'unsafe-inline'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  return `/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: ${csp}
+
+/verify
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+
+/reset
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+`;
+}
 
 // `vite build --mode web` (npm run build:web) makes the web app: dist-web, served by clipkit-server and clipkit-cloud.
 // `--mode cloud` (npm run build:cloud) makes the Cloud website instead: dist-cloud, for Cloudflare Pages, talking to apps/api.
@@ -15,6 +58,12 @@ export default defineConfig(({ mode }) => ({
     { name: "app-name", transformIndexHtml: (html) => html.replaceAll("%APP_NAME%", brand.name) },
     // The Cloud website is the same page with another entry.
     mode === "cloud" && { name: "cloud-entry", transformIndexHtml: { order: "pre" as const, handler: (html: string) => html.replace("/src/main.tsx", "/src/cloud/main.tsx") } },
+    mode === "cloud" && {
+      name: "cloud-headers",
+      generateBundle() {
+        this.emitFile({ type: "asset" as const, fileName: "_headers", source: pagesHeaders(loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_")) });
+      },
+    },
   ],
   // The captions package draws the preview's captions and headline with the code the export uses (packages/captions).
   resolve: { alias: { "@captions": fileURLToPath(new URL("../../packages/captions/src", import.meta.url)) } },

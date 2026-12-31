@@ -5,12 +5,14 @@ import { Button } from "../ui";
 import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
+import { useSession } from "./session";
 import { Turnstile } from "./Turnstile";
 
 export function SignUp() {
   const { api, turnstileSiteKey } = useServices();
   const navigate = useNavigate();
   const [search] = useSearchParams();
+  const { refresh } = useSession();
   const [invite, setInvite] = useState(search.get("invite") ?? "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -27,7 +29,8 @@ export function SignUp() {
       setAttempt((n) => n + 1);
       throw thrown;
     }
-    navigate(paths.checkEmail, { state: { email: email.trim() } });
+    // The API may sign the new account in at once; the signed-in pages then ask for the email to be confirmed.
+    if (!(await refresh())) navigate(paths.checkEmail, { state: { email: email.trim() } });
   });
 
   return (

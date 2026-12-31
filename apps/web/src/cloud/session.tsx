@@ -33,7 +33,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setState(user ? { kind: "in", user } : { kind: "out", returnTo: true, notice: null });
       return user;
     } catch (thrown) {
-      setState({ kind: "error", problem: toProblem(thrown) });
+      // Only the first look can fail the page; a later one that cannot be asked changes nothing.
+      setState((now) => (now.kind === "loading" || now.kind === "error" ? { kind: "error", problem: toProblem(thrown) } : now));
       return null;
     }
   }, [api]);

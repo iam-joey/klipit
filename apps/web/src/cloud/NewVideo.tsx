@@ -60,7 +60,8 @@ export function NewVideo() {
   const source: JobSource | null = upload ? (upload.key ? { type: "upload", key: upload.key } : null) : url ? { type: "youtube", url } : null;
   const request: JobRequest | null = source ? { source, options: { contentType: "auto", language: "auto", maxClips } } : null;
   const { estimate, problem } = useEstimate(request);
-  const short = estimate !== null && balance !== null && estimate.credits > balance.balance;
+  const free = balance ? balance.balance - balance.held : null;
+  const short = estimate !== null && free !== null && estimate.credits > free;
   useEffect(() => setRefused(null), [link, upload?.key, maxClips]);
 
   // A file dropped beside the box must not open in place of the page.
@@ -118,7 +119,7 @@ export function NewVideo() {
         <input
           ref={chooser}
           type="file"
-          accept={`${VIDEO_ACCEPT},video/*`}
+          accept={VIDEO_ACCEPT}
           aria-label="Video file"
           hidden
           onChange={(event) => {
@@ -145,7 +146,7 @@ export function NewVideo() {
                 <strong>{creditsText(estimate.credits)}</strong>
                 <span className="muted">
                   ready in {takes(estimate.etaSeconds)}
-                  {balance ? ` · you have ${creditsText(balance.balance)}` : ""}
+                  {free !== null ? ` · you have ${creditsText(free)}` : ""}
                 </span>
               </>
             ) : problem ? null : (

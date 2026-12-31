@@ -13,10 +13,10 @@ describe("the Cloud API client", () => {
     await api.verify("tok");
     await api.signin("a@b.co", "p");
     await api.signout();
-    await api.forgot("a@b.co");
+    await api.forgot("a@b.co", "t");
     await api.reset("tok", "p2");
     await api.me();
-    await api.deleteAccount();
+    await api.deleteAccount("p");
     await api.createUpload({ name: "a.mp4", size: 1, type: "video/mp4" });
     await api.completeUpload("up 1", [{ n: 1, etag: "e" }]);
     await api.abortUpload("up 1");
@@ -56,7 +56,7 @@ describe("the Cloud API client", () => {
   });
 
   it("reads a job whatever words it uses, and keeps only clips with links", () => {
-    const job = readJob({ status: "cancelled", steps: [{ step: "fetch", status: "done" }], clips: [{ n: 2, previewUrl: "p", downloadUrl: "d" }, { n: 1 }] });
+    const job = readJob({ status: "cancelled", steps: [{ step: "fetch", status: "done" }], clips: [{ n: 2, previewUrl: "/p", downloadUrl: "https://d" }, { n: 1 }, { n: 3, previewUrl: "/p", downloadUrl: "javascript:alert(1)" }] });
     expect(job.status).toBe("canceled");
     expect(job.steps).toEqual([{ name: "fetch", state: "done" }]);
     expect(job.clips.map((c) => c.n)).toEqual([2]);
@@ -70,15 +70,16 @@ describe("the mock API", () => {
     const mock = createMockCloud({ now: () => time, queueMs: 1000, stepMs: 1000 });
     const api = createCloudApi({ fetch: mock.fetch });
     await api.signup({ email: "new@example.com", password: "a long enough one", invite: MOCK_INVITE, turnstile: "t" });
-    await expect(api.signin("new@example.com", "a long enough one")).rejects.toMatchObject({ code: "not_verified" });
+    // Signing up signs in, but nothing can be made before the email is confirmed.
+    expect(await api.me()).toMatchObject({ email: "new@example.com", emailVerified: false });
+    await expect(api.createUpload({ name: "a.mp4", size: 1, type: "video/mp4" })).rejects.toMatchObject({ code: "email_unverified" });
     await api.verify(mock.mail[0].token);
-    await api.signin("new@example.com", "a long enough one");
-    expect((await api.me())?.email).toBe("new@example.com");
+    expect(await api.me()).toMatchObject({ emailVerified: true });
     const request = { source: { type: "youtube" as const, url: "https://youtu.be/abc" }, options: { contentType: "auto" as const, language: "auto" as const, maxClips: 10 } };
     expect(await api.estimate(request)).toEqual({ credits: 12, etaSeconds: 180 });
     const { jobId } = await api.createJob(request);
     expect(await api.job(jobId)).toMatchObject({ status: "queued", queuePosition: 2 });
-    expect(await api.credits()).toEqual({ balance: 88, held: 12 });
+    expect(await api.credits()).toEqual({ balance: 100, held: 12 });
     time += 1000 + 3000 + 1500;
     const running = await api.job(jobId);
     expect(running.status).toBe("running");

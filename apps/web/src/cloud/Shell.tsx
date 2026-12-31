@@ -11,6 +11,7 @@ export function Shell() {
   const { pathname } = useLocation();
   const { email } = useUser();
   const credits = useCreditBalance();
+  const free = credits ? credits.balance - credits.held : null;
   const item = (to: string, label: string, on: boolean) => (
     <Link to={to} className="nav-item" aria-current={on ? "page" : undefined}>
       {label}
@@ -25,9 +26,9 @@ export function Shell() {
         </Link>
         {item(paths.home, "Home", pathname === paths.home || pathname.startsWith("/jobs/"))}
         {item(paths.account, "Account", pathname === paths.account)}
-        {credits ? (
-          <Link to={paths.account} className={`credits-badge${credits.balance <= 0 ? " out" : ""}`}>
-            {credits.balance <= 0 ? "Out of credits" : creditsText(credits.balance)}
+        {free !== null ? (
+          <Link to={paths.account} className={`credits-badge${free <= 0 ? " out" : ""}`}>
+            {free <= 0 ? "Out of credits" : creditsText(free)}
           </Link>
         ) : null}
         <span className="cloud-email muted small" title={email}>

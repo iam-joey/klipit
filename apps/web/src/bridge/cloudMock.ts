@@ -165,17 +165,21 @@ export function createMockCloud(options: MockOptions = {}) {
   function handle({ method, path, session, body }: MockRequest): MockResponse {
     const data = (body ?? {}) as Record<string, never>;
     const route = `${method} ${path}`;
+    const who = (u: User) => ({ id: u.id, email: u.email, emailVerified: u.verified });
+    const signedIn = (u: User) => {
+      const id = nextId("s");
+      sessions.set(id, u.email);
+      return ok(who(u), id);
+    };
     if (route === "POST /api/auth/signup") {
       const { email, password, invite, turnstile } = data as Record<string, string>;
-      if (!turnstile) return fail(400, "turnstile_failed", "The bot check did not pass.", "Reload the page and try again.");
-      if (invite !== MOCK_INVITE) return fail(403, "invite_required", "Clipkit is invite-only for now.", "Enter your invite code.");
-      if (String(password ?? "").length < 10) return fail(400, "weak_password", "That password is too short.", "Use at least 10 characters.");
-      // The same answer for an address that has an account, so nobody can find out who has one.
-      if (!users.has(email)) {
-        addUser(email, password, false);
-        sendMail(email, "verify");
-      }
-      return ok();
+      if (String(password ?? "").length < 10) return fail(400, "bad_input", "Use a password of at least 10 characters.", "");
+      if (invite !== MOCK_INVITE) return fail(403, "invite_required", "That invite code is not right.", "");
+      if (!turnstile) return fail(400, "bad_input", "The check that you are a person did not pass.", "Try it again.");
+      if (users.has(email)) return fail(409, "bad_input", "There is an account with that email already.", "Sign in, or use “Forgot password”.");
+      const made = addUser(email, password, false);
+      sendMail(email, "verify");
+      return signedIn(made);
     }
     if (route === "POST /api/auth/verify") {
       const known = tokens.get(String(data.token));
@@ -188,11 +192,8 @@ export function createMockCloud(options: MockOptions = {}) {
     if (route === "POST /api/auth/signin") {
       const { email, password } = data as Record<string, string>;
       const user = users.get(email);
-      if (!user || user.password !== password) return fail(401, "bad_login", "That email and password do not match.", "Check them and try again.");
-      if (!user.verified) return fail(403, "not_verified", "Your email address is not verified yet.", "Press the link in the email we sent you.");
-      const id = nextId("s");
-      sessions.set(id, email);
-      return ok({}, id);
+      if (!user || user.password !== password) return fail(401, "not_signed_in", "The email or the password is not right.", "");
+      return signedIn(user);
     }
     if (route === "POST /api/auth/signout") {
       if (session) sessions.delete(session);
@@ -217,8 +218,9 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok({ id: user.id, email: user.email });
+    if (route === "GET /api/me") return ok(who(user));
     if (route === "DELETE /api/me") {
+      if (data.password !== (user.password as never)) return fail(403, "bad_input", "That password is not right.", "Type it again.");
       users.delete(user.email);
       for (const [id, email] of sessions) if (email === user.email) sessions.delete(id);
       for (const [id, job] of jobs) if (job.userId === user.id) jobs.delete(id);
@@ -226,8 +228,10 @@ export function createMockCloud(options: MockOptions = {}) {
     }
     if (route === "GET /api/credits") {
       const held = [...jobs.values()].filter((j) => j.userId === user.id && ["queued", "running"].includes(view(j).status)).reduce((sum, j) => sum + j.credits, 0);
-      return ok({ balance: user.balance, held });
+      // `balance` includes what is held, as the API answers.
+      return ok({ balance: user.balance + held, held });
     }
+    if (!user.verified && (path.startsWith("/api/uploads") || (method === "POST" && path === "/api/jobs"))) return fail(403, "email_unverified", "Confirm your email address first.", "Open the link we emailed you.");
     if (route === "POST /api/uploads") {
       const { name, size, type } = data as unknown as { name: string; size: number; type: string };
       if (!String(type).startsWith("video/")) return fail(415, "bad_type", "That is not a video file.", "Choose an MP4, MOV, WebM or MKV file.");
@@ -258,7 +262,7 @@ export function createMockCloud(options: MockOptions = {}) {
       const priced = price(data.source, user);
       if ("status" in priced) return priced;
       if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds });
-      if (priced.credits > user.balance) return fail(402, "no_credits", "You do not have enough credits for this video.", "Try a shorter video.");
+      if (priced.credits > user.balance) return fail(402, "out_of_credits", "You do not have enough credits for this video.", "Try a shorter video.");
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");
       jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: Math.min(3, max), credits: priced.credits, canceled: false, fails: priced.fails, settled: false });

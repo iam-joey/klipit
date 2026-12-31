@@ -41,7 +41,8 @@ describe("uploading a video", () => {
     expect(checkVideo({ name: "a.txt", size: 5, type: "text/plain" })?.code).toBe("bad_type");
     expect(checkVideo({ name: "a.mp4", size: MAX_UPLOAD_BYTES + 1, type: "video/mp4" })?.code).toBe("too_big");
     expect(checkVideo({ name: "a.mp4", size: 0, type: "video/mp4" })?.code).toBe("empty_file");
-    expect(videoType({ name: "A.MKV", type: "" })).toBe("video/x-matroska");
+    expect(videoType({ name: "A.MKV" })).toBe("video/x-matroska");
+    expect(checkVideo({ name: "a.avi", size: 5, type: "video/avi" })?.code).toBe("bad_type");
   });
 
   it("sends every part, completes, and forgets", async () => {

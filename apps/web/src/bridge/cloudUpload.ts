@@ -7,11 +7,11 @@ import { CloudError, type CloudApi, type UploadPlan } from "./cloudApi";
 
 /** The website's own limit, to say no before anything is sent. The API has the last word. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 ** 3;
-const TYPES: Record<string, string> = { mp4: "video/mp4", m4v: "video/x-m4v", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska" };
+const TYPES: Record<string, string> = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska" };
 export const VIDEO_ACCEPT = Object.keys(TYPES).map((ext) => `.${ext}`).join(",");
 
-/** The type the API is told. Some systems give an .mkv (or a .mov) no type at all, so the name is read too. */
-export const videoType = (file: { name: string; type: string }): string | null => TYPES[file.name.split(".").pop()!.toLowerCase()] ?? (file.type.startsWith("video/") ? file.type : null);
+/** The type the API is told, from the name: some systems give an .mkv (or a .mov) no type at all. Only the four types the API takes. */
+export const videoType = (file: { name: string }): string | null => TYPES[file.name.split(".").pop()!.toLowerCase()] ?? null;
 
 /** What is wrong with a chosen file, or null. */
 export function checkVideo(file: { name: string; size: number; type: string }): CloudError | null {

@@ -5,6 +5,8 @@
 export interface Me {
   id: string;
   email: string;
+  /** False until the link in the sign-up email is used; until then nothing can be uploaded or made. */
+  emailVerified: boolean;
 }
 
 export type JobSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
@@ -62,6 +64,7 @@ export interface JobSummary {
 }
 
 export interface Credits {
+  /** Everything the account has, `held` included. */
   balance: number;
   /** Set aside for jobs that are running. */
   held: number;
@@ -102,11 +105,13 @@ export interface CloudApi {
   verify(token: string): Promise<void>;
   signin(email: string, password: string): Promise<void>;
   signout(): Promise<void>;
-  forgot(email: string): Promise<void>;
+  /** `turnstile` is sent with it (docs/security: the form is bot-checked). */
+  forgot(email: string, turnstile: string): Promise<void>;
   reset(token: string, password: string): Promise<void>;
   /** Who is signed in; null when nobody is. */
   me(): Promise<Me | null>;
-  deleteAccount(): Promise<void>;
+  /** The password again: a borrowed, signed-in browser must not be enough. */
+  deleteAccount(password: string): Promise<void>;
   createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
   completeUpload(uploadId: string, parts: DonePart[]): Promise<void>;
   abortUpload(uploadId: string): Promise<void>;
@@ -123,6 +128,8 @@ const isBody = (value: unknown): value is Body => typeof value === "object" && v
 const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+const webAddress = (value: unknown): boolean => typeof value === "string" && /^(https?:\/\/|\/(?!\/))/.test(value);
 
 // The contract names the fields of a job but not the words for its states, so the obvious synonyms are read too.
 const STATUS: Record<string, JobStatus> = { queued: "queued", pending: "queued", running: "running", done: "done", completed: "done", succeeded: "done", failed: "failed", canceled: "canceled", cancelled: "canceled" };
@@ -147,7 +154,8 @@ export function readJob(value: unknown): Job {
     steps: list(raw.steps).map(step),
     clips: list(raw.clips)
       .filter(isBody)
-      .filter((clip) => text(clip.previewUrl) && text(clip.downloadUrl))
+      // A link is only followed when it is a web address or a path: never `javascript:` or the like.
+      .filter((clip) => webAddress(clip.previewUrl) && webAddress(clip.downloadUrl))
       .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl) }))
       .sort((a, b) => a.n - b.n),
     error: error ? { code: text(error.code) ?? "job_failed", message: text(error.message) ?? "The job failed.", fix: text(error.fix) } : null,
@@ -207,7 +215,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     verify: (token) => nothing(request("POST", "/api/auth/verify", { token }, open)),
     signin: (email, password) => nothing(request("POST", "/api/auth/signin", { email, password }, open)),
     signout: () => nothing(request("POST", "/api/auth/signout", undefined, open)),
-    forgot: (email) => nothing(request("POST", "/api/auth/forgot", { email }, open)),
+    forgot: (email, turnstile) => nothing(request("POST", "/api/auth/forgot", { email, turnstile }, open)),
     reset: (token, password) => nothing(request("POST", "/api/auth/reset", { token, password }, open)),
     async me() {
       try {
@@ -216,13 +224,13 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email };
+        return { id: String(user.id ?? email), email, emailVerified: user.emailVerified !== false };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;
       }
     },
-    deleteAccount: () => nothing(request("DELETE", "/api/me")),
+    deleteAccount: (password) => nothing(request("DELETE", "/api/me", { password })),
     async createUpload(file) {
       return (await request("POST", "/api/uploads", file)) as unknown as UploadPlan;
     },

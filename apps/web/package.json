@@ -7,7 +7,7 @@
   "scripts": {
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build --mode web",
-    "dev:cloud": "vite --mode cloud",
+    "dev:cloud": "vite --mode cloud --port 5173",
     "build:cloud": "tsc --noEmit && vite build --mode cloud",
     "check": "tsc --noEmit",
     "test": "vitest run",

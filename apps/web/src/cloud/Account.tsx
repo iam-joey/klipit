@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { creditsText } from "../lib/credits";
 import { Button, Card, PageHeader, Setting } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { useCreditBalance } from "./credits";
-import { FormError, useSubmit } from "./form";
+import { Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useSession, useUser } from "./session";
@@ -18,13 +18,10 @@ export function Account() {
   const credits = useCreditBalance();
   const signOut = useSignOut();
   const [asking, setAsking] = useState(false);
-  const [linkSent, setLinkSent] = useState(false);
-  const password = useSubmit(async () => {
-    await api.forgot(user.email);
-    setLinkSent(true);
-  });
+  const [typed, setTyped] = useState("");
   const remove = useSubmit(async () => {
-    await api.deleteAccount();
+    if (!typed) throw formProblem("Type your password.");
+    await api.deleteAccount(typed);
     end("Your account and your videos were deleted.");
     navigate(paths.signin, { replace: true });
   });
@@ -34,14 +31,14 @@ export function Account() {
       <PageHeader title="Account">{user.email}</PageHeader>
       <Card>
         <h3>Credits</h3>
-        <p className="account-credits">{credits ? creditsText(credits.balance) : "…"}</p>
+        <p className="account-credits">{credits ? creditsText(credits.balance - credits.held) : "…"}</p>
         {credits && credits.held > 0 ? <p className="muted small">{creditsText(credits.held)} set aside for videos being made.</p> : null}
       </Card>
       <Card>
-        <Setting title="Password" help={linkSent ? `We sent a link to ${user.email}.` : "We email you a link to choose a new one."}>
-          <Button busy={password.busy} disabled={linkSent} onClick={() => void password.submit()}>
+        <Setting title="Password" help="We email you a link to choose a new one.">
+          <Link className="btn" to={paths.forgot}>
             Change password
-          </Button>
+          </Link>
         </Setting>
         <Setting title="Sign out" help="On this browser.">
           <Button busy={signOut.busy} onClick={() => void signOut.submit()}>
@@ -53,7 +50,7 @@ export function Account() {
             Delete account…
           </Button>
         </Setting>
-        <FormError problem={password.problem ?? signOut.problem} />
+        <FormError problem={signOut.problem} />
       </Card>
       {asking ? (
         <Dialog
@@ -64,13 +61,16 @@ export function Account() {
           }}
         >
           <p>This deletes {user.email}, every video and clip in it, and any credits left. It cannot be undone.</p>
-          <FormError problem={remove.problem} />
-          <div className="dialog-actions">
-            <Button onClick={() => setAsking(false)}>Keep my account</Button>
-            <Button variant="danger" busy={remove.busy} onClick={() => void remove.submit()}>
-              Delete my account
-            </Button>
-          </div>
+          <form className="stack" onSubmit={remove.submit} noValidate>
+            <FormError problem={remove.problem} />
+            <Field label="Your password" type="password" autoComplete="current-password" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <div className="dialog-actions">
+              <Button onClick={() => setAsking(false)}>Keep my account</Button>
+              <Button variant="danger" type="submit" busy={remove.busy}>
+                Delete my account
+              </Button>
+            </div>
+          </form>
         </Dialog>
       ) : null}
     </div>

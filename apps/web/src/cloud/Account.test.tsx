@@ -13,7 +13,7 @@ async function fill(label: string, value: string) {
 }
 
 describe("accounts on the Cloud website", () => {
-  it("signs up with an invite, then asks to check the email", async () => {
+  it("signs up with an invite, then waits for the email to be confirmed", async () => {
     const { mock } = await renderCloud("/signup");
     await heading("Create your account");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
@@ -22,11 +22,16 @@ describe("accounts on the Cloud website", () => {
     await fill("Email", "new@example.com");
     await fill("Password", "a long enough one");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
-    await screen.findByText("Clipkit is invite-only for now.", { selector: ".notice-title" });
+    await screen.findByText("That invite code is not right.", { selector: ".notice-title" });
     await fill("Invite code", MOCK_INVITE);
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
     await heading("Check your email");
     expect(mock.mail[0]).toMatchObject({ to: "new@example.com", kind: "verify" });
+    expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
+    // The link is pressed elsewhere; coming back and asking again opens the app.
+    mock.handle({ method: "POST", path: "/api/auth/verify", session: null, body: { token: mock.mail[0].token } });
+    await userEvent.click(screen.getByRole("button", { name: "I pressed the link" }));
+    await heading("Home");
   });
 
   it("verifies the email link", async () => {
@@ -51,7 +56,7 @@ describe("accounts on the Cloud website", () => {
     await fill("Email", MOCK_USER.email);
     await fill("Password", "not it at all");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("do not match");
+    expect((await screen.findByRole("alert")).textContent).toContain("is not right");
     await fill("Password", MOCK_USER.password);
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     // Back where the person was headed.
@@ -89,6 +94,10 @@ describe("accounts on the Cloud website", () => {
     await userEvent.click(screen.getByRole("button", { name: "Keep my account" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Delete account…" }));
+    await fill("Your password", "not it at all");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("password is not right");
+    await fill("Your password", MOCK_USER.password);
     await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
     await heading("Sign in");
     expect(screen.getByRole("status").textContent).toContain("deleted");
