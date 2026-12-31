@@ -111,6 +111,7 @@ Accounts:
   `POST /api/auth/signout`
 - `GET /api/me` → `{id,email,emailVerified}` · `DELETE /api/me {password?}`: the password is needed unless the session is
   younger than 10 minutes. An email says the account is deleted.
+- `POST /api/me/export` → the person's account data and the list of their files, as a JSON attachment; 5 an hour.
 - The emailed links are `/verify#token=` and `/reset#token=`.
 
 Uploads:

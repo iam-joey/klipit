@@ -36,7 +36,7 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 
 ## Routes
 
-`/api/auth/{signup,verify,signin,signout,forgot,reset}`, `GET|DELETE /api/me`, `GET /api/credits`,
+`/api/auth/{signup,verify,signin,signout,forgot,reset}`, `GET|DELETE /api/me`, `POST /api/me/export`, `GET /api/credits`,
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
 `POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`.

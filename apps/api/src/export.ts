@@ -1,0 +1,105 @@
+// `POST /api/me/export`: what Clipkit holds about the signed-in person, as one JSON file (GDPR articles 15 and 20). Every
+// query and the file listing go by their own id. Left out on purpose: the hashes of passwords, cookies and emailed links,
+// and what a job cost us. A new table with a `user_id` belongs here and in deletion.ts (test/privacy.test.ts).
+import { audit } from "./audit";
+import { balances } from "./credits";
+import { now, type Env } from "./env";
+import { json, type Context } from "./http";
+import { limit } from "./ratelimit";
+import { requireUser } from "./session";
+
+const EXPORTS_AN_HOUR = 5;
+
+type Row = Record<string, unknown>;
+
+const date = (seconds: unknown) => (typeof seconds === "number" ? new Date(seconds * 1000).toISOString() : null);
+const parsed = (text: unknown): Row => (typeof text === "string" ? (JSON.parse(text) as Row) : {});
+
+/** Every file in the person's folder of the bucket, named from inside it. */
+async function listFiles(env: Env, prefix: string) {
+  const files: { path: string; bytes: number; savedAt: string }[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.FILES.list({ prefix, cursor });
+    for (const object of page.objects) files.push({ path: object.key.slice(prefix.length), bytes: object.size, savedAt: object.uploaded.toISOString() });
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return files;
+}
+
+export async function exportMe(context: Context): Promise<Response> {
+  const user = await requireUser(context);
+  const { env } = context;
+  await limit(env.DB, `export:user:${user.id}`, EXPORTS_AN_HOUR, 60 * 60);
+  const results = await env.DB.batch<Row>(
+    [
+      "SELECT created_at, verified_at, invite_code FROM users WHERE id = ?1",
+      "SELECT created_at, expires_at FROM sessions WHERE user_id = ?1 ORDER BY created_at",
+      "SELECT kind, created_at, expires_at, used_at FROM email_tokens WHERE user_id = ?1 ORDER BY created_at",
+      // `reason`: what our staff wrote when giving or correcting credits.
+      "SELECT created_at, delta, kind, job_id, json_extract(detail_json, '$.reason') AS reason FROM credit_ledger WHERE user_id = ?1 ORDER BY id",
+      "SELECT id, name, size, type, status, duration_seconds, created_at FROM uploads WHERE user_id = ?1 ORDER BY created_at",
+      `SELECT id, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at
+       FROM jobs WHERE user_id = ?1 ORDER BY created_at, rowid`,
+      "SELECT job_id, n, title, seconds FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
+      "SELECT at, action FROM audit WHERE user_id = ?1 ORDER BY id",
+      "SELECT video, at FROM probe_failures WHERE user_id = ?1 ORDER BY at",
+    ].map((sql) => env.DB.prepare(sql).bind(user.id)),
+  );
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread] = results.map((result) => result.results);
+  const { free, held } = await balances(env, user.id);
+  const prefix = `u/${user.id}/`;
+  const body = {
+    exportedAt: date(now()),
+    account: {
+      id: user.id,
+      email: user.email,
+      createdAt: date(account![0]?.created_at),
+      confirmedAt: date(account![0]?.verified_at),
+      inviteCode: account![0]?.invite_code ?? null,
+    },
+    signedInSessions: sessions!.map((row) => ({ createdAt: date(row.created_at), expiresAt: date(row.expires_at) })),
+    emailedLinks: links!.map((row) => ({ kind: row.kind, createdAt: date(row.created_at), expiresAt: date(row.expires_at), usedAt: date(row.used_at) })),
+    credits: {
+      balance: free + held,
+      held,
+      entries: ledger!.map((row) => ({ at: date(row.created_at), credits: row.delta, kind: row.kind, jobId: row.job_id, reason: row.reason })),
+    },
+    uploads: uploads!.map((row) => ({
+      id: row.id,
+      name: row.name,
+      bytes: row.size,
+      type: row.type,
+      status: row.status,
+      durationSeconds: row.duration_seconds,
+      createdAt: date(row.created_at),
+    })),
+    jobs: jobs!.map((row) => {
+      const source = parsed(row.source_json);
+      return {
+        id: row.id,
+        status: row.status,
+        source: {
+          type: source.type,
+          url: source.url,
+          file: typeof source.key === "string" ? source.key.slice(prefix.length) : undefined,
+          title: source.title,
+        },
+        options: parsed(row.options_json),
+        errorCode: parsed(row.error_json).code ?? null,
+        estimatedCredits: row.estimate_credits,
+        createdAt: date(row.created_at),
+        startedAt: date(row.started_at),
+        finishedAt: date(row.finished_at),
+        filesDeletedAt: date(row.purged_at),
+        clips: clips!.filter((clip) => clip.job_id === row.id).map((clip) => ({ n: clip.n, title: clip.title, seconds: clip.seconds })),
+      };
+    }),
+    activity: activity!.map((row) => ({ at: date(row.at), action: row.action })),
+    // Videos that could not be read lately, by a hash of which.
+    unreadVideos: unread!.map((row) => ({ videoHash: row.video, at: date(row.at) })),
+    files: await listFiles(env, prefix),
+  };
+  await audit(env, "data_export", user.id);
+  return json(body, 200, { "content-disposition": 'attachment; filename="clipkit-data.json"' });
+}

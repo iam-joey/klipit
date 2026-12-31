@@ -18,7 +18,8 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     .all<{ key: string; r2_upload_id: string }>();
   const prefix = `u/${userId}/`;
   // The rows first, so that the account is gone at once; the folder is noted so that the cron finishes what fails here.
-  // The ledger, the audit and the events (what was spent) stay: they hold ids and amounts, no address.
+  // The ledger, the audit and the events (what was spent) stay: they hold ids and amounts, no address. The rate limits'
+  // rows are hashes and go within a day; what they limit must not be reset by deleting an account.
   await env.DB.batch(
     [
       "DELETE FROM clips WHERE user_id = ?1",
@@ -26,6 +27,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       "DELETE FROM uploads WHERE user_id = ?1",
       "DELETE FROM email_tokens WHERE user_id = ?1",
       "DELETE FROM sessions WHERE user_id = ?1",
+      "DELETE FROM probe_failures WHERE user_id = ?1",
       "DELETE FROM test_outbox WHERE email = (SELECT email FROM users WHERE id = ?1)",
       "DELETE FROM users WHERE id = ?1",
     ]
