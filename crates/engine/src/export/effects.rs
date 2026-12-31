@@ -839,6 +839,23 @@ mod tests {
         assert!(part.contains("cinema-100-") && part.matches("enable=").count() == 1 && part.contains(":interp=tetrahedral:enable="), "{part}");
     }
 
+    // Security review (SECURITY-REVIEW-looks.md, L1). Fails until fixed.
+    #[test]
+    fn review_many_table_looks_convert_the_picture_once() {
+        // An edit document may hold hundreds of looks, one after the other. The conversions to RGB and back run on every frame,
+        // whether their look is on or not.
+        let looks = (0..20).map(|n| {
+            let start = 9.9 + f64::from(n) * 0.3;
+            let mut effect = Effect::new(EffectKind::Look, start, start + 0.2).with("name", json!("cinema"));
+            effect.strength = 1.0;
+            effect
+        });
+        let chain = built(looks.collect()).chain;
+        assert!(chain.contains("lut3d="), "{chain}");
+        let conversions = chain.matches("format=gbrp").count();
+        assert!(conversions <= 1, "{conversions} conversions to RGB on every frame");
+    }
+
     #[test]
     fn the_progress_bar_slides_across_its_stretch_at_the_edge() {
         let out = built(vec![Effect::new(EffectKind::ProgressBar, 9.88, 16.12)]);
