@@ -126,6 +126,9 @@ export async function maintain(env: Env): Promise<void> {
       await step(`results of ${job.id}`, async () => {
         await deletePrefix(env, `u/${job.user_id}/j/${job.id}/`);
         await env.DB.batch([
+          // An edit cannot be rendered without its clip's files.
+          env.DB.prepare("DELETE FROM edit_steps WHERE edit_id IN (SELECT id FROM edits WHERE job_id = ?1)").bind(job.id),
+          env.DB.prepare("DELETE FROM edits WHERE job_id = ?1").bind(job.id),
           env.DB.prepare("DELETE FROM clips WHERE job_id = ?1").bind(job.id),
           env.DB.prepare("UPDATE jobs SET purged_at = ?2 WHERE id = ?1").bind(job.id, at),
         ]);

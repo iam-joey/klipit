@@ -38,6 +38,7 @@ USER_DAILY_COST_CAP_USD = "10"              # and for one that has been given mo
 DAILY_CREDIT_CAP = ""                       # credits one account may use in 24 hours; empty: no limit
 MAIL_DAILY_CAP = "500"                      # emails in 24 hours, all users
 SIGNUP_CREDITS_DAILY_CAP = "5000"           # welcome credits handed out in 24 hours, all users
+EDIT_RENDERS = "false"                      # rendering an edited clip: only once the engine does it (docs/phase2-editing.md)
 PAYMENTS_ENABLED = "false"                  # credit packs through Dodo Payments (docs/integrations/dodo.md)
 DODO_API_URL = ""                           # https://test.dodopayments.com or https://live.dodopayments.com
 DODO_PRODUCT_SMALL = ""                     # the Dodo product of each pack (src/payments.ts)

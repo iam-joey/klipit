@@ -9,6 +9,8 @@ import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 
 const EXPORTS_AN_HOUR = 5;
+/** Documents beyond this are named without their content (each can be read in the editor). */
+const MOST_EDIT_BYTES = 10_000_000;
 
 type Row = Record<string, unknown>;
 
@@ -46,9 +48,13 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT video, at FROM probe_failures WHERE user_id = ?1 ORDER BY at",
       "SELECT credits, price_cents, currency, created_at FROM checkouts WHERE user_id = ?1 ORDER BY created_at",
       "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at",
+      // The documents of the editor, newest first, up to `MOST_EDIT_BYTES` of them.
+      `SELECT id, job_id, clip, rev, updated_at, CASE WHEN SUM(length(doc_json)) OVER (ORDER BY updated_at DESC, id) <= ${MOST_EDIT_BYTES}
+         THEN doc_json END AS doc FROM edits WHERE user_id = ?1`,
+      "SELECT edit_id, seq, by, label, undone, created_at FROM edit_steps WHERE user_id = ?1 ORDER BY edit_id, seq",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
-  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments] = results.map((result) => result.results);
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps] = results.map((result) => result.results);
   const { free, held } = await balances(env, user.id);
   const prefix = `u/${user.id}/`;
   const body = {
@@ -76,6 +82,17 @@ export async function exportMe(context: Context): Promise<Response> {
       paidCents: row.total_cents,
       refundedCents: row.refunded_cents,
       currency: row.currency,
+    })),
+    edits: edits!.map((row) => ({
+      id: row.id,
+      jobId: row.job_id,
+      clip: row.clip,
+      rev: row.rev,
+      updatedAt: date(row.updated_at),
+      document: row.doc === null ? undefined : parsed(row.doc),
+      steps: editSteps!
+        .filter((step) => step.edit_id === row.id)
+        .map((step) => ({ by: step.by, label: step.label, undone: Boolean(step.undone), at: date(step.created_at) })),
     })),
     uploads: uploads!.map((row) => ({
       id: row.id,

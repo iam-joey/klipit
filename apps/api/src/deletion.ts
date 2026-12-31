@@ -22,6 +22,8 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
   // rows are hashes and go within a day; what they limit must not be reset by deleting an account.
   await env.DB.batch(
     [
+      "DELETE FROM edit_steps WHERE user_id = ?1",
+      "DELETE FROM edits WHERE user_id = ?1",
       "DELETE FROM clips WHERE user_id = ?1",
       "DELETE FROM jobs WHERE user_id = ?1",
       "DELETE FROM uploads WHERE user_id = ?1",

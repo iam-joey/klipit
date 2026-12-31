@@ -61,7 +61,7 @@ Note the time, and keep a log of what you run. When all is done, `rm -r "$R"`.
 5. **Delete again the accounts deleted since T** (the law, and the privacy text, say they are gone). For each
    `account_delete` id in `since-audit.json`:
    ```sh
-   ID=...; for table in clips jobs uploads email_tokens sessions probe_failures; do
+   ID=...; for table in edit_steps edits clips jobs uploads email_tokens sessions probe_failures; do
      wrangler d1 execute clipkit --remote --command "DELETE FROM $table WHERE user_id = '$ID'"; done
    # What staff wrote about them, on their credits and on an invite that was theirs alone, came back too.
    wrangler d1 execute clipkit --remote --command "UPDATE credit_ledger SET detail_json = json_remove(detail_json, '\$.reason') WHERE user_id = '$ID' AND json_type(detail_json, '\$.reason') IS NOT NULL"

@@ -18,6 +18,8 @@ const ERASED: Record<string, string> = {
   uploads: "user_id",
   jobs: "user_id",
   clips: "user_id",
+  edits: "user_id",
+  edit_steps: "user_id",
   probe_failures: "user_id",
   test_outbox: "email",
 };
@@ -63,6 +65,8 @@ async function lived(): Promise<Account & { job: string; files: string[] }> {
     ),
     sql("INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key) VALUES (?1, ?2, 1, ?3, 30, ?4, ?4)", job, who.id, `Clip of ${who.id}`, files[2]),
     sql("INSERT INTO job_events (job_id, seq, type, cost_microusd, created_at) VALUES (?1, 1, 'done', 987654, 2000)", job),
+    sql("INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at) VALUES (?1, ?2, ?3, 1, 1, ?4, '', 1000, 1000)", `edit-${who.id}`, who.id, job, `{"words":"Words of ${who.id}"}`),
+    sql("INSERT INTO edit_steps (edit_id, seq, user_id, by, label, patch_json, inverse_json, created_at) VALUES (?1, 1, ?2, 'person', ?3, '{}', '{}', 1000)", `edit-${who.id}`, who.id, `Step of ${who.id}`),
     sql("INSERT INTO probe_failures (user_id, video, at) VALUES (?1, ?2, unixepoch())", who.id, `video-${who.id}`),
     sql("INSERT INTO test_outbox (email, kind, token) VALUES (?1, 'reset', 'x')", who.email),
     sql("INSERT INTO email_tokens (token_hash, user_id, kind, created_at, expires_at) VALUES (?1, ?2, 'reset', 1000, 2000)", `token-hash-${who.id}`, who.id),
@@ -133,6 +137,7 @@ describe("data export", () => {
       { id: who.job, status: "done", source: { type: "upload", file: `uploads/up-${who.id}/talk.mp4`, title: `Title of ${who.id}` }, clips: [{ n: 1, title: `Clip of ${who.id}` }] },
     ]);
     expect(data.activity.map((entry: { action: string }) => entry.action)).toContain("signin");
+    expect(data.edits).toMatchObject([{ jobId: who.job, clip: 1, rev: 1, document: { words: `Words of ${who.id}` }, steps: [{ by: "person", label: `Step of ${who.id}`, undone: false }] }]);
     expect(data.unreadVideos).toMatchObject([{ videoHash: `video-${who.id}` }]);
     expect(data.files.map((file: { path: string }) => file.path).sort()).toEqual(who.files.map((key) => key.slice(`u/${who.id}/`.length)).sort());
 
