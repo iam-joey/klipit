@@ -132,9 +132,13 @@ const LANE_SQL = `MAX(
  * A job that fails or is cancelled before its first clip costs us and not the person, so one person gets only so many of
  * those a day. Failures that are our own fault do not count. What they cost counts towards the person's daily cap too.
  * A mitigation: what to do about many accounts is the founder's decision (SECURITY-REVIEW-lane3.md, N1).
+ * AI edits cost far less and are counted by themselves: those that fail stop no video work (SECURITY-REVIEW-aiapi.md, L1).
  */
 const UNPAID_A_DAY = 5;
+const UNPAID_AI_EDITS_A_DAY = 10;
+/** `?3` is 1 to count the AI edits, 0 to count everything else. */
 const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
+  AND (j.kind = 'ai_edit') = ?3
   AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
   AND NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge')`;
@@ -143,8 +147,8 @@ const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
 
-/** Everything that stops a person getting a new job, whatever it is of: a video's clips or an edited clip's render. */
-export async function mayStartJob(env: Env, userId: string): Promise<void> {
+/** Everything that stops a person getting a new job: a video's clips, an edited clip's render or an AI edit. */
+export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"] = "clips"): Promise<void> {
   const { dailyCostCapUsd } = limits(env);
   if (env.ADMISSION_PAUSED === "1") throw paused();
   if (!secretIsGood(env.MODAL_START_TOKEN) || !secretIsGood(env.ENGINE_EVENTS_SECRET)) {
@@ -156,9 +160,11 @@ export async function mayStartJob(env: Env, userId: string): Promise<void> {
     console.warn("the daily cost cap is reached", JSON.stringify({ usd }));
     throw paused();
   }
-  const unpaid = await env.DB.prepare(UNPAID_SQL).bind(userId, now() - 24 * 60 * 60).first<{ n: number }>();
-  if (unpaid!.n >= UNPAID_A_DAY) {
-    throw new Problem(429, "busy", "Several of your videos today were cancelled or could not be made into clips.", "Try again tomorrow.");
+  const ai = kind === "ai_edit";
+  const unpaid = await env.DB.prepare(UNPAID_SQL).bind(userId, now() - 24 * 60 * 60, ai ? 1 : 0).first<{ n: number }>();
+  if (unpaid!.n >= (ai ? UNPAID_AI_EDITS_A_DAY : UNPAID_A_DAY)) {
+    const what = ai ? "Several AI edits today were cancelled or could not be made." : "Several of your videos today were cancelled or could not be made into clips.";
+    throw new Problem(429, "busy", what, "Try again tomorrow.");
   }
   if (await userAtCap(env, userId)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
   await collectOwed(env, userId);
@@ -170,8 +176,8 @@ export async function mayStartJob(env: Env, userId: string): Promise<void> {
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit";
-  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts). */
+  kind: "clips" | "edit" | "ai_edit";
+  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts). */
   source: object;
   options: object;
   credits: number;
@@ -180,7 +186,7 @@ export interface NewJob {
 
 /**
  * Puts a job in line and takes its hold, in one transaction. False when the same rev of the same edit is already being
- * rendered or has been: nothing is made or held then.
+ * rendered or has been, or when the person's AI is already working on an edit: nothing is made or held then.
  */
 export async function queueJob(env: Env, userId: string, job: NewJob): Promise<boolean> {
   const { maxQueuedPerUser, dailyCap } = limits(env);
@@ -195,7 +201,8 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
          SELECT ?2, ?1, ?3, ?4, 'queued', ${LANE_SQL}, ?5, ?5, ?6, ?7, ?10
          WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
            AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)
-           AND NOT EXISTS (${sameRenderSql("?3")})`,
+           AND NOT EXISTS (${sameRenderSql("?3")})
+           AND (?10 <> 'ai_edit' OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}))`,
       ).bind(userId, id, source, JSON.stringify(job.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap, job.kind),
       env.DB.prepare(
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
@@ -208,6 +215,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
   }
   if (made.meta.changes) return true;
   if (await sameRender(env, userId, job.source)) return false;
+  if (job.kind === "ai_edit" && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}`).bind(userId).first())) return false;
   const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(userId).first<{ n: number }>();
   if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
   throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");

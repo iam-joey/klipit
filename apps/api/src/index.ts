@@ -1,3 +1,4 @@
+import { askAi, discardAi, getAi } from "./aiedit";
 import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
 import { metrics } from "./admin";
 import { admit } from "./admission";
@@ -51,6 +52,9 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/undo", undoEdit)
   .on("POST", "/api/edits/:id/redo", redoEdit)
   .on("POST", "/api/edits/:id/render", renderEdit)
+  .on("POST", "/api/edits/:id/ai", askAi)
+  .on("GET", "/api/edits/:id/ai/:jobId", getAi)
+  .on("DELETE", "/api/edits/:id/ai/:jobId", discardAi)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/api/admin/metrics", metrics)
   .on("GET", "/__test/outbox", outbox)
