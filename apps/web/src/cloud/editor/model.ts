@@ -39,7 +39,7 @@ export function previewClip(doc: EditDoc): PreviewClip {
   return clip as unknown as PreviewClip;
 }
 
-function freeId(taken: Record<string, unknown>, prefix: string): string {
+export function freeId(taken: Record<string, unknown>, prefix: string): string {
   let n = Object.keys(taken).length + 1;
   while (Object.hasOwn(taken, `${prefix}${n}`)) n++;
   return `${prefix}${n}`;
@@ -60,15 +60,16 @@ export function split(doc: EditDoc, t: number): Patch | null {
   };
 }
 
-/** Takes a part out. The last one stays: a clip is something. */
-export function remove(doc: EditDoc, id: string): Patch | null {
-  if (doc.video.order.length < 2 || !doc.video.segments[id]) return null;
-  const patch: Patch = { video: { order: doc.video.order.filter((one) => one !== id), segments: { [id]: null } } };
-  // An item that said which of two showings of a moment it meant cannot name a part that is gone.
+/** The changes that unpin from parts that are gone whatever said it meant one of two showings of a moment: it cannot name a part that is not there. */
+export function unpin(doc: EditDoc, gone: string[]): Patch {
+  const patch: Patch = {};
   const unhinted = (items: Record<string, object> | undefined, ends: string[]) => {
     const changes = Object.entries(items ?? {}).flatMap(([key, item]) => {
-      const gone = ends.filter((end) => (item as Record<string, { seg?: string } | undefined>)[end]?.seg === id);
-      return gone.length ? [[key, Object.fromEntries(gone.map((end) => [end, { seg: null }]))] as const] : [];
+      const lost = ends.filter((end) => {
+        const seg = (item as Record<string, { seg?: string } | undefined>)[end]?.seg;
+        return seg !== undefined && gone.includes(seg);
+      });
+      return lost.length ? [[key, Object.fromEntries(lost.map((end) => [end, { seg: null }]))] as const] : [];
     });
     return changes.length ? Object.fromEntries(changes) : null;
   };
@@ -79,6 +80,12 @@ export function remove(doc: EditDoc, id: string): Patch | null {
   const sounds = unhinted(doc.audio?.sfx, ["at"]);
   if (sounds) patch.audio = { sfx: sounds };
   return patch;
+}
+
+/** Takes a part out. The last one stays: a clip is something. */
+export function remove(doc: EditDoc, id: string): Patch | null {
+  if (doc.video.order.length < 2 || !doc.video.segments[id]) return null;
+  return { video: { order: doc.video.order.filter((one) => one !== id), segments: { [id]: null } }, ...unpin(doc, [id]) };
 }
 
 /** How far a part's start and end can go: to the parts next to it in the source, or to the ends of the video. */
@@ -95,7 +102,7 @@ export function bounds(doc: EditDoc, id: string): { low: number; high: number } 
 export type Heard = NonNullable<EditMedia["words"]>[number];
 
 /** The words heard from `from` to `to` (seconds of the source) that the captions do not have yet, as the document holds words. */
-function newWords(doc: EditDoc, asset: string, from: number, to: number, heard: Heard[]): Record<string, Word> {
+export function newWords(doc: EditDoc, asset: string, from: number, to: number, heard: Heard[]): Record<string, Word> {
   const have = Object.values(doc.captions.words).filter((word) => (word.asset ?? asset) === asset);
   const starts = have.map((word) => word.s);
   const added: Record<string, Word> = {};
@@ -143,6 +150,12 @@ export function setWord(doc: EditDoc, id: string, text: string): Patch | null {
   const change = !wanted ? { hidden: true } : { show: wanted === word.text ? null : wanted, hidden: null };
   const same = !wanted ? word.hidden === true : !word.hidden && wanted === (word.show ?? word.text);
   return same ? null : { captions: { words: { [id]: change } } };
+}
+
+/** Leaves words out of the captions, or puts them back. The sound is not changed. */
+export function hideWords(doc: EditDoc, ids: string[], hidden: boolean): Patch | null {
+  const words = ids.filter((id) => doc.captions.words[id] && !!doc.captions.words[id]!.hidden !== hidden);
+  return words.length ? { captions: { words: Object.fromEntries(words.map((id) => [id, { hidden: hidden || null }])) } } : null;
 }
 
 /** The title, one line of the box for each line on the video; an empty box is no title. */

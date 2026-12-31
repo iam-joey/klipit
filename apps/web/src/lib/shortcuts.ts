@@ -88,7 +88,7 @@ export const SHORTCUTS: Shortcut[] = [
   editing("split", [{ key: "s" }], "Cut in two here"),
   editing("startHere", [{ key: "i" }], "Start this part here"),
   editing("endHere", [{ key: "o" }], "End this part here"),
-  editing("remove", [{ key: "Delete" }, { key: "Backspace" }], "Delete this part"),
+  editing("remove", [{ key: "Delete" }, { key: "Backspace" }], "Delete the chosen words, or this part"),
   // The two that use keys of the system with Cmd, on purpose: they are what those keys are for.
   editing("undo", [{ key: "z", mod: true }], "Undo"),
   editing("redo", [{ key: "z", mod: true, shift: true }], "Redo"),

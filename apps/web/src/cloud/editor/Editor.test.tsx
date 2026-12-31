@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +28,11 @@ async function open(change?: (edits: EditsApi) => void) {
 
 const partButtons = () => screen.queryAllByRole("button", { name: /^Part \d/ });
 const saved = async () => waitFor(() => expect(screen.getByRole("status", { name: "" }).textContent).toBe("Saved"));
-const button = (name: string) => screen.getByRole("button", { name });
+const button = (name: string, row?: RegExp) => {
+  if (!row) return screen.getByRole("button", { name });
+  const item = screen.getAllByRole("listitem").find((one) => row.test(one.textContent ?? ""))!;
+  return within(item).getByRole("button", { name });
+};
 
 describe("the editor", () => {
   it("shows the clip's parts, words and title", async () => {
@@ -101,6 +105,7 @@ describe("the editor", () => {
     const { stored } = await open();
     const user = userEvent.setup();
     await user.click(button("Most"));
+    await user.click(button("Fix word"));
     const box = screen.getByRole("textbox", { name: 'Caption for "Most"' });
     await user.clear(box);
     // Letters that are also shortcuts are only letters while typing.
@@ -108,7 +113,7 @@ describe("the editor", () => {
     await screen.findByRole("button", { name: "Some so" });
     expect(partButtons()).toHaveLength(2);
     await user.click(button("people"));
-    await user.click(button("Remove from captions"));
+    await user.click(button("Hide from captions"));
     await waitFor(async () => expect((await stored()).doc.captions.words.w2!.hidden).toBe(true));
     await user.selectOptions(screen.getByRole("combobox", { name: "Caption style" }), "box");
     await user.click(screen.getByRole("switch", { name: "Show captions" }));
@@ -432,6 +437,75 @@ describe("the editor", () => {
     ]);
   });
 
+  describe("by the words", () => {
+    const words = (...names: string[]) => names.map((name) => screen.queryByRole("button", { name }) !== null);
+    const chosen = () => screen.queryAllByRole("button", { pressed: true }).filter((one) => one.classList.contains("word")).map((one) => one.textContent);
+
+    it("cuts the chosen words out of the video, and brings them back with one tap", async () => {
+      const { stored } = await open();
+      const user = userEvent.setup();
+      await user.click(button("Most"));
+      await user.keyboard("{Shift>}");
+      await user.click(button("people"));
+      await user.keyboard("{/Shift}");
+      expect(chosen()).toEqual(["Most", "people"]);
+      await user.keyboard("{Delete}");
+      await waitFor(() => expect(words("Most", "people")).toEqual([false, false]));
+      const { doc } = await stored();
+      expect(Object.values(doc.cuts!).filter((cut) => cut.reason === "hand")).toHaveLength(1);
+      // The part itself is not deleted by the key while words are chosen.
+      expect(doc.video.order.length).toBeGreaterThanOrEqual(2);
+      await saved();
+      await user.click(button("Bring back", /Cut by you/));
+      await waitFor(() => expect(words("Most", "people")).toEqual([true, true]));
+      const back = await stored();
+      expect(back.doc.video.segments).toEqual(sampleDoc("e1").video.segments);
+      expect(Object.values(back.doc.cuts!).find((cut) => cut.reason === "hand")!.keep).toBe(true);
+      expect(screen.getByRole("button", { name: "Cut again" })).toBeTruthy();
+      await saved();
+    });
+
+    it("cuts with the button, and a click on the chosen word lets go of it", async () => {
+      await open();
+      const user = userEvent.setup();
+      await user.click(button("Most"));
+      await user.click(button("Most"));
+      expect(screen.queryByRole("button", { name: "Cut from video" })).toBeNull();
+      await user.click(button("Most"));
+      await user.click(button("Select several"));
+      await user.click(button("people"));
+      expect(chosen()).toEqual(["Most", "people"]);
+      await user.click(button("Cut from video"));
+      await waitFor(() => expect(words("Most", "people")).toEqual([false, false]));
+      expect(screen.queryByRole("button", { name: "Cut from video" })).toBeNull();
+      await saved();
+    });
+
+    it("cuts harder and more gently with the switch", async () => {
+      const { stored } = await open();
+      const user = userEvent.setup();
+      expect(words("Only", "two.")).toEqual([true, true]);
+      expect((screen.getByRole("radio", { name: "Normal" }) as HTMLInputElement).checked).toBe(true);
+      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await waitFor(() => expect(words("Only", "two.")).toEqual([false, false]));
+      expect((await stored()).doc.cutStrength).toBe("strong");
+      await saved();
+      expect(screen.getByRole("list", { name: "Cuts" }).textContent).toContain("Repeated take");
+      await user.click(screen.getByRole("radio", { name: "Normal" }));
+      await waitFor(() => expect(words("Only", "two.")).toEqual([true, true]));
+      expect((await stored()).doc.video.segments).toEqual(sampleDoc("e1").video.segments);
+    });
+
+    it("holds the words and the cuts still while a suggestion of the AI is looked at", async () => {
+      await open();
+      const user = userEvent.setup();
+      await ask(user, "remove the last part");
+      await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
+      expect(screen.getByRole("radio", { name: "Strong" }).closest("[inert]")).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Most" }).closest("[inert]")).not.toBeNull();
+    });
+  });
+
   describe("on a phone", () => {
     afterEach(() => vi.unstubAllGlobals());
 
@@ -446,7 +520,7 @@ describe("the editor", () => {
       await user.keyboard("{ArrowRight}s{Delete}{ArrowRight}o");
       await waitFor(async () => expect((await stored()).doc.video.segments.s1!.out).toBe(14));
       expect(partButtons()).toHaveLength(2);
-      await user.click(button("motivation"));
+      await user.dblClick(button("motivation"));
       await user.clear(screen.getByRole("textbox", { name: 'Caption for "motivation"' }));
       await user.type(screen.getByRole("textbox", { name: 'Caption for "motivation"' }), "drive{Enter}");
       expect(await screen.findByRole("button", { name: "drive" })).toBeTruthy();
