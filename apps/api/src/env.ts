@@ -30,6 +30,8 @@ export interface Env {
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
+  /** Who is emailed when the daily cost cap is nearly or fully used. */
+  ALERT_EMAIL?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -57,12 +59,12 @@ export function limits(env: Env) {
     signupCredits: Math.floor(number(env.SIGNUP_CREDITS, 100)),
     margin: number(env.CREDIT_MARGIN, 3),
     dailyCap: env.DAILY_CREDIT_CAP ? Math.floor(number(env.DAILY_CREDIT_CAP, 0)) : null,
-    maxRunningGlobal: number(env.MAX_RUNNING_GLOBAL, 10),
+    maxRunningGlobal: number(env.MAX_RUNNING_GLOBAL, 200),
     maxRunningPerUser: number(env.MAX_RUNNING_PER_USER, 2),
     maxQueuedPerUser: number(env.MAX_QUEUED_PER_USER, 5),
     maxUploadBytes: number(env.MAX_UPLOAD_BYTES, 5 * 1024 ** 3),
     uploadUrlSeconds: number(env.UPLOAD_URL_SECONDS, 3600),
-    dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 25),
+    dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 100),
   };
 }
 

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { admit } from "../src/admission";
 import { hmacHex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { youtubeUrl } from "../src/jobs";
@@ -309,6 +310,44 @@ describe("jobs", () => {
     const id = await create(who);
     await send(id, { seq: 1, type: "done", usage: cost(1) });
     expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { DAILY_COST_CAP_USD: "1" } })).status).toBe(503);
+  });
+
+  it("raises an alert once when 80% of the daily cost cap is spent", async () => {
+    const who = await account();
+    const id = await create(who);
+    const owner = { DAILY_COST_CAP_USD: "1", ALERT_EMAIL: "founder@example.com" };
+    const alerts = () => outside.mails.filter((mail) => mail.to === owner.ALERT_EMAIL).map((mail) => mail.subject);
+    await send(id, { seq: 1, type: "step_done", usage: cost(0.5) });
+    await maintain({ ...env, ...owner });
+    expect(alerts()).toEqual([]);
+    await send(id, { seq: 2, type: "step_done", usage: cost(0.3) });
+    await maintain({ ...env, ...owner });
+    await maintain({ ...env, ...owner });
+    expect(alerts()).toEqual(["Clipkit: 80% of the daily cost cap is used"]);
+    await send(id, { seq: 3, type: "step_done", usage: cost(0.3) });
+    await maintain({ ...env, ...owner });
+    expect(alerts().at(-1)).toContain("100%");
+  });
+
+  it("starts a crowd of jobs a few at a time and leaves the rest to the queue", async () => {
+    await env.DB.batch(
+      Array.from({ length: 60 }, (_, n) =>
+        env.DB.prepare(
+          `INSERT INTO users (id, email, password_hash, created_at, verified_at) VALUES ('crowd${n}', 'crowd${n}@example.com', '!', 0, 0)`,
+        ),
+      ).concat(
+        Array.from({ length: 60 }, (_, n) =>
+          env.DB.prepare(
+            `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, updated_at, estimate_credits, estimate_seconds)
+             VALUES ('job${n}', 'crowd${n}', '{"type":"youtube","url":"x"}', '{}', 'queued', 0, ${n}, 0, 1, 60)`,
+          ),
+        ),
+      ),
+    );
+    await admit(env);
+    expect(outside.started).toHaveLength(48);
+    await admit(env);
+    expect(outside.started).toHaveLength(60);
   });
 
   it("ends a job that has gone silent and returns its credits", async () => {

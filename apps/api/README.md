@@ -68,7 +68,12 @@ pays the rest of its cost and gets the rest of the hold back; one that fails or 
 charged, so with no clip delivered it costs nothing.
 
 Limits on one person: 20 jobs an hour and 50 a day, 5 waiting, 2 on a machine (a cancelled one counts until the engine
-has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept.
+has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept. After 5 jobs in a day cancelled with work done
+and nothing charged, no new job until the next day.
+
+**For the founder, before `SIGNUPS = "open"`:** a job cancelled before its first clip costs us and not the person. The
+limit of 5 stops one account, not many (`SECURITY-REVIEW-lane3.md`, N1): cap each account's unpaid spend, or charge the
+cost so far on cancel.
 
 ## Settings
 
@@ -83,9 +88,10 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
-| `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 10, 2, 5 | fair share |
+| `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 200, 2, 5 | fair share; 200 so that a launch crowd is not left waiting (Modal queues what its plan cannot run at once) |
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
-| `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 25, off | stop taking jobs: at this reported cost in 24 hours, or at `1` |
+| `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking jobs: at this reported cost in 24 hours (about 300 videos), or at `1` |
+| `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap, once a day each; the log gets `alert {"alert":"daily_cost",...}` either way |
 
 Secrets (`npx wrangler secret put NAME`):
 

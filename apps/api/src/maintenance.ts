@@ -1,5 +1,6 @@
 // Once a minute: what was left behind is put right.
 import { admit } from "./admission";
+import { alertOnCost } from "./costcap";
 import { deletePrefix } from "./deletion";
 import { now, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
@@ -26,6 +27,7 @@ export async function maintain(env: Env): Promise<void> {
     await finishJob(env, job.id, "failed", { code: "took_too_long" });
   }
   await admit(env);
+  await alertOnCost(env);
 
   const { results: purges } = await env.DB.prepare("SELECT prefix, until FROM purges LIMIT 100").all<{ prefix: string; until: number }>();
   for (const purge of purges) {

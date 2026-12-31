@@ -33,12 +33,14 @@ const margin = (env: Env) => Math.round(limits(env).margin * 100);
 export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number): D1PreparedStatement[] {
   const owed = `${PRICE_SQL} - ${CHARGED_SQL}`;
   const free = "(SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = j.user_id)";
+  // A part is paid once: both rows look for its charge first. `ON CONFLICT` would be too late, as the never-negative
+  // trigger runs before it and would undo the whole event.
+  const unpaid = "NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = 'job:' || j.id || ':charge:' || ?3)";
   const row = (kind: "release" | "charge", sign: "" | "-", amount: string) =>
     env.DB.prepare(
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
        SELECT j.user_id, ${sign}${amount}, '${kind}', j.id, 'job:' || j.id || ':${kind}:' || ?3, ?4
-       FROM jobs j WHERE j.id = ?1 AND ${only} AND ${amount} > 0
-       ON CONFLICT(key) DO NOTHING`,
+       FROM jobs j WHERE j.id = ?1 AND ${only} AND ${unpaid} AND ${amount} > 0`,
     ).bind(jobId, margin(env), part, now(), value);
   // The release changes neither what is owed nor hold + free, so both rows come to the same amounts.
   return [row("release", "", `MIN(${owed}, ${JOB_HELD_SQL})`), row("charge", "-", `MIN(${owed}, ${JOB_HELD_SQL} + ${free})`)];

@@ -210,3 +210,12 @@ allows; it is logged only for jobs that end `done`.
 - A confirmation link that ran out is no longer sent again at sign-in, and a single-use invite is spent: the way back is
   "Forgot your password". Lane 4 should say so on the sign-in and verify screens.
 - Still as before: invite codes are checked before Turnstile; one failing R2 call in `maintain` skips the rest of the run.
+
+## Lane 3's answer to the re-check
+
+- N2 fixed: both rows of a per-clip charge are skipped once that clip is charged; the event and its usage are stored.
+- N1 mitigated, not closed: after 5 jobs a day cancelled with work done and nothing charged, one account makes no more.
+  Many accounts can still do it. **Founder's decision before `SIGNUPS = "open"`** (the fix proposed above).
+- Both tests are now plain `it`, otherwise unchanged.
+- Launch defaults (load test): `MAX_RUNNING_GLOBAL` 200, `DAILY_COST_CAP_USD` 100 (M6 named 25), alert at 80% and 100%.
+

@@ -6,6 +6,9 @@ import { finishJob, JOB_HELD_SQL } from "./lifecycle";
 import { paidSeconds } from "./pricing";
 
 const START_TRIES = 5;
+/** A Worker waits for at most 6 answers at once; one call starts no more than this many, the queue carries on. */
+const STARTS_AT_ONCE = 6;
+const STARTS_A_CALL = 48;
 
 export interface StartingJob {
   id: string;
@@ -87,11 +90,16 @@ export async function admit(env: Env): Promise<void> {
     console.error("MODAL_START_TOKEN is missing or shorter than 32 characters: no job is started");
     return;
   }
-  const claimed: StartingJob[] = [];
-  for (let at = 0; at < limits(env).maxRunningGlobal; at++) {
-    const job = await claim(env);
-    if (!job) break;
-    claimed.push(job);
+  for (let started = 0; started < STARTS_A_CALL; started += STARTS_AT_ONCE) {
+    // Claimed just before they are started, so that none is left waiting as "starting".
+    const claimed: StartingJob[] = [];
+    while (claimed.length < STARTS_AT_ONCE) {
+      const job = await claim(env);
+      if (!job) break;
+      claimed.push(job);
+    }
+    await Promise.all(claimed.map((job) => start(env, job)));
+    if (claimed.length < STARTS_AT_ONCE) return;
   }
-  await Promise.all(claimed.map((job) => start(env, job)));
+  await env.ADMIT_QUEUE.send({ type: "admit" });
 }

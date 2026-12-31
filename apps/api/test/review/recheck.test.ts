@@ -105,7 +105,7 @@ describe("per-clip charges", () => {
 
 describe("open", () => {
   // The same repeat as above on a short balance. The ledger's never-negative trigger runs before `ON CONFLICT DO NOTHING`.
-  it.fails("N2: a repeat of a charged clip is taken also when little is left", async () => {
+  it("N2: a repeat of a charged clip is taken also when little is left", async () => {
     const who = await account();
     const id = await create(who);
     await send(id, clipReady(1, 1, 0.1));
@@ -114,7 +114,7 @@ describe("open", () => {
 
   const capped = { DAILY_COST_CAP_USD: "3" };
 
-  it.fails("N1: one account's cancelled jobs cannot use up the day's cost cap for everybody", async () => {
+  it("N1: one account's cancelled jobs cannot use up the day's cost cap for everybody", async () => {
     const one = await account();
     for (let n = 0; n < 15; n++) {
       const response = await call("POST", "/api/jobs", link(1800), { cookie: one.cookie, env: capped });

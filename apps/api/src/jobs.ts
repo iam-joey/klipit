@@ -1,10 +1,11 @@
 import { admit } from "./admission";
 import { randomHex } from "./crypto";
+import { spentToday } from "./costcap";
 import { balances, FREE_SQL, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
-import { MAX_JOB_MICRO_USD, MAX_SECONDS, price } from "./pricing";
+import { MAX_SECONDS, price } from "./pricing";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
@@ -115,6 +116,15 @@ const LANE_SQL = `MAX(
     0),
   COALESCE((SELECT MAX(lane) + 1 FROM jobs WHERE user_id = ?1 AND status IN ${ACTIVE}), 0))`;
 
+/**
+ * A job cancelled before its first clip costs us and not the person, so one person gets only so many of those a day.
+ * A mitigation: what to do about many accounts is the founder's decision (SECURITY-REVIEW-lane3.md, N1).
+ */
+const CANCELLED_A_DAY = 5;
+const CANCELLED_UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status = 'cancelled' AND j.finished_at > ?2
+  AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
+  AND NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge')`;
+
 /** The credits this person has used or set aside in the day since `since` (SQL). `?1` is the user. */
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
@@ -134,15 +144,14 @@ export async function createJob(context: Context): Promise<Response> {
     console.error("MODAL_START_TOKEN or ENGINE_EVENTS_SECRET is missing or shorter than 32 characters");
     throw new Problem(503, "service_down", "Clipkit cannot make clips right now.", "Try again later.");
   }
-  const spent = await env.DB.prepare(
-    `SELECT COALESCE(SUM(micro), 0) AS micro FROM
-     (SELECT MIN(SUM(cost_microusd), ${MAX_JOB_MICRO_USD}) AS micro FROM job_events WHERE created_at > ?1 GROUP BY job_id)`,
-  )
-    .bind(now() - 24 * 3600)
-    .first<{ micro: number }>();
-  if (spent!.micro >= dailyCostCapUsd * 1_000_000) {
-    console.warn("the daily cost cap is reached", JSON.stringify({ usd: spent!.micro / 1_000_000 }));
+  const usd = await spentToday(env);
+  if (usd >= dailyCostCapUsd) {
+    console.warn("the daily cost cap is reached", JSON.stringify({ usd }));
     throw paused();
+  }
+  const cancelled = await env.DB.prepare(CANCELLED_UNPAID_SQL).bind(user.id, now() - 24 * 60 * 60).first<{ n: number }>();
+  if (cancelled!.n >= CANCELLED_A_DAY) {
+    throw new Problem(429, "busy", "You have cancelled several videos that were already being worked on.", "Try again tomorrow.");
   }
 
   const asked = await readRequest(env, user.id, request);

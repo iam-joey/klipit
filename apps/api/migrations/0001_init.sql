@@ -166,6 +166,12 @@ CREATE TABLE audit (
 );
 CREATE INDEX audit_user ON audit(user_id, id);
 
+-- When each alert to the founder was last raised.
+CREATE TABLE alerts (
+  name TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
+
 -- Written only when the local test hooks are on (TEST_HOOKS=1 and a request to localhost); empty everywhere else.
 CREATE TABLE test_outbox (
   id INTEGER PRIMARY KEY,

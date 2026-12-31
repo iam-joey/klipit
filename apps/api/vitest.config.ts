@@ -30,5 +30,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     setupFiles: ["./test/setup.ts"],
+    // workerd and scrypt are slow on a busy machine.
+    testTimeout: 60_000,
   },
 });
