@@ -69,3 +69,36 @@ end to end**, here or in any test.
   its owner. The words file stays within the 1 MB and 5000 words the API reads. `render` still has no key or secret.
 - Events and money: one `clip_ready` numbered 1, charged as any clip; `failed` releases the hold; proxy bytes are
   capped at 1 GB; the sweep's room follows the export's length. Admission, caps and limits are the API's, as reviewed.
+
+## Re-check, head 956ea9c (L1 and L2 fixes, AI edit wiring)
+
+**Verdict: PASS** (gate). No critical, high or medium. L1 and L2 are fixed; one new low (L3).
+
+Reviewed `git diff aa9b0b5..956ea9c`. Run: `clipkit-step` 59/59; `cargo test -p clipkit-engine --lib` 1566 pass,
+7 ignored; Modal tests 88 (8 skipped: `modal` not installed), of which two memory measurements in `test_runner.py`
+failed with the machine at a load of 30 to 60 and passed when that file was run again. Nothing was run on Modal, and no
+edit render or AI edit with a real model.
+
+- **L1 fixed:** `weigh` (trusted, opens no media) picks the machine; an edit that cannot be weighed, and every second try
+  of an edit's render, goes to `render_big`. The old test passes.
+- **L2 fixed:** the preview gets only the time the step has left, less 60 s, and is skipped under 20 s; a failure is only
+  logged.
+- **Kinds:** `ai_edit` needs `ai.instruction` and no `edit`; any other `kind`, `edit` or `ai` must be a good edit job or
+  is refused. The steps of an AI edit get the job without `kind` and `ai`, and the step still refuses any other kind.
+- **What an AI edit can do:** one step, `aiedit` (then `done`): no fetch, render or finish. Its addresses are `edit.json`
+  (read), `patch.json` (write) and the usage and answer files of its own folder. It holds the model keys only, no proxy or
+  bucket key, in a single-use container. `sweep` runs after it as after every step, over that job's folder alone.
+- **Usage:** told on success (`step_done`), on a failed or killed step (`spent`, then `failed`), and on a cancel (the
+  `step_done` the API answers with `cancel` already carries it). Except L3.
+- **Merge:** `grant.rs`, `main.rs` (an edit job may not run `aiedit`) and the step list in the tests are right.
+
+### L3 (low): what the model cost is lost when the patch cannot be saved
+
+- Where: `crates/step/src/steps/aiedit.rs:29-30`, `carry.rs` `around`, `main.rs` (a failed step reports only `proxy`).
+- How: `around` writes `billed.json` as told, then `put_json(patch.json)` runs. If that write fails, the error answer
+  drops the `ai` line, and the second try and `spent` both take it as already told. The model is paid for; nothing is
+  charged or counted in the caps. It takes a fault of the store, not something a person can ask for (at most $0.17).
+- Fix: write `patch.json` inside the closure given to `around`.
+- Test: `crates/step/tests/security_aiedit.rs` (fails).
+
+Before `AI_EDIT_ENABLED=true`: deploy this Modal app and engine image first, and try one AI edit on Modal.
