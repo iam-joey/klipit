@@ -322,7 +322,11 @@ function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle,
   if (style.box || group.words.length === 0) return look;
   const middle = zone.y + zone.height / 2;
   // On a card the captions are on its page, a plain colour; over the picture they are read against the picture's colours.
-  const behind = flat ? parseColour(flat.colour) : backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
+  // The backdrop is told in seconds of the source and the words in the clip's: the kept part a word is in says where that is in the source.
+  const spans = timeline(clip.kept).spans;
+  const inSource = (word: Group['words'][number], time: number) => clip.kept[word.span]!.start + time - spans[word.span]!.start;
+  const [first, last] = [group.words[0]!, group.words[group.words.length - 1]!];
+  const behind = flat ? parseColour(flat.colour) : backdropBehind(clip, group.part, inSource(first, first.start), inSource(last, last.end), middle - LINE / 2, middle + LINE / 2);
   const outline = guard([...new Set(runs.map((run) => run.colour))], style.size, behind);
   if (!outline) return look;
   return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
