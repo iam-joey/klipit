@@ -202,7 +202,7 @@ The prototype's own tests: `cd prototype && uv run pytest`.
 
 - **Speech:** with a Groq key, English goes to Groq (`speech/groq.rs`: pieces sent in parallel); Hindi and Hinglish go to Deepgram when its key is saved too. See `docs/integrations/`.
 - **Picking through OpenRouter:** a cheap model reads every window in parallel, the strong one judges only the proposals (`picks/scout.rs`, `model/tiers.rs`). Settings are listed in `docs/integrations/openrouter.md`.
-- **Saved answers:** kept by a hash of the question (`model/cache.rs`), so the same video picked again costs nothing. On a server, keep that folder (`CLIPKIT_ANSWER_CACHE`) between jobs.
+- **Saved answers:** kept by a hash of the question (`model/cache.rs`), so the same video picked again costs nothing. On a server, keep that folder (`CLIPKIT_ANSWER_CACHE`) between jobs and set `CLIPKIT_ANSWER_SCOPE` (the user id, or `shared` for a public video with the usual options).
 - **Cost:** each video folder has `speech-usage.json`, `pick-usage.json` and `cost.json` (totals, per hour, and `usage: [{kind, provider, units, costUsd}]`). A job run in steps on different machines has to carry these files along.
 - **Comparing:** `cargo run -p clipkit-engine --bin pick-compare -- <video folder or transcript.json> --out report.html` picks the old and the new way and writes both with their costs. Add `--fake` for a trial that calls nothing.
 

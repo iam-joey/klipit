@@ -188,7 +188,8 @@ impl Groq {
                 }
                 Err(ureq::Error::Status(status, response)) => {
                     let asked = response.header("retry-after").and_then(|text| text.trim().parse::<f64>().ok()).map(|seconds| seconds.max(0.0));
-                    let said = response.into_json::<Value>().ok().and_then(|body| body["error"]["message"].as_str().map(str::to_owned));
+                    // On a server the service's own words are neither logged nor passed on.
+                    let said = response.into_json::<Value>().ok().and_then(|body| body["error"]["message"].as_str().map(str::to_owned)).filter(|_| !crate::mode::is_cloud());
                     tracing::warn!(host, status, attempt, said = said.as_deref().unwrap_or_default(), "speech service request refused");
                     // 498 is Groq's own "no room just now".
                     let passes = matches!(status, 429 | 498 | 500..=599);

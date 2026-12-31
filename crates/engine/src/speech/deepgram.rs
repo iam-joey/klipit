@@ -253,9 +253,11 @@ impl Deepgram {
                 format!("The upload to {label} was cut off."),
             )
             .fix("Check the internet connection and try again."),
-            _ => return Problem::from_http(label, id, status, (!said.is_empty()).then_some(said)),
+            _ => return Problem::from_http(label, id, status, (!said.is_empty() && !crate::mode::is_cloud()).then_some(said)),
         };
-        own.about(id).detail(format!("HTTP {status} {said}"))
+        // On a server the service's own words are not passed on.
+        let said = if crate::mode::is_cloud() { String::new() } else { said };
+        own.about(id).detail(format!("HTTP {status} {said}").trim_end())
     }
 }
 

@@ -15,8 +15,17 @@ use crate::model::prices::{self, Usage};
 use crate::model::tiers::Tiers;
 use crate::model::{self, AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
+use crate::problem::{Code, Problem};
 
 const USAGE_FILE: &str = "pick-usage.json";
+/// The most US dollars one run of requests may spend before no more are sent.
+const CEILING_VARIABLE: &str = "CLIPKIT_JOB_MAX_USD";
+/// The ceiling in Clipkit Cloud when none is given: several times what a long video takes. A person's own Mac has none.
+const CLOUD_CEILING: f64 = 3.0;
+
+fn ceiling() -> Option<f64> {
+    std::env::var(CEILING_VARIABLE).ok().and_then(|text| text.trim().parse().ok()).or_else(|| crate::mode::is_cloud().then_some(CLOUD_CEILING))
+}
 
 /// One request to the model, whether or not it was answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +129,11 @@ impl Meter {
         }
     }
 
+    /// What the requests of this run have cost, where it is known.
+    fn spent(&self) -> f64 {
+        self.calls.lock().unwrap().iter().filter_map(|call| call.usage.as_ref()?.cost_usd).sum()
+    }
+
     /// The requests of this run, and how long the model took over them.
     pub fn this_run(&self) -> (usize, f64) {
         let calls = self.calls.lock().unwrap();
@@ -168,6 +182,9 @@ impl ModelProvider for Metered<'_> {
             self.meter.cached.fetch_add(1, Ordering::SeqCst);
             tracing::info!(step = self.step, "model answer reused");
             return Ok(answer);
+        }
+        if ceiling().is_some_and(|most| self.meter.spent() >= most) {
+            return Err(Problem::new(Code::Refused, "This video reached the most that may be spent on it, so no more was asked of the AI.").into());
         }
         let model = asked.map(|model| model::model_label(self.inner.id(), &model));
         let reply = self.inner.ask_json(prompt, schema, options);

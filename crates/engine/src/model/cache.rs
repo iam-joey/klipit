@@ -15,6 +15,13 @@ use crate::paths;
 
 /// Another folder for the saved answers, or `off`.
 pub const VARIABLE: &str = "CLIPKIT_ANSWER_CACHE";
+/// Who the saved answers are shared among, on a server: the person's id for an upload or a request with their own wishes,
+/// `shared` for a public video picked with the usual options. In Clipkit Cloud nothing is kept without one.
+pub const SCOPE_VARIABLE: &str = "CLIPKIT_ANSWER_SCOPE";
+
+fn scope() -> String {
+    std::env::var(SCOPE_VARIABLE).map(|scope| scope.trim().to_string()).unwrap_or_default()
+}
 
 #[derive(Debug, Clone)]
 pub struct Answers {
@@ -28,6 +35,9 @@ impl Answers {
 
     /// The saved answers of this Clipkit, unless they are switched off.
     pub fn standard() -> Option<Self> {
+        if crate::mode::is_cloud() && scope().is_empty() {
+            return None;
+        }
         match std::env::var(VARIABLE) {
             Ok(value) if value.trim() == "off" => None,
             Ok(value) if !value.trim().is_empty() => Some(Self::at(PathBuf::from(value.trim()))),
@@ -41,7 +51,7 @@ impl Answers {
         for file in &options.images {
             pictures.push(format!("{:x}", Sha256::digest(std::fs::read(file).ok()?)));
         }
-        let asked = json!({"provider": provider, "model": model, "effort": options.effort, "system": options.system, "prompt": prompt, "schema": shape, "pictures": pictures});
+        let asked = json!({"scope": scope(), "provider": provider, "model": model, "effort": options.effort, "system": options.system, "prompt": prompt, "schema": shape, "pictures": pictures});
         Some(format!("{:x}", Sha256::digest(asked.to_string().as_bytes())))
     }
 

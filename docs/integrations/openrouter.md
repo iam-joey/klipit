@@ -50,3 +50,5 @@ Sources:
 | `CLIPKIT_PICK_CHEAP_EFFORT` | `low` |
 | `CLIPKIT_PICK_STRONG_EFFORT` | `medium` |
 | `CLIPKIT_ANSWER_CACHE` | a folder for saved answers, default `<home>/cache/answers`; `off` turns it off |
+| `CLIPKIT_ANSWER_SCOPE` | who saved answers are shared among: the user's id, or `shared` for a public video with the usual options. In Cloud nothing is saved without it |
+| `CLIPKIT_JOB_MAX_USD` | one run asks nothing more once it has spent this; Cloud default 3, none on a Mac |

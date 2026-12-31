@@ -164,3 +164,34 @@ fn a_window_the_cheap_model_cannot_answer_is_asked_of_the_strong_one() {
         assert!(!finished.picks.picks.is_empty());
     });
 }
+
+#[test]
+fn a_run_stops_asking_at_its_spending_ceiling() {
+    use crate::model::prices::{self, Usage};
+
+    struct Dear;
+    impl ModelProvider for Dear {
+        fn id(&self) -> &str {
+            "fake"
+        }
+        fn label(&self) -> &str {
+            "The fake model"
+        }
+        fn status(&self) -> ProviderStatus {
+            ProviderStatus::missing(self)
+        }
+        fn ask_json(&self, _: &str, _: &Value, _: &AskOptions) -> Result<Value> {
+            prices::report_usage(Usage { cost_usd: Some(0.6), ..Usage::default() });
+            Ok(serde_json::json!({}))
+        }
+    }
+
+    with_home("ceiling-home", || {
+        std::env::set_var("CLIPKIT_JOB_MAX_USD", "1");
+        let meter = usage::Meter::default();
+        let metered = meter.step(&Dear, "window");
+        let asked: Vec<bool> = (0..3).map(|_| metered.ask_json("q", &Value::Null, &AskOptions::default()).is_ok()).collect();
+        std::env::remove_var("CLIPKIT_JOB_MAX_USD");
+        assert_eq!(asked, [true, true, false]);
+    });
+}
