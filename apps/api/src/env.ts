@@ -23,6 +23,12 @@ export interface Env {
   TURNSTILE_VERIFY_URL?: string;
   SIGNUP_CREDITS?: string;
   CREDIT_MARGIN?: string;
+  /** "true": the engine fetches YouTube through a proxy paid by the GB (CLIPKIT_PROXY_SECRET at its deploy). */
+  YOUTUBE_PROXY?: string;
+  /** What a GB through it costs: the same as the engine's CLIPKIT_PROXY_USD_PER_GB. */
+  PROXY_USD_PER_GB?: string;
+  /** "off": we take the proxy's cost on ourselves: it is in no quote and no charge. Anything else: the person pays it. */
+  PROXY_COST_TO_USER?: string;
   DAILY_CREDIT_CAP?: string;
   MAX_RUNNING_GLOBAL?: string;
   MAX_RUNNING_PER_USER?: string;
@@ -93,6 +99,9 @@ export function limits(env: Env) {
   return {
     signupCredits: Math.floor(number(env.SIGNUP_CREDITS, 100)),
     margin: number(env.CREDIT_MARGIN, 3),
+    youtubeProxy: env.YOUTUBE_PROXY === "true",
+    proxyUsdPerGb: number(env.PROXY_USD_PER_GB, 4),
+    proxyCostToUser: env.PROXY_COST_TO_USER !== "off",
     dailyCap: env.DAILY_CREDIT_CAP ? Math.floor(number(env.DAILY_CREDIT_CAP, 0)) : null,
     maxRunningGlobal: number(env.MAX_RUNNING_GLOBAL, 200),
     maxRunningPerUser: number(env.MAX_RUNNING_PER_USER, 2),

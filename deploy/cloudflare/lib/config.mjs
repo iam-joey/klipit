@@ -64,6 +64,9 @@ const DEFAULTS = {
   SIGNUPS: 'invite',
   SIGNUP_CREDITS: '100',
   CREDIT_MARGIN: '3',
+  YOUTUBE_PROXY: 'false',
+  PROXY_USD_PER_GB: '4',
+  PROXY_COST_TO_USER: 'on',
   DAILY_COST_CAP_USD: '100',
   USER_DAILY_COST_CAP_USD: '10',
   NEW_USER_DAILY_COST_CAP_USD: '1',
@@ -135,9 +138,12 @@ export function check(values, environment, have = []) {
   // Staging pays with free test cards, and what they buy is made with real engine money.
   if (environment === 'staging' && values.PAYMENTS_ENABLED === 'true') bad('SIGNUPS', (v) => v !== 'open', 'is invite or closed while staging sells credits');
   bad('DODO_WEBHOOK_SECRET', (v) => v.startsWith('whsec_') && v.length >= 32, "is the webhook's signing secret, starting with whsec_");
+  bad('YOUTUBE_PROXY', (v) => ['true', 'false'].includes(v), 'is true or false');
+  bad('PROXY_COST_TO_USER', (v) => ['on', 'off'].includes(v), 'is on or off');
   const numbers = [
     'SIGNUP_CREDITS',
     'CREDIT_MARGIN',
+    'PROXY_USD_PER_GB',
     'DAILY_CREDIT_CAP',
     'DAILY_COST_CAP_USD',
     'USER_DAILY_COST_CAP_USD',

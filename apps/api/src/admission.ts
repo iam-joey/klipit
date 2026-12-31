@@ -48,6 +48,7 @@ async function claim(env: Env): Promise<StartingJob | null> {
 /** Calls Modal. A refusal ends the job; no answer, or a token it does not know yet, puts it back in line to be tried again. */
 async function start(env: Env, job: StartingJob): Promise<void> {
   const source = JSON.parse(job.source_json) as { type: string; url?: string; videoId?: string; key?: string };
+  const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
@@ -57,8 +58,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     source: source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
-    options: JSON.parse(job.options_json) as unknown,
-    maxSeconds: paidSeconds(env, held),
+    options,
+    maxSeconds: paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined),
     r2Prefix: `u/${job.user_id}/j/${job.id}/`,
     callbackUrl: `${api}/internal/jobs/${job.id}/events`,
   };

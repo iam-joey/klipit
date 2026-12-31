@@ -84,7 +84,9 @@ async function readRequest(env: Env, userId: string, request: Request) {
   // Only once the rest of the request is right.
   const seconds = await length();
   if (seconds > MAX_SECONDS) throw badInput("That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video.");
-  return { source, options, minutes: seconds / 60 };
+  // Only a link goes through the proxy, and what it downloads grows with the clips.
+  const linkClips = source.type === "youtube" ? options.maxClips : undefined;
+  return { source, options, minutes: seconds / 60, linkClips };
 }
 
 /** How long a finished job has been taking lately. */
@@ -113,7 +115,7 @@ export async function estimate(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
   const asked = await readRequest(env, user.id, request);
-  const { credits, runSeconds } = price(env, asked.minutes);
+  const { credits, runSeconds } = price(env, asked.minutes, asked.linkClips);
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
   return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds });
 }
@@ -172,7 +174,7 @@ export async function createJob(context: Context): Promise<Response> {
   }
 
   const asked = await readRequest(env, user.id, request);
-  const { credits, runSeconds } = price(env, asked.minutes);
+  const { credits, runSeconds } = price(env, asked.minutes, asked.linkClips);
   // Cancelling gives the hold back, so the holds do not limit how often a job can be made.
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
