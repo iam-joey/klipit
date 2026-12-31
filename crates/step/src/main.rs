@@ -36,6 +36,9 @@ pub enum Step {
     Render,
     /// The job's result.
     Finish,
+    /// One change of a clip's edit document, from the person's instruction. Opens no media.
+    #[value(name = "aiedit")]
+    AiEdit,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
     /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
@@ -100,6 +103,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
+        Step::AiEdit => steps::aiedit::run(&input, &store, &work),
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
     };
     if result.is_err() {

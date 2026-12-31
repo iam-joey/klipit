@@ -1,6 +1,7 @@
 //! Clipkit's engine: everything between a video link and finished clips.
 
 pub mod adjust;
+pub mod aiedit;
 pub mod brand;
 pub mod captions;
 pub mod cover;

@@ -38,6 +38,10 @@ impl ModelProvider for FakePicker {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
         tracing::debug!(asked = prompt.chars().take(60).collect::<String>(), "test model asked");
+        // An edit by instruction: always the same one, on the first words of the clip.
+        if prompt.starts_with(crate::aiedit::ASKS) {
+            return Ok(json!({"edits": [{"op": "zoom", "from": 1, "to": 3}, {"op": "title", "lines": ["A test title"]}], "note": ""}));
+        }
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }

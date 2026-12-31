@@ -277,6 +277,9 @@ pub struct AskOptions {
     /// The switch of the job the request is made for: a request to a program on this Mac (Claude Code, Codex) is stopped when it is set,
     /// and none is started once it is.
     pub stop: Option<crate::export::Cancel>,
+    /// The longest answer asked for, thinking included; [`compat::MOST_TOKENS`] when not set. Only a service that charges by the
+    /// token is told, and the job's spending ceiling counts by it.
+    pub most_tokens: Option<u32>,
 }
 
 impl Default for AskOptions {
@@ -288,6 +291,7 @@ impl Default for AskOptions {
             timeout: Duration::from_secs(600),
             images: Vec::new(),
             stop: None,
+            most_tokens: None,
         }
     }
 }

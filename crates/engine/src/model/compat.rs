@@ -144,7 +144,7 @@ impl ModelProvider for Compat {
         self.extras(&mut body);
         if self.0.reports_cost {
             // The most one request can cost, thinking included; far more than an answer of the engine's needs.
-            body["max_tokens"] = json!(MOST_TOKENS);
+            body["max_tokens"] = json!(options.most_tokens.unwrap_or(MOST_TOKENS));
         }
         if let Some(effort) = options.effort.as_ref().filter(|_| self.0.reports_cost) {
             body["reasoning"] = json!({"effort": effort});
