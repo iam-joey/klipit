@@ -24,6 +24,11 @@ MAX_QUEUED_PER_USER = "5"                  # waiting, on top of those running
 MAX_UPLOAD_BYTES = "5368709120"            # 5 GiB
 UPLOAD_URL_SECONDS = "3600"                # life of an upload part's link
 DAILY_COST_CAP_USD = "100"                  # no new jobs once the last 24 hours cost this much, all users; alert at 80%
+NEW_USER_DAILY_COST_CAP_USD = "1"           # the same for one account that has only its welcome credits
+USER_DAILY_COST_CAP_USD = "10"              # and for one that has been given more
+DAILY_CREDIT_CAP = ""                       # credits one account may use in 24 hours; empty: no limit
+MAIL_DAILY_CAP = "500"                      # emails in 24 hours, all users
+SIGNUP_CREDITS_DAILY_CAP = "5000"           # welcome credits handed out in 24 hours, all users
 
 [[d1_databases]]
 binding = "DB"

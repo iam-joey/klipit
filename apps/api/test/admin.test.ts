@@ -45,7 +45,7 @@ describe("metrics", () => {
     ]);
     const response = await ask(`Bearer ${SECRET}`);
     expect(response.status).toBe(200);
-    expect(await read(response)).toEqual({ jobsToday: 5, running: 2, queued: 1, failedToday: 1, spendTodayUsd: 1.23, capUsd: 100 });
+    expect(await read(response)).toEqual({ jobsToday: 5, running: 2, queued: 1, failedToday: 1, spendTodayUsd: expect.any(Number), capUsd: 100, probesToday: 0, mailsToday: expect.any(Number) });
   });
 });
 

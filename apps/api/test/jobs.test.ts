@@ -147,8 +147,8 @@ describe("jobs", () => {
     await Promise.all([1, 2, 3].map((seq) => send(id, { seq, type: "step_done", usage: cost(20) })));
     await send(id, { seq: 4, type: "done" });
     expect(await credits(who)).toMatchObject({ balance: 10_100 - 20 * 300, held: 0 });
-    // And the daily cap counts it the same way.
-    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(200);
+    // And the daily caps count it the same way: 20 dollars, not 60.
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { USER_DAILY_COST_CAP_USD: "25" } })).status).toBe(200);
   });
 
   it("releases everything on failure and says why in fixed words", async () => {
@@ -283,7 +283,7 @@ describe("jobs", () => {
     await maintain(env);
     expect(await job(who, id)).toMatchObject({ status: "running" });
 
-    outside.modalStatus = 401;
+    outside.modalStatus = 400;
     await grant(who.id, 500);
     const refused = await create(who);
     expect(await job(who, refused)).toMatchObject({ status: "failed", error: { code: "service_down" } });

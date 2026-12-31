@@ -30,8 +30,8 @@ npm run e2e        # over HTTP with wrangler dev: sign up, upload, make clips, d
 The attack tests of the security review are in `test/review/` and run with `npm test`.
 
 The security suite (`tools/security-tests`) needs `TEST_HOOKS=1`,
-`MAX_RUNNING_GLOBAL=1000` (its fake engine never finishes a job), `DAILY_COST_CAP_USD=1000`, `APP_URL` set to the API's
-own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 characters. Its README has the command.
+`MAX_RUNNING_GLOBAL=1000` (its fake engine never finishes a job), the cost caps and `SIGNUP_CREDITS_DAILY_CAP` set very
+high (its event tests report made-up costs), `APP_URL` set to the API's own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 characters. Its README has the command.
 `TEST_HOOKS` works only for requests to `127.0.0.1` or `localhost`.
 
 ## Routes
@@ -40,6 +40,9 @@ own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 c
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
 `POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`.
+
+The session cookie is `__Host-clipkit_session`: the browser takes it from this host only, over https (or on
+`localhost` in Chrome and Firefox; Safari keeps no `Secure` cookie over plain http).
 
 For the website:
 
@@ -57,7 +60,9 @@ For the website:
 
 For the engine:
 
-- `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in (`youtube` with `url`, or `upload` with `key`),
+- A 401 or 403 from `start_job` means "not yet": the job waits and is tried again once a minute for half an hour.
+- `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in (`youtube` with `url`, or `upload` with `key` and the
+  `userId` it must belong to),
   `{durationSeconds, title, width, height}` out, or 422 `{code}`. `docs/phase1-plan.md`, "API and engine". A link's answer
   is kept for an hour (table `probes`), an upload's with the upload.
 - For a link, `start_job` also carries `videoId`, the name of its folder in the shared cache. Uploads have none.
@@ -76,17 +81,22 @@ pays the rest of its cost and gets the rest of the hold back; one that fails or 
 charged, so with no clip delivered it costs nothing.
 
 Limits on one person: 20 jobs an hour and 50 a day, 5 waiting, 2 on a machine (a cancelled one counts until the engine
-has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept. After 5 jobs in a day cancelled with work done
-and nothing charged, no new job until the next day.
+has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept. After 5 jobs in a day cancelled or failed with
+work done and nothing charged (our own faults aside), no new job until the next day.
 
-**For the founder, before `SIGNUPS = "open"`:** a job cancelled before its first clip costs us and not the person. The
-limit of 5 stops one account, not many (`SECURITY-REVIEW-lane3.md`, N1): cap each account's unpaid spend, or charge the
-cost so far on cancel.
+**Cost caps.** What counts is what the engine reported in the last 24 hours, plus what the jobs on a machine may still
+cost (their hold without the margin), plus 0.002 USD a probe. In all: `DAILY_COST_CAP_USD`. For one account:
+`NEW_USER_DAILY_COST_CAP_USD` while it has only its welcome credits, `USER_DAILY_COST_CAP_USD` once it has been given
+more. Both are checked when a job is made and again when it is started: a waiting job stays waiting at a cap.
+
+**For the founder, before `SIGNUPS = "open"`:** a job that fails or is cancelled before its first clip costs us and not
+the person. The caps stop one account; many together are stopped only by the cap in all (`SECURITY-REVIEW-lane3.md`,
+N1). Set spend limits at Groq, Deepgram, OpenRouter and Modal as the last wall.
 
 ## Admin actions
 
-`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable}` (`src/adminActions.ts`), for `tools/admin`: invite
-codes, credits, looking a person up, disabling an account. It is behind the same door as `GET /api/admin/metrics`
+`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable,delete}` (`src/adminActions.ts`), for
+`tools/admin`: invite codes, credits, looking a person up, disabling or deleting an account. It is behind the same door as `GET /api/admin/metrics`
 (`requireAdmin`, `src/admin.ts`): `Authorization: Bearer <ADMIN_SECRET>`, and everything refused is a 404. That is so
 while the secret is not set, without a secret (not counted), with a wrong one (ten from an address stop it for 15
 minutes) and from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Every action and every
@@ -106,18 +116,21 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
+| `NEW_USER_DAILY_COST_CAP_USD`, `USER_DAILY_COST_CAP_USD` | 1, 10 | cost cap of one account, see Money |
+| `SIGNUP_CREDITS_DAILY_CAP` | 5000 | welcome credits handed out in 24 hours; over it an account gets none |
+| `MAIL_DAILY_CAP` | 500 | emails in 24 hours (alerts aside); keep it under Resend's allowance |
 | `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 200, 2, 5 | fair share; 200 so that a launch crowd is not left waiting (Modal queues what its plan cannot run at once) |
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
-| `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking jobs: at this reported cost in 24 hours (about 300 videos), or at `1` |
+| `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking and starting jobs: at this cost in 24 hours (about 300 videos), or at `1` |
 | `ADMIN_ALLOWED_IPS` | any | comma-separated addresses that may read the metrics |
-| `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap, once a day each; the log gets `alert {"alert":"daily_cost",...}` either way |
+| `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap and near the other daily limits, once a day each; the log gets `alert {...}` either way. Needed in production |
 
 Secrets (`npx wrangler secret put NAME`):
 
 | Name | What |
 |---|---|
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token, Object Read and Write, this bucket only |
-| `MODAL_START_TOKEN` | at least 32 characters (`openssl rand -hex 32`), the same in Modal |
+| `MODAL_START_TOKEN` | at least 32 characters (`openssl rand -hex 32`), the same in Modal; `MODAL_START_TOKEN_PREVIOUS` while rotating |
 | `ENGINE_EVENTS_SECRET` | the same, another value; `ENGINE_EVENTS_SECRET_PREVIOUS` while rotating |
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
@@ -141,7 +154,9 @@ Secrets (`npx wrangler secret put NAME`):
 7. Check once by hand, as it cannot be seen locally: a clip's `downloadUrl` saves the file (`response-content-disposition`
    is not in R2's S3 documentation and the local bucket ignores it); a sign-in works (scrypt inside the CPU limit).
 
-The emails are in `src/emails.ts` (confirm, reset, "somebody tried to sign up", account deleted, the cost alert), as text
+The cron also removes accounts never confirmed after 30 days, and failed sign-ins from the audit after a year.
+
+The emails are in `src/emails.ts` (confirm, reset, "somebody tried to sign up", account deleted, the alerts), as text
 and HTML. In Resend, leave open and click tracking off for the sending domain: they add a picture that reports opening,
 and send the links through another address.
 
@@ -158,7 +173,7 @@ counted, what they cost is):
 
 ```
 curl -H "Authorization: Bearer $ADMIN_SECRET" https://<domain>/api/admin/metrics
-# {"jobsToday":12,"running":2,"queued":0,"failedToday":1,"spendTodayUsd":4.1,"capUsd":100}
+# {"jobsToday":12,"running":2,"queued":0,"failedToday":1,"spendTodayUsd":4.1,"capUsd":100,"probesToday":30,"mailsToday":8}
 ```
 
 D1 keeps 30 days of history on the paid plan: `npx wrangler d1 time-travel restore clipkit --timestamp=<time>`.

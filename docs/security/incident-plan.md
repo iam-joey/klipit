@@ -43,15 +43,34 @@ Order when you do not know what leaked: admin logins, then Cloudflare tokens, th
 | Admin logins | new password, sign out all sessions, re-enrol 2FA, delete unknown API tokens and SSH keys, check members and OAuth apps | nothing |
 | Cloudflare API token | dashboard: My Profile > API Tokens > Roll; check the audit log | deploys until updated |
 | R2 access key | create new (one bucket, read/write), put in Modal and Workers secrets, deploy, delete old | old presigned URLs stop working at once when the old key is deleted: wanted |
-| `MODAL_START_TOKEN` | `wrangler secret put` and `modal secret create` with the new value; deploy both | job starts for a minute |
-| Events HMAC secret | set new as current and old as previous on the Worker; update Modal; after running jobs end remove the old. If leaked: replace at once, fail running jobs | running jobs, if leaked |
+| `MODAL_START_TOKEN` | see "The two keys shared with the engine" | nothing |
+| Events HMAC secret (`ENGINE_EVENTS_SECRET`) | the same. If leaked: replace at once without keeping the old one, fail running jobs | running jobs, only if leaked |
 | Groq, Deepgram, OpenRouter | create new in their dashboard, update Modal secret, delete old, check usage and spend limit | nothing if ordered so |
 | Email provider, Turnstile, Dodo webhook secret | roll in their dashboard, `wrangler secret put` | mail or webhooks for a minute |
 | All user sessions | `DELETE FROM sessions;` | everyone signs in again |
 | User passwords | if hashes may have been read: delete sessions, mark accounts `must_reset`, mail a reset link | sign-in until reset |
+| `ADMIN_SECRET` | new `openssl rand -hex 32` in the env file, `setup.sh <env> --apply`; read the audit for `admin_` rows | the admin tool until the file is updated |
+| `SIGNUP_HASH_SECRET` | only if leaked (it lets someone test whether an address had welcome credits): new value, `setup.sh --apply` | addresses that had welcome credits can get them once more |
+| Modal account token | Modal dashboard: delete the token, `modal token new`; then rotate every secret in Modal, which that token could read | deploys until updated |
+| Proxy password | new one at the proxy service, then the Modal secret (`CLIPKIT_YTDLP_PROXY`), deploy the engine | link fetching for a minute |
+| Backup key | `node deploy/cloudflare/backup/keygen.mjs` for a new pair, new `BACKUP_AGE_RECIPIENT`, deploy; keep the old private key 30 days (or, if leaked, check who could read the backup bucket) | nothing |
 | GitHub | rotate tokens and deploy keys; review recent commits and releases | CI until updated |
 
 A secret committed to git counts as leaked even if the commit is removed: rotate it.
+
+### The two keys shared with the engine
+
+`MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` are known to both the API and the engine, which are deployed one after the
+other. In `deploy/cloudflare/env/<environment>.env`:
+
+1. Copy the current value to `..._PREVIOUS` and put a new `openssl rand -hex 32` in the key itself (one key or both).
+2. `./deploy.sh <environment> --apply`. With a `_PREVIOUS` set it deploys the API first, which then takes both, and the
+   engine after it. No job is lost.
+3. When no video is being made (`node tools/admin/admin.mjs <environment> metrics`: running 0), empty the `_PREVIOUS`
+   lines and deploy again: the script deletes them from the Worker.
+
+If a key leaked, do not keep it: change the key with no `_PREVIOUS` and deploy. Waiting jobs are tried again for half an
+hour; for the events secret, running jobs are lost and their credits returned.
 
 ## Telling users
 

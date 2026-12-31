@@ -1,10 +1,11 @@
 // deploy.sh: the engine on Modal (when deploy/modal is there), the database migrations, the API Worker with its secrets,
-// the daily backup and the website, then a look from outside. A dry run unless --apply.
+// the daily backup and the website, then a look from outside. A dry run unless --apply. While a key is being changed (a
+// *_PREVIOUS is set) the API goes before the engine, so that it takes both keys before the engine uses the new one.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { API_SECRETS, arguments_, check, isMain, load, names, renderAll, ROOT, save } from './config.mjs';
+import { API_SECRETS, arguments_, check, isMain, load, names, PREVIOUS, renderAll, ROOT, save } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
 /** Secret values go to programs in a file only this user can read, gone right after. */
@@ -47,6 +48,7 @@ function deployEngine(tools, { environment, values, envFile }) {
       CLIPKIT_OPENROUTER_API_KEY: values.OPENROUTER_API_KEY,
     },
     'clipkit-api': {
+      // Only the new one: the API still tries the one before until this is up.
       MODAL_START_TOKEN: values.MODAL_START_TOKEN,
       CLIPKIT_CALLBACK_SECRET: values.ENGINE_EVENTS_SECRET,
       CLIPKIT_CALLBACK_HOSTS: values.DOMAIN,
@@ -126,7 +128,7 @@ export async function deploy(argv, log = console.log) {
   if (apply) tools.install('apps/api');
   const have = values.CLOUDFLARE_API_TOKEN ? tools.secretsOn(n.API_WORKER) : [];
   const engine = !skipModal && existsSync(resolve(ROOT, modalApp()));
-  const state = check(values, have);
+  const state = check(values, environment, have);
   if (!engine) state.missing.push(...['MODAL_START_URL', 'MODAL_PROBE_URL'].filter((key) => !values[key]));
   state.missing.push(...['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'].filter((key) => !values[key] && !have.includes(key)).map((key) => `${key} (setup.sh makes it)`));
   const complete = report(log, envFile, state);
@@ -158,13 +160,19 @@ export async function deploy(argv, log = console.log) {
   const dist = process.env.WEB_DIST ?? join(web, 'dist-cloud');
   tools.run(process.execPath, [join(ROOT, 'tools/security-tests/scan-secrets.mjs'), dist], { show: 'scan-secrets.mjs apps/web/dist-cloud' });
 
-  log('\nThe engine (Modal)');
-  if (engine) deployEngine(tools, { environment, values, envFile });
-  else log(skipModal ? '  skipped' : '  deploy/modal is not in this checkout: deploy the engine where it is, and set MODAL_START_URL and MODAL_PROBE_URL');
+  const deployTheEngine = () => {
+    log('\nThe engine (Modal)');
+    if (engine) deployEngine(tools, { environment, values, envFile });
+    else log(skipModal ? '  skipped' : '  deploy/modal is not in this checkout: deploy the engine where it is, and set MODAL_START_URL and MODAL_PROBE_URL');
+  };
+  // The first deploy of all needs the engine first, for its addresses; so does every deploy without a key being changed.
+  const apiFirst = PREVIOUS.some((key) => values[key]) && Boolean(values.MODAL_START_URL && values.MODAL_PROBE_URL);
+  if (!apiFirst) deployTheEngine();
 
   const d1 = tools.databaseId(n.D1_NAME);
   if (apply && !d1) throw new Stop(`the database ${n.D1_NAME} does not exist: run setup.sh ${environment} --apply first`);
-  const folder = renderAll(environment, values, d1 ? { D1_ID: d1 } : {});
+  const render = () => renderAll(environment, values, d1 ? { D1_ID: d1 } : {});
+  const folder = render();
   const config = join(folder, 'wrangler.api.toml');
 
   log('\nDatabase migrations');
@@ -173,14 +181,30 @@ export async function deploy(argv, log = console.log) {
   if (apply) appendFileSync(join(folder, 'deploy-log.txt'), `${new Date().toISOString()} before migrations: ${bookmark.stdout.replace(/\s+/g, ' ').trim()}\n`);
   tools.wrangler(['d1', 'migrations', 'apply', n.D1_NAME, '--remote', '-c', config], { cwd: folder });
 
-  log('\nAPI (Worker)');
-  const secrets = Object.fromEntries(API_SECRETS.filter((key) => values[key]).map((key) => [key, values[key]]));
-  withSecretFile(secrets, (file) =>
-    tools.wrangler(['deploy', '-c', config, '--secrets-file', file], {
-      cwd: folder,
-      show: `wrangler deploy -c ${config} --secrets-file (${Object.keys(secrets).join(', ')})`,
-    }),
-  );
+  const deployTheApi = () => {
+    log('\nAPI (Worker)');
+    const secrets = Object.fromEntries(API_SECRETS.filter((key) => values[key]).map((key) => [key, values[key]]));
+    withSecretFile(secrets, (file) =>
+      tools.wrangler(['deploy', '-c', config, '--secrets-file', file], {
+        cwd: folder,
+        show: `wrangler deploy -c ${config} --secrets-file (${Object.keys(secrets).join(', ')})`,
+      }),
+    );
+  };
+  deployTheApi();
+  if (apiFirst) {
+    const addresses = () => `${values.MODAL_START_URL} ${values.MODAL_PROBE_URL}`;
+    const before = addresses();
+    deployTheEngine();
+    if (addresses() !== before) {
+      render();
+      deployTheApi();
+    }
+  }
+  // A deploy keeps the secrets it is not given: one that the settings no longer name is deleted by itself.
+  for (const key of PREVIOUS.filter((key) => !values[key] && have.includes(key))) {
+    tools.wrangler(['secret', 'delete', key, '--name', n.API_WORKER], { cwd: folder });
+  }
 
   log('\nDaily backup (Worker)');
   tools.wrangler(['deploy', '-c', join(folder, 'wrangler.backup.toml')], { cwd: folder });

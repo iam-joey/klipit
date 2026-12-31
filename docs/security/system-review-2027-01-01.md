@@ -155,3 +155,24 @@ The browser keeps upload progress under a hash and forgets it on sign-out and de
 | Accounts | invite, Turnstile | 5 sign-ups an hour an address | L2 |
 | Emails | Turnstile | 3 an hour an address mailed | L3 |
 | Refused requests | nothing | per-address limits in D1 | WAF rule |
+
+## What was done (API and ops, 2027-01-01)
+
+S1 to S5 pass unchanged. New tests: `apps/api/test/limits.test.ts`, two in `deploy/cloudflare/test/golive.test.mjs`.
+
+| | Done |
+|---|---|
+| H1 | Failed jobs count with cancelled ones (5 a day, our own faults aside). A daily cost cap per account, over everything its jobs cost: 1 USD with only welcome credits, 10 USD once given more. |
+| M1 | Both caps are checked when a job is started as well as when it is made, and count what running jobs may still cost. Provider spend limits: founder. |
+| M2 | 401 and 403 from `start_job` mean "later". `MODAL_START_TOKEN_PREVIOUS` is tried when the new token is not known; with a `_PREVIOUS` set, `deploy.sh` deploys the API first; an emptied one is deleted from the Worker. Steps in `incident-plan.md`. |
+| L1 | `__Host-clipkit_session`; contract and security suite updated. Local sign-in in Safari was not tried (the cookie was already `Secure`). |
+| L2 | Throwaway domains refused, one welcome per mailbox (`+tag`), a daily total (`SIGNUP_CREDITS_DAILY_CAP`). |
+| L3, L4 | `MAIL_DAILY_CAP` with an alert; probes counted in the cap and the metrics. |
+| L5 | `env.example` says `CLIPKIT_YTDLP_PROXY`. `deploy/modal/README.md` and `runner.py`: engine. |
+| L6 | A job is given up after 65 silent minutes. A heartbeat event: engine. |
+| L7, L8, L9 | Each cleanup step on its own; an alert is recorded once sent; production needs `ALERT_EMAIL`; admin `delete`; unconfirmed accounts go after 30 days, failed sign-ins after a year. |
+| L11 | Rows added. The cap stays 100 until the founder picks. |
+| Smaller | An upload's probe carries `userId`; `DAILY_CREDIT_CAP` is in the template (empty). WAF rule: already in `cloudflare-deploy.md`. |
+
+Left: M3 (founder: proxy overcharge and pricing), M4 and L10 (engine: provider data settings, usage lines), M5 (founder:
+privacy and terms), an engine-side previous start token (not needed with the fallback).

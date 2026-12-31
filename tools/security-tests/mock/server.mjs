@@ -215,11 +215,11 @@ export async function startMock(options = {}) {
 
   // ---- the website's routes ----
   function sessionUser(request) {
-    const token = /(?:^|;\s*)clipkit_session=([^;]+)/.exec(request.headers.cookie ?? '')?.[1];
+    const token = /(?:^|;\s*)__Host-clipkit_session=([^;]+)/.exec(request.headers.cookie ?? '')?.[1];
     const user = token && byId.get(sessions.get(sha(token)));
     return user || fail(401, 'not_signed_in', 'Sign in first.');
   }
-  const cookie = (value, maxAge) => `clipkit_session=${value}; Path=/; ${bug('cookie') ? '' : 'HttpOnly; '}Secure; SameSite=Lax; Max-Age=${maxAge}`;
+  const cookie = (value, maxAge) => `__Host-clipkit_session=${value}; Path=/; ${bug('cookie') ? '' : 'HttpOnly; '}Secure; SameSite=Lax; Max-Age=${maxAge}`;
   const hash = (password, salt) => scryptSync(password, salt, 32, { N: 1024 }).toString('hex');
   const turnstile = (data) => data.turnstile || fail(400, 'bad_input', 'Please complete the check.');
   const password = (text) => {
@@ -342,7 +342,7 @@ export async function startMock(options = {}) {
 
     const user = sessionUser(request);
     if (route === 'POST /api/auth/signout') {
-      const token = /clipkit_session=([^;]+)/.exec(request.headers.cookie)[1];
+      const token = /__Host-clipkit_session=([^;]+)/.exec(request.headers.cookie)[1];
       sessions.delete(sha(token));
       return { headers: { 'set-cookie': cookie('', 0) }, body: { ok: true } };
     }

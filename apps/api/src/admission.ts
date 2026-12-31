@@ -1,11 +1,15 @@
 // Fair share. Jobs are taken lane by lane, oldest first. A new job's lane is the one being served now, or one behind the
 // same person's last job: so everybody's first job goes before anybody's second, and no job is passed for ever.
-// It is admitted while there is room, for the person and in all.
+// It is admitted while there is room, for the person and in all, and while neither daily cost cap is reached.
+import { microPerCredit, onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
+import { callEngine, unknownToEngine } from "./engine";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
 import { paidSeconds } from "./pricing";
 
 const START_TRIES = 5;
+/** While the engine does not know our token (a key being changed, a deploy half done): once a minute, for half an hour. */
+const UNKNOWN_TRIES = 30;
 /** A Worker waits for at most 6 answers at once; one call starts no more than this many, the queue carries on. */
 const STARTS_AT_ONCE = 6;
 const STARTS_A_CALL = 48;
@@ -18,28 +22,30 @@ export interface StartingJob {
   start_attempts: number;
 }
 
-/** Running, being started, or cancelled and perhaps not yet stopped. `?1` is the time now. */
-const ON_A_MACHINE = "(r.status IN ('starting', 'running') OR r.stopping_until > ?1)";
-
-/** Takes the next waiting job, in one statement so that two callers cannot take the same one or go over a limit. */
+/**
+ * Takes the next waiting job, in one statement so that two callers cannot take the same one or go over a limit. A job
+ * that was accepted earlier is not started once a cost cap is reached meanwhile.
+ */
 async function claim(env: Env): Promise<StartingJob | null> {
-  const { maxRunningGlobal, maxRunningPerUser } = limits(env);
+  const { maxRunningGlobal, maxRunningPerUser, dailyCostCapUsd } = limits(env);
   return env.DB.prepare(
     `UPDATE jobs SET status = 'starting', admitted_at = ?1, updated_at = ?1, start_attempts = start_attempts + 1
      WHERE id = (
        SELECT j.id FROM jobs j
        WHERE j.status = 'queued' AND (j.retry_at IS NULL OR j.retry_at <= ?1)
          AND EXISTS (SELECT 1 FROM users u WHERE u.id = j.user_id AND u.disabled = 0)
-         AND (SELECT COUNT(*) FROM jobs r WHERE ${ON_A_MACHINE}) < ?2
-         AND (SELECT COUNT(*) FROM jobs r WHERE r.user_id = j.user_id AND ${ON_A_MACHINE}) < ?3
+         AND (SELECT COUNT(*) FROM jobs r WHERE ${onAMachine("r", "?1")}) < ?2
+         AND (SELECT COUNT(*) FROM jobs r WHERE r.user_id = j.user_id AND ${onAMachine("r", "?1")}) < ?3
+         AND ${spentSql("?1", "?4", "?5")} < ?6
+         AND ${userSpentSql("j.user_id", "?1", "?4")} < ${userCapSql("j.user_id", "?7", "?8")}
        ORDER BY j.lane, j.created_at, j.rowid LIMIT 1)
      RETURNING id, user_id, source_json, options_json, start_attempts`,
   )
-    .bind(now(), maxRunningGlobal, maxRunningPerUser)
+    .bind(now(), maxRunningGlobal, maxRunningPerUser, microPerCredit(env), await probeKey(), Math.round(dailyCostCapUsd * 1_000_000), ...userCapsMicro(env))
     .first<StartingJob>();
 }
 
-/** Calls Modal. A refusal ends the job; no answer puts it back in line to be tried again. */
+/** Calls Modal. A refusal ends the job; no answer, or a token it does not know yet, puts it back in line to be tried again. */
 async function start(env: Env, job: StartingJob): Promise<void> {
   const source = JSON.parse(job.source_json) as { type: string; url?: string; videoId?: string; key?: string };
   const api = env.API_URL.replace(/\/$/, "");
@@ -58,12 +64,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   };
   let status = 0;
   try {
-    const response = await fetch(env.MODAL_START_URL, {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.MODAL_START_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
-    });
+    const response = await callEngine(env, env.MODAL_START_URL, body, 20_000);
     status = response.status;
     await response.body?.cancel();
   } catch (error) {
@@ -76,9 +77,10 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     return;
   }
   console.error("start_job answered", job.id, status);
-  const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
-  if (refused || job.start_attempts >= START_TRIES) return finishJob(env, job.id, "failed", { code: "service_down" });
-  const delaySeconds = job.start_attempts * 15;
+  const unknown = unknownToEngine(status);
+  const refused = !unknown && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  if (refused || job.start_attempts >= (unknown ? UNKNOWN_TRIES : START_TRIES)) return finishJob(env, job.id, "failed", { code: "service_down" });
+  const delaySeconds = unknown ? 60 : job.start_attempts * 15;
   await env.DB.prepare("UPDATE jobs SET status = 'queued', retry_at = ?2 WHERE id = ?1 AND status = 'starting'")
     .bind(job.id, now() + delaySeconds)
     .run();

@@ -1,7 +1,9 @@
 // How long a video is, asked of the engine (`probe`) before any credits are held; what the browser says is never used.
 // The answer for a YouTube video is kept for an hour, so that the price and then the job ask once, and so do two people
 // with the same video. The answer for an upload is kept with it.
-import { now, secretIsGood, type Env } from "./env";
+import { probeKey, spentToday } from "./costcap";
+import { callEngine } from "./engine";
+import { limits, now, secretIsGood, type Env } from "./env";
 import { failureProblem, paused } from "./failures";
 import { jsonObject, notFound, Problem, readBody, text } from "./http";
 import { limit } from "./ratelimit";
@@ -30,12 +32,14 @@ const title = (value: unknown): string =>
     .slice(0, 200);
 
 type ProbeSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
+/** What the engine is sent. It checks that an upload's key is that person's. */
+type ProbeRequest = { source: ProbeSource; userId?: string };
 
 /** No answer, or one that makes no sense (the engine's own 503 included): nothing was held, and asking again may work. */
 const unreachable = () =>
   new Problem(503, "service_down", "Clipkit could not check that video just now.", "Try again in a minute.", {}, { "retry-after": "60" });
 
-async function ask(env: Env, source: ProbeSource): Promise<Probed> {
+async function ask(env: Env, request: ProbeRequest): Promise<Probed> {
   if (!env.MODAL_PROBE_URL || !secretIsGood(env.MODAL_START_TOKEN)) {
     console.error("MODAL_PROBE_URL or a MODAL_START_TOKEN of at least 32 characters is missing");
     throw unreachable();
@@ -43,12 +47,7 @@ async function ask(env: Env, source: ProbeSource): Promise<Probed> {
   let status: number;
   let body: Record<string, unknown> | null;
   try {
-    const response = await fetch(env.MODAL_PROBE_URL, {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.MODAL_START_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ source }),
-      signal: AbortSignal.timeout(CALL_MS),
-    });
+    const response = await callEngine(env, env.MODAL_PROBE_URL, request, CALL_MS);
     status = response.status;
     body = jsonObject(await readBody(response));
   } catch (error) {
@@ -65,12 +64,16 @@ async function ask(env: Env, source: ProbeSource): Promise<Probed> {
   return { durationSeconds: seconds, title: title(body.title), width: side(body.width), height: side(body.height) };
 }
 
-/** Asks the engine, unless it is paused; one person gets only so many answers that were not already kept. */
+/**
+ * Asks the engine, unless it is paused or the day's cost cap is reached; one person gets only so many answers that were
+ * not already kept. Every call is counted: it costs us, and the daily cap sees it.
+ */
 async function askFor(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
-  if (env.ADMISSION_PAUSED === "1") throw paused();
+  if (env.ADMISSION_PAUSED === "1" || (await spentToday(env)) >= limits(env).dailyCostCapUsd) throw paused();
   await limit(env.DB, `probe:hour:${userId}`, PROBES_AN_HOUR, 60 * 60);
   await limit(env.DB, `probe:day:${userId}`, PROBES_A_DAY, 24 * 60 * 60);
-  return ask(env, source);
+  await env.DB.prepare("INSERT INTO rate_events (key, at) VALUES (?1, ?2)").bind(await probeKey(), now()).run();
+  return ask(env, source.type === "upload" ? { source, userId } : { source });
 }
 
 /** `url` is the canonical link of `videoId` (see `youtubeUrl`). Throws the `Problem` to show when the video cannot be had. */
@@ -96,8 +99,8 @@ export interface Measured {
 }
 
 /**
- * The upload's length in seconds: the one kept with it, else asked now and kept. The engine is not told who asks, so a
- * key that is not the person's own never reaches it: callers find the upload by its owner, and this looks once more.
+ * The upload's length in seconds: the one kept with it, else asked now and kept. A key that is not the person's own never
+ * reaches the engine: callers find the upload by its owner, and this looks once more.
  */
 export async function uploadSeconds(env: Env, userId: string, upload: Measured): Promise<number> {
   if (!upload.key.startsWith(`u/${userId}/uploads/`)) throw notFound();

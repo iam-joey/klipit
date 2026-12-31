@@ -1,6 +1,6 @@
 import { admit } from "./admission";
 import { randomHex } from "./crypto";
-import { spentToday } from "./costcap";
+import { spentToday, userAtCap } from "./costcap";
 import { balances, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { failureWords, paused } from "./failures";
@@ -126,11 +126,13 @@ const LANE_SQL = `MAX(
   COALESCE((SELECT MAX(lane) + 1 FROM jobs WHERE user_id = ?1 AND status IN ${ACTIVE}), 0))`;
 
 /**
- * A job cancelled before its first clip costs us and not the person, so one person gets only so many of those a day.
+ * A job that fails or is cancelled before its first clip costs us and not the person, so one person gets only so many of
+ * those a day. Failures that are our own fault do not count. What they cost counts towards the person's daily cap too.
  * A mitigation: what to do about many accounts is the founder's decision (SECURITY-REVIEW-lane3.md, N1).
  */
-const CANCELLED_A_DAY = 5;
-const CANCELLED_UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status = 'cancelled' AND j.finished_at > ?2
+const UNPAID_A_DAY = 5;
+const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
+  AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN ('service_down', 'unexpected')
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
   AND NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge')`;
 
@@ -157,10 +159,11 @@ export async function createJob(context: Context): Promise<Response> {
     console.warn("the daily cost cap is reached", JSON.stringify({ usd }));
     throw paused();
   }
-  const cancelled = await env.DB.prepare(CANCELLED_UNPAID_SQL).bind(user.id, now() - 24 * 60 * 60).first<{ n: number }>();
-  if (cancelled!.n >= CANCELLED_A_DAY) {
-    throw new Problem(429, "busy", "You have cancelled several videos that were already being worked on.", "Try again tomorrow.");
+  const unpaid = await env.DB.prepare(UNPAID_SQL).bind(user.id, now() - 24 * 60 * 60).first<{ n: number }>();
+  if (unpaid!.n >= UNPAID_A_DAY) {
+    throw new Problem(429, "busy", "Several of your videos today were cancelled or could not be made into clips.", "Try again tomorrow.");
   }
+  if (await userAtCap(env, user.id)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
 
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = price(env, asked.minutes);

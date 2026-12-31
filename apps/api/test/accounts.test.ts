@@ -88,7 +88,7 @@ describe("sign-up and confirmation", () => {
     for (let at = 0; at < 2; at++) expect(await read(await verify(token))).toEqual({ ok: true, email: "new@example.com" });
     const signedIn = await signin("new@example.com", PASSWORD);
     expect(await read(signedIn)).toMatchObject({ email: "new@example.com", emailVerified: true });
-    expect(signedIn.headers.get("set-cookie")).toMatch(/^clipkit_session=[0-9a-f]{64}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
+    expect(signedIn.headers.get("set-cookie")).toMatch(/^__Host-clipkit_session=[0-9a-f]{64}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
     const view = await credits(cookieOf(signedIn));
     expect(view).toMatchObject({ balance: 100, held: 0 });
     expect(view.history).toHaveLength(1);

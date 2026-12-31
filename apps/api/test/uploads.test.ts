@@ -112,7 +112,7 @@ describe("the length of an upload", () => {
     outside.probeAnswer = { durationSeconds: 120 };
     const { key, response } = await finished(who);
     expect(response.status).toBe(200);
-    expect(outside.probed).toEqual([{ authorization: `Bearer ${env.MODAL_START_TOKEN}`, body: { source: { type: "upload", key } } }]);
+    expect(outside.probed).toEqual([{ authorization: `Bearer ${env.MODAL_START_TOKEN}`, body: { source: { type: "upload", key }, userId: who.id } }]);
     expect(await kept(key)).toEqual({ seconds: 120 });
 
     expect(await read(await ask(who, "/estimate", key))).toMatchObject({ credits: 11 });

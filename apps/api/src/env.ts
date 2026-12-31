@@ -32,7 +32,15 @@ export interface Env {
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
-  /** Who is emailed when the daily cost cap is nearly or fully used. */
+  /** The cap of one account that has been given or has bought credits. */
+  USER_DAILY_COST_CAP_USD?: string;
+  /** The cap of one that has only its welcome credits. */
+  NEW_USER_DAILY_COST_CAP_USD?: string;
+  /** Emails in 24 hours, everybody together (alerts to the founder aside). */
+  MAIL_DAILY_CAP?: string;
+  /** Welcome credits handed out in 24 hours, everybody together. */
+  SIGNUP_CREDITS_DAILY_CAP?: string;
+  /** Who is emailed when a daily limit of the whole service is nearly or fully used. */
   ALERT_EMAIL?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
@@ -41,6 +49,8 @@ export interface Env {
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
   MODAL_START_TOKEN: string;
+  /** The one before, tried when the engine does not know the new one yet. Only while changing it. */
+  MODAL_START_TOKEN_PREVIOUS?: string;
   /** Signs the engine's job events (at least 32 characters). */
   ENGINE_EVENTS_SECRET: string;
   /** The one before, accepted while a new one is being rolled out. */
@@ -71,6 +81,10 @@ export function limits(env: Env) {
     maxUploadBytes: number(env.MAX_UPLOAD_BYTES, 5 * 1024 ** 3),
     uploadUrlSeconds: number(env.UPLOAD_URL_SECONDS, 3600),
     dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 100),
+    userDailyCostCapUsd: number(env.USER_DAILY_COST_CAP_USD, 10),
+    newUserDailyCostCapUsd: number(env.NEW_USER_DAILY_COST_CAP_USD, 1),
+    mailDailyCap: number(env.MAIL_DAILY_CAP, 500),
+    signupCreditsDailyCap: Math.floor(number(env.SIGNUP_CREDITS_DAILY_CAP, 5000)),
   };
 }
 

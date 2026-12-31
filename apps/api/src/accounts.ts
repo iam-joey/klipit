@@ -2,6 +2,7 @@ import { audit } from "./audit";
 import { hashPassword, randomHex, sha256Hex, verifyPassword } from "./crypto";
 import { signupGrant } from "./credits";
 import { deleteAccount } from "./deletion";
+import { isDisposable } from "./disposable";
 import { sendMail } from "./email";
 import { accountDeletedEmail, alreadyHaveAccountEmail, resetEmail, verifyEmail } from "./emails";
 import { now, type Env } from "./env";
@@ -73,6 +74,7 @@ export async function signup({ request, env, ctx }: Context): Promise<Response> 
   if (env.SIGNUPS === "closed") throw new Problem(403, "bad_input", "Sign-ups are closed.");
   const email = cleanEmail(text(form.email));
   if (!email) throw badInput("That does not look like an email address.");
+  if (isDisposable(email)) throw badInput("Clipkit does not take throwaway email addresses.", "Use an address you keep.");
   const password = text(form.password);
   checkPassword(password);
 

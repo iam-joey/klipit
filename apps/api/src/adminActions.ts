@@ -1,11 +1,12 @@
-// The founder's tools (tools/admin): invite codes, granting and refunding credits, looking a person up, disabling an
-// account. `POST /internal/admin/:action` with `Authorization: Bearer <ADMIN_SECRET>`, behind the same door as the
-// metrics (`requireAdmin`, admin.ts). Every action leaves an audit row.
+// The founder's tools (tools/admin): invite codes, granting and refunding credits, looking a person up, disabling and
+// deleting an account. `POST /internal/admin/:action` with `Authorization: Bearer <ADMIN_SECRET>`, behind the same door
+// as the metrics (`requireAdmin`, admin.ts). Every action leaves an audit row.
 import { requireAdmin } from "./admin";
 import { admit } from "./admission";
 import { audit } from "./audit";
 import { balances } from "./credits";
 import { randomHex } from "./crypto";
+import { deleteAccount } from "./deletion";
 import { now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
@@ -170,6 +171,17 @@ async function disable(env: Env, body: Body, ctx: ExecutionContext) {
   return { userId: found.id, cancelled: results.length };
 }
 
+/** For a request by mail, or a disabled person: the account, its rows and its files, as `DELETE /api/me` does. */
+async function remove(env: Env, body: Body, ctx: ExecutionContext) {
+  const found = await person(env, body);
+  // Said twice, so that a slip of the finger deletes nobody.
+  if (text(body.confirm).trim().toLowerCase() !== found.email) throw badInput("Say the account's address again (confirm).");
+  await deleteAccount(env, found.id);
+  await audit(env, "admin_delete", found.id);
+  ctx.waitUntil(admit(env));
+  return { userId: found.id, deleted: true };
+}
+
 async function enable(env: Env, body: Body) {
   const found = await person(env, body);
   await env.DB.prepare("UPDATE users SET disabled = 0 WHERE id = ?1").bind(found.id).run();
@@ -185,6 +197,7 @@ const ACTIONS: Record<string, (env: Env, body: Body, ctx: ExecutionContext) => P
   refund,
   disable,
   enable,
+  delete: remove,
 };
 
 export async function adminAction(context: Context): Promise<Response> {
