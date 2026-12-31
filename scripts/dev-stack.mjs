@@ -5,6 +5,7 @@
 //   apps/api in `wrangler dev` (local D1, R2 with its S3 endpoint, Queues)
 //   the engine (deploy/modal/local.py serve: real clipkit-step processes) with fake speech, a fake picker and a fake yt-dlp
 //   stand-ins for Turnstile and the mail service (the emails are caught: GET <site>/__mail?to=<address>)
+//   the monitoring: the once-a-minute cron, alerts mailed to alerts@example.com, a stand-in for Sentry (GET <site>/__sentry)
 //
 // The bucket is wrangler's local R2, not a separate S3 server: the Worker reads uploads through its R2 binding, so the
 // browser and the engine have to write into that same bucket (its S3 endpoint).
@@ -192,6 +193,8 @@ const vars = {
   TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
   RESEND_API_URL: outside.url,
   RESEND_API_KEY: "local",
+  ALERT_EMAIL: "alerts@example.com",
+  SENTRY_DSN: `http://local@127.0.0.1:${ports.site}/__sentry/1`,
   TEST_HOOKS: options["test-hooks"] ? "1" : "0",
   MAIL_MODE: "send",
 };
@@ -204,12 +207,13 @@ for (const pair of options.var) {
 run("api", wrangler, ["dev", "--test-scheduled", "--port", String(ports.api), "--ip", "127.0.0.1", "--inspector-port", String(ports.inspector),
   "--persist-to", join(state, "d1"), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])], { cwd: apiDir, env: quiet });
 
+let engineProcess;
 if (!options["no-engine"]) {
   const ytdlp = join(state, "yt-dlp");
   const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
   writeFileSync(ytdlp, `#!/bin/sh\nexec python3 ${quoted(join(root, "scripts/dev-stack/fake_ytdlp.py"))} --fixture ${quoted(video)} "$@"\n`);
   chmodSync(ytdlp, 0o755);
-  run("engine", "python3", [join(root, "deploy/modal/local.py"), "--parallel", options.parallel, "--logs", join(state, "engine-logs"), "serve", "--port", String(ports.engine)], {
+  engineProcess = run("engine", "python3", [join(root, "deploy/modal/local.py"), "--parallel", options.parallel, "--logs", join(state, "engine-logs"), "serve", "--port", String(ports.engine)], {
     cwd: root,
     env: {
       PATH: process.env.PATH,
@@ -249,6 +253,9 @@ function headersFor(path) {
   return headers;
 }
 
+/** What the API sent to "Sentry", as sent. */
+const reports = [];
+
 const web = createServer((request, response) => {
   const url = new URL(request.url, "http://x");
   const path = url.pathname;
@@ -256,6 +263,15 @@ const web = createServer((request, response) => {
     const to = url.searchParams.get("to") ?? "";
     response.writeHead(200, { "content-type": "application/json" });
     return void response.end(JSON.stringify({ messages: outside.seen.mails.filter((mail) => mail.to === to) }));
+  }
+  if (path === "/__sentry" || path.startsWith("/__sentry/")) {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    return void request.on("end", () => {
+      if (request.method === "POST") reports.push(body);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(request.method === "POST" ? {} : { reports }));
+    });
   }
   if (path.startsWith("/api/") || path.startsWith("/__test/")) {
     const headers = { ...request.headers, host: `127.0.0.1:${ports.api}` };
@@ -289,7 +305,12 @@ await up("the API", `${api}/api/health`);
 if (!options["no-engine"]) await up("the engine", engine);
 await new Promise((done, failed) => web.once("error", failed).listen(ports.site, "127.0.0.1", done));
 
-const info = { site, api, engine, s3, state: realpathSync(state), video, invite: "local-invite", secrets: secret };
+// Cloudflare runs the cron every minute; `wrangler dev` does not, so it is asked to here.
+const cron = () => fetch(`${api}/__scheduled?cron=*+*+*+*+*`, { signal: AbortSignal.timeout(50_000) }).catch(() => {});
+void cron();
+setInterval(cron, 60_000);
+
+const info = { site, api, engine, enginePid: engineProcess?.pid, s3, state: realpathSync(state), video, invite: "local-invite", secrets: secret };
 writeFileSync(join(state, "stack.json"), JSON.stringify(info, null, 2), { mode: 0o600 });
 console.log(`
 Clipkit Cloud is running on this computer.

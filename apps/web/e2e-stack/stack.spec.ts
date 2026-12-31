@@ -1,10 +1,12 @@
 // One person through the real stack: sign up by the emailed link, upload a video, see the price, have it made into clips by
-// the real engine steps, download them, check what was charged, do the same with a YouTube link, and delete the account.
+// the real engine steps, download them, check what was charged, do the same with a YouTube link, see that the monitoring
+// notices what goes wrong, and delete the account.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import * as bucket from "./bucket.ts";
 
@@ -12,7 +14,25 @@ const PORT = Number(process.env.STACK_PORT_BASE ?? 8940);
 const WEB = `http://localhost:${PORT}`;
 const PASSWORD = "correct horse battery";
 
-const stack = () => JSON.parse(readFileSync(join(process.env.STACK_STATE!, "stack.json"), "utf8")) as { api: string; s3: string; state: string };
+interface Stack {
+  api: string;
+  s3: string;
+  state: string;
+  enginePid: number;
+  secrets: { ADMIN_SECRET: string };
+}
+const stack = () => JSON.parse(readFileSync(join(process.env.STACK_STATE!, "stack.json"), "utf8")) as Stack;
+const ALERTS = "alerts@example.com";
+const API_DIR = fileURLToPath(new URL("../../api/", import.meta.url));
+
+/** Runs SQL on the stack's database, as it serves. */
+function sql(command: string): void {
+  execFileSync(join(API_DIR, "node_modules/.bin/wrangler"), ["d1", "execute", "clipkit", "--local", "--persist-to", join(stack().state, "d1"), "--command", command], {
+    cwd: API_DIR,
+    env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", CLOUDFLARE_API_TOKEN: "" },
+    stdio: "pipe",
+  });
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -192,6 +212,81 @@ test("a video that cannot be had is refused before anything is held", async () =
   await expect(page.getByRole("button", { name: "Make clips" })).toBeDisabled();
   const after = await credits();
   expect([after.balance, after.held]).toEqual([before.balance, 0]);
+});
+
+test("the monitoring: health, request ids, the daily summary, error reports and the engine going silent", async () => {
+  const { api, enginePid, secrets, state } = stack();
+  const cron = async () => expect((await page.request.get(`${api}/__scheduled?cron=*+*+*+*+*`, { timeout: 60_000 })).status()).toBe(200);
+  const detail = async () => (await page.request.get(`${WEB}/api/health`, { headers: { authorization: `Bearer ${secrets.ADMIN_SECRET}` } })).json();
+  const health = async () => (await page.request.get(`${WEB}/api/health`)).json();
+  const alerts = async () => ((await (await page.request.get(`${WEB}/__mail?to=${ALERTS}`)).json()).messages as { text: string }[]).map((mail) => mail.text).join("\n---\n");
+
+  await test.step("all is well", async () => {
+    await cron();
+    const answer = await page.request.get(`${WEB}/api/health`);
+    expect(await answer.json()).toEqual({ ok: true, status: "ok" });
+    expect(answer.headers()["x-request-id"]).toMatch(/^[0-9a-f]{16}$/);
+    const found = await detail();
+    expect(found.status, JSON.stringify(found.checks)).toBe("ok");
+    expect(found.checks.engine).toEqual({ ok: true, fails: 0, probeFails: 0 });
+  });
+
+  await test.step("the daily summary counts the jobs that ran", async () => {
+    sql("DELETE FROM alerts WHERE name = 'daily_summary'");
+    await cron();
+    await expect.poll(alerts).toMatch(/Jobs: [2-9]\d* new, [2-9]\d* done, 0 failed[\s\S]*Clips delivered: [1-9]/);
+  });
+
+  await test.step("an error of ours shows a reference, and is reported without personal data", async () => {
+    let reference = "";
+    sql("ALTER TABLE probes RENAME TO probes_away");
+    try {
+      await page.goto(`${WEB}/`);
+      await page.getByLabel("YouTube link").fill("https://youtu.be/brokentable");
+      const shown = page.getByText(/Reference: [0-9a-f]{16}/);
+      await expect(shown).toBeVisible({ timeout: 60_000 });
+      reference = /[0-9a-f]{16}/.exec((await shown.textContent())!)![0];
+    } finally {
+      sql("ALTER TABLE probes_away RENAME TO probes");
+    }
+    let report = "";
+    await expect
+      .poll(async () => {
+        const { reports } = await (await page.request.get(`${WEB}/__sentry`)).json();
+        report = (reports as string[]).find((sent) => sent.includes(reference)) ?? "";
+        return report;
+      })
+      .toContain("/api/jobs/estimate");
+    expect(report).not.toContain(email);
+    expect(report).not.toContain(secrets.ADMIN_SECRET);
+    expect(readFileSync(join(state, "api.log"), "utf8")).toContain(reference);
+    // The failed request is the point here.
+    problems.splice(0, problems.length, ...problems.filter((problem) => !problem.startsWith("500 ")));
+  });
+
+  await test.step("a silent engine is noticed, told to users and mailed, and so is its return", async () => {
+    process.kill(-enginePid, "SIGSTOP");
+    try {
+      await cron();
+      // A failed look is repeated after 50 seconds, and it takes two to call it an outage.
+      await page.waitForTimeout(51_000);
+      await cron();
+      const found = await detail();
+      expect([found.status, found.checks.engine.ok]).toEqual(["degraded", false]);
+      await expect.poll(alerts).toContain("Modal did not answer at the address that starts jobs");
+      await expect.poll(async () => (await health()).status, { timeout: 45_000 }).toBe("degraded");
+      await page.goto(`${WEB}/`);
+      await expect(page.locator(".status-banner")).toContainText("not at its best");
+    } finally {
+      process.kill(-enginePid, "SIGCONT");
+    }
+    await page.waitForTimeout(51_000);
+    await cron();
+    await expect.poll(async () => (await health()).status, { timeout: 45_000 }).toBe("ok");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+    await expect(page.locator(".status-banner")).toHaveCount(0);
+  });
 });
 
 test("deleting the account removes its files", async () => {

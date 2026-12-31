@@ -34,7 +34,7 @@ export default defineConfig({
   use: { viewport: { width: 1280, height: 860 }, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
   webServer: {
-    command: `node ../../scripts/dev-stack.mjs --port-base ${port} --state "${process.env.STACK_STATE}" --video "${video}"`,
+    command: `node ../../scripts/dev-stack.mjs --port-base ${port} --state "${process.env.STACK_STATE}" --video "${video}" --var SUMMARY_HOUR_UTC=0 --var ENGINE_CHECK_MINUTES=0.02`,
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: !!process.env.STACK_REUSE,
     timeout: 10 * 60_000,
