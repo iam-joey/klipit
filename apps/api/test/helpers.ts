@@ -1,0 +1,108 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { vi } from "vitest";
+import type { Env } from "../src/env";
+import worker from "../src/index";
+
+export interface Mail {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+export interface Started {
+  authorization: string | null;
+  body: { jobId: string; userId: string; source: unknown; options: unknown; r2Prefix: string; callbackUrl: string };
+}
+
+/** Every outside service, faked. Nothing in the tests leaves the machine. */
+export const outside = {
+  mails: [] as Mail[],
+  started: [] as Started[],
+  modalStatus: 200,
+  turnstileOk: true,
+  reset() {
+    this.mails.length = 0;
+    this.started.length = 0;
+    this.modalStatus = 200;
+    this.turnstileOk = true;
+  },
+};
+
+export function fakeOutside(): void {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
+    if (url.host === "resend.test") {
+      const mail = (await request.json()) as { to: string[]; subject: string; text: string };
+      outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text });
+      return Response.json({ id: "mail" });
+    }
+    if (url.host === "modal.test") {
+      outside.started.push({ authorization: request.headers.get("authorization"), body: await request.json() });
+      return new Response("{}", { status: outside.modalStatus });
+    }
+    throw new Error(`a test tried to reach ${url.host}`);
+  });
+}
+
+export interface Options {
+  cookie?: string;
+  ip?: string;
+  headers?: Record<string, string>;
+  env?: Partial<Env>;
+}
+
+/** One request through the Worker, with everything it put in `waitUntil` finished. */
+export async function call(method: string, path: string, body?: unknown, options: Options = {}): Promise<Response> {
+  const headers: Record<string, string> = { "cf-connecting-ip": options.ip ?? "203.0.113.1", ...options.headers };
+  if (options.cookie) headers.cookie = options.cookie;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const request = new Request(`https://api.test${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  });
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(request, { ...env, ...options.env }, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
+
+export const read = async <T = Record<string, any>>(response: Response): Promise<T> => (await response.json()) as T;
+
+/** The token in the newest email of this kind to this address. */
+export function mailToken(to: string, kind: "verify" | "reset"): string {
+  const mail = outside.mails.filter((mail) => mail.to === to && mail.text.includes(`/${kind}?token=`)).at(-1);
+  if (!mail) throw new Error(`no ${kind} email to ${to}`);
+  return /token=([0-9a-f]+)/.exec(mail.text)![1]!;
+}
+
+export const cookieOf = (response: Response): string => response.headers.get("set-cookie")!.split(";")[0]!;
+
+let count = 0;
+export const PASSWORD = "correct horse battery";
+
+export async function invite(code: string, maxUses = 1): Promise<void> {
+  await env.DB.prepare("INSERT OR REPLACE INTO invites (code, max_uses) VALUES (?1, ?2)").bind(code, maxUses).run();
+}
+
+/** A signed-up (and, unless told otherwise, confirmed) account with its own address. */
+export async function account(options: { verify?: boolean } = {}): Promise<{ id: string; email: string; cookie: string; ip: string }> {
+  const n = ++count;
+  const email = `person${n}-${crypto.randomUUID().slice(0, 8)}@example.com`;
+  const ip = `198.51.${Math.floor(n / 250)}.${n % 250}`;
+  await invite(`code-${email}`);
+  const response = await call("POST", "/api/auth/signup", { email, password: PASSWORD, invite: `code-${email}`, turnstile: "token" }, { ip });
+  if (response.status !== 200) throw new Error(`signup: ${response.status} ${await response.text()}`);
+  const { id } = await read(response);
+  if (options.verify !== false) await call("POST", "/api/auth/verify", { token: mailToken(email, "verify") }, { ip });
+  return { id, email, cookie: cookieOf(response), ip };
+}
+
+export async function grant(userId: string, credits: number): Promise<void> {
+  await env.DB.prepare("INSERT INTO credit_ledger (user_id, delta, kind, key, created_at) VALUES (?1, ?2, 'grant', ?3, unixepoch())")
+    .bind(userId, credits, `grant:${crypto.randomUUID()}`)
+    .run();
+}

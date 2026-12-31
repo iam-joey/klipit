@@ -1,7 +1,19 @@
+import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
+import { getCredits } from "./credits";
 import type { AdmitMessage, Env } from "./env";
 import { json, notFound, Problem, Router } from "./http";
 
-export const router = new Router().on("GET", "/api/health", async () => json({ ok: true }));
+export const router = new Router()
+  .on("GET", "/api/health", async () => json({ ok: true }))
+  .on("POST", "/api/auth/signup", signup)
+  .on("POST", "/api/auth/verify", verify)
+  .on("POST", "/api/auth/signin", signin)
+  .on("POST", "/api/auth/signout", signout)
+  .on("POST", "/api/auth/forgot", forgot)
+  .on("POST", "/api/auth/reset", reset)
+  .on("GET", "/api/me", getMe)
+  .on("DELETE", "/api/me", deleteMe)
+  .on("GET", "/api/credits", getCredits);
 
 /** The website's own origin, when it is not the API's. */
 function appOrigin(env: Env): string {
