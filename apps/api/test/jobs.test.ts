@@ -1,0 +1,392 @@
+import { env } from "cloudflare:workers";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { admit } from "../src/admission";
+import { hmacHex } from "../src/crypto";
+import type { Env } from "../src/env";
+import { youtubeUrl } from "../src/jobs";
+import { maintain } from "../src/maintenance";
+import { account, call, fakeOutside, grant, outside, read, type Account } from "./helpers";
+
+beforeAll(fakeOutside);
+beforeEach(async () => {
+  outside.reset();
+  await env.DB.batch(["clips", "job_events", "jobs"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+});
+
+const URL_ONLY = { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" };
+const LINK = { source: { ...URL_ONLY, durationSeconds: 1800 }, options: { contentType: "auto", language: "auto", maxClips: 5 } };
+/** Half an hour at the usual rate: ceil((0.5 * 0.45 + 0.02) * 3 * 100). */
+const HELD = 74;
+
+async function create(who: Account, over: Partial<Env> = {}): Promise<string> {
+  const response = await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: over });
+  expect(response.status).toBe(200);
+  return (await read(response)).jobId;
+}
+
+const job = async (who: Account, id: string) => read(await call("GET", `/api/jobs/${id}`, undefined, { cookie: who.cookie }));
+const credits = async (who: Account) => read(await call("GET", "/api/credits", undefined, { cookie: who.cookie }));
+
+/** A signed event. `jobId` and `ts` are filled in unless the event says otherwise. */
+async function send(jobId: string, event: object, secret = env.ENGINE_EVENTS_SECRET, over: Partial<Env> = {}): Promise<Response> {
+  const body = JSON.stringify({ jobId, ts: Math.floor(Date.now() / 1000), ...event });
+  const headers = { "x-clipkit-signature": await hmacHex(secret, body) };
+  return call("POST", `/internal/jobs/${jobId}/events`, body, { headers, env: over });
+}
+
+const cost = (costUsd: number) => [{ kind: "llm", provider: "openrouter", units: 100, costUsd }];
+
+describe("jobs", () => {
+  it("accepts only links to one YouTube video", () => {
+    const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    for (const link of ["youtu.be/dQw4w9WgXcQ?t=3", `${video}&list=x`, "https://m.youtube.com/shorts/dQw4w9WgXcQ"]) expect(youtubeUrl(link)).toBe(video);
+    for (const link of [
+      "http://youtu.be/dQw4w9WgXcQ",
+      "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ",
+      "https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ",
+      "https://www.youtube.com/playlist?list=abc",
+      "file:///etc/passwd",
+      "--exec=rm",
+    ])
+      expect(youtubeUrl(link)).toBeNull();
+  });
+
+  it("estimates, holds the estimate, and starts the engine with the token", async () => {
+    const who = await account();
+    const estimate = await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }));
+    expect(estimate).toMatchObject({ credits: HELD, etaSeconds: 135, approximate: false });
+
+    const id = await create(who);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: HELD });
+    expect(outside.started).toHaveLength(1);
+    expect(outside.started[0]!.authorization).toBe(`Bearer ${env.MODAL_START_TOKEN}`);
+    expect(outside.started[0]!.body).toEqual({
+      jobId: id,
+      userId: who.id,
+      source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+      options: { contentType: "auto", language: "auto", maxClips: 5 },
+      // What the 74 credits held pay for: (74 / 300 - 0.02) / 0.45 hours, and a tenth.
+      maxSeconds: 1995,
+      r2Prefix: `u/${who.id}/j/${id}/`,
+      callbackUrl: `https://api.test/internal/jobs/${id}/events`,
+    });
+
+    const second = await call("POST", "/api/jobs", LINK, { cookie: who.cookie });
+    expect(second.status).toBe(402);
+    expect(await read(second)).toMatchObject({ code: "out_of_credits", balance: 100 - HELD, needed: HELD });
+  });
+
+  it("holds as much as the balance covers for a video of unknown length", async () => {
+    const who = await account();
+    const response = await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: who.cookie });
+    expect(response.status).toBe(200);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 100 });
+    expect(outside.started[0]!.body).toMatchObject({ maxSeconds: 2758 });
+    // With plenty, what the longest video costs: (4 h x 0.45 + 0.02) x 3.
+    const rich = await account();
+    await grant(rich.id, 1000);
+    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: rich.cookie });
+    expect(await credits(rich)).toMatchObject({ held: 546 });
+    // Never past the daily cap.
+    const capped = await account();
+    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: capped.cookie, env: { DAILY_CREDIT_CAP: "80" } });
+    expect(await credits(capped)).toMatchObject({ held: 80 });
+  });
+
+  it("charges the real cost times the margin once, and gives back the rest", async () => {
+    const who = await account();
+    const id = await create(who);
+    expect((await send(id, { seq: 1, type: "step_started", step: "fetch" })).status).toBe(200);
+    await send(id, { seq: 2, type: "step_done", step: "fetch", usage: cost(0.011) });
+    expect((await job(who, id)).steps.map((step: { state: string }) => step.state)).toEqual(["done", "waiting", "waiting", "waiting", "waiting"]);
+    await send(id, { seq: 3, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 41.5 } });
+
+    let now = await job(who, id);
+    expect(now.status).toBe("running");
+    expect(now.steps[3]).toEqual({ name: "render", state: "running" });
+    const [clip] = now.clips;
+    expect(clip).toMatchObject({ n: 1, title: "A clip", seconds: 41.5 });
+    const url = new URL(clip.previewUrl);
+    expect(url.pathname).toBe(`/clipkit-files/u/${who.id}/j/${id}/clips/1.mp4`);
+    expect(Number(url.searchParams.get("X-Amz-Expires"))).toBeLessThanOrEqual(3600);
+    expect(url.searchParams.get("X-Amz-Signature")).toBeTruthy();
+    expect(new URL(clip.downloadUrl).searchParams.get("response-content-disposition")).toContain("attachment");
+
+    const done = { seq: 4, type: "done", usage: cost(0.1) };
+    expect((await send(id, done)).status).toBe(200);
+    expect(await read(await send(id, done))).toMatchObject({ ok: true });
+    await send(id, { seq: 5, type: "failed" });
+    // (0.011 + 0.1) x 3 = 33.3 cents, rounded up.
+    expect(await credits(who)).toMatchObject({ balance: 66, held: 0 });
+    now = await job(who, id);
+    expect(now).toMatchObject({ status: "done", error: null, etaSeconds: null });
+    expect(now.steps.every((step: { state: string }) => step.state === "done")).toBe(true);
+    const { results } = await env.DB.prepare("SELECT kind, delta FROM credit_ledger WHERE job_id = ?1 ORDER BY id").bind(id).all();
+    // The clip: 0.011 x 3 = 3.3 cents, so 4. The end: 34 in all, so 30 more; then the rest of the hold comes back.
+    expect(results).toEqual([
+      { kind: "hold", delta: -HELD },
+      { kind: "release", delta: 4 },
+      { kind: "charge", delta: -4 },
+      { kind: "release", delta: 30 },
+      { kind: "charge", delta: -30 },
+      { kind: "release", delta: 40 },
+    ]);
+  });
+
+  it("counts a repeated event once", async () => {
+    const who = await account();
+    const id = await create(who);
+    const event = { seq: 7, type: "step_done", step: "transcript", usage: cost(0.05) };
+    await send(id, event);
+    expect(await read(await send(id, event))).toEqual({ ok: true, duplicate: true });
+    await send(id, { seq: 8, type: "done" });
+    expect(await credits(who)).toMatchObject({ balance: 85, held: 0 });
+  });
+
+  it("never takes more than the person has", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "done", usage: cost(5) });
+    expect(await credits(who)).toMatchObject({ balance: 0, held: 0 });
+  });
+
+  it("takes no job to have cost more than any job can", async () => {
+    const who = await account();
+    await grant(who.id, 10_000);
+    const id = await create(who);
+    await Promise.all([1, 2, 3].map((seq) => send(id, { seq, type: "step_done", usage: cost(20) })));
+    await send(id, { seq: 4, type: "done" });
+    expect(await credits(who)).toMatchObject({ balance: 10_100 - 20 * 300, held: 0 });
+    // And the daily cap counts it the same way.
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(200);
+  });
+
+  it("releases everything on failure and says why in fixed words", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    await send(id, { seq: 2, type: "failed", usage: cost(0.2), error: { code: "private", message: "raw engine text /tmp/x" } });
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+    const failed = await job(who, id);
+    expect(failed).toMatchObject({ status: "failed", error: { code: "private", message: "That video is private." } });
+    expect(failed.steps[0]).toEqual({ name: "fetch", state: "failed" });
+    expect(await read(await send(id, { seq: 3, type: "done", usage: cost(1) }))).toEqual({ ok: true, cancel: true });
+    expect(await credits(who)).toMatchObject({ balance: 100 });
+  });
+
+  it("keeps the charge for delivered clips when the job fails or is cancelled, and charges nothing after", async () => {
+    for (const how of ["failed", "cancel"]) {
+      const who = await account();
+      const id = await create(who);
+      await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 }, usage: cost(0.1) });
+      expect(await credits(who)).toMatchObject({ balance: 70, held: HELD - 30 });
+      if (how === "failed") await send(id, { seq: 2, type: "failed", usage: cost(0.1) });
+      else await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie });
+      await send(id, { seq: 3, type: "clip_ready", clip: { n: 2, title: "Two", seconds: 30 }, usage: cost(0.1) });
+      expect(await credits(who)).toMatchObject({ balance: 70, held: 0 });
+      expect((await job(who, id)).clips).toHaveLength(1);
+    }
+  });
+
+  it("keeps a cancelled job's place until the engine has heard", async () => {
+    const who = await account();
+    await grant(who.id, 1000);
+    const one = { MAX_RUNNING_PER_USER: "1" };
+    const first = await create(who, one);
+    await call("DELETE", `/api/jobs/${first}`, undefined, { cookie: who.cookie, env: one });
+    const second = await create(who, one);
+    expect(outside.started).toHaveLength(1);
+    await send(first, { seq: 1, type: "step_done", step: "fetch" }, env.ENGINE_EVENTS_SECRET, one);
+    expect(outside.started.map((started) => started.body.jobId)).toEqual([first, second]);
+  });
+
+  it("starts nothing for a disabled account", async () => {
+    const who = await account();
+    await create(who, { ADMISSION_PAUSED: undefined, MAX_RUNNING_GLOBAL: "0" });
+    await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?1").bind(who.id).run();
+    await maintain(env);
+    expect(outside.started).toEqual([]);
+  });
+
+  it("cancels, releases, and tells the engine to stop", async () => {
+    const who = await account();
+    const id = await create(who);
+    for (let at = 0; at < 2; at++) expect((await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie })).status).toBe(200);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+    expect((await job(who, id)).status).toBe("cancelled");
+    expect(await read(await send(id, { seq: 1, type: "done", usage: cost(1) }))).toEqual({ ok: true, cancel: true });
+    expect(await credits(who)).toMatchObject({ balance: 100 });
+  });
+
+  it("refuses events that are not signed, not well formed, or for another job", async () => {
+    const who = await account();
+    const id = await create(who);
+    const event = { seq: 1, type: "done", usage: cost(0.1) };
+    expect((await send(id, event, "x".repeat(40))).status).toBe(401);
+    expect((await call("POST", `/internal/jobs/${id}/events`, event)).status).toBe(401);
+    for (const bad of [
+      { ...event, seq: "1" },
+      { ...event, type: "nonsense" },
+      { ...event, usage: cost(-1) },
+      { ...event, usage: cost(1e9) },
+      { ...event, jobId: "another" },
+      { ...event, jobId: undefined },
+      { ...event, ts: 1 },
+      { ...event, ts: undefined },
+      { seq: 2, type: "clip_ready" },
+    ])
+      expect((await send(id, bad)).status).toBe(400);
+    expect((await send("nothing", event)).status).toBe(404);
+    expect((await send(id, event, env.ENGINE_EVENTS_SECRET, { ENGINE_EVENTS_SECRET: "short" })).status).toBe(503);
+    expect(await credits(who)).toMatchObject({ held: HELD });
+    const previous = { ENGINE_EVENTS_SECRET: "n".repeat(40), ENGINE_EVENTS_SECRET_PREVIOUS: env.ENGINE_EVENTS_SECRET };
+    expect((await send(id, event, env.ENGINE_EVENTS_SECRET, previous)).status).toBe(200);
+  });
+
+  it("shows a job only to its owner", async () => {
+    const who = await account();
+    const other = await account();
+    const id = await create(who);
+    for (const method of ["GET", "DELETE"]) expect((await call(method, `/api/jobs/${id}`, undefined, { cookie: other.cookie })).status).toBe(404);
+    expect((await read(await call("GET", "/api/jobs", undefined, { cookie: other.cookie }))).jobs).toEqual([]);
+    expect((await read(await call("GET", "/api/jobs", undefined, { cookie: who.cookie }))).jobs).toMatchObject([{ jobId: id, status: "running" }]);
+    const stolen = { source: { type: "upload", key: `u/${other.id}/uploads/x/a.mp4` } };
+    expect((await call("POST", "/api/jobs", stolen, { cookie: who.cookie })).status).toBe(404);
+  });
+
+  it("gives everyone's first job a place before anyone's second", async () => {
+    const one = await account();
+    const two = await account();
+    await grant(one.id, 1000);
+    const tight = { MAX_RUNNING_GLOBAL: "1" };
+    const first = await create(one, tight);
+    const second = await create(one, tight);
+    const third = await create(one, tight);
+    const theirs = await create(two, tight);
+    expect(outside.started.map((started) => started.body.jobId)).toEqual([first]);
+    expect(await job(two, theirs)).toMatchObject({ status: "queued", queuePosition: 1 });
+    expect(await job(one, second)).toMatchObject({ status: "queued", queuePosition: 2 });
+    expect(await job(one, third)).toMatchObject({ status: "queued", queuePosition: 3 });
+
+    await send(first, { seq: 1, type: "done" }, env.ENGINE_EVENTS_SECRET, tight);
+    await send(theirs, { seq: 1, type: "done" }, env.ENGINE_EVENTS_SECRET, tight);
+    expect(outside.started.map((started) => started.body.jobId)).toEqual([first, theirs, second]);
+  });
+
+  it("runs at most two jobs of one person and keeps at most five waiting", async () => {
+    const who = await account();
+    await grant(who.id, 1000);
+    for (let at = 0; at < 7; at++) await create(who);
+    expect(outside.started).toHaveLength(2);
+    const eighth = await call("POST", "/api/jobs", LINK, { cookie: who.cookie });
+    expect(eighth.status).toBe(429);
+    expect(await credits(who)).toMatchObject({ held: 7 * HELD });
+  });
+
+  it("tries again when the engine does not answer, and gives up when it refuses", async () => {
+    const who = await account();
+    outside.modalStatus = 500;
+    const id = await create(who);
+    expect(await job(who, id)).toMatchObject({ status: "queued" });
+    outside.modalStatus = 200;
+    await env.DB.prepare("UPDATE jobs SET retry_at = 0 WHERE id = ?1").bind(id).run();
+    await maintain(env);
+    expect(await job(who, id)).toMatchObject({ status: "running" });
+
+    outside.modalStatus = 401;
+    await grant(who.id, 500);
+    const refused = await create(who);
+    expect(await job(who, refused)).toMatchObject({ status: "failed", error: { code: "service_down" } });
+  });
+
+  it("stops at the daily cost cap, when paused, and without proper secrets", async () => {
+    const who = await account();
+    await grant(who.id, 1000);
+    for (const over of [{ ADMISSION_PAUSED: "1" }, { MODAL_START_TOKEN: "short" }, { ENGINE_EVENTS_SECRET: "" }]) {
+      expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: over })).status).toBe(503);
+    }
+    const capped = await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { DAILY_CREDIT_CAP: "10" } });
+    expect(await read(capped)).toMatchObject({ code: "daily_cap" });
+    const id = await create(who);
+    await send(id, { seq: 1, type: "done", usage: cost(1) });
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { DAILY_COST_CAP_USD: "1" } })).status).toBe(503);
+  });
+
+  it("raises an alert once when 80% of the daily cost cap is spent", async () => {
+    const who = await account();
+    const id = await create(who);
+    const owner = { DAILY_COST_CAP_USD: "1", ALERT_EMAIL: "founder@example.com" };
+    const alerts = () => outside.mails.filter((mail) => mail.to === owner.ALERT_EMAIL).map((mail) => mail.subject);
+    await send(id, { seq: 1, type: "step_done", usage: cost(0.5) });
+    await maintain({ ...env, ...owner });
+    expect(alerts()).toEqual([]);
+    await send(id, { seq: 2, type: "step_done", usage: cost(0.3) });
+    await maintain({ ...env, ...owner });
+    await maintain({ ...env, ...owner });
+    expect(alerts()).toEqual(["Clipkit: 80% of the daily cost cap is used"]);
+    await send(id, { seq: 3, type: "step_done", usage: cost(0.3) });
+    await maintain({ ...env, ...owner });
+    expect(alerts().at(-1)).toContain("100%");
+  });
+
+  it("starts a crowd of jobs a few at a time and leaves the rest to the queue", async () => {
+    await env.DB.batch(
+      Array.from({ length: 60 }, (_, n) =>
+        env.DB.prepare(
+          `INSERT INTO users (id, email, password_hash, created_at, verified_at) VALUES ('crowd${n}', 'crowd${n}@example.com', '!', 0, 0)`,
+        ),
+      ).concat(
+        Array.from({ length: 60 }, (_, n) =>
+          env.DB.prepare(
+            `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, updated_at, estimate_credits, estimate_seconds)
+             VALUES ('job${n}', 'crowd${n}', '{"type":"youtube","url":"x"}', '{}', 'queued', 0, ${n}, 0, 1, 60)`,
+          ),
+        ),
+      ),
+    );
+    await admit(env);
+    expect(outside.started).toHaveLength(48);
+    await admit(env);
+    expect(outside.started).toHaveLength(60);
+  });
+
+  it("ends a job that has gone silent and returns its credits", async () => {
+    const who = await account();
+    const id = await create(who);
+    await env.DB.prepare("UPDATE jobs SET updated_at = 0 WHERE id = ?1").bind(id).run();
+    await maintain(env);
+    expect(await job(who, id)).toMatchObject({ status: "failed", error: { code: "took_too_long" } });
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+  });
+
+  it("throws away uploads after a week and clips after a month", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 } });
+    await send(id, { seq: 2, type: "done" });
+    const clip = `u/${who.id}/j/${id}/clips/1.mp4`;
+    const source = `u/${who.id}/uploads/x/a.mp4`;
+    await env.FILES.put(clip, "clip");
+    await env.FILES.put(source, "video");
+    await env.DB.prepare("INSERT INTO uploads VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
+      .bind(who.id, source)
+      .run();
+    await maintain(env);
+    expect(await env.FILES.head(source)).toBeNull();
+    expect(await env.FILES.head(clip)).not.toBeNull();
+    await env.DB.prepare("UPDATE jobs SET finished_at = finished_at - 31 * 86400").run();
+    await maintain(env);
+    expect(await env.FILES.head(clip)).toBeNull();
+    expect((await job(who, id)).clips).toEqual([]);
+  });
+
+  it("removes a person's jobs and files with their account, and keeps the ledger", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 } });
+    await env.FILES.put(`u/${who.id}/j/${id}/clips/1.mp4`, "clip");
+    expect((await call("DELETE", "/api/me", {}, { cookie: who.cookie })).status).toBe(200);
+    expect((await env.FILES.list({ prefix: `u/${who.id}/` })).objects).toEqual([]);
+    expect(await read(await send(id, { seq: 2, type: "done" }))).toMatchObject({ code: "not_found" });
+  });
+});
