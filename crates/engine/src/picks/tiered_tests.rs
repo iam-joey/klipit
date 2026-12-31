@@ -70,7 +70,7 @@ fn talk() -> Transcript {
     Transcript { language: "en".into(), model: "test".into(), words: Vec::new(), sentences }
 }
 
-fn info() -> VideoInfo {
+pub(super) fn info() -> VideoInfo {
     VideoInfo {
         key: "test".into(),
         kind: Kind::Link,
@@ -90,7 +90,7 @@ fn info() -> VideoInfo {
 
 fn recipe(answers: Option<Answers>) -> Recipe {
     let tier = |model: &str| Tier { model: model.into(), effort: None };
-    Recipe { tiers: Some(Tiers { cheap: tier("cheap"), strong: tier("strong") }), answers }
+    Recipe { tiers: Some(Tiers { cheap: tier("cheap"), strong: tier("strong") }), answers, early: false }
 }
 
 /// A work folder ready for picking: the sound is taken as measured already.

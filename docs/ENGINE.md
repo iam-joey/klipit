@@ -206,6 +206,27 @@ The prototype's own tests: `cd prototype && uv run pytest`.
 - **Cost:** each video folder has `speech-usage.json`, `pick-usage.json` and `cost.json` (totals, per hour, and `usage: [{kind, provider, units, costUsd}]`). A job run in steps on different machines has to carry these files along.
 - **Comparing:** `cargo run -p clipkit-engine --bin pick-compare -- <video folder or transcript.json> --out report.html` picks the old and the new way and writes both with their costs. Add `--fake` for a trial that calls nothing.
 
+### Clips while the picking goes on (`picks::pick_streaming`)
+
+For a podcast picked with two models, the good finds of the first windows that answer are judged at once (at most 2 requests,
+4 finds), checked like every clip (ending check included) and told as `Progress::Clip`, at most 3. The n-th clip told is the
+n-th of `Picks::best()`; its ends, title and scores do not change. They are kept in `pick-answers.json`, so a run taken up
+again tells the same ones. `pick_reporting` (the desktop) does none of this. Code: `picks/{early,scout}.rs`.
+
+Measured with a fake that waits like the real models (2 h 06 min, `picks/stream_tests.rs`; assumed Haiku 1.5 s + 200 tok/s,
+Sonnet 5 s + 100 tok/s, so read the figures as estimates): first clip 119 s before, 42 s now; whole pick 119 s before,
+102 s now (the ending check is also asked in parts of 12 side by side); model cost $0.24 before, $0.31 now.
+
+**Not wired up yet.** To use it in the cloud:
+
+- `crates/step`, `pick`: call `pick_streaming`; on each `Progress::Clip` make that clip (`clips::make_ranked` with
+  `first_rank` n), upload `clips/{n}.json` and `pick-answers.json`, and print one marked line naming n. At the end go on as
+  now (`best()` starts with the clips told).
+- `crates/step`, `pick` on a second try: bring `pick-answers.json` back first, or other clips may get the same numbers.
+- `crates/step`, `render`: do not require `picks.json` (not written yet; an early clip is a podcast clip).
+- `deploy/modal`: read the pick's lines as they come, start a render for each named clip at once, and at the end render only
+  the rest. A pick that fails after that leaves clips already made and charged: decide whether the job keeps them.
+
 ## The web app
 
 `apps/web` is the website: a React + TypeScript front end (Vite). It is the only app. The front end only draws and asks; the engine

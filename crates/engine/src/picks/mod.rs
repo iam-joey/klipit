@@ -12,6 +12,7 @@ mod chapters;
 mod checks;
 mod cold_open;
 mod curve;
+pub mod early;
 pub(crate) mod endings;
 mod finish;
 pub(crate) mod offline;
@@ -23,6 +24,8 @@ mod scout;
 pub mod compare;
 #[cfg(test)]
 mod tiered_tests;
+#[cfg(test)]
+mod stream_tests;
 mod settings;
 mod tags;
 pub mod usage;
@@ -730,6 +733,9 @@ pub enum Progress<'a> {
     Read(usize, usize),
     /// A step after the reading has begun (a gaming video's clips are looked at and cut again): a line for a person.
     Step(&'a str),
+    /// A clip that is finished while the picking goes on (only from [`pick_streaming`]). The first one told is first in
+    /// [`Picks::best`], the second is second, and so on; its place, ends, title and scores do not change later.
+    Clip(&'a Pick),
 }
 
 /// Like [`pick`], and `on_progress` is told how it is going. `cancel` stops the steps a gaming video has after the reading (their
@@ -746,6 +752,22 @@ pub fn pick_reporting(
     pick_by(folder, info, transcript, provider, options, Recipe::for_provider(provider), cancel, on_progress)
 }
 
+/// Like [`pick_reporting`], and the strongest clips are told as soon as each is finished ([`Progress::Clip`], at most
+/// [`early::MOST`]), so that their videos can be made while the rest is picked. It asks the model a little more, and only does
+/// so for a podcast picked with two models.
+pub fn pick_streaming(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    options: &Options,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Finished> {
+    let recipe = Recipe { early: true, ..Recipe::for_provider(provider) };
+    pick_by(folder, info, transcript, provider, options, recipe, cancel, on_progress)
+}
+
 /// How the model is used in a run of picking.
 #[derive(Debug, Clone, Default)]
 pub struct Recipe {
@@ -754,6 +776,8 @@ pub struct Recipe {
     pub tiers: Option<Tiers>,
     /// Where the answers are kept by what was asked, so that the same question costs nothing.
     pub answers: Option<SavedAnswers>,
+    /// Hand on the strongest clips while the picking goes on (see [`early`]).
+    pub early: bool,
 }
 
 impl Recipe {
@@ -761,7 +785,7 @@ impl Recipe {
     pub fn for_provider(provider: &dyn ModelProvider) -> Self {
         let tiers = Tiers::for_provider(provider);
         let answers = tiers.as_ref().and_then(|_| SavedAnswers::standard());
-        Self { tiers, answers }
+        Self { tiers, answers, early: false }
     }
 }
 
@@ -786,6 +810,7 @@ pub fn pick_by(
         provider,
         options,
         recipe.tiers,
+        recipe.early,
         &meter,
         cancel,
         on_progress,
@@ -813,6 +838,7 @@ fn pick_with(
     provider: &dyn ModelProvider,
     options: &Options,
     tiers: Option<Tiers>,
+    early: bool,
     meter: &usage::Meter,
     cancel: &Cancel,
     on_progress: &mut dyn FnMut(Progress),
@@ -844,6 +870,7 @@ fn pick_with(
         settled,
         provider,
         tiers: tiers.filter(|_| content_type == "podcast"),
+        early,
         meter,
         cancel,
         gaming: Default::default(),
@@ -1092,6 +1119,7 @@ mod tests {
             settled,
             provider,
             tiers: None,
+            early: false,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1120,6 +1148,7 @@ mod tests {
             settled,
             provider: &model,
             tiers: None,
+            early: false,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1155,6 +1184,7 @@ mod tests {
             settled,
             provider: &model,
             tiers: None,
+            early: false,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1215,6 +1245,7 @@ mod tests {
                 settled: old_range(&Options::default()).settle(info.duration, "gaming").unwrap(),
                 provider: &model,
                 tiers: None,
+                early: false,
                 meter: &meter,
                 cancel,
                 gaming: Default::default(),
@@ -1581,6 +1612,7 @@ mod tests {
             settled,
             provider: &model,
             tiers: None,
+            early: false,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
