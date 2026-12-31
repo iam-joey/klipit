@@ -287,13 +287,19 @@ mod tests {
 
     #[test]
     fn an_openrouter_set_up_by_hand_is_asked_to_keep_nothing_either() {
-        let body = json!({"choices": [{"message": {"content": "{}"}}]}).to_string();
-        for (id, asked) in [("openrouter", true), ("test-api", false)] {
-            let (base_url, server) = serve_once("200 OK", body.clone());
-            ApiProvider { id: id.into(), ..provider(base_url) }.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
-            let request = server.join().unwrap();
-            assert_eq!(request.contains("\"provider\":{\"data_collection\":\"deny\",\"zdr\":true}"), asked, "{request}");
-        }
+        // A home, a Keychain service and a key of the test's own: the developer's real key is never read.
+        crate::process::with_home("api-openrouter", || {
+            std::env::set_var("CLIPKIT_OPENROUTER_API_KEY", "sk-or-fake");
+            let body = json!({"choices": [{"message": {"content": "{}"}}]}).to_string();
+            for (id, asked) in [("openrouter", true), ("test-api", false)] {
+                let (base_url, server) = serve_once("200 OK", body.clone());
+                ApiProvider { id: id.into(), ..provider(base_url) }.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
+                let request = server.join().unwrap();
+                assert_eq!(request.contains("\"provider\":{\"data_collection\":\"deny\""), asked, "{request}");
+                assert_eq!(request.contains("Bearer sk-or-fake"), asked, "{request}");
+            }
+            std::env::remove_var("CLIPKIT_OPENROUTER_API_KEY");
+        });
     }
 
     #[test]

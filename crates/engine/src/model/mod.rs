@@ -162,7 +162,7 @@ pub fn model_choices(provider_id: &str) -> &'static [ModelChoice] {
         id if KEYED.contains(&id) && api::configured().iter().any(|provider| provider.id == id) => &[],
         anthropic::ID => &anthropic::MODELS,
         gemini::ID => &gemini::MODELS,
-        openrouter::ID => &openrouter::MODELS,
+        openrouter::ID => openrouter::offered(),
         _ => &[],
     }
 }

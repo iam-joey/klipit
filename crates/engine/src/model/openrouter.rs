@@ -5,12 +5,13 @@
 //! A person who already set OpenRouter up in `providers.json` keeps that entry: it replaces this one (see `providers`).
 
 use super::compat::{Compat, Spec};
-use super::prices;
+use super::{prices, privacy};
 use super::{ModelChoice, CHAT, PICK, VISION};
 
 pub const ID: &str = "openrouter";
 
-/// The models offered, with OpenRouter's own ids (from its model list, 2026-12-29); the first is the default.
+/// The models, with OpenRouter's own ids (from its model list, 2026-12-29); the first is the default. The last is only served by
+/// endpoints that may keep prompts, so it is [`offered`] only when the operator allows that.
 pub const MODELS: [ModelChoice; 4] = [
     ModelChoice {
         id: "anthropic/claude-sonnet-5.5",
@@ -31,15 +32,6 @@ pub const MODELS: [ModelChoice; 4] = [
         jobs: &[PICK, CHAT, VISION],
     },
     ModelChoice {
-        id: "google/gemini-3.8-flash",
-        label: prices::GEMINI_3_8_FLASH.label,
-        note: "Gemini Flash through OpenRouter: quick, inexpensive, sees pictures.",
-        price: Some(&prices::GEMINI_3_8_FLASH),
-        older: false,
-        cost: "$",
-        jobs: &[PICK, CHAT, VISION],
-    },
-    ModelChoice {
         id: "deepseek/deepseek-v4.1-flash",
         label: "DeepSeek V4.1 Flash",
         note: "Very cheap. Picks and edits are rougher than the others.",
@@ -48,7 +40,25 @@ pub const MODELS: [ModelChoice; 4] = [
         cost: "$",
         jobs: &[PICK, CHAT],
     },
+    ModelChoice {
+        id: "google/gemini-3.8-flash",
+        label: prices::GEMINI_3_8_FLASH.label,
+        note: "Gemini Flash through OpenRouter: quick, inexpensive, sees pictures.",
+        price: Some(&prices::GEMINI_3_8_FLASH),
+        older: false,
+        cost: "$",
+        jobs: &[PICK, CHAT, VISION],
+    },
 ];
+
+/// The models a person can pick from now.
+pub fn offered() -> &'static [ModelChoice] {
+    if privacy::strict() {
+        &MODELS[..MODELS.len() - 1]
+    } else {
+        &MODELS
+    }
+}
 
 pub static SPEC: Spec = Spec {
     id: ID,

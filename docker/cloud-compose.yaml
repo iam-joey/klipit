@@ -30,6 +30,7 @@ services:
       CLIPKIT_WORKER_IDLE: ${CLIPKIT_WORKER_IDLE:-900}
       # The operator's keys, handed to every worker. Choose a long passphrase: it locks what each person's Instagram login keeps.
       CLIPKIT_SECRETS_PASSPHRASE: ${CLIPKIT_SECRETS_PASSPHRASE:-}
+      # A key of Anthropic's own follows that account's retention terms (docs/integrations/retention.md): leave it empty to keep the promise made there.
       CLIPKIT_ANTHROPIC_API_KEY: ${CLIPKIT_ANTHROPIC_API_KEY:-}
       CLIPKIT_DEEPGRAM_API_KEY: ${CLIPKIT_DEEPGRAM_API_KEY:-}
       CLIPKIT_VISION: onnx

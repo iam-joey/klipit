@@ -432,6 +432,13 @@ mod tests {
                 assert!(server.request(at).contains(rules), "{}", server.request(at));
             }
         });
+        with_fake("openrouter-other-maker", &openrouter::SPEC, "sk-or-fake", vec![Reply::json("200 OK", reply.clone())], |server| {
+            let options = AskOptions { model: Some("deepseek/deepseek-v4.1-flash".into()), ..AskOptions::default() };
+            openrouter::provider().ask_json("x", &json!({}), &options).unwrap();
+            assert!(server.request(0).contains("\"ignore\":[\"google-vertex\",\"google-ai-studio\",\"openai\",\"azure\"]"), "{}", server.request(0));
+            let offered: Vec<&str> = crate::model::model_choices(openrouter::ID).iter().map(|choice| choice.id).collect();
+            assert_eq!(offered, ["anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash"]);
+        });
         with_fake("gemini-privacy", &gemini::SPEC, "k", vec![Reply::json("200 OK", reply)], |server| {
             gemini::provider().ask_json("x", &json!({}), &AskOptions::default()).unwrap();
             assert!(!server.request(0).contains("\"provider\""), "{}", server.request(0));
