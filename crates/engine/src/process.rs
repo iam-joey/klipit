@@ -1094,4 +1094,15 @@ mod tests {
         drop(fitted);
         assert!(!file.exists());
     }
+
+    /// SECURITY-REVIEW-editor.md L3: ffmpeg obeys what is in this file, so it is ours alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_graph_file_is_readable_and_writable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let graph = format!("color=c=black:s=16x16:d=0.1,{}null[out]", " ".repeat(200_000));
+        let fitted = fit_graph(&["-filter_complex", &graph]).unwrap();
+        let mode = std::fs::metadata(&fitted.args[1]).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
 }
