@@ -55,6 +55,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     /** A render of an edited clip (edits.ts). */
     edit?: { from: string; clip: number; seconds: number };
   };
+  const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
@@ -66,9 +67,9 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     source: source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
-    options: JSON.parse(job.options_json) as unknown,
+    options,
     // For a video's clips, the longest video the hold pays for; for a render, how long the finished clip may be.
-    maxSeconds: edit ? edit.seconds : paidSeconds(env, held),
+    maxSeconds: edit ? edit.seconds : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined),
     // docs/phase2-editing.md, "Engine: render an edit".
     ...(edit && { kind: "edit", edit: { sourcePrefix: `u/${job.user_id}/j/${edit.from}/`, clip: edit.clip, clipKey: `${prefix}edit.json` } }),
     r2Prefix: prefix,

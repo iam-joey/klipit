@@ -177,8 +177,8 @@ test("an upload is priced, made into clips with captions, downloaded and paid fo
   await page.getByLabel("Video file").setInputFiles(process.env.STACK_VIDEO!);
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 120_000 });
   const price = await priceShown();
-  // 25 minutes: (25 / 60 x 0.45 + 0.02) x 3 = 62.25 cents.
-  expect(price).toBe(63);
+  // 25 minutes, speech, AI and machines (apps/api/src/pricing.ts): (25 / 60 x 0.50 + 0.04) x 3 = 74.5 cents.
+  expect(price).toBe(75);
   await page.getByRole("button", { name: "Make clips" }).click();
   const { jobId, clips } = await finished();
   expect(clips.length).toBeGreaterThanOrEqual(2);
@@ -265,14 +265,18 @@ test("the monitoring: health, request ids, the daily summary, error reports and 
   });
 
   await test.step("a silent engine is noticed, told to users and mailed, and so is its return", async () => {
+    // The stack's own cron runs beside these, and a failed look is only repeated after 50 seconds: so the cron is run until
+    // it has seen enough, not a set number of times.
+    const engineOk = async () => {
+      await cron();
+      return (await detail()).checks.engine.ok as boolean;
+    };
+    const slowly = { timeout: 200_000, intervals: [15_000] };
     process.kill(-enginePid, "SIGSTOP");
     try {
-      await cron();
-      // A failed look is repeated after 50 seconds, and it takes two to call it an outage.
-      await page.waitForTimeout(51_000);
-      await cron();
-      const found = await detail();
-      expect([found.status, found.checks.engine.ok]).toEqual(["degraded", false]);
+      // It takes two failed looks to call it an outage.
+      await expect.poll(engineOk, slowly).toBe(false);
+      expect((await detail()).status).toBe("degraded");
       await expect.poll(alerts).toContain("Modal did not answer at the address that starts jobs");
       await expect.poll(async () => (await health()).status, { timeout: 45_000 }).toBe("degraded");
       await page.goto(`${WEB}/`);
@@ -280,8 +284,7 @@ test("the monitoring: health, request ids, the daily summary, error reports and 
     } finally {
       process.kill(-enginePid, "SIGCONT");
     }
-    await page.waitForTimeout(51_000);
-    await cron();
+    await expect.poll(engineOk, slowly).toBe(true);
     await expect.poll(async () => (await health()).status, { timeout: 45_000 }).toBe("ok");
     await page.reload();
     await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();

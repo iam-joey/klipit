@@ -119,6 +119,8 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `MODAL_PROBE_URL` | | the engine's `probe`; without it no video is priced |
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
+| `YOUTUBE_PROXY`, `PROXY_USD_PER_GB` | off, 4 | `true` when the engine fetches YouTube through a paid proxy: links are quoted and held with what they download (`docs/integrations/youtube-fetch.md`, "In the quote") |
+| `PROXY_COST_TO_USER` | on | `off`: we absorb the proxy's cost, which is then in no quote and no charge (the cost caps still count it) |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
 | `EDIT_RENDERS` | `false` | export of edited clips; only once the engine can (`docs/phase2-editing.md`) |
 | `NEW_USER_DAILY_COST_CAP_USD`, `USER_DAILY_COST_CAP_USD` | 1, 10 | cost cap of one account, see Money |

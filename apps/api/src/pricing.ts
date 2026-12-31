@@ -12,9 +12,42 @@ export const MAX_SECONDS = 4 * 3600;
 export const MAX_JOB_USD = 20;
 export const MAX_JOB_MICRO_USD = MAX_JOB_USD * 1_000_000;
 
+// What a link fetched through the proxy downloads: the sound of the whole video, then each clip's part of the picture, and
+// the video's page once for the job and once a clip (docs/integrations/youtube-fetch.md, "In the quote").
+/** The small sound stream the engine takes through a proxy: 28 MB an hour, measured. */
+const SOUND_BYTES_A_SECOND = 8_000;
+/** 1080p H.264 with its sound, 3.6 Mbit/s. Parts of three videos measured 139 to 668 kB/s (60 frames a second). */
+const PICTURE_BYTES_A_SECOND = 450_000;
+/** A clip's part: the longest usual clip (60 s) and the 10 s fetched either side of it. */
+const PART_SECONDS = 80;
+/** No more clips than one for every so many seconds are taken to be made of a short video. */
+const SECONDS_A_CLIP = 45;
+const PAGE_BYTES = 1_500_000;
+/** For second tries and the sources above the rate. */
+const PROXY_SAFETY = 1.3;
+/** The engine bills no job more (`PROXY_GB_PER_JOB`). */
+const PROXY_GB_MOST = 4;
+
+/** The GB a link of `seconds` with up to `maxClips` clips is expected to take through the proxy, with room to spare. */
+export function proxyGb(seconds: number, maxClips: number): number {
+  const clips = Math.min(maxClips, Math.max(1, Math.ceil(seconds / SECONDS_A_CLIP)));
+  const bytes = seconds * SOUND_BYTES_A_SECOND + clips * Math.min(seconds, PART_SECONDS) * PICTURE_BYTES_A_SECOND + (1 + clips) * PAGE_BYTES;
+  return Math.min(PROXY_GB_MOST, (bytes * PROXY_SAFETY) / 1e9);
+}
+
+/**
+ * What a job is expected to cost us and the person pays for, in dollars. `linkClips` is the most clips asked for when the
+ * video is a link, which alone goes through the proxy; an upload has none.
+ */
+function expectedUsd(env: Env, seconds: number, linkClips?: number): number {
+  const { youtubeProxy, proxyCostToUser, proxyUsdPerGb } = limits(env);
+  const proxy = youtubeProxy && proxyCostToUser && linkClips !== undefined ? proxyGb(seconds, linkClips) * proxyUsdPerGb : 0;
+  return (seconds / 3600) * USD_AN_HOUR + USD_A_JOB + proxy;
+}
+
 /** What a job is expected to cost, times the margin, and how long it is expected to run. */
-export function price(env: Env, minutes: number): { credits: number; runSeconds: number } {
-  const usd = (minutes / 60) * USD_AN_HOUR + USD_A_JOB;
+export function price(env: Env, minutes: number, linkClips?: number): { credits: number; runSeconds: number } {
+  const usd = expectedUsd(env, minutes * 60, linkClips);
   return {
     credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)),
     runSeconds: Math.min(600, Math.round(60 + minutes * 2.5)),
@@ -31,7 +64,14 @@ export function renderPrice(env: Env, seconds: number): { credits: number; runSe
 }
 
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
-export function paidSeconds(env: Env, credits: number): number {
-  const hours = (credits / (limits(env).margin * 100) - USD_A_JOB) / USD_AN_HOUR;
-  return Math.min(MAX_SECONDS, Math.max(60, Math.ceil(hours * 3600 * 1.1)));
+export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
+  const usd = credits / (limits(env).margin * 100);
+  // The price only rises with the length, in steps where there is a proxy: the longest one covered is searched for.
+  let [covered, over] = [0, 2 * MAX_SECONDS];
+  while (over - covered > 0.001) {
+    const middle = (covered + over) / 2;
+    if (expectedUsd(env, middle, linkClips) <= usd + 1e-9) covered = middle;
+    else over = middle;
+  }
+  return Math.min(MAX_SECONDS, Math.max(60, Math.ceil(covered * 1.1 - 0.01)));
 }

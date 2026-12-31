@@ -16,12 +16,16 @@ export type Ending = "done" | "failed" | "cancelled";
 /** What is still held for a job. `?1` is the job. */
 export const JOB_HELD_SQL = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = ?1 AND kind IN ('hold', 'release'))";
 const CHARGED_SQL = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge')";
+/** Millionths of a dollar the engine reported for the proxy. `?1` is the job. */
+const PROXY_SQL = `(SELECT COALESCE(SUM(CAST(ROUND(json_extract(line.value, '$.costUsd') * 1000000) AS INTEGER)), 0)
+  FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = ?1 AND json_extract(line.value, '$.kind') = 'proxy')`;
 /**
- * What a job has cost so far, in credits: millionths of a dollar x margin in hundredths / 1,000,000, rounded up.
- * `?1` is the job, `?2` the margin in hundredths.
+ * What the person pays of what a job has cost so far, in credits: millionths of a dollar x margin in hundredths /
+ * 1,000,000, rounded up. `?1` is the job, `?2` the margin in hundredths. With `PROXY_COST_TO_USER=off` the proxy is ours
+ * to pay; the cost caps count it all the same.
  */
-const PRICE_SQL = `(SELECT (MIN(COALESCE(SUM(cost_microusd), 0), ${MAX_JOB_MICRO_USD}) * CAST(?2 AS INTEGER) + 999999) / 1000000
-  FROM job_events WHERE job_id = ?1)`;
+const priceSql = (env: Env) => `(SELECT (MIN(COALESCE(SUM(cost_microusd), 0) - ${limits(env).proxyCostToUser ? "0" : PROXY_SQL},
+  ${MAX_JOB_MICRO_USD}) * CAST(?2 AS INTEGER) + 999999) / 1000000 FROM job_events WHERE job_id = ?1)`;
 
 const margin = (env: Env) => Math.round(limits(env).margin * 100);
 
@@ -31,7 +35,7 @@ const margin = (env: Env) => Math.round(limits(env).margin * 100);
  * with `?5` bound to `value`.
  */
 export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number): D1PreparedStatement[] {
-  const owed = `${PRICE_SQL} - ${CHARGED_SQL}`;
+  const owed = `${priceSql(env)} - ${CHARGED_SQL}`;
   const free = "(SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = j.user_id)";
   // A part is paid once: both rows look for its charge first. `ON CONFLICT` would be too late, as the never-negative
   // trigger runs before it and would undo the whole event.
@@ -81,7 +85,7 @@ export async function finishJob(env: Env, jobId: string, ending: Ending, error: 
 
 /** A job that cost more than the person had is written to the log for the founder; it is never owed. */
 export async function noteShortfall(env: Env, jobId: string): Promise<void> {
-  const row = await env.DB.prepare(`SELECT ${PRICE_SQL} AS price, ${CHARGED_SQL} AS charged`)
+  const row = await env.DB.prepare(`SELECT ${priceSql(env)} AS price, ${CHARGED_SQL} AS charged`)
     .bind(jobId, margin(env))
     .first<{ price: number; charged: number }>();
   if (row && row.price > row.charged) console.warn("shortfall", JSON.stringify({ jobId, ...row }));
