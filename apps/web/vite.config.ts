@@ -8,10 +8,13 @@ const brandFile = fileURLToPath(new URL("../../app.json", import.meta.url));
 const brand = JSON.parse(readFileSync(brandFile, "utf8")) as { name: string; identifier: string };
 
 // `vite build --mode web` (npm run build:web) makes the web app: dist-web, served by clipkit-server and clipkit-cloud.
-export default defineConfig(() => ({
+// `--mode cloud` (npm run build:cloud) makes the Cloud website instead: dist-cloud, for Cloudflare Pages, talking to apps/api.
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     { name: "app-name", transformIndexHtml: (html) => html.replaceAll("%APP_NAME%", brand.name) },
+    // The Cloud website is the same page with another entry.
+    mode === "cloud" && { name: "cloud-entry", transformIndexHtml: { order: "pre" as const, handler: (html: string) => html.replace("/src/main.tsx", "/src/cloud/main.tsx") } },
   ],
   // The captions package draws the preview's captions and headline with the code the export uses (packages/captions).
   resolve: { alias: { "@captions": fileURLToPath(new URL("../../packages/captions/src", import.meta.url)) } },
@@ -22,8 +25,9 @@ export default defineConfig(() => ({
     port: 1420,
     strictPort: true,
     fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] },
-    proxy: { "/api": { target: process.env.CLIPKIT_SERVER ?? "http://127.0.0.1:47820", changeOrigin: false } },
+    // For the Cloud website, /api is apps/api under `wrangler dev` (or `npm run mock:api`).
+    proxy: { "/api": { target: mode === "cloud" ? (process.env.CLIPKIT_API ?? "http://127.0.0.1:8787") : (process.env.CLIPKIT_SERVER ?? "http://127.0.0.1:47820"), changeOrigin: false } },
   },
-  build: { target: "safari15", outDir: "dist-web", emptyOutDir: true },
+  build: { target: "safari15", outDir: mode === "cloud" ? "dist-cloud" : "dist-web", emptyOutDir: true },
   test: { testTimeout: 20000, env: { VITE_CLIPKIT_MUSIC: "1" }, environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
 }));

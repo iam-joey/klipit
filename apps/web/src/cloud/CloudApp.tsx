@@ -1,0 +1,88 @@
+// Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
+
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
+import { Account } from "./Account";
+import { CheckEmail } from "./CheckEmail";
+import { Forgot } from "./Forgot";
+import { paths } from "./paths";
+import { Reset } from "./Reset";
+import { useSession } from "./session";
+import { Shell } from "./Shell";
+import { SignIn } from "./SignIn";
+import { SignUp } from "./SignUp";
+import { Verify } from "./Verify";
+
+const Waiting = () => (
+  <div className="cloud-centre">
+    <Spinner />
+  </div>
+);
+
+function Unreachable() {
+  const { state, refresh } = useSession();
+  if (state.kind !== "error") return null;
+  return (
+    <div className="cloud-centre">
+      <div className="stack">
+        <ErrorNotice problem={state.problem} />
+        <Button variant="primary" onClick={() => void refresh()}>
+          Try again
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The sign-in pages: someone already signed in is taken on to where they were headed. */
+function SignedOutOnly() {
+  const { state } = useSession();
+  const from = (useLocation().state as { from?: string } | null)?.from;
+  if (state.kind === "loading") return <Waiting />;
+  if (state.kind === "error") return <Unreachable />;
+  return state.kind === "in" ? <Navigate to={from ?? paths.home} replace /> : <Outlet />;
+}
+
+function SignedInOnly() {
+  const { state } = useSession();
+  const location = useLocation();
+  if (state.kind === "loading") return <Waiting />;
+  if (state.kind === "error") return <Unreachable />;
+  if (state.kind === "out") return <Navigate to={paths.signin} replace state={state.returnTo ? { from: `${location.pathname}${location.search}` } : null} />;
+  // Keyed by the account, so one person's screens are never kept for the next.
+  return (
+    <div key={state.user.id} style={{ display: "contents" }}>
+      <Outlet />
+    </div>
+  );
+}
+
+export function CloudApp() {
+  return (
+    <Routes>
+      <Route path={paths.verify} element={<Verify />} />
+      <Route path={paths.reset} element={<Reset />} />
+      <Route element={<SignedOutOnly />}>
+        <Route path={paths.signin} element={<SignIn />} />
+        <Route path={paths.signup} element={<SignUp />} />
+        <Route path={paths.checkEmail} element={<CheckEmail />} />
+        <Route path={paths.forgot} element={<Forgot />} />
+      </Route>
+      <Route element={<SignedInOnly />}>
+        <Route element={<Shell />}>
+          <Route index element={<PageHeader title="Home" />} />
+          <Route path="account" element={<Account />} />
+          <Route
+            path="*"
+            element={
+              <div className="page">
+                <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
+                <Link to={paths.home}>Go to Home</Link>
+              </div>
+            }
+          />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}

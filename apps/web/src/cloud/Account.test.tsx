@@ -1,0 +1,106 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { createMockCloud, MOCK_INVITE, MOCK_USER } from "../bridge/cloudMock";
+import { renderCloud } from "./testing";
+
+const heading = (name: string) => screen.findByRole("heading", { name });
+
+async function fill(label: string, value: string) {
+  const field = screen.getByLabelText(label);
+  await userEvent.clear(field);
+  await userEvent.type(field, value);
+}
+
+describe("accounts on the Cloud website", () => {
+  it("signs up with an invite, then asks to check the email", async () => {
+    const { mock } = await renderCloud("/signup");
+    await heading("Create your account");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("email address");
+    await fill("Invite code", "WRONG");
+    await fill("Email", "new@example.com");
+    await fill("Password", "a long enough one");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await screen.findByText("Clipkit is invite-only for now.", { selector: ".notice-title" });
+    await fill("Invite code", MOCK_INVITE);
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await heading("Check your email");
+    expect(mock.mail[0]).toMatchObject({ to: "new@example.com", kind: "verify" });
+  });
+
+  it("verifies the email link", async () => {
+    const mock = createMockCloud();
+    mock.handle({ method: "POST", path: "/api/auth/signup", session: null, body: { email: "new@example.com", password: "a long enough one", invite: MOCK_INVITE, turnstile: "t" } });
+    const { services } = await renderCloud(mock.mail[0].path, { mock });
+    await heading("Email verified");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await heading("Sign in");
+    await services.api.signin("new@example.com", "a long enough one");
+  });
+
+  it("says when a verification link does not work", async () => {
+    await renderCloud("/verify?token=nothing");
+    await heading("That did not work");
+    expect(screen.getByRole("alert").textContent).toContain("does not work any more");
+  });
+
+  it("signs in, shows credits, and signs out", async () => {
+    await renderCloud("/account");
+    await heading("Sign in");
+    await fill("Email", MOCK_USER.email);
+    await fill("Password", "not it at all");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("do not match");
+    await fill("Password", MOCK_USER.password);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    // Back where the person was headed.
+    await heading("Account");
+    await waitFor(() => expect(screen.getAllByText("100 credits").length).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await heading("Sign in");
+  });
+
+  it("resets a forgotten password", async () => {
+    const { mock } = await renderCloud("/forgot");
+    await heading("Forgot your password?");
+    await fill("Email", MOCK_USER.email);
+    await userEvent.click(screen.getByRole("button", { name: "Send the link" }));
+    await screen.findByRole("status");
+    expect(mock.mail[0].kind).toBe("reset");
+  });
+
+  it("chooses a new password from the link", async () => {
+    const mock = createMockCloud();
+    mock.handle({ method: "POST", path: "/api/auth/forgot", session: null, body: { email: MOCK_USER.email } });
+    const { services } = await renderCloud(mock.mail[0].path, { mock });
+    await heading("Choose a new password");
+    await fill("New password", "another long one");
+    await userEvent.click(screen.getByRole("button", { name: "Save the password" }));
+    await heading("Sign in");
+    expect(screen.getByRole("status").textContent).toContain("password is changed");
+    await services.api.signin(MOCK_USER.email, "another long one");
+  });
+
+  it("deletes the account only after asking", async () => {
+    const { services } = await renderCloud("/account", { signedIn: true });
+    await heading("Account");
+    await userEvent.click(screen.getByRole("button", { name: "Delete account…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Keep my account" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Delete account…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    await heading("Sign in");
+    expect(screen.getByRole("status").textContent).toContain("deleted");
+    await expect(services.api.me()).resolves.toBeNull();
+  });
+
+  it("goes back to sign in when the session ends", async () => {
+    const { mock, services } = await renderCloud("/account", { signedIn: true });
+    await heading("Account");
+    mock.expireSessions();
+    await expect(services.api.credits()).rejects.toMatchObject({ status: 401 });
+    await heading("Sign in");
+    expect(screen.getByRole("status").textContent).toContain("session has ended");
+  });
+});

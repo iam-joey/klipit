@@ -1,0 +1,75 @@
+/* What the Cloud website needs on top of ../ui/styles.css. That sheet is made for a desktop window; this is a web page, on phones too. */
+
+body {
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+.auth-page {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  align-content: safe center;
+}
+
+.auth-card a,
+.cloud-app .main a:not(.btn) {
+  color: var(--accent);
+}
+
+.notice.good {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 35%, transparent);
+}
+
+.cloud-centre {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.cloud-email {
+  padding: 8px 10px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-credits {
+  font-size: 24px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .app.cloud-app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .cloud-app .sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cloud-app .sidebar .brand {
+    padding: 0 8px 0 0;
+  }
+
+  .cloud-app .credits-badge {
+    margin: 0 0 0 auto;
+  }
+
+  .cloud-app .cloud-email {
+    display: none;
+  }
+
+  .cloud-app .main {
+    padding: 20px 16px 32px;
+  }
+}
