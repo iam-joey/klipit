@@ -104,7 +104,8 @@ interface ApiError {        // every answer that is not 2xx
 `rev` is the version that was asked about; a `rev` sent with `POST` that is not the newest is `409 stale_edit`.
 
 Apply a suggestion with `PATCH /api/edits/:id { rev, patch, label }`, the patch as it came: it is recorded as the AI's.
-A `patch` of `{}` changes nothing and `summary` says why. Errors of `POST`: as for render (`402`, `429`, `503`).
+A `patch` of `{}` changes nothing and `summary` says why. A request that fails after the model has worked on it costs
+credits too. Errors of `POST`: as for render (`402`, `429`, `503`).
 
 ## The job's page
 

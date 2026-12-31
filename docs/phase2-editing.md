@@ -120,16 +120,19 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
 1. `POST /api/edits/:id/ai {instruction, rev?}` (docs/design/edit-api.md). Removing filler words and pauses, asked in
    plain words, the API does itself, at once, for nothing and with no job (`src/tidy.ts`: the engine's `quick` and `cut`
    rules and its `clips/fillers.json`). Anything else is a job of kind `ai_edit`: a hold of 0.02 dollars times the margin,
-   the usual admission and caps, one at a time for a person, 30 an hour and 100 a day.
+   the usual admission and caps, one at a time for a person, 30 an hour and 100 a day; after 10 in a day that failed or were
+   cancelled and cost something, no more AI edits that day. They do not count against clips and renders.
 2. It writes the document to `<r2Prefix>edit.json` and sends the usual `start_job` body with `kind: "ai_edit"` and
    `ai: {instruction}`; `maxSeconds` is the clip's length, `options.language` the clip's.
 3. On `done` it reads `<r2Prefix>patch.json` and checks the patch as a browser's (`applyPatch`, `assets` and `canvas.fps`
    refused, at most 256 KB; `toClipFile` must gain nothing unsupported). No patch, or one that does not pass: the job is
-   `failed` (`bad_reply`) and nothing is charged. Passed: it is kept as the edit's **suggestion** (`edits.suggestion_json`,
+   `failed` (`bad_reply`). Passed: it is kept as the edit's **suggestion** (`edits.suggestion_json`,
    at most one an account), not written as a step; a clip changed meanwhile keeps nothing. The job's files are removed.
 4. The page applies the suggestion with a normal `PATCH` on the same `rev`; the server sees that it is its own and records
    the step `by: "ai"`. Any other change, undo or redo drops it; so does `DELETE .../ai/:jobId`.
-5. Credits: real cost times the margin on `done` (also when the clip had changed); released on `failed`.
+5. Credits: real cost times the margin on `done` (also when the clip had changed). A `failed` job whose usage shows the
+   model was paid for is charged the same way, unless the fault was ours alone (`failures.ts`); the rest of the hold is
+   released. All reported usage counts towards the cost caps.
 
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
 undoable change to the person's own clip.

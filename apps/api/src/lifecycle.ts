@@ -2,6 +2,7 @@
 // release of its hold and the last charge are one transaction too. So each happens once or not at all.
 import { randomHex } from "./crypto";
 import { limits, now, type Env } from "./env";
+import { OURS_ALONE } from "./failures";
 import { MAX_JOB_MICRO_USD } from "./pricing";
 
 /** The statuses of a job that has not ended. */
@@ -51,9 +52,18 @@ export function chargeStatements(env: Env, jobId: string, part: string, only: st
 }
 
 /**
+ * An AI edit that failed, not through our own fault, after the model was paid for: it delivers nothing in parts, so it is
+ * charged what it cost. `j` is the job.
+ */
+const PAID_AI_EDIT_SQL = `j.kind = 'ai_edit'
+  AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
+  AND EXISTS (SELECT 1 FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = j.id
+    AND json_extract(line.value, '$.kind') = 'ai' AND json_extract(line.value, '$.costUsd') > 0)`;
+
+/**
  * The statements that end a job, for one `batch`. Those after the first look for the random mark it writes, which only
  * succeeds while the job is still going (and, with `silentSince`, has said nothing since then). A job that ends badly pays
- * no more than for the clips it delivered.
+ * no more than for the clips it delivered, but for `PAID_AI_EDIT_SQL`.
  */
 export function finishStatements(env: Env, jobId: string, ending: Ending, error: object | null = null, silentSince: number | null = null): D1PreparedStatement[] {
   const mark = randomHex(8);
@@ -65,7 +75,10 @@ export function finishStatements(env: Env, jobId: string, ending: Ending, error:
        WHERE id = ?1 AND status IN ${ACTIVE} AND (?6 IS NULL OR updated_at < ?6)`,
     ).bind(jobId, mark, ending, at, error && JSON.stringify(error), silentSince),
   ];
-  if (ending === "done") statements.push(...chargeStatements(env, jobId, "final", "j.finished_by = ?5", mark));
+  if (ending !== "cancelled") {
+    const only = ending === "done" ? "j.finished_by = ?5" : `j.finished_by = ?5 AND ${PAID_AI_EDIT_SQL}`;
+    statements.push(...chargeStatements(env, jobId, "final", only, mark));
+  }
   statements.push(
     env.DB.prepare(
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
