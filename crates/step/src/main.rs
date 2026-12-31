@@ -1,0 +1,80 @@
+//! `clipkit-step`: one step of making clips, run on its own small machine. JSON comes in (a file or stdin), JSON goes out on
+//! stdout, and files are read and written only in the object store (R2), under the keys of `docs/phase1-plan.md`. The engine's
+//! log goes to stderr. See `deploy/modal/README.md` for how the steps are put together.
+
+mod job;
+mod media;
+mod steps;
+mod store;
+mod work;
+
+use std::io::Read;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, ValueEnum};
+use clipkit_engine::problem::{Code, Problem};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Step {
+    /// The sound of the video and what is known of it.
+    Fetch,
+    /// Every word that is said, with its time.
+    Transcript,
+    /// The best moments, as clip files.
+    Pick,
+    /// One clip: its part of the video, framing, cut, captions, export.
+    Render,
+    /// The job's result.
+    Finish,
+}
+
+#[derive(Parser)]
+#[command(name = "clipkit-step", version, about = "One step of making clips, for Clipkit Cloud.")]
+struct Args {
+    step: Step,
+    /// The step's input as JSON; `-` (the default) reads it from stdin.
+    #[arg(long, default_value = "-")]
+    input: PathBuf,
+}
+
+fn run(args: &Args) -> Result<Value> {
+    let text = if args.input.as_os_str() == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text
+    } else {
+        std::fs::read_to_string(&args.input).with_context(|| format!("could not read {}", args.input.display()))?
+    };
+    let input: job::Input = serde_json::from_str(&text).map_err(|error| Problem::new(Code::BadInput, format!("The step's input is not usable: {error}")))?;
+    input.job.check()?;
+    let store = store::Store::from_env()?;
+    // Every run has a folder of its own, which is also the engine's home, and is removed when the run ends.
+    let work = work::Work::new()?;
+    let result = match args.step {
+        Step::Fetch => steps::fetch::run(&input.job, &store, &work),
+        Step::Transcript => steps::transcript::run(&input.job, &store, &work),
+        Step::Pick => steps::pick::run(&input.job, &store, &work),
+        Step::Render => steps::render::run(&input, &store, &work),
+        Step::Finish => steps::finish::run(&input, &store, &work),
+    };
+    result.map(|output| work.report(output))
+}
+
+fn main() {
+    let args = Args::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("CLIPKIT_LOG").unwrap_or_else(|_| "warn,clipkit_engine=info,clipkit_step=info".into()))
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .init();
+    match run(&args) {
+        Ok(output) => println!("{output}"),
+        Err(error) => {
+            let problem = Problem::of(&error);
+            println!("{}", json!({ "error": { "code": problem.code, "message": problem.message, "fix": problem.fix } }));
+            std::process::exit(1);
+        }
+    }
+}

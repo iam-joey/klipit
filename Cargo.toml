@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/engine", "crates/autopilot", "crates/instagram", "crates/app", "crates/server", "crates/cloud"]
+members = ["crates/engine", "crates/autopilot", "crates/instagram", "crates/app", "crates/server", "crates/cloud", "crates/step"]
 # A plain `cargo test` is the engine's; `cargo test --workspace` tests everything.
 default-members = ["crates/engine"]
 resolver = "2"
