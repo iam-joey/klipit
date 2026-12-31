@@ -68,6 +68,8 @@ const EXPECTED = {
   race: '40-credits',
   nocap: '40-credits',
   regrant: '80-delete',
+  nolength: '50-events',
+  loose: '50-events',
   unsigned: '50-events',
   replay: '50-events',
   crossjob: '50-events',

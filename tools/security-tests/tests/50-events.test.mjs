@@ -47,6 +47,16 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     await user.del(`/api/jobs/${id}`);
   });
 
+  it('tells the engine how long a video the hold pays for (X6, M8)', async (t) => {
+    if (!cfg.fakeModal) return t.skip('no fake Modal: the start call cannot be seen');
+    const id = await freshJob();
+    const call = await startCall(id);
+    assert.ok(call, 'the fake Modal got no start call');
+    const { maxSeconds } = call.payload;
+    assert.ok(Number.isInteger(maxSeconds) && maxSeconds > 0 && maxSeconds <= 5 * 3600, `start_job has no usable maxSeconds (${maxSeconds}): a long video can be made on a small hold`);
+    await user.del(`/api/jobs/${id}`);
+  });
+
   it('refuses an unsigned or wrongly signed event (H1)', async (t) => {
     if (!ready(t)) return;
     const id = await freshJob();
@@ -70,6 +80,10 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     const before = await state(theirs, victim);
     refused(await sendEvent(theirs, null, { body }), 'the same signed event on another job', [400, 401, 403, 409]);
     assert.deepEqual(await state(theirs, victim), before, 'another person was charged or their job changed');
+    // Signed, but saying neither which job nor when: it would fit any job, for ever.
+    const loose = JSON.stringify({ seq: 2, type: 'done', usage: usage(0.2) });
+    refused(await sendEvent(theirs, null, { body: loose }), 'a signed event without jobId and ts', [400, 401, 403]);
+    assert.deepEqual(await state(theirs, victim), before, 'an event without jobId and ts was applied');
     await victim.del(`/api/jobs/${theirs}`);
   });
 

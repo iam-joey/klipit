@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap', 'regrant'];
+export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap', 'regrant', 'nolength', 'loose'];
 
 const TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-matroska': 'mkv' };
 const MAX_BYTES = 4 * 1024 ** 3;
@@ -168,8 +168,8 @@ export async function startMock(options = {}) {
       fail(400, 'bad_input', 'Not JSON.');
     }
     if (!bug('crossjob')) {
-      if (event.jobId !== path) fail(400, 'bad_input', 'That event is for another job.');
-      if (!(Math.abs(now() - event.ts) <= 300)) fail(400, 'bad_input', 'That event is too old.');
+      if (event.jobId !== path && !(bug('loose') && event.jobId === undefined)) fail(400, 'bad_input', 'That event is for another job.');
+      if (!(Math.abs(now() - event.ts) <= 300) && !(bug('loose') && event.ts === undefined)) fail(400, 'bad_input', 'That event is too old.');
     }
     const job = jobs.get(path);
     if (!job) notFound();
@@ -215,7 +215,7 @@ export async function startMock(options = {}) {
     await fetch(modalUrl, {
       method: 'POST',
       headers: { authorization: `Bearer ${modalToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ jobId: job.id, userId: job.userId, source: job.source, options: job.options, r2Prefix: `u/${job.userId}/j/${job.id}/`, callbackUrl: `${base}/internal/jobs/${job.id}/events` }),
+      body: JSON.stringify({ jobId: job.id, userId: job.userId, source: job.source, options: job.options, maxSeconds: bug('nolength') ? undefined : 3600, r2Prefix: `u/${job.userId}/j/${job.id}/`, callbackUrl: `${base}/internal/jobs/${job.id}/events` }),
     }).catch(() => end(job, 'failed'));
   }
 

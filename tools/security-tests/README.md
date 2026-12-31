@@ -59,7 +59,7 @@ SEC_MODAL_TOKEN=local-made-up-modal-token SEC_LOG_FILE=/tmp/api.log node tools/s
 | `20-isolation` | another person cannot read, list, cancel, finish, delete or make clips from your things; random ids; keys under `u/<userId>/`; presigned links short, unchangeable, expiring |
 | `30-uploads` | wrong types and sizes; path tricks in names; scripts and playlists posing as video; bigger than declared; unfinished uploads; YouTube links only, rebuilt |
 | `40-credits` | no job without credits; parallel starts cannot overspend; cancel releases once; per-person job cap |
-| `50-events` | unsigned, wrong, moved to another job, old, repeated, late and nonsense events; never negative; clips delivered are paid for |
+| `50-events` | unsigned, wrong, moved to another job, old, unaddressed, repeated, late and nonsense events; never negative; clips delivered are paid for; the engine is told how long a video was paid for |
 | `60-web` | cross-site requests, form posts, CORS, safety headers, errors that show nothing |
 | `80-delete` | account deletion; no second welcome grant |
 | `90-ratelimit` | password guessing, spraying, spoofed addresses, mail bombing, sign-up floods |

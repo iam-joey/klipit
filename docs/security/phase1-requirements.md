@@ -11,15 +11,16 @@ Numbers marked (default) are proposals; change them in one place (Worker config)
 
 ## 0. Contract changes the coordinator must decide (P0)
 
-The plan is followed everywhere else. These five points leave a hole if built exactly as written.
+The plan is followed everywhere else. These six points leave a hole if built exactly as written.
 
 | # | Hole | Change | Lanes |
 |---|---|---|---|
-| X1 | The HMAC signs only the body, and the body has no job id: an event signed for job A is valid on job B's URL. | Body also carries `jobId` and `ts` (unix seconds). Worker rejects a `jobId` that differs from the URL and a `ts` more than 300 s off. | 2, 3 |
+| X1 | The HMAC signs only the body, and the body has no job id: an event signed for job A is valid on job B's URL. | Body also carries `jobId` and `ts` (unix seconds). Worker **requires both**, rejects a `jobId` that differs from the URL and a `ts` more than 300 s off. | 2, 3 |
 | X2 | `POST /api/jobs` takes an R2 `key` from the browser: anyone who learns a key gets clips of another person's video. | The Worker looks the key up in `uploads` with `user_id = me AND status = 'complete'`; a prefix check is not enough. | 3 |
 | X3 | `failed` releases everything and clips are downloadable from `clip_ready`: cancel (or cause a failure) late and the clips are free. | A job that ends `failed` or cancelled after at least one clip is charged its real usage so far, capped at the hold. No clip delivered: release everything. | 3, C |
 | X4 | Every Modal step would hold bucket-wide R2 keys, AI keys and the HMAC secret while ffmpeg parses a stranger's file. | Steps that parse untrusted media get no secrets: the orchestrator hands them presigned URLs (or R2 temporary credentials scoped to the job's prefix) and posts the events itself. | 2 |
 | X5 | A cookie with `SameSite=Lax` is not sent between `*.pages.dev` and `*.workers.dev`; the tempting fix (`SameSite=None`) opens CSRF. | One custom domain: the site at `https://<domain>`, the Worker routed on `https://<domain>/api/*`. No CORS needed. | 3, 4, C |
+| X6 | Nobody measures the video before the money is decided: the hold comes from what the browser says (or a guess from the file size), and the final charge is at most the balance. A 4-hour video costs us about 2 USD for 100 free credits. | `start_job` also carries `maxSeconds`, the length the hold pays for (with a small margin); `fetch` probes the real length first and stops with `failed` (`too_long_for_credits`) before any speech or AI call. | 2, 3 |
 
 ## 1. Accounts and sessions
 
@@ -190,6 +191,8 @@ The plan is followed everywhere else. These five points leave a hole if built ex
 - **M4 (P0, 3) Holds always end:** `done`, `failed`, cancel, admission failure (Modal refused the start) and the sweeper
   each settle the hold. *Test:* Suite (`40-credits`): cancel frees the hold.
 - **M5 (P0, 3) Charges follow X3.** *Test:* Suite (`50-events`): fail after a clip still charges; fail before does not.
+- **M8 (P0, 2+3) The length that was paid for is the length that is processed** (X6). *Test:* Suite (`50-events`): the start
+  call carries `maxSeconds`; lane 2: a longer fixture fails before transcript.
 - **M6 (P0, 3+C) Kill switches:** `ADMISSION_PAUSED` and a daily global cost cap (default 25 USD) stop new jobs with a clear
   message. *Test:* unit test.
 - **M7 (P1, 3) Payments (later, Dodo).** Standard Webhooks: check `webhook-signature` over
