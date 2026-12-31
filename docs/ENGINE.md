@@ -223,20 +223,14 @@ last line is the result as before and lists every clip, the told ones too. A sec
 `pick` is granted it; entries that do not fit the transcript are dropped) and tells the same clips under the same numbers.
 `render` works from the clip file alone, `picks.json` need not be there yet.
 
-**What Modal must change (`deploy/modal`, not done: until then the told lines are ignored and clips render after `pick`).**
-
-1. `runner.py`, `run_step`: hand each whole stdout line to a callback as it arrives (today it is all read at the end). A line
-   that parses as `{"told": {...}}` is a told clip; the last line stays the result, and `MOST_OUTPUT` still holds for the sum.
-2. `app.py` / `local.py`: `pick` and `pick_big` have to stream those lines back while they run (Modal: a generator function
-   read with `remote_gen`, yielding each told clip and then the result).
-3. `orchestrator.py`: take only `n` from a told line (the step reads a stranger's sound): an integer from 1 to the job's most
-   clips, each once, as `numbers()` checks. Start its `render` at once with a grant of its own (`payload("render", clip=n)`,
-   `render_big` by the video's size as now). Emit `step_started render` (seq 40) with the first of them and each `clip_ready`
-   (seq 1000 + n) as it comes. When `pick` ends, render only the numbers not started, then `step_done render` as now.
-4. A second try of `pick` says the same numbers again: do not start them again.
-5. A cancelled job must stop the pick's generator and the renders already started.
-6. When `pick` fails for good after clips were told (to decide): recommended, let the renders started finish, send their
-   `clip_ready`, then `failed` as now; `docs/security/phase1-requirements.md` X3 already charges and keeps delivered clips.
+**On Modal (`deploy/modal`).** `run_step` passes each told line on as it arrives; `pick` and `pick_big` are generator
+functions read with `remote_gen`, which say their call's id first so that a cancel can stop them. Only `n` is taken from a
+told line: each number starts one `render`, once, also across the second try of `pick`. When `pick` ends, the numbers not
+started are rendered. When `pick` fails for good after renders were started, those finish and are delivered, `spent` runs,
+and the job sends `failed` with the code `partial`: delivered clips stay charged, the rest of the hold is released, no
+final charge. A cancel stops the pick and the renders, then runs `spent`, so the picking counts in the daily caps.
+Accepted: an early clip is charged before the picking's cost is reported, so a cancel then leaves the picking unpaid by
+the user (at most 3 clips).
 
 The API shows `pick` as done once a render has started (`apps/api/src/jobs.ts`, `stepStates`): cosmetic, the API lane's.
 

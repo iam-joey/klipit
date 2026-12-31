@@ -135,8 +135,9 @@ class Running:
             del self.going[key]
         return key, clip, result
 
-    def close(self) -> None:
-        """Stops whatever `next` has not said the end of, and gives it a moment to be gone."""
+    def close(self) -> dict:
+        """Stops whatever `next` has not said the end of, and gives it a moment to be gone. Returns {key: result} for
+        those that did end: what they say they used is not to be lost."""
         for stop, _ in self.going.values():
             try:
                 stop()
@@ -145,7 +146,13 @@ class Running:
         until = time.monotonic() + 5
         for _, thread in self.going.values():
             thread.join(max(0.0, until - time.monotonic()))
+        results = {}
+        while not self.came.empty():
+            key, _, result, _ = self.came.get()
+            if result is not None and key in self.going:
+                results[key] = result
         self.going = {}
+        return results
 
 
 class StepFailed(Exception):
@@ -464,15 +471,18 @@ class Job:
                 self.emit("step_done", "pick", usage=self.told())
                 render([n for n in numbers if n not in payloads])
         except Exception:
-            # What is about to be stopped has had its machine until now.
-            for step, machine, since in going.values():
-                self.unsaid += self.usage_of(step, machine, {"seconds": min(time.monotonic() - since, SIZES[machine].timeout)})
-            running.close()
-            if "pick" in going:
-                self.spent()
+            # A job that is cancelled here stops the picking, the renders still going and the ones still waiting. What
+            # they used is noted: by what they said when they got to say it, else their machines until now.
+            ran = {key: min(time.monotonic() - since, SIZES[machine].timeout) for key, (_, machine, since) in going.items()}
+            ended = running.close()
+            for key, (step, machine, _) in going.items():
+                result = ended.get(key) or {"seconds": ran[key]}
+                self.unsaid += self.usage_of(step, machine, result)
+                # Only now that it is stopped: both write what has been told of. It reaches the daily caps this way.
+                if step == "pick" and not result.get("ok"):
+                    self.spent()
             raise
         finally:
-            # A job that is cancelled here stops the picking, the renders still going and the ones still waiting.
             running.close()
         for n, result in later:
             second = self.again(function, "render", payloads[n], result)

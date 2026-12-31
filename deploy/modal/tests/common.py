@@ -106,6 +106,14 @@ if job["jobId"] == "hog":
     time.sleep(30)
 if job["jobId"] == "slow" or (step == "render" and job["jobId"] == "slow-renders" and payload["clip"] > 1):
     time.sleep(30)
+if step == "pick" and job["jobId"].startswith("early"):
+    for n in (1, 2):
+        print(json.dumps({"told": {"n": n}}), flush=True)
+        time.sleep(0.3)
+    # Goes on picking: the renders are not to wait for it.
+    time.sleep(30 if job["jobId"] == "early-cancel" else 3)
+    if job["jobId"] == "early-dies":
+        sys.exit(3)
 if step == "fetch":
     say({"video": {"duration": 60, "width": 1920, "height": 1080}, "transcriptCached": False, "usage": usage})
 elif step == "pick":
@@ -148,6 +156,7 @@ class InTurn:
 
     def close(self):
         self.backend.closed = True
+        return {}
 
 
 def job(job_id="j1", **more) -> dict:

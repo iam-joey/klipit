@@ -236,7 +236,8 @@ def run_step(
             while told and (end := said.find(b"\n", new)) >= 0:
                 clip = told_clip(bytes(said[line:end]))
                 line = new = end + 1
-                if clip is not None and heard < MOST_TOLD:
+                # One that is being stopped is listened to no more.
+                if clip is not None and heard < MOST_TOLD and not flood.is_set():
                     heard += 1
                     told(clip)
 

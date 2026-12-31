@@ -43,6 +43,8 @@ What a job costs in compute (26 clips of about a minute, renders of 2 cores and 
   result as it finishes. A `.map` cannot be called off (in the SDK, 1.7.1, leaving its loop does not cancel its inputs),
   and a deleted job must stop, so `app.py` uses one `fn.spawn` per clip and `FunctionCall.cancel()` for the ones not
   finished. One function has a hard limit of 4,000 containers.
+- **`pick` as it goes.** It is a generator function (a clip's render starts before the picking ends), and Modal cannot
+  `spawn` one: it is read with `remote_gen`, says its own call id first, and is cancelled by that id. Not tried on real Modal yet.
 - **Caps.** `max_containers` on a function limits it. There is no single cap over all functions in the docs: we set one on
   each step (`deploy/modal/sizes.py`) so that their sum is the global cap. The plan's container limit is the real ceiling.
 - **Sizes.** `@app.function(cpu=..., memory=(request, limit))`. The limit is a hard one: a container over it is killed.
