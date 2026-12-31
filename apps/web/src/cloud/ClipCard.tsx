@@ -1,10 +1,14 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Clip } from "../bridge/cloudApi";
 import { track } from "./analytics";
+import { paths } from "./paths";
+import { useServices } from "./services";
 import { clipLength } from "./words";
 
 /** One clip: the preview and the download. */
-export function ClipCard({ clip, onStale }: { clip: Clip; onStale: () => void }) {
+export function ClipCard({ jobId, clip, onStale }: { jobId: string; clip: Clip; onStale: () => void }) {
+  const { edits } = useServices();
   // Every answer signs the links afresh. The player keeps its first one, or it would start over every 2 seconds.
   const [src, setSrc] = useState(clip.previewUrl);
   const asked = useRef(false);
@@ -21,9 +25,16 @@ export function ClipCard({ clip, onStale }: { clip: Clip; onStale: () => void })
       <h3>{clip.title}</h3>
       <div className="row spread">
         <span className="muted small">{clipLength(clip.seconds)}</span>
-        <a className="btn" href={clip.downloadUrl} download onClick={() => track("clip_downloaded", { clip: clip.n })}>
-          Download
-        </a>
+        <span className="row">
+          {edits ? (
+            <Link className="btn" to={paths.edit(jobId, clip.n)}>
+              Edit
+            </Link>
+          ) : null}
+          <a className="btn" href={clip.downloadUrl} download onClick={() => track("clip_downloaded", { clip: clip.n })}>
+            Download
+          </a>
+        </span>
       </div>
     </li>
   );

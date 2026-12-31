@@ -1,0 +1,100 @@
+import { applyPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
+import { describe, expect, it } from "vitest";
+import { bounds, clock, momentAt, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordsOf } from "./model";
+import { sampleDoc } from "./sample";
+
+const doc = () => sampleDoc("a-clip");
+/** The document with a change made to it, which has to be one the check takes. */
+function after(from: EditDoc, patch: Patch | null): EditDoc {
+  expect(patch).not.toBeNull();
+  const made = applyPatch(from, patch);
+  if (!made.ok) throw new Error(JSON.stringify(made.errors));
+  return made.doc;
+}
+const spans = (from: EditDoc) => parts(from).map((part) => [part.in, part.out]);
+
+describe("the editor's changes to a document", () => {
+  it("cuts a part in two where the player is, without changing the video", () => {
+    const made = after(doc(), split(doc(), 4));
+    expect(spans(made)).toEqual([[10, 14], [14, 19.4], [20.2, 29.8]]);
+    expect(previewClip(made).kept).toEqual(previewClip(doc()).kept);
+  });
+
+  it("leaves the player in the second half, so that deleting right after cutting takes that one", () => {
+    // Rounded to the nearest millisecond this cut would land after the player.
+    const t = 4.0006;
+    const made = after(doc(), split(doc(), t));
+    expect(partAt(made, t).id).toBe("s3");
+    expect(partOf(made, momentAt(doc(), t))!.part.id).toBe("s3");
+    expect(spans(after(made, remove(made, partAt(made, t).id)))).toEqual([[10, 14], [20.2, 29.8]]);
+    // A player that says it is a hair before the cut is still after it.
+    expect(partAt(made, 3.999).id).toBe("s3");
+    expect(partAt(made, 3.9).id).toBe("s1");
+  });
+
+  it("finds the part a moment of the source is in, after other changes", () => {
+    const made = after(doc(), remove(doc(), "s1"));
+    expect(partOf(made, momentAt(doc(), 12))).toMatchObject({ part: { id: "s2" } });
+    expect(partOf(made, momentAt(doc(), 4))).toBeNull();
+  });
+
+  it("does not cut off a sliver", () => {
+    expect(split(doc(), 0.1)).toBeNull();
+    expect(split(doc(), 9.3)).toBeNull();
+  });
+
+  it("takes a part out, but never the last one", () => {
+    const made = after(doc(), remove(doc(), "s1"));
+    expect(spans(made)).toEqual([[20.2, 29.8]]);
+    expect(remove(made, "s2")).toBeNull();
+    expect(remove(doc(), "nothing")).toBeNull();
+  });
+
+  it("takes a part out that an item named", () => {
+    const named = doc();
+    named.effects = { e1: { kind: "shake", from: { src: 12, seg: "s1" }, to: { src: 13, seg: "s1" } } };
+    named.audio = { sfx: { x1: { name: "pop", at: { src: 12, seg: "s1" } } } };
+    const made = after(named, remove(named, "s1"));
+    expect(made.effects!.e1!.from).toEqual({ src: 12 });
+    expect(made.audio!.sfx!.x1!.at).toEqual({ src: 12 });
+  });
+
+  it("moves a start or an end as far as the part next to it, and no further", () => {
+    expect(bounds(doc(), "s1")).toEqual({ low: 0, high: 20.2 });
+    expect(spans(after(doc(), trim(doc(), "s1", "out", 25)))[0]).toEqual([10, 20.2]);
+    expect(spans(after(doc(), trim(doc(), "s2", "in", 0)))[1]).toEqual([19.4, 29.8]);
+    expect(spans(after(doc(), trim(doc(), "s1", "in", 12.3456)))[0]).toEqual([12.346, 19.4]);
+    expect(spans(after(doc(), trim(doc(), "s1", "in", 99)))[0]).toEqual([19.2, 19.4]);
+    expect(trim(doc(), "s1", "out", 19.4)).toBeNull();
+  });
+
+  it("changes what a word says, takes it out of the captions, and puts it back", () => {
+    const changed = after(doc(), setWord(doc(), "w1", "  Many "));
+    expect(changed.captions.words.w1).toMatchObject({ text: "Most", show: "Many" });
+    const hidden = after(changed, setWord(changed, "w1", ""));
+    expect(hidden.captions.words.w1!.hidden).toBe(true);
+    const back = after(hidden, setWord(hidden, "w1", "Most"));
+    expect(back.captions.words.w1).toEqual(doc().captions.words.w1);
+    expect(setWord(doc(), "w1", "Most")).toBeNull();
+    expect(setWord(doc(), "gone", "x")).toBeNull();
+  });
+
+  it("sets the title, a line for each line, and an empty box is no title", () => {
+    expect(after(doc(), setTitle(doc(), "One\n\n Two words ")).title).toEqual({ lines: ["One", "Two words"], highlight: [1] });
+    expect(after(doc(), setTitle(doc(), "Alone")).title!.highlight).toEqual([]);
+    const none = after(doc(), setTitle(doc(), "  "));
+    expect(none.title).toBeUndefined();
+    expect(previewClip(none).recipe!.title).toEqual({ mode: "off" });
+    expect(setTitle(doc(), "Start before you are ready")).toBeNull();
+  });
+
+  it("lists the words of each part", () => {
+    const [first, second] = parts(doc());
+    expect(wordsOf(doc(), first!)[0]![1].text).toBe("Most");
+    expect(wordsOf(doc(), second!)[0]![1].text).toBe("Do");
+  });
+
+  it("writes times as a player does", () => {
+    expect([clock(0), clock(7.34), clock(61.25), clock(-1)]).toEqual(["0:00.0", "0:07.3", "1:01.3", "0:00.0"]);
+  });
+});

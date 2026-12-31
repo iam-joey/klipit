@@ -594,6 +594,66 @@ fn stalled(child: &mut Child, command: &Command, quiet: Duration, group: bool) -
     )
 }
 
+/// The longest filter graph given to ffmpeg on its command line: Linux takes 128 KiB for one argument.
+const GRAPH_MOST: usize = 64 * 1024;
+
+/// ffmpeg's arguments as they are to be given to it, and the graph file they name when the graph is in one. The file goes when this does, so keep it
+/// until ffmpeg has finished.
+pub(crate) struct Fitted {
+    pub(crate) args: Vec<String>,
+    folders: Vec<PathBuf>,
+}
+
+impl Drop for Fitted {
+    fn drop(&mut self) {
+        for folder in &self.folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// A folder in the temporary folder that is this user's alone and has a name nobody can guess. ffmpeg does what a graph file says (it can read files), so
+/// no other user of the machine may put one in its way or change it.
+fn private_folder() -> Result<PathBuf> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|error| anyhow::anyhow!("no random bytes: {error}"))?;
+    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let folder = std::env::temp_dir().join(format!("clipkit-graph-{name}"));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut make = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(&folder).with_context(|| format!("making {}", folder.display()))?;
+    Ok(folder)
+}
+
+/// Writes a file that was not there before, for this user alone.
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    how.open(file)?.write_all(text.as_bytes())
+}
+
+/// `args` for ffmpeg, with a filter graph too long for a command line (a clip of very many cuts) written to a file and read from it (`-/filter_complex`,
+/// ffmpeg 7.0 and later).
+pub(crate) fn fit_graph<S: AsRef<str>>(args: &[S]) -> Result<Fitted> {
+    let mut fitted = Fitted { args: args.iter().map(|arg| arg.as_ref().to_string()).collect(), folders: Vec::new() };
+    for at in 1..fitted.args.len() {
+        if fitted.args[at - 1] != "-filter_complex" || fitted.args[at].len() <= GRAPH_MOST {
+            continue;
+        }
+        let folder = private_folder()?;
+        fitted.folders.push(folder.clone());
+        let file = folder.join("graph");
+        write_private(&file, &fitted.args[at]).with_context(|| format!("writing {}", file.display()))?;
+        fitted.args[at - 1] = "-/filter_complex".into();
+        fitted.args[at] = file.display().to_string();
+    }
+    Ok(fitted)
+}
+
 /// An empty folder for one test.
 #[cfg(test)]
 pub(crate) fn scratch(name: &str) -> PathBuf {
@@ -1035,5 +1095,42 @@ mod tests {
                 && !log.contains("a transcript line"),
             "{log}"
         );
+    }
+
+    #[test]
+    fn a_filter_graph_too_long_for_a_command_line_is_read_from_a_file_that_goes_afterwards() {
+        let short = fit_graph(&["-i", "a.mp4", "-filter_complex", "null[out]"]).unwrap();
+        assert_eq!(short.args, ["-i", "a.mp4", "-filter_complex", "null[out]"]);
+        // Longer than Linux takes for one argument (131,072 bytes). The spaces make it long without making it slow to run.
+        let graph = format!("color=c=black:s=16x16:d=0.1,{}null[out]", " ".repeat(200_000));
+        let fitted = fit_graph(&["-filter_complex", &graph, "-map", "[out]", "-f", "null", "-"]).unwrap();
+        assert_eq!(fitted.args[0], "-/filter_complex");
+        assert!(fitted.args.iter().all(|arg| arg.len() < 4096), "{:?}", fitted.args[1].len());
+        let file = PathBuf::from(&fitted.args[1]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), graph);
+        // ffmpeg takes it from there.
+        if let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") {
+            let mut command = Command::new(ffmpeg);
+            command.args(["-v", "error", "-nostdin"]).args(&fitted.args);
+            let done = run(&mut command, None, Duration::from_secs(60)).unwrap();
+            assert!(done.success, "{}", done.stderr);
+        }
+        drop(fitted);
+        assert!(!file.exists() && !file.parent().unwrap().exists());
+    }
+
+    /// SECURITY-REVIEW-editor.md L3: ffmpeg obeys what is in this file, so it is ours alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_graph_file_is_readable_and_writable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let graph = format!("color=c=black:s=16x16:d=0.1,{}null[out]", " ".repeat(200_000));
+        let fitted = fit_graph(&["-filter_complex", &graph]).unwrap();
+        let mode = std::fs::metadata(&fitted.args[1]).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+        // Its folder too, and another graph has another name.
+        let folder = Path::new(&fitted.args[1]).parent().unwrap();
+        assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o077, 0);
+        assert_ne!(fit_graph(&["-filter_complex", &graph]).unwrap().args[1], fitted.args[1]);
     }
 }
