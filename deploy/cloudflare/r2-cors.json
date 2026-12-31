@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "site",
+      "allowed": { "origins": ["https://${DOMAIN}"], "methods": ["PUT", "GET", "HEAD"], "headers": ["content-type"] },
+      "exposeHeaders": ["ETag"],
+      "maxAgeSeconds": 3600
+    }
+  ]
+}

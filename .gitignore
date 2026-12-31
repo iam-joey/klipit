@@ -14,3 +14,6 @@ music-test/
 *.private.m4a
 apps/web/test-results/
 apps/web/playwright-report/
+# deploy/cloudflare: each environment's settings and secrets, and the rendered configs
+deploy/cloudflare/env/
+deploy/cloudflare/.generated/

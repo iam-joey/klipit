@@ -1,0 +1,21 @@
+{
+  "name": "@clipkit/backup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daily encrypted copy of Clipkit Cloud's database into its own bucket.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "drill": "node drill.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "age-encryption": "^0.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "typescript": "~5.9"
+  }
+}

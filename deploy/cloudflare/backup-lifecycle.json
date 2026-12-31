@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {
+      "id": "abandoned-uploads",
+      "enabled": true,
+      "conditions": { "prefix": "" },
+      "abortMultipartUploadsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+    },
+    {
+      "id": "thirty-days",
+      "enabled": true,
+      "conditions": { "prefix": "d1/" },
+      "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 2592000 } }
+    }
+  ]
+}
