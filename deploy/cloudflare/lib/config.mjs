@@ -1,0 +1,146 @@
+// The settings of one environment: env/<environment>.env, what is missing from it, the names of its resources and the
+// files rendered from the templates. Values in the process environment win over the file.
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const ROOT = resolve(HERE, '../..');
+export const ENVIRONMENTS = ['staging', 'production'];
+
+export function names(environment) {
+  const end = environment === 'production' ? '' : `-${environment}`;
+  return {
+    API_WORKER: `clipkit-api${end}`,
+    D1_NAME: `clipkit${end}`,
+    FILES_BUCKET: `clipkit-files${end}`,
+    QUEUE: `clipkit-admit${end}`,
+    PAGES_PROJECT: `clipkit-web${end}`,
+  };
+}
+
+const REQUIRED = [
+  'CLOUDFLARE_ACCOUNT_ID',
+  'CLOUDFLARE_API_TOKEN',
+  'DOMAIN',
+  'ZONE_NAME',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'TURNSTILE_SITEKEY',
+  'TURNSTILE_SECRET_KEY',
+  'RESEND_API_KEY',
+  'MAIL_FROM',
+];
+export const GENERATED = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'];
+/** The API Worker's secrets. */
+export const API_SECRETS = [
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'MODAL_START_TOKEN',
+  'ENGINE_EVENTS_SECRET',
+  'ENGINE_EVENTS_SECRET_PREVIOUS',
+  'SIGNUP_HASH_SECRET',
+  'TURNSTILE_SECRET_KEY',
+  'RESEND_API_KEY',
+  'ADMIN_SECRET',
+];
+const DEFAULTS = {
+  SIGNUPS: 'invite',
+  SIGNUP_CREDITS: '100',
+  CREDIT_MARGIN: '3',
+  DAILY_COST_CAP_USD: '100',
+  MAX_RUNNING_GLOBAL: '200',
+};
+
+export function parseEnv(text) {
+  const values = {};
+  for (const line of text.split(/\r?\n/)) {
+    const found = /^\s*([A-Z0-9_]+)\s*=(.*)$/.exec(line);
+    if (!found) continue;
+    values[found[1]] = found[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+  }
+  return values;
+}
+
+/** `[environment] [--apply] [--settings f] ...flags` */
+export function arguments_(argv) {
+  const [environment, ...rest] = argv;
+  if (!ENVIRONMENTS.includes(environment)) throw new Error(`say which environment: ${ENVIRONMENTS.join(' or ')}`);
+  const options = { environment, apply: false, envFile: join(HERE, 'env', `${environment}.env`), skipModal: false, allowDirty: false };
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--apply') options.apply = true;
+    else if (rest[i] === '--skip-modal') options.skipModal = true;
+    else if (rest[i] === '--allow-dirty') options.allowDirty = true;
+    else if (rest[i] === '--settings' && rest[i + 1]) options.envFile = resolve(rest[++i]);
+    else throw new Error(`unknown argument ${rest[i]}`);
+  }
+  return options;
+}
+
+export function load(envFile, processEnv = process.env) {
+  const file = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
+  const keys = new Set(Object.keys(parseEnv(readFileSync(join(HERE, 'env.example'), 'utf8'))).concat('ENGINE_EVENTS_SECRET_PREVIOUS', Object.keys(file)));
+  const values = {};
+  for (const key of keys) values[key] = processEnv[key] || file[key] || DEFAULTS[key] || '';
+  return values;
+}
+
+/** What still has to be filled in (`missing`) and what is filled in wrongly (`problems`). `have`: secrets already on the Worker. */
+export function check(values, have = []) {
+  const missing = REQUIRED.filter((key) => !values[key] && !have.includes(key));
+  const problems = [];
+  const bad = (key, test, why) => values[key] && !test(values[key]) && problems.push(`${key} ${why}`);
+  bad('CLOUDFLARE_ACCOUNT_ID', (v) => /^[0-9a-f]{32}$/.test(v), 'is 32 hex characters');
+  bad('DOMAIN', (v) => /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(v), 'is a host name only, such as app.example.com');
+  bad('ZONE_NAME', (v) => values.DOMAIN === v || values.DOMAIN.endsWith(`.${v}`), 'is the zone DOMAIN belongs to');
+  bad('SIGNUPS', (v) => ['invite', 'open', 'closed'].includes(v), 'is invite, open or closed');
+  bad('TURNSTILE_SECRET_KEY', (v) => !/^[123]x0{20}/.test(v), "is one of Cloudflare's test secrets, which check nothing");
+  bad('TURNSTILE_SITEKEY', (v) => !/^[123]x0{20}/.test(v), "is one of Cloudflare's test keys");
+  bad('MAIL_FROM', (v) => v.includes('@') && !v.includes('@example.com'), 'needs a sender on your own verified domain');
+  bad('MODAL_START_URL', (v) => v.startsWith('https://'), 'must be https');
+  bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
+  for (const key of [...GENERATED, 'ENGINE_EVENTS_SECRET_PREVIOUS']) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
+  for (const key of ['SIGNUP_CREDITS', 'CREDIT_MARGIN', 'DAILY_COST_CAP_USD', 'MAX_RUNNING_GLOBAL']) bad(key, (v) => Number(v) >= 0, 'is a number');
+  return { missing, problems };
+}
+
+export const newSecret = () => randomBytes(32).toString('hex');
+
+/** Writes values into the env file, keeping everything else in it; the file is readable by its owner only. */
+export function save(envFile, updates) {
+  mkdirSync(dirname(envFile), { recursive: true });
+  let text = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
+  for (const [key, value] of Object.entries(updates)) {
+    const line = new RegExp(`^\\s*${key}\\s*=.*$`, 'm');
+    if (line.test(text)) text = text.replace(line, () => `${key}=${value}`);
+    else text += `${text && !text.endsWith('\n') ? '\n' : ''}${key}=${value}\n`;
+  }
+  writeFileSync(envFile, text, { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+}
+
+/** Fills `${NAME}`. A value that is not there shows as `<missing:NAME>` (dry runs); one that would break the file is refused. */
+export function render(template, vars) {
+  return template.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+    if (!(name in vars)) return `<missing:${name}>`;
+    const value = String(vars[name]);
+    if (/["\\\n\r]/.test(value)) {
+      // A sender such as `Clipkit <a@b>` is fine; quotes and backslashes are not.
+      throw new Error(`${name} may not contain quotes, backslashes or new lines`);
+    }
+    return value;
+  });
+}
+
+/** Renders every template into .generated/<environment>/ and gives that folder. */
+export function renderAll(environment, values, extra = {}) {
+  const folder = join(HERE, '.generated', environment);
+  mkdirSync(folder, { recursive: true });
+  const vars = { ...names(environment), ...extra };
+  for (const [key, value] of Object.entries(values)) if (value || ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS'].includes(key)) vars[key] ??= value;
+  for (const file of ['wrangler.api.toml', 'r2-cors.json', 'r2-lifecycle.json']) {
+    writeFileSync(join(folder, file), render(readFileSync(join(HERE, file), 'utf8'), vars));
+  }
+  return folder;
+}
