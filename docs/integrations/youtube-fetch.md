@@ -172,3 +172,33 @@ Run at least 20 varied links several times a day for a few days; one good run pr
 Result on 2027-01-01 from a home connection, two short videos: 2 of 2 without a proxy; 2 of 2 with `--section` through a
 local test proxy with a password, whose log showed the page, sound and ffmpeg's picture requests all going through it,
 one session per video. That proves the wiring, not that any paid proxy gets past YouTube.
+
+## Website messages (for lane 4)
+
+One title, one or two sentences, one main button. "No credits were used" is true for all of these when they happen at
+`fetch`, before any clip is delivered. The API's table (`apps/api/src/jobs.ts`, `FAILURES`) holds `[message, fix]`;
+these can replace its lines.
+
+| Case | Code | Message | Fix (next step) | Button |
+|---|---|---|---|---|
+| Bot check | `blocked` | YouTube would not let us fetch this video. | This happens to some links, not because of anything you did. Upload the video file instead. No credits were used. | Upload file |
+| Private | `private` | This video is private or for members only. | Make it public or unlisted, or upload the file. | Upload file |
+| Age limit | `age_restricted` | This video has an age limit, so we cannot fetch it. | Upload the file instead. | Upload file |
+| Too long | `too_long` | This video is too long. | We take videos up to 4 hours. Use a shorter video, or upload a part of it. | Upload file |
+| Country block | `geo_blocked` | This video is blocked where we fetch from. | Upload the file instead. | Upload file |
+| Unavailable | `not_found` | We could not find this video. | It may be deleted, or the link may be mistyped. Check it, or upload the file. | Change link |
+| Rate limit | `busy` | YouTube is slowing our downloads right now. | Try again in a while, or upload the file to start now. | Upload file |
+| Our proxy failed | `service_down` | Fetching from YouTube is not working right now. | Try again in a few minutes, or upload the file. | Try again |
+| Live | `live_stream` | This stream is still live. | Paste the link again after it has ended. | Change link |
+| Stopped part-way | `interrupted` | The download stopped part-way. | Try again. If it keeps happening, upload the file. | Try again |
+
+Next to the link box, before anyone pastes:
+
+- Under the box: "YouTube links work most of the time. If you have the file, uploading it is the surest way."
+- A required checkbox: "This is my video, or I have permission to clip it."
+
+The first line promises "most of the time": use it only once the probe shows that. Until then: "YouTube links sometimes
+fail. If you have the file, upload it."
+
+The 4-hour limit above is the engine step's (`crates/step`), which reports it as `not_a_video` today; it should use
+`too_long`.
