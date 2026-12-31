@@ -121,7 +121,8 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
     code = problem.code;
     response = problem.response();
   }
-  const out = new Response(response.body, withCors(response, request, env, url));
+  const allowed = withCors(response, request, env, url);
+  const out = new Response(allowed.body, allowed);
   out.headers.set("x-request-id", requestId);
   console.log(JSON.stringify({ msg: "request", requestId, method: request.method, route, status: out.status, ms: Date.now() - began, code }));
   return out;
