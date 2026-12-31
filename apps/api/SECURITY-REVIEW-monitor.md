@@ -63,3 +63,41 @@ was sent to a real service; how Cloudflare itself logs was not tried.
   a late event is counted for cost and answered `cancel`. Alert claims are one statement, so runs side by side send once.
 - Alert and summary emails: counts, money and our own failure codes; the engine's codes are mapped to a fixed list.
 - Migration 0004: a new table and two indexes; the number is free on all branches.
+
+## Re-check of 0107dff (2027-01-01)
+
+**Merge gate: PASS.** M1 and L1-L8 are fixed, B1 is done. No critical, high or medium is open; 1 new low (missed the
+first time, not made by the fixes).
+
+Run against 0107dff: API tests 159 of 159 (the 10 in `test/review/monitor.test.ts` unchanged), `npm run check`, the deploy
+and admin tests (13), and `tools/security-tests` against `wrangler dev` (all passed; 1 skip, the no-test-hooks check that
+is for a deployed address). Cloudflare's own logging was not tried.
+
+| Finding | State |
+|---|---|
+| M1 invocation logs in production | Fixed: the block is in the deploy template, and `golive.test.mjs` compares it |
+| L1 scrubbing | Fixed: frames only from after the message, brackets and apostrophes in file names, secrets replaced before the cut |
+| L2 raw cron and queue errors | Fixed: a new error with the scrubbed words is thrown |
+| L3 health under a burst | Fixed: the look itself is shared, and finished even if the first asker leaves |
+| L4 detail with D1 down | Fixed, see below |
+| L5 one person and the engine alert | Fixed: 3 different videos from 2 people or more, within 15 minutes |
+| L6 repeated emails | Fixed: the key is the window's; Resend's 409 counts as sent |
+| L7 `no_picks` | Fixed: once an account |
+| L8 stuck job that just spoke | Fixed: the time condition is in the update; only jobs really ended are counted |
+| B1 merge with `main` | Done: the audit rows on a refused secret and `/internal/admin/:action` are kept |
+
+**With D1 down, the detail opens on secret and address list, without counting tries: accepted.** It gives read-only counts,
+no admin action or metrics; the secret is at least 32 characters (setup makes 64 random hex); the address list still
+holds; and while D1 counts, a locked-out address stays locked out. It also opens this way if only D1 writes fail. A wrong
+secret on this path leaves no log line: a `console.warn` would be worth adding.
+
+### New, low
+
+- **N1. The address pattern in `scrub` can take seconds.** `src/scrub.ts`, the `[email]` pattern: both parts may hold `@`
+  and have no length limit, so 2,000 characters of `a@a@a@` take 3.6 s of CPU here. No route was found by which a
+  stranger's text reaches an error message in that shape. Fix: `{1,64}` for the part before the `@`, `{1,255}` after.
+
+### Noted
+
+- The engine alert now needs two people: with a single tester an engine that only fails probes raises nothing (the address
+  check still looks every 15 minutes). Two accounts and three videos the engine chokes on can still raise it.
