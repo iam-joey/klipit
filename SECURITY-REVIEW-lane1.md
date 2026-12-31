@@ -99,3 +99,77 @@ Two new tests in `security_lane1.rs` fail until fixed (`m2_...`, `l7_...`).
   full figure (`docs/integrations/openrouter.md`).
 - `carry.rs` uploads the usage files only when the step returns. A step that is killed (memory, time limit) loses its log,
   so each new try counts from the earlier total.
+
+## Re-check 2: 400e826 and 9c39236 (2027-01-01)
+
+**Merge gate: not passed. M3 and M4 are open.** M2 is fixed; the two new mediums are older than these commits and were
+missed by the earlier checks. No critical or high.
+
+`security_lane1`: 5 pass; the 3 new tests (`m3_`, `m4_`, `l8_`) fail until fixed. Engine unit tests: 1509 pass, 6 ignored.
+Nothing was sent to a real service.
+
+| Finding | State |
+|---|---|
+| M1 spend ceiling per job | **Not fully:** see M3 (proofreading is counted apart) |
+| M2 waiting for ever near the ceiling | Fixed: money in whole millionths, requests in flight counted, 15 min limit on a monotonic clock, ends on stop |
+| L1-L4, L6 | Fixed, as in the first re-check |
+| L5 title and channel marked off | Fixed, gaming too (but see L8 on the block itself) |
+| L7 amounts that are not money | Fixed: NaN, inf, negative and unreadable ceilings give the server's $3, on a Mac too; bad costs are repriced or counted at the most |
+
+### Medium
+
+#### M3. Proofreading has a ceiling of its own
+- Where: `speech/proofread.rs:265-267` starts plain `scope.spawn` threads, which do not take on the job
+  (`credits::enter_as`, as `parallel.rs`, `picks/run.rs` and `speech/groq.rs` do).
+- What happens: the runner sets a job for every run (`runner.rs:1008`). Proofreading is then kept under "no job": its
+  account does not see the job's spending, and picking does not see its spending, so each may spend the whole ceiling.
+- Fix: carry `credits::current()` into the threads, or use `parallel::map_parallel`.
+- Test: `m3_what_proofreading_spends_counts_against_the_jobs_ceiling` ($1.80 under a ceiling of $1).
+
+#### M4. The worst-price note of an answered request can stay in the log for ever
+- Where: `picks/usage.rs`, `keep`: the note is found with `one == noted`. `serde_json` is built without `float_roundtrip`,
+  so `cost_usd` read back from `pick-usage.json` can differ in the last digit and nothing matches.
+- What happens: in the test, 36 of 200 answered requests stayed, each also counted at its worst price ($1.60 each for a
+  model with no known price). Later steps and tries read this log, so a job is refused after spending far less than the
+  ceiling, and the cost shown is too high. It errs on the side of refusing: no money is lost.
+- Fix: give each note an id and remove by that (or compare without the cost).
+- Test: `m4_the_log_keeps_one_entry_for_one_request`.
+
+### Low
+
+- **L8.** `model/untrusted.rs`, `block`: only the lower-case `from_the_video` is replaced, so `</From_The_Video>` in a
+  title or in speech stays and reads as the end of the block. A soft hyphen or joiner inside the word also gets past. A
+  model may then take what follows as instructions; replies are still held to the schema and there are no tools. Fix:
+  replace without regard to case, after removing unseen characters and U+00AD, U+200C, U+200D from a copy used to find the
+  tag (or break every `<` before `/?from`). Test `l8_...`.
+
+### Tried and held, or noted only
+
+- A process that dies mid-request: nothing stays "on the way" (that count is in memory); the log keeps the worst price, so
+  the next try counts it as spent. A panic or a dropped hold does the same.
+- Requests side by side, one account: no way found past the ceiling beyond the one request sent alone, as documented.
+- Two processes on the same video folder at once do not share an account or the log's lock. No path does this today as far
+  as read; lane 2 must keep one running step a job.
+- A request to a slow service that is turned away and tried again can take longer than the 15 minutes (3 tries of up to 600
+  s); a second request waiting for room would then fail the job though the first would have finished. Fails closed.
+
+## Re-check 3: 191d3d0 (2027-01-01)
+
+**Merge gate: passed.** M3, M4 and L8 are fixed; no critical, high or medium is open.
+
+All 8 `security_lane1` tests pass, and the engine's `picks`, `model`, `speech`, `gaming`, `post` and `credits` unit tests
+(542, 3 ignored). Extra probes (not kept) used stand-ins and listeners on this computer only.
+
+| Finding | State |
+|---|---|
+| M1, M3 one ceiling a job | Fixed. A meter takes the job of the thread that makes it, so any thread asking through it counts there. Every engine thread that asks a model was looked at: `parallel`, `picks/run.rs`, `speech/groq.rs`, `gaming/blind.rs` and `gaming/standalone.rs` carry the job, `proofread` now uses `map_parallel`. No rayon or async tasks; no other crate here asks a model |
+| M4 note left in the log | Fixed: removed by an id of its own (process, time, count). 400 requests from 8 threads left none |
+| Settling | Success, error, time-out (counted as 8,000 written tokens) and panic (the same, then the panic goes on) all settle; a note that cannot be written sends nothing and spends nothing; a process that dies leaves the worst price counted |
+| L8 closing the block | Fixed: every `<` in video text, and five look-alikes, becomes `(`, so capitals, spaces, line breaks and unseen characters do not help. The engine's own `<< CLIP ENDS HERE` mark is kept and cannot be built into a tag |
+
+### Noted, not blocking
+
+- Other look-alikes (`‹`, `˂`) and `&lt;` pass as they are. They are not the tag; replies stay held to the schema, no tools.
+- A connection that closes after the request was taken, with no reply, reads as "no internet" and is counted as $0 though
+  the service may bill it. Not in a stranger's hands.
+- For lane 2: a thread added later that asks a model must be given the job (`credits::enter_as`) if it also makes the meter.
