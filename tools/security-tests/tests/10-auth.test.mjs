@@ -13,6 +13,7 @@ const PROTECTED = [
   ['GET', '/api/jobs/AAAAAAAAAAAAAAAAAAAAAA'],
   ['DELETE', '/api/jobs/AAAAAAAAAAAAAAAAAAAAAA'],
   ['POST', '/api/uploads'],
+  ['GET', '/api/uploads/AAAAAAAAAAAAAAAAAAAAAA'],
   ['POST', '/api/uploads/AAAAAAAAAAAAAAAAAAAAAA/complete'],
   ['DELETE', '/api/uploads/AAAAAAAAAAAAAAAAAAAAAA'],
 ];
@@ -45,21 +46,38 @@ describe('sign-up, verification and passwords (A2, A8, A9, A11)', () => {
     client.email = newEmail();
     client.password = newPassword();
     accepted(await client.signup(), 'sign-up');
+    // Signing in before the address is confirmed answers like a wrong password: there is no session to do anything with.
     const early = await client.signin();
-    if (early.ok) {
-      const credits = await client.get('/api/credits');
-      if (credits.ok) assert.equal(credits.body.balance, 0, 'credits before the email is verified');
-      refused(await client.post('/api/uploads', { name: 'a.mp4', type: 'video/mp4', size: 100 }), 'an upload before verifying');
-      refused(await client.post('/api/jobs', client.jobRequest({ type: 'youtube', url: 'https://youtu.be/dQw4w9WgXcQ' })), 'a job before verifying');
-    }
+    const wrong = await client.signin(client.email, newPassword());
+    refused(early, 'sign-in before verifying', [401]);
+    assert.deepEqual([early.status, early.body?.code, early.body?.message], [wrong.status, wrong.body?.code, wrong.body?.message], 'an unverified account must look like a wrong password');
+    assert.equal(client.cookie, '', 'a session before the email is verified');
     const token = await client.mailToken('verify');
-    accepted(await client.post('/api/auth/verify', { token }), 'verify');
-    client.cookie = '';
+    const confirm = { token, password: client.password };
+    accepted(await client.post('/api/auth/verify', confirm), 'verify');
     accepted(await client.signin(), 'sign-in after verifying');
     const first = (await client.credits()).balance;
-    const again = await client.post('/api/auth/verify', { token });
+    const again = await client.post('/api/auth/verify', confirm);
     assert.ok(again.status < 500, 'a used token must not crash');
     assert.equal((await client.credits()).balance, first, 'using the verify token twice must not grant twice');
+  });
+
+  it('cannot be set up in advance by a stranger who knows your address (A14)', async () => {
+    const stranger = new Client();
+    stranger.email = newEmail('owner');
+    stranger.password = newPassword();
+    accepted(await stranger.signup(), 'the stranger signs up with someone else\'s address');
+    // The owner of the address opens the link: it must not confirm the stranger's password.
+    const token = await stranger.mailToken('verify');
+    for (const password of [undefined, newPassword()]) refused(await new Client().post('/api/auth/verify', { token, password }), `verify with ${password ? 'a password nobody chose' : 'the link alone'}`);
+    refused(await stranger.signin(), 'the stranger signing in', [401]);
+    const owner = new Client();
+    owner.email = stranger.email;
+    owner.password = newPassword();
+    accepted(await owner.signup(), 'the owner signs up');
+    accepted(await owner.verify(), 'the owner confirms');
+    accepted(await owner.signin(), 'the owner signs in');
+    refused(await stranger.signin(), 'the stranger\'s password afterwards', [401]);
   });
 
   it('keeps who has an account to itself (A7)', async () => {

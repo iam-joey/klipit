@@ -9,6 +9,7 @@ node tools/security-tests/run.mjs 20 50        # only the files whose names cont
 node tools/security-tests/run.mjs --mock       # against the built-in mock
 node tools/security-tests/run.mjs --self-test  # proves the suite: a good mock passes, each planted hole is caught
 node tools/security-tests/scan-secrets.mjs     # keys in tracked files; pass a folder to scan a build
+node tools/security-tests/audit-rust.mjs <advisory-db clone> [Cargo.lock]   # Rust advisories without cargo-audit
 ```
 
 Exit code 0 means everything passed. A missing setting **fails** a test instead of skipping it (`SEC_ALLOW_SKIPS=1` to
@@ -21,22 +22,22 @@ Turnstile token, `X-Test-Client-IP`). The suite stands in for Modal on port 8799
 
 ```
 TEST_HOOKS=1
+APP_URL=http://127.0.0.1:8787
 MODAL_START_URL=http://127.0.0.1:8799/start_job
-MODAL_START_TOKEN=local-made-up-modal-token
+MODAL_START_TOKEN=local-made-up-modal-token-000000000000
 ENGINE_EVENTS_SECRET=local-made-up-events-secret-0123456789
-TURNSTILE_SECRET_KEY=local-made-up
+SIGNUP_HASH_SECRET=local-made-up-signup-hash-secret-000000
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key
-APP_URL=http://127.0.0.1:8787
-TURNSTILE_ON_FORGOT=1
-CHARGE_DELIVERED_ON_FAILURE=1
+MAX_RUNNING_GLOBAL=1000         # the suite's fake engine never finishes a job
 DAILY_COST_CAP_USD=100000       # the event tests report made-up costs; the real cap would pause admission
 ```
 
 ```
 cd apps/api && npx wrangler d1 migrations apply clipkit --local && (npx wrangler dev > /tmp/api.log 2>&1 &) && cd ../..
 SEC_API_DIR=$PWD/apps/api SEC_EVENTS_SECRET=local-made-up-events-secret-0123456789 \
-SEC_MODAL_TOKEN=local-made-up-modal-token SEC_LOG_FILE=/tmp/api.log node tools/security-tests/run.mjs
+SEC_MODAL_TOKEN=local-made-up-modal-token-000000000000 SEC_LOG_FILE=/tmp/api.log node tools/security-tests/run.mjs
 ```
 
 | Setting | Default | What |
@@ -62,14 +63,14 @@ Run it on a database you can throw away (`rm -rf apps/api/.wrangler`, then apply
 
 | File | Checks |
 |---|---|
-| `10-auth` | no access without a session; password length; Turnstile; no credits before verify; verify and reset tokens work once; cookie flags; sign-out and reset end sessions; no account enumeration |
+| `10-auth` | no access without a session; password length; Turnstile; no session or credits before verify; a stranger cannot set up your account; verify and reset tokens work once; cookie flags; sign-out and reset end sessions; no account enumeration |
 | `20-isolation` | another person cannot read, list, cancel, finish, delete or make clips from your things; random ids; keys under `u/<userId>/`; presigned links short, unchangeable, expiring |
 | `30-uploads` | wrong types and sizes; path tricks in names; scripts and playlists posing as video; bigger than declared; unfinished uploads; YouTube links only, rebuilt |
 | `40-credits` | no job without credits; parallel starts cannot overspend; cancel releases once; per-person job cap |
 | `50-events` | unsigned, wrong, moved to another job, old, unaddressed, repeated, late and nonsense events; never negative; clips delivered are paid for; the engine is told how long a video was paid for |
 | `60-web` | cross-site requests, form posts, CORS, safety headers, errors that show nothing |
 | `80-delete` | account deletion; no second welcome grant |
-| `90-ratelimit` | password guessing, spraying, spoofed addresses, mail bombing, sign-up floods |
+| `90-ratelimit` | the bot check after three wrong passwords, password guessing, spraying, spoofed addresses, mail bombing, sign-up floods |
 | `95-logs` | nothing secret in the log; no test hooks outside development |
 
 Not covered here (lanes test them themselves): ffprobe checks and the engine sandbox (U4, E1-E6), prompt injection

@@ -80,16 +80,19 @@ For a later test of the deployed site's raw capacity from many places, use k6.
 - With a small `--time-scale`, HTTP time does not shrink, so it is counted as if 1/scale longer. Use 0.2 or 1 for the
   final numbers.
 
-## Measured 2026-12-31 against `apps/api` (commit 4df1313) in `wrangler dev`
+## Measured 2026-12-31 against `apps/api` in `wrangler dev`
 
 100 people, 10 clips each, 300 pretend containers, `--time-scale 0.2`, on the Mac mini:
 
-| `MAX_RUNNING_GLOBAL` | done | all clips p50 / p95 / max | result |
-|---|---|---|---|
-| 10 (the default then) | 90 of 100, 10 gave up after 30 min | 976 / 1767 / 1780 s | FAIL |
-| 200 | 100 of 100, 1,000 clips downloaded | 333 / 373 / 382 s | PASS |
+| API commit | `MAX_RUNNING_GLOBAL` | done | all clips p50 / p95 / max | result |
+|---|---|---|---|---|
+| 4df1313 | 10 (the default) | 90 of 100, 10 gave up after 30 min | 976 / 1767 / 1780 s | FAIL |
+| 4df1313 | 200 | 100 of 100, 1,000 clips downloaded | 333 / 373 / 382 s | PASS |
+| 42e175f | 200 | 100 of 100, 1,000 clips downloaded | 318 / 375 / 384 s | PASS |
 
-So the global limit must be at least the number of people expected at once. The pretend engine's step times are guesses.
+So the global limit must be at least the number of people expected at once. The default was still 10 at 42e175f, and so
+was `DAILY_COST_CAP_USD=25`, which at about 0.30 USD a job stops new jobs after some 80 a day. Both runs that pass raised
+the cap. The pretend engine's step times are guesses.
 
 ## Capacity, by the numbers above
 

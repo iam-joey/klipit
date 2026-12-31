@@ -108,8 +108,7 @@ async function account() {
   client.email = newEmail('load');
   client.password = newPassword();
   await expect('sign up', () => client.signup());
-  const token = await client.mailToken('verify');
-  await expect('verify', () => client.post('/api/auth/verify', { token }));
+  await expect('verify', () => client.verify());
   client.cookie = '';
   await expect('sign in', () => client.signin());
   await expect('set credits', () => client.post('/__test/credits', { email: client.email, balance: Number(args.credits) }));

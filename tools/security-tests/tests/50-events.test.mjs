@@ -15,7 +15,11 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
   async function cancelAll(who) {
     const list = await who.get('/api/jobs');
     const open = (list.body?.jobs ?? []).filter((job) => job.status === 'queued' || job.status === 'running');
-    for (const job of open) await who.del(`/api/jobs/${job.jobId ?? job.id}`);
+    for (const job of open) {
+      await who.del(`/api/jobs/${job.jobId ?? job.id}`);
+      // As the engine would: its next event learns of the cancel, which frees the person's place among the running.
+      if (cfg.eventsSecret) await sendEvent(job.jobId ?? job.id, { seq: 999999, type: 'step_started', step: 'fetch' });
+    }
   }
 
   async function freshJob(who = user, credits = START) {
@@ -64,6 +68,22 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     const { maxSeconds } = call.payload;
     assert.ok(Number.isInteger(maxSeconds) && maxSeconds > 0 && maxSeconds <= 5 * 3600, `start_job has no usable maxSeconds (${maxSeconds}): a long video can be made on a small hold`);
     await user.del(`/api/jobs/${id}`);
+
+    // Someone who says the video is ten minutes, and holds only that much, must not get hours processed.
+    // A new person: a cancelled job keeps its place on a machine until the engine has heard of it.
+    const short = await newUser('short', { credits: START });
+    const upload = await short.upload();
+    const request = short.jobRequest({ type: 'upload', key: upload.key, durationSeconds: 600 });
+    const estimate = await short.post('/api/jobs/estimate', request);
+    accepted(estimate, 'estimate');
+    await short.setCredits(estimate.body.credits);
+    const job = await short.post('/api/jobs', request);
+    accepted(job, 'a job on exactly its price');
+    const started = await startCall(job.body.jobId);
+    assert.ok(started, 'the fake Modal got no start call');
+    const small = started.payload.maxSeconds;
+    assert.ok(small > 0 && small <= 3600, `a hold for ten minutes lets the engine take ${small} s of video`);
+    await short.del(`/api/jobs/${job.body.jobId}`);
   });
 
   it('refuses an unsigned or wrongly signed event (H1)', async (t) => {
@@ -203,7 +223,7 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     if (!ready(t)) return;
     const id = await freshJob();
     const secret = 'sk-or-v1-CANARY-ENGINE-ERROR';
-    await sendEvent(id, { seq: 1, type: 'failed', error: `Traceback: /root/step.py key=${secret}` });
+    await sendEvent(id, { seq: 1, type: 'failed', error: { code: secret, message: `Traceback: /root/step.py key=${secret}` } });
     assert.ok(!(await new Client().get(`/api/jobs/${id}`, { cookie: user.cookie })).text.includes(secret), 'the engine\'s raw error reaches the browser');
   });
 });

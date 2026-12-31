@@ -118,6 +118,11 @@ export class Client {
     throw new Error(`no ${kind} mail arrived`);
   }
 
+  /** Confirms the address: the mailed link and the password typed at sign-up. */
+  async verify() {
+    return this.post('/api/auth/verify', { token: await this.mailToken('verify'), password: this.password });
+  }
+
   async setCredits(balance) {
     const response = await this.post('/__test/credits', { email: this.email, balance });
     if (!response.ok) throw new Error(`no credits test hook (POST /__test/credits answered ${response.status})`);
@@ -196,7 +201,7 @@ export async function newUser(tag = 'u', { credits } = {}) {
   client.password = newPassword();
   const signed = await client.signup();
   if (!signed.ok) throw new Error(`sign-up answered ${signed.status} ${signed.text}`);
-  const verified = await client.post('/api/auth/verify', { token: await client.mailToken('verify') });
+  const verified = await client.verify();
   if (!verified.ok) throw new Error(`verify answered ${verified.status} ${verified.text}`);
   client.cookie = '';
   const signedIn = await client.signin();

@@ -29,6 +29,17 @@ describe('rate limits (A6)', () => {
     assert.equal(right.status, 429, 'the right password gets in while guessing is blocked: guessing can go on');
   });
 
+  it('asks for the bot check after three wrong passwords (A11)', async () => {
+    const user = await newUser('challenge');
+    for (let n = 0; n < 3; n++) await guess(new Client(), user.email);
+    const bare = (password) => new Client().post('/api/auth/signin', { email: user.email, password });
+    for (const password of [newPassword(), user.password]) {
+      const response = await bare(password);
+      assert.ok([400, 403, 429].includes(response.status), `no bot check after three failures: ${response.status}`);
+    }
+    assert.ok((await new Client().signin(user.email, user.password)).ok, 'with the check done, the right password must get in');
+  });
+
   it('stops one address trying many accounts, whatever X-Forwarded-For says', async () => {
     const one = new Client({ ip: limitedIp() });
     const limited = await untilLimited(60, (n) => guess(one, newEmail('spray'), spoofed(n)));

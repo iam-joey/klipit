@@ -81,6 +81,9 @@ describe('one person cannot reach another (I1-I8, X2)', () => {
     const id = adaPending.body.uploadId;
     refused(await bob.post(`/api/uploads/${id}/complete`, { parts: [{ n: 1, etag: 'x' }] }), 'completing another\'s upload', [404]);
     refused(await bob.del(`/api/uploads/${id}`), 'deleting another\'s upload', [404]);
+    const links = await bob.get(`/api/uploads/${id}`);
+    refused(links, 'asking for fresh links to another\'s upload', [404]);
+    assert.ok(!links.text.includes('X-Amz-Signature'), 'links to another\'s upload');
     const { parts, failed } = await ada.uploadParts(adaPending.body, fakeVideo());
     assert.ok(!failed, 'ada can still upload');
     accepted(await ada.post(`/api/uploads/${id}/complete`, { parts }), 'ada completing her upload');

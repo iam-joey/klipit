@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap', 'regrant', 'nolength', 'loose'];
+export const BUGS = ['idor', 'uploadkey', 'nolimit', 'xff', 'types', 'unsigned', 'replay', 'crossjob', 'race', 'presign', 'csrf', 'freeclips', 'enumeration', 'cookie', 'links', 'logs', 'nocap', 'regrant', 'nolength', 'loose', 'anylength', 'hijack', 'nochallenge'];
 
 const TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-matroska': 'mkv' };
 const MAX_BYTES = 4 * 1024 ** 3;
@@ -179,7 +179,7 @@ export async function startMock(options = {}) {
     await fetch(modalUrl, {
       method: 'POST',
       headers: { authorization: `Bearer ${modalToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ jobId: job.id, userId: job.userId, source: job.source, options: job.options, maxSeconds: bug('nolength') ? undefined : 3600, r2Prefix: `u/${job.userId}/j/${job.id}/`, callbackUrl: `${base}/internal/jobs/${job.id}/events` }),
+      body: JSON.stringify({ jobId: job.id, userId: job.userId, source: job.source, options: job.options, maxSeconds: bug('nolength') ? undefined : bug('anylength') ? 4 * 3600 : Math.max(60, job.hold * 60), r2Prefix: `u/${job.userId}/j/${job.id}/`, callbackUrl: `${base}/internal/jobs/${job.id}/events` }),
     }).catch(() => end(job, 'failed'));
   }
 
@@ -230,10 +230,11 @@ export async function startMock(options = {}) {
     const clean = String(text ?? '').trim().toLowerCase();
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && clean.length <= 254 ? clean : fail(400, 'bad_input', 'That is not an email address.');
   };
-  function mail(user, kind) {
-    for (const [token, entry] of tokens) if (entry.userId === user.id && entry.kind === kind) tokens.delete(token);
+  /** `chosen` is the password typed at the sign-up this link belongs to (hashed). */
+  function mail(user, kind, chosen) {
+    if (kind === 'reset') for (const [token, entry] of tokens) if (entry.userId === user.id && entry.kind === kind) tokens.delete(token);
     const token = rand(32);
-    tokens.set(token, { userId: user.id, kind, expires: now() + (kind === 'reset' ? 1800 : 86400) });
+    tokens.set(token, { userId: user.id, kind, chosen, expires: now() + (kind === 'reset' ? 1800 : 86400) });
     outbox.push({ to: user.email, kind, token });
   }
   function takeToken(token, kind) {
@@ -267,20 +268,33 @@ export async function startMock(options = {}) {
       const address = email(data.email);
       const secret = password(data.password);
       if (data.invite !== invite) fail(403, 'invite_required', 'Enter your invite code.');
-      if (users.has(address)) {
+      const known = users.get(address);
+      if (known) {
         if (bug('enumeration')) fail(409, 'bad_input', 'There is an account with that email already.');
+        if (!known.verified) mail(known, 'verify', hash(secret, known.salt));
         return { body: { ok: true } };
       }
       const salt = rand();
-      const user = { id: rand(), email: address, salt, hash: hash(secret, salt), verified: false, ledger: [] };
+      // No password until the one typed here is typed again with the mailed link.
+      const user = { id: rand(), email: address, salt, hash: '', verified: false, ledger: [] };
       users.set(address, user);
       byId.set(user.id, user);
-      mail(user, 'verify');
+      mail(user, 'verify', hash(secret, salt));
       return { body: { ok: true } };
     }
     if (route === 'POST /api/auth/verify') {
       limitIp(request, 'token', 10, 600);
+      const link = tokens.get(data.token);
+      const owner = link?.kind === 'verify' ? byId.get(link.userId) : null;
+      let chosen = link?.chosen;
+      if (owner && !owner.verified && !bug('hijack')) {
+        const typed = hash(String(data.password), owner.salt);
+        const match = [...tokens.values()].find((one) => one.userId === owner.id && one.kind === 'verify' && one.chosen === typed);
+        if (!match) fail(403, 'bad_input', 'That is not the password chosen at sign-up.');
+        chosen = typed;
+      }
       const user = takeToken(data.token, 'verify');
+      if (!user.verified) user.hash = chosen;
       if (!user.verified && (bug('regrant') || !welcomed.has(sha(user.email)))) user.ledger.push({ delta: SIGNUP_CREDITS, kind: 'signup' });
       welcomed.add(sha(user.email));
       user.verified = true;
@@ -294,6 +308,7 @@ export async function startMock(options = {}) {
       const ip = clientIp(request);
       const byIp = `signin:ip:${ip}`;
       if (!exempt(ip) && !bug('nolimit') && (attempts.get(byIp) ?? []).filter((at) => now() - at < 900).length >= 30) fail(429, 'busy', 'Too many attempts. Try again later.', { 'retry-after': '900' });
+      if (!bug('nochallenge') && !data.turnstile && (attempts.get(failures) ?? []).filter((at) => now() - at < 900).length >= 3) fail(400, 'turnstile_failed', 'Please complete the check.');
       const user = users.get(address);
       const good = hash(String(data.password), user?.salt ?? 'none') === user?.hash;
       if (!good || !user?.verified) {
@@ -320,6 +335,7 @@ export async function startMock(options = {}) {
       const secret = password(data.password);
       const user = takeToken(data.token, 'reset');
       user.hash = hash(secret, user.salt);
+      user.verified = true;
       endSessions(user);
       return { body: { ok: true } };
     }
@@ -358,6 +374,10 @@ export async function startMock(options = {}) {
     if (upload) {
       const one = uploads.get(upload[1]);
       if (!one || (one.userId !== user.id && !bug('idor'))) notFound();
+      if (request.method === 'GET' && !upload[2]) {
+        const count = Math.max(1, Math.ceil(one.size / (8 * 1024 * 1024)));
+        return { body: { uploadId: one.id, key: one.key, partSize: 8 * 1024 * 1024, parts: Array.from({ length: count }, (_, i) => ({ n: i + 1, url: presign('PUT', one.key, `${one.id}:${i + 1}`) })) } };
+      }
       if (request.method === 'DELETE') {
         uploads.delete(one.id);
         objects.delete(one.key);

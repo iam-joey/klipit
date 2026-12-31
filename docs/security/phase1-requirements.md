@@ -17,7 +17,7 @@ The plan is followed everywhere else. These six points leave a hole if built exa
 |---|---|---|---|
 | X1 | The HMAC signs only the body, and the body has no job id: an event signed for job A is valid on job B's URL. | Body also carries `jobId` and `ts` (unix seconds). Worker **requires both**, rejects a `jobId` that differs from the URL and a `ts` more than 300 s off. | 2, 3 |
 | X2 | `POST /api/jobs` takes an R2 `key` from the browser: anyone who learns a key gets clips of another person's video. | The Worker looks the key up in `uploads` with `user_id = me AND status = 'complete'`; a prefix check is not enough. | 3 |
-| X3 | `failed` releases everything and clips are downloadable from `clip_ready`: cancel (or cause a failure) late and the clips are free. | A job that ends `failed` or cancelled after at least one clip is charged its real usage so far, capped at the hold. No clip delivered: release everything. | 3, C |
+| X3 | `failed` releases everything and clips are downloadable from `clip_ready`: cancel (or cause a failure) late and the clips are free. | A clip is paid for once it is delivered, however the job ends (per clip, or at the end). A job that ends `failed` or cancelled after at least one clip is charged its real usage so far, capped at the hold. No clip delivered: release everything. | 3, C |
 | X4 | Every Modal step would hold bucket-wide R2 keys, AI keys and the HMAC secret while ffmpeg parses a stranger's file. | Steps that parse untrusted media get no secrets: the orchestrator hands them presigned URLs (or R2 temporary credentials scoped to the job's prefix) and posts the events itself. | 2 |
 | X5 | A cookie with `SameSite=Lax` is not sent between `*.pages.dev` and `*.workers.dev`; the tempting fix (`SameSite=None`) opens CSRF. | One custom domain: the site at `https://<domain>`, the Worker routed on `https://<domain>/api/*`. No CORS needed. | 3, 4, C |
 | X6 | Nobody measures the video before the money is decided: the hold comes from what the browser says (or a guess from the file size), and the final charge is at most the balance. A 4-hour video costs us about 2 USD for 100 free credits. | `start_job` also carries `maxSeconds`, the length the hold pays for (with a small margin); `fetch` probes the real length first and stops with `failed` (`too_long_for_credits`) before any speech or AI call. | 2, 3 |
@@ -48,10 +48,10 @@ The plan is followed everywhere else. These six points leave a hole if built exa
   email, and hashes a dummy password for the unknown one. Sign-up and forgot answer the same whether the email exists
   (mail the owner "you already have an account" instead). *Test:* Suite (`10-auth`).
 - **A8 (P0, 3) Email verification before credits.** The sign-up grant is written only when the verify token is used, once
-  (unique ledger key `signup:<userId>`). An unverified account cannot create uploads or jobs.
-  *Test:* Suite (`10-auth`): no balance and a refused job before verify; using the token twice grants once.
+  (unique ledger key `signup:<userId>`). An unverified account cannot sign in: it answers like a wrong password (`401`).
+  *Test:* Suite (`10-auth`): no session before verify; using the token twice grants once.
 - **A9 (P0, 3) Verify and reset tokens.** 32 random bytes, stored hashed, single use; reset expires in 30 min, verify in
-  24 h; a new one voids the old. Links are built from a configured site address, never from the request's `Host`.
+  24 h; a new reset link voids the old one. Links are built from a configured site address, never from the request's `Host`.
   *Test:* Suite (`10-auth`): reuse refused.
 - **A10 (P0, 4) Token pages.** The verify and reset pages take the token from the URL fragment (or clear it from the address
   bar at once), send it only in a `POST` body, load no third-party script, and are sent with `Referrer-Policy: no-referrer`.
@@ -65,8 +65,8 @@ The plan is followed everywhere else. These six points leave a hole if built exa
   *Test:* Suite (`80-delete`); config review.
 - **A14 (P1, 3+4) No account pre-hijacking.** Someone can sign up with another person's address and their own password; if
   the owner then clicks the verify link, the account is confirmed with the stranger's password. Make the verify page ask
-  for the password set at sign-up (or have confirming require choosing a password). *Test:* sign up, confirm from another
-  browser, then sign in with the first password.
+  for the password set at sign-up: `POST /api/auth/verify {token,password}`. *Test:* Suite (`10-auth`): the link alone or
+  with a password nobody chose confirms nothing; after the owner confirms, the stranger's password does not sign in.
 - **A13 (P1, C) Admin accounts** (Cloudflare, Modal, GitHub, Groq, Deepgram, OpenRouter, Dodo, email, registrar, Apple):
   two-factor (security key or app, not SMS), unique passwords, registrar lock. *Test:* founder's checklist in
   `incident-plan.md`.
@@ -246,7 +246,7 @@ The plan is followed everywhere else. These six points leave a hole if built exa
 - **DEP1 (P0, all) Lockfiles committed**; CI installs with `npm ci` and `cargo --locked`; new dependencies are few and named
   in the commit message. *Test:* review.
 - **DEP2 (P0, all) Audit** before each merge to main: `npm audit --omit=dev` and `npm audit`, `cargo audit` (or
-  `tools/security-tests/audit-rust.py` with a clone of RustSec's advisory-db), `pip-audit` for the Modal image. No known
+  `tools/security-tests/audit-rust.mjs` with a clone of RustSec's advisory-db), `pip-audit` for the Modal image. No known
   high or critical in shipped code without a written reason. *Test:* `audit-2026-12-31.md` and later ones.
 - **DEP3 (P1, C) GitHub:** 2FA, protected `main`, secret scanning and push protection, Dependabot alerts.
 - **T1 (P0, 3) Test hooks exist only in local development.** See section 13. *Test:* Suite (`95-logs`) with

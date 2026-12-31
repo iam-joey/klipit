@@ -38,7 +38,7 @@ describe('delete my account (DEL1)', () => {
     back.password = newPassword();
     const signed = await back.signup();
     if (!signed.ok) return; // refusing the address altogether is fine too
-    accepted(await back.post('/api/auth/verify', { token: await back.mailToken('verify') }), 'verify');
+    accepted(await back.verify(), 'verify');
     back.cookie = '';
     accepted(await back.signin(), 'sign-in');
     assert.equal((await back.credits()).balance, 0, 'delete and sign up again gives new free credits, without end');
