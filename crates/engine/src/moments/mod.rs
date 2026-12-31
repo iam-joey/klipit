@@ -150,6 +150,14 @@ pub fn find(
     Ok((file, found))
 }
 
+/// Saves a moment file with no moments for `transcript` in `folder`, for picking from a transcript alone: what comes after
+/// then needs no sound.
+pub(crate) fn save_without_sound(folder: &Path, transcript: &Transcript, content_type: &str) -> Result<()> {
+    let made_from = Basis::new(&paths::home(), transcript, Some(content_type))?;
+    let found = Moments { made_from, scores: Vec::new(), moments: Vec::new() };
+    paths::write_atomic(&folder.join(MOMENTS_FILE), &serde_json::to_string(&found)?)
+}
+
 /// Seconds as hours, minutes and seconds: 3725 -> "1:02:05".
 pub fn clock(seconds: f64) -> String {
     let whole = seconds as u64;

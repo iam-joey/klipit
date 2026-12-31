@@ -150,7 +150,8 @@ fn problem_in(service: &Service, status: u16, body: &Value, cloud: bool) -> Prob
     } else {
         Problem::from_http(label, id, status, None)
     };
-    tracing::warn!(provider = id, status, kind, said = said.as_deref().unwrap_or_default(), "an AI request was refused");
+    // A server's logs hold no provider text.
+    tracing::warn!(provider = id, status, kind, said = said.as_deref().filter(|_| !cloud).unwrap_or_default(), "an AI request was refused");
     if cloud {
         return cloud_safe(problem, id, status);
     }

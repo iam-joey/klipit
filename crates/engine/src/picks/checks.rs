@@ -283,7 +283,7 @@ pub fn refine_with(
                 last,
                 category: clip.category,
                 scores: clip.scores,
-                title: clip.title.trim().to_string(),
+                title: plain(&clip.title),
                 short_title: short_title(&clip.short_title),
                 reason: clip.reason.trim().to_string(),
                 // The model named the type of the sentence it chose; a start that was moved is named again from its words.
@@ -1219,6 +1219,13 @@ fn start_that_fits(first: usize, last: usize, payoff: Option<usize>, sentences: 
     }
     let latest = payoff.filter(|number| (first..=last).contains(number)).unwrap_or(last);
     (first + 1..=latest).find(|number| end - sentences[number - 1].start <= most)
+}
+
+/// The model's words as they are shown: one line, with none of the characters that are not seen but change how text reads
+/// (controls, and the ones that turn its direction).
+fn plain(given: &str) -> String {
+    let unseen = |c: char| c.is_control() || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    given.split_whitespace().map(|word| word.chars().filter(|c| !unseen(*c)).collect::<String>()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// The most letters and words a short title may have: it is one small line above the picture.
@@ -2729,7 +2736,7 @@ mod tests {
 
     /// The built-in opening rules for Hinglish, as the engine uses them.
     fn hinglish_rules() -> Opening {
-        crate::picks::settings::opening(&crate::process::scratch("checks-hinglish"), "hi").unwrap().expect("a list for Hindi")
+        crate::picks::settings::opening(&crate::process::scratch(&format!("checks-hinglish-{:?}", std::thread::current().id())), "hi").unwrap().expect("a list for Hindi")
     }
 
     fn mended_hinglish(clip: Candidate, sentences: &[Sentence], talkers: &[Option<u32>], settled: &Settled) -> Vec<Draft> {
@@ -3273,6 +3280,11 @@ mod tests {
         // 1-4 is 20 s and its chapter ends at 25 s: it cannot reach 30 s inside it.
         let (kept, dropped) = kept_shorts(vec![short_of(4, None)], &sentences, &settled, &chapters);
         assert!(kept.is_empty() && dropped.unfinished_short == 1);
+    }
+
+    #[test]
+    fn a_title_keeps_its_words_and_loses_what_cannot_be_seen() {
+        assert_eq!(plain("  Why\u{202E} he\nleft\u{7}  "), "Why he left");
     }
 
     #[test]
