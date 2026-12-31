@@ -453,3 +453,70 @@ describe("the editor", () => {
     });
   });
 });
+
+// Security review (SECURITY-REVIEW-editor2.md). Each states what must hold; it fails until fixed.
+describe("review: asking the AI", () => {
+  const askFor = async (user: ReturnType<typeof userEvent.setup>, what: string) => {
+    await user.type(screen.getByRole("textbox", { name: "What should the AI change?" }), what);
+    await user.click(button("Ask"));
+  };
+
+  it("L1. does not say a suggestion was applied, or offer to undo it, when the server refused it as stale", async () => {
+    const { stored, other } = await open();
+    const user = userEvent.setup();
+    await askFor(user, "remove the last part");
+    await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
+    // Another window changes the clip, once. This one does not know.
+    const now = await stored();
+    await other.patch(now.id, now.rev, { captions: { off: true } }, "Captions off");
+    await user.click(button("Apply"));
+    await screen.findByText("This clip was changed somewhere else");
+    await user.click(button("Keep the newer version"));
+    expect((await stored()).doc.video.order).toEqual(["s1", "s2"]);
+    expect(screen.queryByText(/^Applied:/)).toBeNull();
+    // "Undo this" would take back what the other window did.
+    expect(screen.queryByRole("button", { name: "Undo this" })).toBeNull();
+  });
+
+  it("L2. sends nothing to the AI once Stop was pressed while the last change was still saving", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let asked = 0;
+    await open((edits) => {
+      const patch = edits.patch;
+      const aiEdit = edits.aiEdit!;
+      edits.patch = async (...sent) => {
+        await held;
+        return patch(...sent);
+      };
+      edits.aiEdit = async (...sent) => {
+        asked++;
+        return aiEdit(...sent);
+      };
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("switch", { name: "Show captions" }));
+    await askFor(user, "remove the last part");
+    await user.click(button("Stop"));
+    answer();
+    await saved();
+    await new Promise((done) => setTimeout(done, 20));
+    // Every request sent holds credits and starts a job, to be stopped at once.
+    expect(asked).toBe(0);
+  });
+
+  it("L3. stops the job when the tab is closed or reloaded, not only on going to another screen", async () => {
+    let signal: AbortSignal | undefined;
+    await open((edits) => {
+      edits.aiEdit = (_id, _instruction, stop) => {
+        signal = stop;
+        return new Promise(() => {});
+      };
+    });
+    const user = userEvent.setup();
+    await askFor(user, "remove the last part");
+    await waitFor(() => expect(signal).toBeDefined());
+    fireEvent(window, new Event("pagehide"));
+    expect(signal!.aborted).toBe(true);
+  });
+});
