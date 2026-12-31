@@ -1,0 +1,18 @@
+{
+  "name": "@clipkit/editdoc",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The edit document of the web editor: its schema, its clock, its changes, and the one lowering to the clip file the captions library and the engine read.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^5.9.3"
+  }
+}

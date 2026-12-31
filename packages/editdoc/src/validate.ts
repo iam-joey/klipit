@@ -1,0 +1,240 @@
+// The only way in for a document that came from outside (a browser, a model, a database): its version, its shape and bounds, and then what the shape
+// cannot say (that the things it names are there, and that the video it describes is one the engine can make).
+
+import { arr, bool, isPlainObject, Issues, map, num, obj, oneOf, str, type Check, type Issue } from './schema.ts';
+import { layout, range } from './timeline.ts';
+import type { Anchor, EditDoc } from './types.ts';
+
+export const FORMAT = 'clipkit.edit';
+/** Raised only for a change that older readers would get wrong. An older document is brought up to it here when it is read; a newer one is refused. */
+export const VERSION = 1;
+/** The most a document may be as JSON: a database row holds 2 MB. About three hours of speech. */
+export const MAX_BYTES = 1_900_000;
+/** The shortest segment, in seconds. */
+export const SHORTEST_SEGMENT = 0.1;
+export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
+export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
+export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
+const DAY = 86_400;
+
+export interface Options {
+  /** Lets segments play in another order than the source has them. Off until the editor offers it: everything under it works. */
+  reorder?: boolean;
+}
+
+const id = str(64, { pattern: /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/ });
+const time = num(0, DAY);
+const share = num(0, 1);
+const colour = str(7, { pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ });
+const name = str(64, { pattern: /^[A-Za-z0-9_-]+$/ });
+
+/** A rectangle of a source picture, in whole pixels. */
+const crop = obj({ x: num(0, 16_384, true), y: num(0, 16_384, true), width: num(1, 16_384, true), height: num(1, 16_384, true) });
+/** A rectangle of the frame. */
+const rect = obj({ x: num(-16_384, 16_384), y: num(-16_384, 16_384), width: num(1, 16_384), height: num(1, 16_384) });
+
+const anchor: Check = (value, path, issues) => {
+  if (!isPlainObject(value)) return issues.add(path, 'must be an object');
+  if (Object.hasOwn(value, 't')) obj({ t: time })(value, path, issues);
+  else if (Object.hasOwn(value, 'end')) obj({ end: time })(value, path, issues);
+  else obj({ src: time }, { asset: id, seg: id })(value, path, issues);
+};
+
+const effectParams: Record<string, [required: Record<string, Check>, optional: Record<string, Check>]> = {
+  shake: [{}, {}],
+  flash: [{}, { mode: oneOf('fade', 'cut'), frames: num(1, 4, true) }],
+  whip: [{}, { direction: oneOf('left', 'right') }],
+  emphasis: [{}, { colour, scale: num(0.05, 3), line: bool }],
+  sticker: [{ emoji: name }, { at: arr(share, 2, 2), size: num(0.05, 3), on: oneOf('chest'), glow: colour }],
+  progress_bar: [{}, { colour, position: oneOf('top', 'bottom') }],
+  look: [{ name: oneOf(...LOOKS) }, {}],
+};
+
+const effect: Check = (value, path, issues) => {
+  if (!isPlainObject(value)) return issues.add(path, 'must be an object');
+  const kind = typeof value.kind === 'string' && Object.hasOwn(effectParams, value.kind) ? value.kind : null;
+  if (!kind) return issues.add(`${path}.kind`, `must be one of ${Object.keys(effectParams).join(', ')}`);
+  const [required, optional] = effectParams[kind]!;
+  const params = obj(required, { ...optional, sfx: name, sfx_volume: num(0, 2) });
+  const needed = Object.keys(required).length > 0;
+  obj({ kind: str(20), from: anchor, to: anchor, ...(needed ? { params } : {}) }, { strength: num(0.05, 1), ...(needed ? {} : { params }) })(value, path, issues);
+};
+
+const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40) });
+const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 16_384), 16), measures: map(num(-16_384, 16_384), 64), enlargement: num(0, 100) });
+const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(100), hidden: bool });
+const zoomKey = obj({ at: time, scale: num(1, 4) }, { ease: oneOf('linear', 'in', 'out', 'smooth', 'hold') });
+
+const document = obj(
+  {
+    format: oneOf(FORMAT),
+    version: oneOf(VERSION),
+    id,
+    rev: num(0, Number.MAX_SAFE_INTEGER, true),
+    canvas: obj({ width: oneOf(1080), height: oneOf(1920, 1080, 1350), fps: num(1, 120) }),
+    assets: map(obj({ kind: oneOf('video', 'image', 'audio') }, { width: num(1, 16_384, true), height: num(1, 16_384, true), duration: time, fps: num(1, 240) }), 100, 1),
+    video: obj({
+      order: arr(id, 500, 1),
+      segments: map(obj({ asset: id, in: time, out: time }, { volume: num(0, 2), transition: obj({ kind: oneOf('dissolve', 'slide', 'dip', 'leak') }) }), 500, 1),
+    }),
+    framing: map(framing, 2000, 1),
+    layouts: map(layoutSettings, 40, 1),
+    captions: obj(
+      { style: str(40, { pattern: /^[a-z0-9_]+$/ }), keywords: arr(str(60), 100), words: map(word, 30_000) },
+      { off: bool, anim: oneOf(...ANIMATIONS), place: oneOf(...PLACES), swears: oneOf('show', 'star', 'star_mute', 'star_bleep') },
+    ),
+  },
+  {
+    title: obj({ lines: arr(str(120), 6, 1), highlight: arr(num(0, 500, true), 100) }, { short: str(60) }),
+    overlays: map(obj({ asset: id, from: anchor, to: anchor }, { in: time, fit: oneOf('cover', 'contain'), rect, opacity: share, volume: num(0, 2) }), 200),
+    texts: map(obj({ kind: oneOf('text', 'image'), from: anchor, to: anchor, x: share, y: share }, { text: str(200), style: name, asset: id, width: share }), 200),
+    zooms: map(obj({ from: anchor, to: anchor, keys: arr(zoomKey, 20, 1) }, { focus: obj({ x: share, y: share }) }), 500),
+    effects: map(effect, 500),
+    look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
+    audio: obj(
+      {},
+      {
+        voice: obj({}, { gain: num(-40, 12) }),
+        music: obj({ asset: id }, { offset: time, level: num(-40, 6), duck: num(0, 18), swell: num(0, 12), fadeInMs: num(0, 10_000, true), fadeOutMs: num(0, 10_000, true) }),
+        sfx: map(obj({ name, at: anchor }, { volume: num(0, 2) }), 200),
+      },
+    ),
+    ending: obj(
+      {},
+      {
+        fade_out: num(0.05, 3),
+        audio_fade: num(0.05, 0.6),
+        card: obj({ seconds: num(0.5, 6) }, { text: str(80), colour }),
+        follow: obj({}, { text: str(40), seconds: num(0.8, 6) }),
+        logo: obj({ text: str(30) }, { place: oneOf('top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre') }),
+      },
+    ),
+  },
+);
+
+/** What the shape cannot say. Only for a document that has the right shape. */
+function cross(doc: EditDoc, options: Options, issues: Issues): void {
+  const asset = (path: string, key: string, ...kinds: string[]) => {
+    if (!Object.hasOwn(doc.assets, key)) issues.add(path, `"${key}" is not an asset`);
+    else if (!kinds.includes(doc.assets[key]!.kind)) issues.add(path, `"${key}" is not ${kinds.join(' or ')}`);
+  };
+  const { order, segments } = doc.video;
+  const before = issues.list.length;
+  if (new Set(order).size !== order.length) issues.add('video.order', 'names a segment twice');
+  for (const key of order) if (!Object.hasOwn(segments, key)) issues.add('video.order', `"${key}" is not a segment`);
+  for (const key of Object.keys(segments)) if (!order.includes(key)) issues.add(`video.segments.${key}`, 'is not in video.order');
+  if (issues.list.length > before) return;
+
+  // One source video for now: the clip file of the engine holds one.
+  const main = segments[order[0]!]!.asset;
+  asset('video.segments', main, 'video');
+  const video = Object.hasOwn(doc.assets, main) ? doc.assets[main]! : null;
+  if (!video) return;
+  if (video.width === undefined || video.height === undefined || video.duration === undefined || video.fps === undefined) return issues.add(`assets.${main}`, 'needs width, height, duration and fps');
+  const { width, height, duration } = video as Required<typeof video>;
+  for (const [key, s] of Object.entries(segments)) {
+    const path = `video.segments.${key}`;
+    if (!Object.hasOwn(doc.assets, s.asset)) asset(`${path}.asset`, s.asset, 'video');
+    else if (s.asset !== main) issues.add(`${path}.asset`, 'the video is cut from one source for now');
+    if (s.out - s.in < SHORTEST_SEGMENT - 1e-9) issues.add(path, `must be at least ${SHORTEST_SEGMENT} seconds long`);
+    if (s.out > duration + 0.05 || s.in > duration - SHORTEST_SEGMENT + 1e-9) issues.add(path, 'reaches past the end of its source');
+  }
+  const bySource = order.map((key) => segments[key]!).sort((a, b) => a.in - b.in);
+  if (bySource.some((s, index) => index > 0 && s.in < bySource[index - 1]!.out)) issues.add('video.segments', 'two segments show the same moment of the source');
+  if (!options.reorder && order.some((key, index) => index > 0 && segments[key]!.in < segments[order[index - 1]!]!.in)) issues.add('video.order', 'segments cannot be put in another order than the source has them');
+
+  const starts = new Set<string>();
+  for (const [key, f] of Object.entries(doc.framing)) {
+    const path = `framing.${key}`;
+    asset(`${path}.asset`, f.asset, 'video');
+    if (!Object.hasOwn(doc.layouts, f.layout)) issues.add(`${path}.layout`, `"${f.layout}" is not a layout`);
+    if (starts.has(`${f.asset} ${f.at}`)) issues.add(`${path}.at`, 'another framing starts at the same moment');
+    starts.add(`${f.asset} ${f.at}`);
+    if (f.asset === main) {
+      if (f.at > duration) issues.add(`${path}.at`, 'is past the end of the source');
+      for (const r of Object.values(f.crop ?? {})) if (r.x + r.width > width || r.y + r.height > height) issues.add(`${path}.crop`, 'reaches outside the picture');
+    }
+  }
+  if (!Object.values(doc.framing).some((f) => f.asset === main)) issues.add('framing', 'does not say how the source of the video is framed');
+
+  for (const [key, w] of Object.entries(doc.captions.words)) {
+    const path = `captions.words.${key}`;
+    if (w.asset !== undefined) asset(`${path}.asset`, w.asset, 'video', 'audio');
+    if (w.e < w.s) issues.add(path, 'ends before it starts');
+    if ((w.asset ?? main) === main && w.s > duration) issues.add(`${path}.s`, 'is past the end of the source');
+  }
+  if (doc.title) {
+    // (Spaces as the engine counts them: U+FEFF is not one there.)
+    const words = doc.title.lines.join(' ').split(/[^\S\ufeff]+/).filter(Boolean).length;
+    if (doc.title.highlight.some((n) => n >= words) || new Set(doc.title.highlight).size !== doc.title.highlight.length) issues.add('title.highlight', 'must name different words of the title');
+  }
+
+  const anchored = (path: string, a: Anchor) => {
+    if (!('src' in a)) return;
+    if (a.asset !== undefined) asset(`${path}.asset`, a.asset, 'video');
+    if (a.seg !== undefined && !Object.hasOwn(segments, a.seg)) issues.add(`${path}.seg`, `"${a.seg}" is not a segment`);
+  };
+  const ends = (path: string, item: { from: Anchor; to: Anchor }) => {
+    anchored(`${path}.from`, item.from);
+    anchored(`${path}.to`, item.to);
+  };
+  for (const [key, o] of Object.entries(doc.overlays ?? {})) {
+    asset(`overlays.${key}.asset`, o.asset, 'video', 'image');
+    ends(`overlays.${key}`, o);
+  }
+  for (const [key, t] of Object.entries(doc.texts ?? {})) {
+    if (t.kind === 'text' && t.text === undefined) issues.add(`texts.${key}.text`, 'is missing');
+    if (t.kind === 'image' && t.asset === undefined) issues.add(`texts.${key}.asset`, 'is missing');
+    if (t.asset !== undefined) asset(`texts.${key}.asset`, t.asset, 'image');
+    ends(`texts.${key}`, t);
+  }
+  for (const [key, z] of Object.entries(doc.zooms ?? {})) {
+    ends(`zooms.${key}`, z);
+    if (z.keys.some((k, index) => index > 0 && k.at < z.keys[index - 1]!.at)) issues.add(`zooms.${key}.keys`, 'must be in the order of their times');
+  }
+  for (const [key, e] of Object.entries(doc.effects ?? {})) ends(`effects.${key}`, e);
+  if (doc.audio?.music) asset('audio.music.asset', doc.audio.music.asset, 'audio');
+  for (const [key, s] of Object.entries(doc.audio?.sfx ?? {})) anchored(`audio.sfx.${key}.at`, s.at);
+  if (issues.list.length > before) return;
+
+  // The engine takes one progress bar and no two colour looks at once.
+  const lay = layout(doc, { frames: false });
+  const effects = Object.entries(doc.effects ?? {});
+  if (effects.filter(([, e]) => e.kind === 'progress_bar').length > 1) issues.add('effects', 'a video has one progress bar at most');
+  const looks = effects.filter(([, e]) => e.kind === 'look');
+  if (doc.look && looks.length) issues.add('effects', 'a video with a colour look over all of it has no other looks');
+  const shown = looks.flatMap(([, e]) => range(lay, e.from, e.to) ?? []).sort((a, b) => a.start - b.start);
+  if (shown.some((one, index) => index > 0 && one.start < shown[index - 1]!.end - 1e-6)) issues.add('effects', 'two colour looks overlap');
+}
+
+export type Parsed = { ok: true; doc: EditDoc } | { ok: false; errors: Issue[] };
+
+/** Reads a document, from its JSON text or from parsed JSON. It never throws. A good one comes back as a copy of its own. */
+export function parseEditDoc(input: unknown, options: Options = {}): Parsed {
+  const fail = (message: string, path = ''): Parsed => ({ ok: false, errors: [{ path, message }] });
+  let value = input;
+  if (typeof input === 'string') {
+    if (input.length > MAX_BYTES) return fail('the document is too big');
+    try {
+      value = JSON.parse(input);
+    } catch {
+      return fail('is not JSON');
+    }
+  }
+  try {
+    if (!isPlainObject(value) || value.format !== FORMAT) return fail(`is not an edit document`, 'format');
+    if (typeof value.version === 'number' && value.version > VERSION) return fail('was made by a newer version of Clipkit', 'version');
+    const issues = new Issues();
+    document(value, '', issues);
+    if (issues.list.length) return { ok: false, errors: issues.list };
+    // The shape is bounded now, so it can be written out; what is kept is what that says.
+    const text = JSON.stringify(value);
+    if (new TextEncoder().encode(text).length > MAX_BYTES) return fail('the document is too big');
+    const doc = JSON.parse(text) as EditDoc;
+    cross(doc, options, issues);
+    return issues.list.length ? { ok: false, errors: issues.list } : { ok: true, doc };
+  } catch (error) {
+    // (A value made by hand with a getter that throws, or the like: a fault of the document all the same.)
+    return fail(`could not be read: ${error instanceof Error ? error.message.slice(0, 100) : 'unknown fault'}`);
+  }
+}

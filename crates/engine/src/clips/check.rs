@@ -308,6 +308,16 @@ mod tests {
         assert_eq!(broken(&made()), None);
     }
 
+    /// What the editor's one lowering writes (`packages/editdoc`, whose own tests keep this file up to date) is a clip file this engine reads and takes.
+    #[test]
+    fn what_the_editor_lowers_a_document_to_is_read_and_taken() {
+        let clips: Vec<ClipFile> = serde_json::from_str(include_str!("../../../../packages/editdoc/test/fixtures/lowered.json")).unwrap();
+        assert!(clips.len() > 3);
+        for clip in &clips {
+            assert_eq!(broken(clip), None, "{}", clip.id);
+        }
+    }
+
     #[test]
     fn says_in_plain_words_what_is_wrong() {
         assert!(reason(|clip| clip.version = 7).contains("version 7"));
