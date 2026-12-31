@@ -35,7 +35,9 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         }
         Step::Pick => {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
-            writes.push(own(picks::PICKS_FILE));
+            // The clips an earlier try told, which only this step may write.
+            reads.push(own(picks::ANSWERS_FILE));
+            writes.extend([own(picks::PICKS_FILE), own(picks::ANSWERS_FILE)]);
             writes.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
         }
         Step::Render => {
@@ -161,6 +163,17 @@ mod tests {
         }
         assert!(!files(Step::Transcript, &upload).unwrap().0.iter().any(|key| key.contains("/uploads/")));
         assert!(!files(Step::Finish, &upload).unwrap().0.iter().any(|key| key.contains("999999")));
+    }
+
+    /// The saved clips a retry tells again go straight into the picks: no step but `pick` may write them.
+    #[test]
+    fn only_pick_is_given_its_saved_answers() {
+        let link = input(json!({ "type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ" }));
+        for step in STEPS {
+            let (reads, writes) = files(step, &link).unwrap();
+            let given = reads.iter().chain(&writes).any(|key| key.ends_with(picks::ANSWERS_FILE));
+            assert_eq!(given, matches!(step, Step::Pick), "{step:?}");
+        }
     }
 
     /// What many users share is written by `cache`, on the orchestrator's machine, and by no step that opens a video.

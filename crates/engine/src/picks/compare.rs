@@ -138,7 +138,7 @@ fn run(setup: &Setup, name: &'static str, info: &VideoInfo, transcript: &Transcr
         None => provider.model_for(&AskOptions::default()).unwrap_or_else(|| provider.label().to_string()),
     };
     let options = Options { count: setup.count, content_type: Some("podcast".into()), ..Options::default() };
-    let recipe = Recipe { tiers, answers: None };
+    let recipe = Recipe { tiers, answers: None, early: false };
     let finished: Finished = pick_by(&folder, info, transcript, provider, &options, recipe, &Cancel::default(), &mut |_| {}).with_context(|| format!("the {name} could not be run"))?;
     Ok(Run { name, models, clips: finished.picks.best().to_vec(), cost: costs::summary(&folder), seconds: finished.seconds })
 }

@@ -4,7 +4,7 @@ import { admit } from "./admission";
 import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
-import { createEdit, deleteEdit, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
+import { createEdit, deleteEdit, editMedia, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
 import { health } from "./health";
@@ -45,6 +45,7 @@ export const router = new Router()
   .on("DELETE", "/api/jobs/:id", cancelJob)
   .on("POST", "/api/edits", createEdit)
   .on("GET", "/api/edits/:id", getEdit)
+  .on("GET", "/api/edits/:id/media", editMedia)
   .on("PATCH", "/api/edits/:id", patchEdit)
   .on("DELETE", "/api/edits/:id", deleteEdit)
   .on("POST", "/api/edits/:id/undo", undoEdit)

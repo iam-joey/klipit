@@ -53,6 +53,8 @@ ALERT_EMAIL = "${ALERT_EMAIL}"
 ADMIN_ALLOWED_IPS = "${ADMIN_ALLOWED_IPS}"
 # Rendering an edited clip: only once the engine does docs/phase2-editing.md.
 EDIT_RENDERS = "${EDIT_RENDERS}"
+# The website's editor: only once the engine makes its previews.
+EDITOR_ENABLED = "${EDITOR_ENABLED}"
 # Credit packs (docs/integrations/dodo.md): sold only when "true". The API key and webhook secret are Worker secrets.
 PAYMENTS_ENABLED = "${PAYMENTS_ENABLED}"
 DODO_API_URL = "${DODO_API_URL}"

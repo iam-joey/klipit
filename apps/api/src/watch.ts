@@ -16,6 +16,8 @@ const PROBE_PEOPLE = 2;
 /** In the last hour: at least this many jobs of ours failed, and they are at least this share of those that ended. */
 const FAILED_AT_LEAST = 3;
 const FAILED_PERCENT = 30;
+/** The database's size is told of at these shares of its limit, the higher first: at its limit every write fails. */
+const DATABASE_PERCENT = [80, 60];
 
 /**
  * Jobs that have waited too long for a machine. One that waits because its owner already has as many running as one
@@ -125,6 +127,20 @@ async function checkEngine(env: Env): Promise<void> {
   );
 }
 
+/** Raises `database_size_<percent>` once a day. D1 says the database's size with every answer. */
+async function alertOnDatabase(env: Env): Promise<void> {
+  const bytes = (await env.DB.prepare("SELECT 1").run()).meta.size_after;
+  const limit = watchLimits(env).databaseLimitBytes;
+  const percent = DATABASE_PERCENT.find((level) => bytes >= (limit * level) / 100);
+  if (percent === undefined) return;
+  const gb = (size: number) => (size / 1e9).toFixed(2);
+  await raise(env, `database_size_${percent}`, DAY, { percent, bytes, limit }, () =>
+    alertEmail(env.APP_URL, percent >= 80 ? "the database is nearly full" : "the database is filling up", [
+      `The database holds ${gb(bytes)} GB of the ${gb(limit)} GB it may: over ${percent}%. At the limit every write fails: sign-ups, jobs and credits too.`,
+    ]),
+  );
+}
+
 async function dailySummary(env: Env): Promise<void> {
   if (!env.ALERT_EMAIL) return;
   const at = now();
@@ -165,7 +181,7 @@ async function dailySummary(env: Env): Promise<void> {
 /** Each look on its own, so that one that fails does not hide the others; the first failure is thrown after them. */
 export async function watch(env: Env): Promise<void> {
   let failed: unknown;
-  for (const look of [() => note(env, "cron", true), () => checkEngine(env), () => alertOnQueue(env), () => alertOnFailures(env), () => dailySummary(env)]) {
+  for (const look of [() => note(env, "cron", true), () => checkEngine(env), () => alertOnQueue(env), () => alertOnFailures(env), () => alertOnDatabase(env), () => dailySummary(env)]) {
     try {
       await look();
     } catch (error) {

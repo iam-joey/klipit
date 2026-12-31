@@ -78,7 +78,8 @@ export default defineConfig(({ mode }) => ({
     },
   ],
   // The captions package draws the preview's captions and headline with the code the export uses (packages/captions).
-  resolve: { alias: { "@captions": fileURLToPath(new URL("../../packages/captions/src", import.meta.url)) } },
+  // The editor's document and its one lowering to what the captions package draws (packages/editdoc).
+  resolve: { alias: { "@captions": fileURLToPath(new URL("../../packages/captions/src", import.meta.url)), "@editdoc": fileURLToPath(new URL("../../packages/editdoc/src", import.meta.url)) } },
   define: { __APP_NAME__: JSON.stringify(brand.name) },
   // The fonts and styles of the captions package are in packages/, above this folder.
   // In development the page asks /api (commands, events, files, uploads) of the Clipkit server, which listens on 47820 by default.

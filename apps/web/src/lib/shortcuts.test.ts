@@ -18,14 +18,15 @@ const sameKey = (a: Key, b: Key) => a.key === b.key && !!a.mod === !!b.mod && !!
 describe("the table of shortcuts", () => {
   it("has each shortcut once, and no key does two things on one screen", () => {
     expect(new Set(SHORTCUTS.map((s) => s.id)).size).toBe(SHORTCUTS.length);
-    for (const screen of ["clips", "studio"] as const) {
+    for (const screen of ["clips", "studio", "editor"] as const) {
       const keys = shortcutsFor(screen).flatMap((s) => s.keys);
       for (const [i, key] of keys.entries()) expect(keys.findIndex((other) => sameKey(other, key)), keyName(key)).toBe(i);
     }
   });
 
   it("takes no key the app menu or the Mac uses with Cmd, and uses Cmd only for the two that act on the style", () => {
-    const withMod = SHORTCUTS.flatMap((s) => s.keys.filter((key) => key.mod).map((key) => ({ id: s.id, key })));
+    // (The web editor's Undo and Redo are the system's own keys doing the system's own job.)
+    const withMod = SHORTCUTS.filter((s) => s.id !== "undo" && s.id !== "redo").flatMap((s) => s.keys.filter((key) => key.mod).map((key) => ({ id: s.id, key })));
     expect(withMod.map((one) => one.id).sort()).toEqual(["applyToClip", "saveAsMine"]);
     for (const { key } of withMod) expect(RESERVED.some((reserved) => sameKey(reserved, key)), keyName(key)).toBe(false);
   });

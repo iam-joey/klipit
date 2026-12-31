@@ -34,7 +34,7 @@ use crate::intake::{fnv1a, Manifest};
 use crate::layouts::cuts;
 use crate::layouts::scan::part_for;
 use crate::paths;
-use crate::process::stream_chunks;
+use crate::process::{fit_graph, stream_chunks};
 use crate::vision::{self as backend, Backend};
 
 /// Cuts the people out of pictures of one size, one after the other.
@@ -378,8 +378,9 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     }
     let mut args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), frames_filter(&spans, &of, &inputs, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
+    let graph = fit_graph(&args)?;
     let mut reader = Command::new(tool("ffmpeg")?);
-    reader.args(&args);
+    reader.args(&graph.args);
 
     let out = file(folder, &clip.id);
     std::fs::create_dir_all(folder.join(FOLDER))?;

@@ -25,7 +25,13 @@ export const MOST_LOWERED = 2000;
 /** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
 export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
 /** The most that may be on the picture at once. */
-export const AT_ONCE = { effects: 8, zooms: 8, overlays: 4, texts: 8 };
+export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 8 };
+/**
+ * What is dear to draw, by an estimate of its cost. A sticker (with its shadow) is drawn anew for every picture it is on, about a third of a second each on a
+ * busy machine, so they are counted in pictures: this many is under ten minutes of the fifteen a render may take. An overlay is a second video to read.
+ */
+export const MOST_STICKER_PICTURES = 1800;
+export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
 export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
@@ -174,7 +180,8 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
 
   const items = (name: 'effects' | 'zooms' | 'overlays' | 'texts') => {
     const stretches: { start: number; end: number }[] = [];
-    let lowered = 0;
+    // (A look over the whole video is one more effect in the clip file.)
+    let lowered = name === 'effects' && doc.look ? 1 : 0;
     for (const item of Object.values(doc[name] ?? {})) {
       const run = range(lay, item.from, item.to);
       if (!run) continue;
@@ -188,8 +195,14 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
   };
   if (crowded(items('effects').map((s) => s.start), PER_SECOND.effects)) issues.add('effects', `at most ${PER_SECOND.effects} effects can begin in one second`);
   items('zooms');
-  items('overlays');
+  const seconds = (stretches: { start: number; end: number }[]) => stretches.reduce((sum, s) => sum + s.end - s.start, 0);
+  if (seconds(items('overlays')) > MOST_OVERLAY_SECONDS + 1e-6) issues.add('overlays', `there can be ${MOST_OVERLAY_SECONDS} seconds of them in all`);
   items('texts');
+  const stickers = Object.values(doc.effects ?? {}).flatMap((e) => (e.kind === 'sticker' ? (range(lay, e.from, e.to) ?? []) : []));
+  if (atOnce(stickers) > AT_ONCE.stickers) issues.add('effects', `at most ${AT_ONCE.stickers} stickers can be on at once`);
+  // (The export draws at the source's rate, which may be higher than the canvas's.)
+  const fps = Math.max(doc.canvas.fps, doc.assets[lay.asset]?.fps ?? 0);
+  if (seconds(stickers) * fps > MOST_STICKER_PICTURES + 1e-6) issues.add('effects', `stickers can be on screen for ${Math.floor(MOST_STICKER_PICTURES / fps)} seconds in all`);
   const sounds = Object.values(doc.audio?.sfx ?? {}).flatMap((sound) => at(lay, sound.at) ?? []);
   if (crowded(sounds, PER_SECOND.sounds)) issues.add('audio.sfx', `at most ${PER_SECOND.sounds} sounds can begin in one second`);
 }

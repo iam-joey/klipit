@@ -8,7 +8,7 @@ import { useEffect, useRef } from "react";
  * A shortcut never runs while a person types in a field, and every one of them can be done with the mouse too (a button, the video's own controls, or a click on a clip).
  */
 
-export type Screen = "clips" | "studio";
+export type Screen = "clips" | "studio" | "editor";
 
 /** The numbers of the Style Studio's steps (its Manual mode): the keys 1 to 6. */
 type SectionNumber = 1 | 2 | 3 | 4 | 5 | 6;
@@ -27,6 +27,12 @@ export type ShortcutId =
   | "applyToClip"
   | "saveAsMine"
   | "close"
+  | "split"
+  | "remove"
+  | "startHere"
+  | "endHere"
+  | "undo"
+  | "redo"
   | "help";
 
 /** One key. `mod` is Cmd on a Mac (Ctrl elsewhere); `shift` must match, except for a key that is itself a shifted character (`?`). */
@@ -44,7 +50,7 @@ export interface Shortcut {
   /** The screens it works on. */
   screens: Screen[];
   /** The heading it is listed under. */
-  group: "Watching" | "Style Studio" | "Help";
+  group: "Watching" | "Style Studio" | "Editing" | "Help";
   /** Holding the key repeats it (a step, the next clip). */
   repeats?: boolean;
   /** For a step: how many seconds it moves the playing position, back (negative) or forward. The handler is given this number. */
@@ -54,19 +60,21 @@ export interface Shortcut {
 }
 
 const both: Screen[] = ["clips", "studio"];
+const watching: Screen[] = [...both, "editor"];
+const editing = (id: ShortcutId, keys: Key[], label: string): Shortcut => ({ id, keys, label, screens: ["editor"], group: "Editing" });
 const section = (n: SectionNumber, label: string): Shortcut => ({ id: `section${n}`, keys: [{ key: String(n) }], label: `Go to ${n}. ${label}`, screens: ["studio"], group: "Style Studio" });
 /** A step of `seconds` (negative: back), on the key given: the number is the handler's and the words of the list's. */
-const stepper = (id: ShortcutId, key: Key, seconds: number): Shortcut => ({ id, keys: [key], step: seconds, label: `${seconds < 0 ? "Back" : "Forward"} ${Math.abs(seconds)} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" });
+const stepper = (id: ShortcutId, key: Key, seconds: number): Shortcut => ({ id, keys: [key], step: seconds, label: `${seconds < 0 ? "Back" : "Forward"} ${Math.abs(seconds)} seconds`, screens: watching, group: "Watching", repeats: true, nativeOn: "arrows" });
 
 export const SHORTCUTS: Shortcut[] = [
-  { id: "play", keys: [{ key: " " }], label: "Play or pause", screens: both, group: "Watching", nativeOn: "activate" },
+  { id: "play", keys: [{ key: " " }], label: "Play or pause", screens: watching, group: "Watching", nativeOn: "activate" },
   stepper("back", { key: "ArrowLeft" }, -2),
   stepper("forward", { key: "ArrowRight" }, 2),
   stepper("backMore", { key: "ArrowLeft", shift: true }, -10),
   stepper("forwardMore", { key: "ArrowRight", shift: true }, 10),
   { id: "previousClip", keys: [{ key: "ArrowUp" }, { key: "k" }], label: "Previous clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
   { id: "nextClip", keys: [{ key: "ArrowDown" }, { key: "j" }], label: "Next clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "sound", keys: [{ key: "m" }], label: "Sound on or off", screens: both, group: "Watching" },
+  { id: "sound", keys: [{ key: "m" }], label: "Sound on or off", screens: watching, group: "Watching" },
   section(1, "Frame"),
   section(2, "Captions"),
   section(3, "Title"),
@@ -77,7 +85,14 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "applyToClip", keys: [{ key: "Enter", mod: true }], label: "Apply to this clip", screens: ["studio"], group: "Style Studio" },
   { id: "saveAsMine", keys: [{ key: "s", mod: true }], label: "Save as my style", screens: ["studio"], group: "Style Studio" },
   { id: "close", keys: [{ key: "Escape" }], label: "Back to the clips", screens: ["studio"], group: "Style Studio" },
-  { id: "help", keys: [{ key: "?" }], label: "Show this list", screens: both, group: "Help" },
+  editing("split", [{ key: "s" }], "Cut in two here"),
+  editing("startHere", [{ key: "i" }], "Start this part here"),
+  editing("endHere", [{ key: "o" }], "End this part here"),
+  editing("remove", [{ key: "Delete" }, { key: "Backspace" }], "Delete this part"),
+  // The two that use keys of the system with Cmd, on purpose: they are what those keys are for.
+  editing("undo", [{ key: "z", mod: true }], "Undo"),
+  editing("redo", [{ key: "z", mod: true, shift: true }], "Redo"),
+  { id: "help", keys: [{ key: "?" }], label: "Show this list", screens: watching, group: "Help" },
 ];
 
 /** The keys the browser and the system use with Cmd: a shortcut here never takes one. */
@@ -163,7 +178,7 @@ export function useShortcuts(screen: Screen, handlers: Handlers) {
   }, [screen]);
 }
 
-const NAMES: Record<string, string> = { " ": "Space", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Enter: "Return", Escape: "Esc" };
+const NAMES: Record<string, string> = { " ": "Space", Backspace: "⌫", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Enter: "Return", Escape: "Esc" };
 
 /** A key as it is written on the keycaps list: "Space", "Shift ←", "⌘ S". */
 export function keyName({ key, mod, shift }: Key): string {

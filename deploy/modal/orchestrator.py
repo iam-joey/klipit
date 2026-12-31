@@ -10,8 +10,7 @@ A backend has:
 * ``trusted(step, payload) -> result``, a step that opens no media (`cache`, `spent`), run here with the bucket's keys;
 * ``grant(step, payload) -> {key: {get?, put?}}``, the addresses that step of this job may use (`clipkit-step grant`),
   made here, where the bucket's keys are, since the steps have none;
-* ``fan_out(function, step, payloads) -> generator of (index, result)``, in the order they finish; closing it early
-  stops what is still running or waiting.
+* ``running() -> Running``, or something like it: steps started side by side, what each tells and ends with as it comes.
 
 Event numbers (`seq`) are fixed by what happened, not by when: a job that is started again (a container was preempted)
 sends the same numbers, which the API ignores, and clips that finish in another order are not mistaken for each other.
@@ -23,7 +22,9 @@ import hmac
 import json
 import logging
 import math
+import queue
 import re
+import threading
 import time
 from typing import Callable, List, Optional
 
@@ -104,6 +105,60 @@ def model_usage(result: dict) -> List[dict]:
         if line.get("kind") in ("speech", "ai") and units is not None and cost is not None:
             lines.append({"kind": line["kind"], "provider": text(line.get("provider"), 100), "units": units, "costUsd": min(cost, MOST_USD)})
     return lines
+
+
+class Running:
+    """Steps going side by side. `begin(function, step, payload, told)` is the backend's: it starts one and returns
+    (wait, stop), where `wait()` blocks until the step has ended and returns its result, calling `told(clip)` for each
+    clip the step tells of before that, and `stop()` ends it. A `stop` that cannot yet returns what waits until it has."""
+
+    def __init__(self, begin):
+        self.begin, self.came, self.going = begin, queue.Queue(), {}
+
+    def start(self, key, function: str, step: str, payload: dict) -> None:
+        wait, stop = self.begin(function, step, payload, lambda clip: self.came.put((key, clip, None, None)))
+
+        def waiting():
+            try:
+                self.came.put((key, None, wait(), None))
+            except BaseException as error:  # noqa: BLE001 - raised in `next`, or nobody would ever hear of it
+                self.came.put((key, None, None, error))
+
+        thread = threading.Thread(target=waiting, daemon=True)
+        self.going[key] = (stop, thread)
+        thread.start()
+
+    def next(self) -> tuple:
+        """The next thing any of them says: (key, a clip told of, None) or (key, None, its result)."""
+        key, clip, result, error = self.came.get()
+        if error is not None:
+            raise error
+        if result is not None:
+            del self.going[key]
+        return key, clip, result
+
+    def close(self) -> dict:
+        """Stops whatever `next` has not said the end of, and gives it a moment to be gone. Returns {key: result} for
+        those that did end: what they say they used is not to be lost."""
+        later = []
+        for stop, _ in self.going.values():
+            try:
+                later.append(stop())
+            except Exception:  # noqa: BLE001 - it ends on its own; the others are still to be stopped
+                log.warning("a step could not be stopped", exc_info=True)
+        # Only after every other step was told to stop: this can take as long as a machine takes to be free.
+        for wait in filter(callable, later):
+            wait()
+        until = time.monotonic() + 5
+        for _, thread in self.going.values():
+            thread.join(max(0.0, until - time.monotonic()))
+        results = {}
+        while not self.came.empty():
+            key, _, result, _ = self.came.get()
+            if result is not None and key in self.going:
+                results[key] = result
+        self.going = {}
+        return results
 
 
 class StepFailed(Exception):
@@ -201,9 +256,9 @@ class Job:
         payload["grant"] = self.backend.grant(step, payload)
         return payload
 
-    def again(self, function: str, step: str, payload: dict, result: dict):
-        """A failed step's second try: a bigger machine after running out of memory, the same one for a passing fault.
-        Returns (function, result), or None when trying again is of no use."""
+    def second(self, function: str, step: str, result: dict) -> Optional[str]:
+        """The machine for a failed step's second try: a bigger one after running out of memory, the same one for a
+        passing fault. None when trying again is of no use."""
         big = f"{step}_big"
         if result["oom"]:
             if function == big or big not in SIZES:
@@ -212,6 +267,13 @@ class Job:
         elif result["error"]["code"] in FINAL:
             return None
         log.info("running %s again on %s: %s", step, function, result["error"]["code"])
+        return function
+
+    def again(self, function: str, step: str, payload: dict, result: dict):
+        """A failed step's second try. Returns (function, result), or None when there is to be none."""
+        function = self.second(function, step, result)
+        if not function:
+            return None
         # Addresses of its own: the first try's may be running out.
         return function, self.backend.run(function, step, {**payload, "grant": self.backend.grant(step, payload)})
 
@@ -284,16 +346,23 @@ class Job:
                 function, result = second
                 self.unsaid += self.usage_of(step, function, result)
                 seconds += result["seconds"]
+        self.ended(step, result, seconds)
+        self.swept(step)
+        return result
+
+    def ended(self, step: str, result: dict, seconds: float) -> None:
+        """A step after its last try: its time is noted, and a failure is raised with what it had paid for."""
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
             if step in ("transcript", "pick"):
-                # What the tries paid for before they failed or were killed.
-                told = self.trusted("spent")
-                if told and told["ok"]:
-                    self.unsaid += model_usage(told)
+                self.spent()
             raise StepFailed(step, result["error"])
-        self.swept(step)
-        return result
+
+    def spent(self) -> None:
+        """What `transcript` or `pick` paid for in tries that failed, were killed or were stopped."""
+        told = self.trusted("spent")
+        if told and told["ok"]:
+            self.unsaid += model_usage(told)
 
     def simple(self, step: str) -> dict:
         self.emit("step_started", step)
@@ -306,10 +375,12 @@ class Job:
         self.emit("step_started", step)
         self.emit("step_done", step, usage=[])
 
+    def most_clips(self) -> int:
+        return min((self.job.get("options") or {}).get("maxClips") or MOST_CLIPS, MOST_CLIPS)
+
     def numbers(self, picked: dict) -> List[int]:
         """The clips to render: the picker's numbers, no more of them than were asked for and each once."""
-        options = self.job.get("options") or {}
-        most = min(options.get("maxClips") or MOST_CLIPS, MOST_CLIPS)
+        most = self.most_clips()
         clips = picked.get("clips")
         if not clips:
             raise StepFailed("pick", {"code": "no_picks", "message": "There was no clip to make."})
@@ -332,53 +403,113 @@ class Job:
             "post": text(post, 4000) if isinstance(post, str) else None,
         }
 
-    def render(self, numbers: List[int], function: str) -> tuple:
-        """All the clips at once, best first. Each is told of as soon as it is ready; the ones that failed get their
-        second try after. Returns (clips, the numbers that failed, each with its error)."""
-        payloads = [self.payload("render", clip=n) for n in numbers]
-        done, failed, later = [], [], []
+    def clips(self, function: str) -> tuple:
+        """Picks, and renders side by side with it: a clip's render starts as soon as `pick` tells of the clip, and the
+        rest when the picking has ended. Each is told of as soon as it is ready; the ones that failed get their second
+        try after. Returns (clips, the numbers that failed, each with its error).
+
+        When the picking fails after renders were started, they finish: the job then ends `partial`, told to the API as
+        `failed`, so that only the clips delivered are paid for."""
+        done, failed, later, per_clip = [], [], [], {}
+        #: Each render's input by clip number: a clip is started once, however often it is told of.
+        payloads: dict = {}
+        #: What has not ended, by "pick" or clip number: (step, function, since when).
+        going: dict = {}
+        picking_tries, picking_seconds, gave_up = 1, 0.0, None
+        running = self.backend.running()
+
+        def start(key, step, machine, payload):
+            running.start(key, machine, step, payload)
+            going[key] = (step, machine, time.monotonic())
+
+        def render(numbers):
+            if not numbers:
+                return
+            if not payloads:
+                self.emit("step_started", "render")
+            granted = {n: self.payload("render", clip=n) for n in numbers}
+            payloads.update(granted)
+            for n, payload in granted.items():
+                start(n, "render", function, payload)
 
         def ready(n, result, usage):
             clip = self.clip(n, result["output"])
             done.append(clip)
             self.emit("clip_ready", "render", clip=clip, usage=usage, seq=CLIP_SEQ + n)
 
-        per_clip = {}
-        waiting = set(range(len(numbers)))
-        began = time.monotonic()
-        stream = self.backend.fan_out(function, "render", payloads)
         try:
-            for index, result in stream:
-                waiting.discard(index)
-                per_clip[numbers[index]] = (result.get("output") or {}).get("timings")
-                usage = self.usage_of("render", function, result)
-                if result["ok"]:
-                    ready(numbers[index], result, usage)
-                else:
-                    self.unsaid += usage
-                    later.append((index, result))
+            self.emit("step_started", "pick")
+            start("pick", "pick", "pick", self.payload("pick"))
+            while going:
+                key, clip, result = running.next()
+                if result is None:
+                    # Only the number is taken from what the step tells: it reads a stranger's sound.
+                    n = clip.get("n")
+                    if type(n) is int and 1 <= n <= self.most_clips() and n not in payloads:
+                        render([n])
+                    continue
+                step, machine, _ = going.pop(key)
+                usage = self.usage_of(step, machine, result)
+                if step == "render":
+                    per_clip[key] = (result.get("output") or {}).get("timings")
+                    if result["ok"]:
+                        ready(key, result, usage)
+                    else:
+                        self.unsaid += usage
+                        later.append((key, result))
+                    continue
+                self.unsaid += usage
+                picking_seconds += result["seconds"]
+                if not result["ok"] and picking_tries == 1:
+                    machine = self.second(machine, "pick", result)
+                    if machine:
+                        # It brings the answers it had back and tells the same clips under the same numbers.
+                        picking_tries = 2
+                        start("pick", "pick", machine, self.payload("pick"))
+                        continue
+                try:
+                    self.ended("pick", result, picking_seconds)
+                except StepFailed as error:
+                    if not payloads:
+                        raise
+                    gave_up = error
+                    continue
+                self.swept("pick")
+                numbers = self.numbers(result["output"])
+                self.emit("step_done", "pick", usage=self.told())
+                render([n for n in numbers if n not in payloads])
         except Exception:
-            # The renders about to be stopped have had their machines until now.
-            ran = {"seconds": min(time.monotonic() - began, SIZES[function].timeout)}
-            for _ in waiting:
-                self.unsaid += self.usage_of("render", function, ran)
+            # A job that is cancelled here stops the picking, the renders still going and the ones still waiting. What
+            # they used is noted: by what they said when they got to say it, else their machines until now.
+            ran = {key: min(time.monotonic() - since, SIZES[machine].timeout) for key, (_, machine, since) in going.items()}
+            ended = running.close()
+            for key, (step, machine, _) in going.items():
+                result = ended.get(key) or {"seconds": ran[key]}
+                self.unsaid += self.usage_of(step, machine, result)
+                # Only now that it is stopped: both write what has been told of. It reaches the daily caps this way.
+                if step == "pick" and not result.get("ok"):
+                    self.spent()
             raise
         finally:
-            # A job that is cancelled here stops the renders still going and the ones still waiting.
-            stream.close()
-        for index, result in later:
-            second = self.again(function, "render", payloads[index], result)
+            running.close()
+        for n, result in later:
+            second = self.again(function, "render", payloads[n], result)
             if second:
                 usage = self.usage_of("render", *second)
                 result = second[1]
                 if result["ok"]:
-                    per_clip[numbers[index]] = result["output"].get("timings")
-                    ready(numbers[index], result, usage)
+                    per_clip[n] = result["output"].get("timings")
+                    ready(n, result, usage)
                     continue
                 self.unsaid += usage
-            log.warning("clip %s could not be made: %s", numbers[index], result["error"]["message"])
-            failed.append((numbers[index], result["error"]))
+            log.warning("clip %s could not be made: %s", n, result["error"]["message"])
+            failed.append((n, result["error"]))
         self.timings["clips"] = per_clip
+        if gave_up:
+            if not done:
+                raise gave_up
+            log.warning("the picking failed after %s clips were made: %s", len(done), gave_up.error.get("message"))
+            raise StepFailed("pick", {"code": "partial", "message": "Only some of the clips could be made.", "fix": "Try again."})
         return done, failed
 
     def finish(self, done: list, failed: list) -> dict:
@@ -400,7 +531,8 @@ class Job:
         return self.finish([clip], [])
 
     def run(self) -> dict:
-        """Runs the job. Returns ``{"status": "done"|"failed"|"cancelled", ...}``; never raises for a job's own failure."""
+        """Runs the job. Returns ``{"status": "done"|"partial"|"failed"|"cancelled", ...}``; never raises for a job's own
+        failure."""
         step = "fetch"
         try:
             if self.job.get("kind") == "edit":
@@ -420,12 +552,10 @@ class Job:
                 self.simple("transcript")
                 self.keep()
             step = "pick"
-            numbers = self.numbers(self.simple("pick"))
-            step = "render"
             video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
             big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
-            self.emit("step_started", step)
-            done, failed = self.render(numbers, "render_big" if big else "render")
+            done, failed = self.clips("render_big" if big else "render")
+            step = "render"
             if not done:
                 raise StepFailed(step, failed[0][1] if failed else {"code": "no_picks", "message": "There was no clip to make."})
             self.swept(step)
@@ -461,7 +591,8 @@ class Job:
             self.emit("failed", step=step, error=public_error(error), usage=usage)
         except Cancelled:
             return {"status": "cancelled"}
-        return {"status": "failed", "step": step, "error": public_error(error)}
+        status = "partial" if error.get("code") == "partial" else "failed"
+        return {"status": status, "step": step, "error": public_error(error)}
 
 
 def run_job(job: dict, backend, send: Callable[[dict], object]) -> dict:

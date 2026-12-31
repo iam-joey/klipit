@@ -54,6 +54,8 @@ const FAILURES: Record<string, [Blame, string, string]> = {
   no_speech_source: OUR_SIDE,
   not_downloaded: OUR_SIDE,
   not_installed: OUR_SIDE,
+  // The picking failed after some clips were made: those are kept and paid for, the rest of the hold is given back.
+  partial: ["either", "Only some of the clips could be made.", "You paid only for the ones you got."],
   cancelled: ["ours", "The work on this video was stopped.", "Start it again if you still want the clips."],
   // The catch-all: nothing says that no video brings it about.
   unexpected: ["either", "Something went wrong on our side.", "Try again."],

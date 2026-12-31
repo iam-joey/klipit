@@ -37,9 +37,8 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let folder = work.folder(&video, Vec::new())?;
     work.audio(job, store, &video, &folder)?;
     work.bring_source(job, store, speech::speakers::SPEAKERS_FILE, &folder)?;
-    if !work.bring_source(job, store, picks::PICKS_FILE, &folder)? {
-        return Err(Problem::new(Code::NoPicks, "This job has no picks yet.").into());
-    }
+    // Not there yet for a clip rendered while the picking goes on, which is a podcast's; the clip file is all that is needed.
+    work.bring_source(job, store, picks::PICKS_FILE, &folder)?;
     let fetched = work.scratch.join("clip.json");
     let clip = match &job.edit {
         Some(edit) => {

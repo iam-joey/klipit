@@ -1,0 +1,132 @@
+// What the editor's buttons mean, as changes (JSON Merge Patches) to the document, and what the preview draws from it. Nothing here touches the page.
+
+import { layout, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Word } from "@editdoc/index.ts";
+import type { PreviewClip } from "../../lib/studio";
+
+/** The shortest a part is left by these buttons, in seconds (the document itself allows a little less). */
+export const LEAST = 0.2;
+
+const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
+/** Down to the millisecond: a cut must never land after the moment it was made at. */
+const down = (seconds: number) => Math.floor(seconds * 1000 + 1e-6) / 1000;
+/** A player this close before a cut counts as after it (a video does not say its time to the last digit). */
+const HAIR = 0.02;
+
+/** The parts of the clip as they play: each with where it is in the finished video. */
+export const parts = (doc: EditDoc): Placed[] => layout(doc, { frames: false }).segments;
+
+/** The part the player is in at `t` seconds of the clip. */
+export const partAt = (doc: EditDoc, t: number): Placed => segmentAt(layout(doc, { frames: false }), t + HAIR)!;
+
+/** The moment of the source the player shows at `t`: it stays the same moment whatever is changed before the change is made. */
+export function momentAt(doc: EditDoc, t: number): number {
+  const part = partAt(doc, t);
+  return part.in + Math.max(0, t - part.start);
+}
+
+/** The part a moment of the source is in now, and where the player is in the clip when it shows it; null when it was taken out. */
+export function partOf(doc: EditDoc, moment: number): { part: Placed; t: number } | null {
+  const all = parts(doc);
+  const part = all.find((one) => one.in - HAIR <= moment && moment < one.out - HAIR) ?? all.find((one) => one.in <= moment && moment <= one.out);
+  return part ? { part, t: part.start + Math.max(0, moment - part.in) } : null;
+}
+
+/** The clip the preview draws: the document through the same lowering the export uses. */
+export function previewClip(doc: EditDoc): PreviewClip {
+  const main = doc.assets[parts(doc)[0]!.asset]!;
+  const { clip } = toClipFile(doc, { key: doc.id, origin: "preview", title: "Clip", language: "en", transcript: "preview", width: main.width!, height: main.height!, duration: main.duration! });
+  return clip as unknown as PreviewClip;
+}
+
+function freeId(taken: Record<string, unknown>, prefix: string): string {
+  let n = Object.keys(taken).length + 1;
+  while (Object.hasOwn(taken, `${prefix}${n}`)) n++;
+  return `${prefix}${n}`;
+}
+
+/** Cuts the part at `t` in two. Nothing changes in the video until one of the two is deleted or trimmed. */
+export function split(doc: EditDoc, t: number): Patch | null {
+  const part = partAt(doc, t);
+  const at = down(part.in + (t - part.start));
+  if (at - part.in < LEAST || part.out - at < LEAST) return null;
+  const id = freeId(doc.video.segments, "s");
+  const { volume } = doc.video.segments[part.id]!;
+  return {
+    video: {
+      order: doc.video.order.flatMap((one) => (one === part.id ? [one, id] : [one])),
+      segments: { [part.id]: { out: at }, [id]: { asset: part.asset, in: at, out: part.out, ...(volume === undefined ? {} : { volume }) } },
+    },
+  };
+}
+
+/** Takes a part out. The last one stays: a clip is something. */
+export function remove(doc: EditDoc, id: string): Patch | null {
+  if (doc.video.order.length < 2 || !doc.video.segments[id]) return null;
+  const patch: Patch = { video: { order: doc.video.order.filter((one) => one !== id), segments: { [id]: null } } };
+  // An item that said which of two showings of a moment it meant cannot name a part that is gone.
+  const unhinted = (items: Record<string, object> | undefined, ends: string[]) => {
+    const changes = Object.entries(items ?? {}).flatMap(([key, item]) => {
+      const gone = ends.filter((end) => (item as Record<string, { seg?: string } | undefined>)[end]?.seg === id);
+      return gone.length ? [[key, Object.fromEntries(gone.map((end) => [end, { seg: null }]))] as const] : [];
+    });
+    return changes.length ? Object.fromEntries(changes) : null;
+  };
+  for (const name of ["effects", "zooms", "overlays", "texts"] as const) {
+    const changes = unhinted(doc[name], ["from", "to"]);
+    if (changes) patch[name] = changes;
+  }
+  const sounds = unhinted(doc.audio?.sfx, ["at"]);
+  if (sounds) patch.audio = { sfx: sounds };
+  return patch;
+}
+
+/** How far a part's start and end can go: to the parts next to it in the source, or to the ends of the video. */
+export function bounds(doc: EditDoc, id: string): { low: number; high: number } {
+  const part = doc.video.segments[id]!;
+  const others = Object.entries(doc.video.segments).filter(([key, other]) => key !== id && other.asset === part.asset).map(([, other]) => other);
+  return {
+    low: Math.max(0, ...others.filter((other) => other.out <= part.in + 1e-9).map((other) => other.out)),
+    high: Math.min(doc.assets[part.asset]!.duration!, ...others.filter((other) => other.in >= part.out - 1e-9).map((other) => other.in)),
+  };
+}
+
+/** Moves the start (`in`) or the end (`out`) of a part to a moment of the source, as far as it can go. */
+export function trim(doc: EditDoc, id: string, edge: "in" | "out", to: number): Patch | null {
+  const part = doc.video.segments[id];
+  if (!part) return null;
+  const { low, high } = bounds(doc, id);
+  const value = round(edge === "in" ? Math.min(Math.max(to, low), part.out - LEAST) : Math.max(Math.min(to, high), part.in + LEAST));
+  return value === part[edge] ? null : { video: { segments: { [id]: { [edge]: value } } } };
+}
+
+/** The words said in a part, in the order they are said. */
+export function wordsOf(doc: EditDoc, part: Placed): [string, Word][] {
+  return Object.entries(doc.captions.words)
+    .filter(([, word]) => (word.asset ?? part.asset) === part.asset && word.s >= part.in - 0.02 && word.s < part.out)
+    .sort(([, a], [, b]) => a.s - b.s);
+}
+
+/** Changes what the caption says for a word. Nothing written takes the word out of the captions; the word as heard puts it back. */
+export function setWord(doc: EditDoc, id: string, text: string): Patch | null {
+  const word = doc.captions.words[id];
+  if (!word) return null;
+  const wanted = text.trim().replace(/\s+/g, " ");
+  const change = !wanted ? { hidden: true } : { show: wanted === word.text ? null : wanted, hidden: null };
+  const same = !wanted ? word.hidden === true : !word.hidden && wanted === (word.show ?? word.text);
+  return same ? null : { captions: { words: { [id]: change } } };
+}
+
+/** The title, one line of the box for each line on the video; an empty box is no title. */
+export function setTitle(doc: EditDoc, text: string): Patch | null {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 6);
+  if (lines.join("\n") === (doc.title?.lines.join("\n") ?? "")) return null;
+  if (!lines.length) return { title: null };
+  const count = lines.join(" ").split(/\s+/).length;
+  return { title: { lines, highlight: (doc.title?.highlight ?? []).filter((n) => n < count), short: null } };
+}
+
+/** Seconds as "0:07.3". */
+export function clock(seconds: number): string {
+  const tenths = Math.round(Math.max(0, seconds) * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
+}

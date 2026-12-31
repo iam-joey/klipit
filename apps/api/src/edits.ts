@@ -17,6 +17,7 @@ import { renderPrice } from "./pricing";
 import { limit } from "./ratelimit";
 import { fromClipFile, type Measured } from "./seed";
 import { requireUser } from "./session";
+import { downloadUrl } from "./storage";
 
 /** Far above a clip of ten minutes; a row of D1 holds 2 MB. */
 const MOST_DOC_BYTES = 1_000_000;
@@ -28,6 +29,10 @@ const MOST_EDITS = 200;
 const MOST_ACCOUNT_BYTES = 50_000_000;
 /** The most of the source one render may need: the engine fetches one stretch, from the first kept moment to the last. */
 const MOST_WINDOW_SECONDS = 15 * 60;
+/** What a preview's words file may be, and hold (docs/phase2-editing.md, "Engine: the preview"). */
+const MOST_WORDS_FILE_BYTES = 1_000_000;
+const MOST_WORDS = 5000;
+const MOST_WORD_LENGTH = 100;
 const MOST_FILE_BYTES = 4_000_000;
 /** A document may play a later moment first (the engine takes parts in any order, within the package's limits). */
 const OPTIONS = { reorder: true };
@@ -38,6 +43,11 @@ interface EditRow {
   clip: number;
   rev: number;
   doc_json: string;
+}
+
+/** Every edit route, while the website has no editor (`EDITOR_ENABLED`): after the sign-in check, so a stranger learns nothing. */
+function editorOn(env: Env): void {
+  if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing is not open yet.");
 }
 
 const tooBig = () => new Problem(413, "bad_edit", "That edit has grown too big.", "Undo some changes.");
@@ -53,6 +63,7 @@ const usedSql = (user: string) => `((SELECT COALESCE(SUM(length(CAST(doc_json AS
 /** The signed-in person's own edit, of a job whose files are still there. */
 async function own(context: Context): Promise<{ userId: string; edit: EditRow }> {
   const user = await requireUser(context);
+  editorOn(context.env);
   const edit = await context.env.DB.prepare(
     `SELECT e.id, e.job_id, e.clip, e.rev, e.doc_json FROM edits e JOIN jobs j ON j.id = e.job_id
      WHERE e.id = ?1 AND e.user_id = ?2 AND j.user_id = ?2 AND j.purged_at IS NULL`,
@@ -75,10 +86,10 @@ async function view(env: Env, edit: EditRow): Promise<Response> {
 }
 
 /** A JSON file the engine wrote under one of this person's jobs; null when it is not there or not one. */
-async function stored(env: Env, key: string): Promise<Record<string, unknown> | null> {
+async function stored(env: Env, key: string, most = MOST_FILE_BYTES): Promise<Record<string, unknown> | null> {
   const object = await env.FILES.get(key);
   if (!object) return null;
-  if (object.size > MOST_FILE_BYTES) {
+  if (object.size > most) {
     await object.body.cancel();
     return null;
   }
@@ -100,6 +111,7 @@ async function sources(env: Env, userId: string, jobId: string, n: number) {
 export async function createEdit(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
+  editorOn(env);
   const body = await readJson(request);
   const jobId = text(body.jobId);
   const n = body.clip;
@@ -150,15 +162,38 @@ export async function getEdit(context: Context): Promise<Response> {
   return view(context.env, edit);
 }
 
-/** `DELETE /api/edits/:id`: start the clip over. */
-export async function deleteEdit(context: Context): Promise<Response> {
-  const { edit } = await own(context);
+interface PreviewWords {
+  start: number;
+  end: number;
+  words: { s: number; e: number; text: string }[];
+}
+
+/** The engine's words file, held to its shape; null when it is not there or not one. */
+function previewWords(value: Record<string, unknown> | null): PreviewWords | null {
+  const moment = (at: unknown): at is number => typeof at === "number" && Number.isFinite(at) && at >= 0;
+  if (!value || !moment(value.start) || !moment(value.end) || value.end <= value.start || !Array.isArray(value.words)) return null;
+  const words = (value.words as unknown[]).slice(0, MOST_WORDS).flatMap((word) => {
+    const { s, e, text: said } = (typeof word === "object" && word !== null ? word : {}) as Record<string, unknown>;
+    return moment(s) && moment(e) && e >= s && typeof said === "string" && said && said.length <= MOST_WORD_LENGTH ? [{ s, e, text: said }] : [];
+  });
+  return { start: value.start, end: value.end, words };
+}
+
+/**
+ * `GET /api/edits/:id/media`: what the editor's preview shows behind the document: a link to the engine's small video of
+ * the clip's stretch of the source, which works for 30 to 60 minutes, and the words said around the clip. `videoUrl` is
+ * null when the engine made none. Never kept by anything on the way (`no-store`, as every answer).
+ */
+export async function editMedia(context: Context): Promise<Response> {
+  const { userId, edit } = await own(context);
   const { env } = context;
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM edit_steps WHERE edit_id = ?1").bind(edit.id),
-    env.DB.prepare("DELETE FROM edits WHERE id = ?1").bind(edit.id),
-  ]);
-  return json({ ok: true });
+  await limit(env.DB, `edits:media:${userId}`, 600, 60 * 60);
+  const prefix = `u/${userId}/j/${edit.job_id}/preview/${edit.clip}`;
+  const [about, video] = await Promise.all([stored(env, `${prefix}.json`, MOST_WORDS_FILE_BYTES), env.FILES.head(`${prefix}.mp4`)]);
+  const found = previewWords(about);
+  // Without the words file there is no knowing where in the source the video starts.
+  if (!found) return json({ videoUrl: null, start: 0, end: 0, words: [] });
+  return json({ videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null, start: found.start, end: found.end, words: found.words });
 }
 
 /** The rev the caller worked on: `If-Match: "7"`, or `rev` in the body. */
@@ -169,7 +204,7 @@ function baseRev(request: Request, body: Record<string, unknown>): number {
   return rev;
 }
 
-/** The request of a change, undo or redo: the edit, and the rev it has to be at. */
+/** The request of a change, undo, redo or start over: the edit, and the rev it has to be at. */
 async function change(context: Context) {
   const { userId, edit } = await own(context);
   const sent = await readBody(context.request, MOST_PATCH_BYTES);
@@ -242,6 +277,25 @@ export async function patchEdit(context: Context): Promise<Response> {
   // Who made the change is ours to say: the AI's edits are written by the server's own path.
   const step = { by: "person" as const, label, patch: JSON.stringify(body.patch), inverse: JSON.stringify(applied.inverse) };
   return write(env, userId, edit, applied.doc, bytes(step.patch) + bytes(step.inverse), (mark) => addStep(env, userId, edit.id, mark, step));
+}
+
+/**
+ * `DELETE /api/edits/:id {rev}`: start the clip over. Like any change it names the rev it was made on, so that a page left
+ * behind cannot throw a newer version away unasked.
+ */
+export async function deleteEdit(context: Context): Promise<Response> {
+  const { edit } = await change(context);
+  const { env } = context;
+  const [, gone] = await env.DB.batch([
+    env.DB.prepare("DELETE FROM edit_steps WHERE edit_id = ?1 AND EXISTS (SELECT 1 FROM edits WHERE id = ?1 AND rev = ?2)").bind(edit.id, edit.rev),
+    env.DB.prepare("DELETE FROM edits WHERE id = ?1 AND rev = ?2").bind(edit.id, edit.rev),
+  ]);
+  if (!gone!.meta.changes) {
+    const newest = await env.DB.prepare("SELECT rev FROM edits WHERE id = ?1").bind(edit.id).first<{ rev: number }>();
+    if (!newest) throw notFound();
+    throw stale(newest.rev);
+  }
+  return json({ ok: true });
 }
 
 async function move(context: Context, way: "undo" | "redo"): Promise<Response> {

@@ -2,8 +2,10 @@
 // (`?mock`, development only: the mock is not part of a production build).
 
 import { createContext, useContext, type ReactNode } from "react";
-import { createCloudApi, type CloudApi } from "../bridge/cloudApi";
+import { createCloudApi, createRequest, type CloudApi } from "../bridge/cloudApi";
 import { xhrTransport, type PartTransport } from "../bridge/cloudUpload";
+import type { EditsApi } from "./editor/edits";
+import { createHttpEdits } from "./editor/httpEdits";
 
 export interface Services {
   api: CloudApi;
@@ -11,18 +13,22 @@ export interface Services {
   transport: PartTransport;
   /** How often a running job is asked about. */
   pollMs: number;
+  /** The editor's documents. null: no editor at all (tests). Whether a clip is offered for editing is the API's to say (`Job.editable`). */
+  edits: EditsApi | null;
   /** null: no bot check in this build (see Turnstile.tsx). */
   turnstileSiteKey: string | null;
   /** Called when the API says the session has ended. Returns what stops listening. */
   onSignedOut(listener: () => void): () => void;
 }
 
-export function createServices(overrides: { fetch?: typeof fetch; transport?: PartTransport; pollMs?: number } = {}): Services {
+export function createServices(overrides: { fetch?: typeof fetch; transport?: PartTransport; pollMs?: number; edits?: EditsApi } = {}): Services {
   const listeners = new Set<() => void>();
+  const config = { baseUrl: import.meta.env.VITE_API_BASE ?? "", fetch: overrides.fetch, onSignedOut: () => listeners.forEach((listener) => listener()) };
   return {
     transport: overrides.transport ?? xhrTransport,
     pollMs: overrides.pollMs ?? 2000,
-    api: createCloudApi({ baseUrl: import.meta.env.VITE_API_BASE ?? "", fetch: overrides.fetch, onSignedOut: () => listeners.forEach((listener) => listener()) }),
+    edits: overrides.edits ?? createHttpEdits(createRequest(config)),
+    api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,
     onSignedOut: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
   };
@@ -35,7 +41,12 @@ export async function detectServices(): Promise<Services> {
     const mock = createMockCloud();
     console.info(`Mock API. Account ${MOCK_USER.email} / ${MOCK_USER.password}; invite ${MOCK_INVITE}. Email links are in window.clipkitMail.`);
     Object.assign(window, { clipkitMail: mock.mail });
-    return createServices({ fetch: mock.fetch, transport: mockTransport(mock) });
+    const { createMockEdits } = await import("./editor/mockEdits");
+    // `?mock&video=/some.webm` gives the editor's preview a video to show.
+    const video = new URLSearchParams(window.location.search).get("video");
+    const services: Services = createServices({ fetch: mock.fetch, transport: mockTransport(mock) });
+    services.edits = createMockEdits(services.api, { storage: window.localStorage, videoUrl: video?.startsWith("/") ? video : null });
+    return services;
   }
   return createServices();
 }
