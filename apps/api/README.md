@@ -39,7 +39,7 @@ own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 c
 `/api/auth/{signup,verify,signin,signout,forgot,reset}`, `GET|DELETE /api/me`, `GET /api/credits`,
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
-`POST /internal/jobs/:id/events`, `GET /api/health`.
+`POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`.
 
 For the website:
 
@@ -111,6 +111,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
+| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics |
 
 ## Putting it on Cloudflare (needs the founder's account)
 
@@ -139,6 +140,14 @@ Invites and credits, with `--remote`:
 INSERT INTO invites (code, max_uses) VALUES ('friend-1', 5);
 INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
   SELECT id, 500, 'grant', 'grant:2027-01-01:' || id, unixepoch() FROM users WHERE email = 'person@example.com';
+```
+
+Numbers for whoever runs it (counts and money only; "today" is the last 24 hours; a deleted account's jobs are not
+counted, what they cost is):
+
+```
+curl -H "Authorization: Bearer $ADMIN_SECRET" https://<domain>/api/admin/metrics
+# {"jobsToday":12,"running":2,"queued":0,"failedToday":1,"spendTodayUsd":4.1,"capUsd":100}
 ```
 
 D1 keeps 30 days of history on the paid plan: `npx wrangler d1 time-travel restore clipkit --timestamp=<time>`.

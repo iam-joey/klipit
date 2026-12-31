@@ -49,6 +49,8 @@ export interface Env {
   SIGNUP_HASH_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
+  /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
+  ADMIN_SECRET?: string;
 }
 
 function number(text: string | undefined, fallback: number): number {
