@@ -440,6 +440,11 @@ pub struct PlannedFor {
 /// for the title, the captions and a sticker is kept in each layout's settings).
 const PLAN_VERSION: u32 = 1;
 
+/// What a clip says it was planned for when its parts stand as they are for `recipe`: a clip that says so is not planned again.
+pub fn planned_for(recipe: Option<&Recipe>) -> PlannedFor {
+    PlannedFor { version: PLAN_VERSION, look: Look::of_recipe(recipe) }
+}
+
 /// Whether the clip's layouts were planned for what its style says about the frame (its shape, padding and frame): they are not when the
 /// style was put on after they were planned, or changed since.
 pub fn planned_for_style(clip: &ClipFile, recipe: Option<&Recipe>) -> bool {

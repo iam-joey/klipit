@@ -96,6 +96,11 @@ impl Work {
         result
     }
 
+    /// How long the step has run.
+    pub fn used_so_far(&self) -> std::time::Duration {
+        self.began.elapsed()
+    }
+
     pub fn took(&self, name: &str, secs: f64) {
         tracing::info!(part = name, secs = (secs * 100.0).round() / 100.0, "timing");
         self.timings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((name.to_string(), secs));
@@ -126,7 +131,7 @@ impl Work {
 
     /// The job's `video.json`, checked: whoever wrote it is not trusted (`checked.rs`).
     pub fn video(&self, job: &Job, store: &Store) -> Result<Video> {
-        checked::video(store.get_json(&job.key("video.json"), &self.scratch)?, job)
+        checked::video(store.get_json(&job.source_key("video.json"), &self.scratch)?, job)
     }
 
     /// The engine's work folder for `video`, with its record, holding the parts of the picture given.
@@ -141,17 +146,25 @@ impl Work {
     /// Brings the whole sound into the work folder.
     pub fn audio(&self, job: &Job, store: &Store, video: &Video, folder: &Path) -> Result<PathBuf> {
         let file = folder.join(&video.audio);
-        self.time("download_audio", || store.get(&job.key("audio"), &file))?;
+        self.time("download_audio", || store.get(&job.source_key("audio"), &file))?;
         Ok(file)
     }
 
     /// Brings `name` of the job into the work folder, when the job has it. A JSON file that names a path is refused.
     pub fn bring(&self, job: &Job, store: &Store, name: &str, folder: &Path) -> Result<bool> {
-        let key = job.key(name);
-        let there = store.exists(&key)?;
+        self.bring_key(store, &job.key(name), name, folder)
+    }
+
+    /// `bring`, of what was made of the video: the earlier job's for an edit.
+    pub fn bring_source(&self, job: &Job, store: &Store, name: &str, folder: &Path) -> Result<bool> {
+        self.bring_key(store, &job.source_key(name), name, folder)
+    }
+
+    fn bring_key(&self, store: &Store, key: &str, name: &str, folder: &Path) -> Result<bool> {
+        let there = store.exists(key)?;
         if there {
             let file = folder.join(name);
-            store.get(&key, &file)?;
+            store.get(key, &file)?;
             if name.ends_with(".json") {
                 let checked = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|bytes| checked::no_paths(&serde_json::from_slice(&bytes)?));
                 if let Err(error) = checked {

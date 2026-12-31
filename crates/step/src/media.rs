@@ -238,6 +238,41 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
     Ok(())
 }
 
+/// The tallest the editor's preview is.
+const PREVIEW_HEIGHT: u32 = 480;
+
+/// What came out of `preview`.
+pub struct Preview {
+    pub width: u32,
+    pub height: u32,
+    pub seconds: f64,
+}
+
+/// Seconds `start` to `start + length` of `file`, a part of the video that was fetched, made small for the editor: the whole
+/// picture, at most 480 high, a key frame every second so that it can be moved about in. It is stopped after `limit`.
+pub fn preview(file: &Path, (start, length): (f64, f64), dest: &Path, limit: Duration) -> Result<Preview> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-y", "-v", "error"]).args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm"]);
+    command.args(["-ss", &format!("{:.3}", start.max(0.0)), "-t", &format!("{length:.3}"), "-i"]).arg(file);
+    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale=-2:trunc(min({PREVIEW_HEIGHT}\\,ih)/2)*2")]);
+    command.args(["-c:v", "libx264", "-preset", "veryfast", "-b:v", "600k", "-maxrate", "900k", "-bufsize", "1800k", "-pix_fmt", "yuv420p"]);
+    command.args(["-force_key_frames", "expr:gte(t,n_forced)", "-c:a", "aac", "-ac", "1", "-b:a", "64k", "-movflags", "+faststart"]).arg(dest);
+    let out = run(&mut command, None, limit)?;
+    if !out.success {
+        return Err(Problem::new(Code::Unexpected, "The preview could not be made.").detail(out.last_error_line()).into());
+    }
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json"]).arg(dest);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    let said: Value = serde_json::from_str(&out.stdout)?;
+    let side = |name: &str| said["streams"][0][name].as_u64().filter(|side| *side > 0);
+    let seconds = said["format"]["duration"].as_str().and_then(|text| text.parse().ok()).filter(|seconds: &f64| *seconds > 0.0);
+    match (side("width"), side("height"), seconds) {
+        (Some(width), Some(height), Some(seconds)) => Ok(Preview { width: width as u32, height: height as u32, seconds }),
+        _ => Err(Problem::new(Code::Unexpected, "The preview could not be made.").detail("no picture came out").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

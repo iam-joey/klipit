@@ -27,14 +27,40 @@ that leaves something out). The document is made from the clip file and from wha
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
   the cost the engine reports × margin, when the clip is delivered, as for any job.
 
-## Engine: render an edit (to build; `EDIT_RENDERS` stays `false` until it is deployed)
+## Switches
+
+- `EDITOR_ENABLED` (default `false`): the edit routes, and "Edit" on finished clips. Turn on once the engine writes the
+  previews below (the editor also works without them, with no picture).
+- `EDIT_RENDERS` (default `false`): export. Turn on once the engine renders edits.
+
+## Engine: the preview (built)
+
+For each clip it makes, the `render` step also writes, under the job's own folder:
+
+- `u/<userId>/j/<jobId>/preview/<n>.mp4`: the whole source picture (not cropped to the clip's frame: the editor frames it
+  itself), the source's shape, 480 pixels high (never upscaled), H.264 yuv420p, about 600 kbit/s, AAC mono sound, a key
+  frame every second, `+faststart`. From 10 s before the clip's first kept moment to 10 s after its last (the stretch
+  already fetched, so a link costs no more through the proxy), within the video.
+- `u/<userId>/j/<jobId>/preview/<n>.json`, at most 1 MB:
+  `{ "version": 1, "start": 90.0, "end": 190.0, "width": 854, "height": 480, "words": [{ "s": 90.1, "e": 90.4, "text": "Most" }] }`.
+  `start` and `end`: the seconds of the source at the video's first and last picture. `words`: the transcript from 30 s
+  before the clip to 30 s after, in seconds of the source, spelled as the captions would be (Roman letters), at most 5000
+  words of 100 characters.
+
+`grant` for `render` allows writing both. A preview that cannot be made does not fail the clip: it is given only the time
+the step has left over (none when under 80 s are left, 180 s at the most). They go with the job's
+files after 30 days (the API already removes the whole folder). `GET /api/edits/:id/media` answers the video as a signed
+link and the words; `videoUrl: null` when either file is missing.
+
+## Engine: render an edit (built; `EDIT_RENDERS` stays `false` until it is deployed and tried)
 
 `start_job` for a render has two more fields, and its job is a normal job to the API (same events):
 
 `{ jobId, userId, source, options, videoId?, maxSeconds, r2Prefix, callbackUrl, kind: "edit",
    edit: { sourcePrefix: "u/<userId>/j/<32 hex>/", clip, clipKey: "<r2Prefix>edit.json" } }`
 
-- `maxSeconds` here is how long the finished video may be (not the source): fail `too_long_for_credits` if it would be longer.
+- `maxSeconds` here is how long the finished video may be (not the source): fail `too_long_for_credits` if it would be
+  longer. The kept parts are what is counted; the end card and opening moment a clip's style adds are not.
 - `source` is the original job's (`{type, url}` or `{type: "upload", key}`).
 - `deploy/modal`: `check_start` and `JOB_FIELDS` must take `kind` and `edit` (today they are dropped, and the job would run as
   a whole new video: that is why the flag is off). Check `sourcePrefix` is `u/<same userId>/j/<id>/`, `clipKey` is
@@ -53,13 +79,19 @@ that leaves something out). The document is made from the clip file and from wha
   - Output is clip 1: events `step_started`/`step_done` `render`, `clip_ready {n: 1, title, seconds}`, `done`, with `usage`.
     `failed` releases the hold.
 
-Before the flag goes on, also fix L3 and L4 of `SECURITY-REVIEW-editdoc.md`: an accepted document can make one export time out
-or pass ffmpeg's argument limit.
+The machine goes by the work, not only the finished length: before the render the orchestrator has the trusted step `weigh`
+read `edit.json` and the video's size (no file is opened as video). The big machine takes a video over 180 s, parts over
+180 s from first to last, a picture over 1080p, parts out of order, framing left to plan over more than 90 s, and an edit
+that could not be weighed. A second try of an edit's render, whatever stopped the first, is on the big machine.
 
-Also needed from the engine later, for the editor itself: a small preview video of each clip's stretch, and the transcript
-words 30 s either side of it. Until then a part that is stretched past the clip has no captions.
+Before the flag goes on: deploy the Modal app and engine image first (an older engine drops `kind` and would run an export
+as a new video), then export once from a link and once from an upload, one resized and one with parts out of order and far
+apart, and look at the `render` times. L3 and L4 of `SECURITY-REVIEW-editdoc.md` are fixed.
 
-## AI edit (engine, step and API built; Modal to wire; `AI_EDIT_ENABLED` stays `false` until then)
+The editor does not yet add the preview's words to the document when a part is stretched past the clip: until it does,
+that stretch has no captions.
+
+## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 
 `clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of
 edits (cut these words, caption style, title, zoom, ...) and names words by number; the engine builds the merge patch and
@@ -75,15 +107,13 @@ An answer that does not pass is asked for once more; then the step fails `bad_re
 - Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), never more than
   $0.17 (a request that could pass it is not sent); $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
 
-### Modal (`deploy/modal`) needs
+### Modal (`deploy/modal`, built)
 
-1. `sizes.py`: `SIZES["aiedit"] = Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10)`,
-   `SECRETS["aiedit"] = ("clipkit-ai",)`, and `aiedit` in `SINGLE_USE`.
-2. `app.py`: the function `aiedit`, in `STEP_FUNCTIONS` too. `runner.py`: `aiedit` in `AI_STEPS`.
-3. `orchestrator.py`: `check_start` takes `kind: "ai_edit"` and `ai: {instruction}` (a string of 1 to 500). Such a job is
-   one step: `started`-style events `step_started`/`step_done` with step `aiedit` (add both to `SEQ`), grant
-   (`{job, for: "aiedit"}`), run with `{job, instruction, grant}`, then `done`; `failed` with the step's error. Usage:
-   the machine's line and `model_usage(result)`. No fetch, cache, render or sweep.
+`start_job` takes `kind: "ai_edit"` with `ai: { instruction }` (1 to 500 characters); any other kind but `edit` is refused.
+Such a job is one step, `aiedit`, on its own small machine (no media, the speech and AI secret): events `step_started` and
+`step_done` of step `aiedit`, then `done`, or `failed` with the step's error. The steps are handed the job without `kind`
+and `ai`, and the instruction beside it. Usage is the machine's line and what the model cost, also when the step fails, is
+stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetched, cached or rendered.
 
 ### API (`apps/api`, built)
 
