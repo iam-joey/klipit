@@ -2,7 +2,7 @@ import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useS
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, leadOfClip, leadSeconds, toClip, toVideoSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
 import type { Lead } from "@captions/played.ts";
-import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
@@ -24,11 +24,11 @@ export interface PreviewHandle {
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
-/** The SVG that makes each colour look (hidden; the picture refers to it). */
-const LookFilters = memo(function LookFilters() {
+/** The SVG that makes each colour look (hidden; the picture refers to it), with the one of this clip's part strength when it has one. */
+const LookFilters = memo(function LookFilters({ id, part }: { id?: string; part?: LookTable }) {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
-      {Object.entries(LOOKS).map(([name, look]) => {
+      {[...Object.entries(LOOKS), ...(id && part ? [[id, part] as const] : [])].map(([name, look]) => {
         const table = (offset: number) => look.curve.map((v) => Math.min(1, Math.max(0, (v - 0.5) * look.contrast + 0.5 + offset)).toFixed(4)).join(" ");
         const toning = (
           <feComponentTransfer>
@@ -168,6 +168,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
   const cutMove = cutMoveOf(clip);
   // (The cuts are told in the clip's seconds; in the video they come after the lead, and the join of the lead and the clip is no cut.)
+  const part = useMemo(() => lookFilterOf(clip), [clip]);
   const cuts = useMemo(() => (cutMove ? cutTimes(clip).map((at) => at + leadSeconds(lead)) : []), [cutMove, clip, lead]);
 
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
@@ -343,7 +344,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? { image: element, width: element.videoWidth } : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
         if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, scaled(slideArea(now, high), scale));
         const name = lookOf(now);
-        put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
+        put("filter", canvas, "filter", name ? `url(#studio-look-${lookFilterOf(now)!.id})` : "");
         put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
@@ -446,7 +447,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const changed = () => driver.current.request();
   return (
     <div className="studio-preview">
-      <LookFilters />
+      <LookFilters id={part?.id} part={part?.table} />
       <div className="studio-stage" ref={stage} style={{ aspectRatio: `${FRAME.width} / ${frameHeight}` }}>
         <div className="studio-frame" ref={frame} style={{ height: frameHeight, transform: `scale(${width / FRAME.width})` }}>
           <canvas ref={picture} className="studio-picture" aria-label="The clip with the style you chose" role="img" />

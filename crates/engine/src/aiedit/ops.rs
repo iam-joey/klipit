@@ -23,7 +23,8 @@ pub(super) const STYLES: [(&str, u32); 33] = [
 const ANIMATIONS: [&str; 9] = ["onebyone", "twoatatime", "popin", "popline", "buildup", "highlight", "fullline", "softin", "lightup"];
 const PLACES: [&str; 9] = ["below", "over", "middle", "top", "low", "chest", "beside", "banner", "behind"];
 const SWEARS: [&str; 4] = ["show", "star", "star_mute", "star_bleep"];
-const LOOKS: [&str; 7] = ["warm", "cool", "punchy", "bw", "film", "dark", "teal"];
+/// The looks that are offered: the lookup tables, which have a strength (`validate.ts`, `LUT_LOOKS`).
+const LOOKS: [&str; 7] = ["warm_film", "teal_orange", "clean", "moody", "mono", "vintage", "cinema"];
 
 /// The limits of the document (`validate.ts`).
 const MOST_SEGMENTS: usize = 500;
@@ -96,11 +97,13 @@ pub(super) struct Op {
     pub value: Option<String>,
     pub lines: Option<Vec<String>>,
     pub scale: Option<f64>,
+    /// How much of a look, in hundredths.
+    pub strength: Option<u32>,
 }
 
 impl Op {
     pub(super) fn of(op: Kind) -> Self {
-        Self { op, from: None, to: None, value: None, lines: None, scale: None }
+        Self { op, from: None, to: None, value: None, lines: None, scale: None, strength: None }
     }
 }
 
@@ -121,7 +124,9 @@ pub(super) fn described() -> String {
          - title (lines): one to three short lines shown over the clip. remove_title.\n\
          - zoom (from, to, scale 1.05 to 1.6): a close-up held over these words; 1.15 is usual. remove_zooms.\n\
          - flash (from), shake (from, to), emphasis (from, to): for a few strong moments only. progress_bar. remove_effects.\n\
-         - look (value): colour grade, {} or none.\n\
+         - look (value, strength 5 to 100): colour grade, {} or none. warm_film is a warm film, teal_orange is teal shadows with orange light, \
+         clean is brighter, moody is darker and muted, mono is black and white, vintage is faded, cinema is a cinematic vlog grade (warm light, \
+         deep blacks). \"Warmer\" is warm_film, \"cinematic\" is cinema. strength is 100 when left out; about 50 for \"a little\".\n\
          - fade_out: fade the end.\n\
          Reply with \"edits\" (in any order) and \"note\": one short sentence for the person, only needed when something could not be done.\n",
         styles.join(", "),
@@ -197,6 +202,8 @@ struct Parsed {
     overlays: BTreeMap<String, Value>,
     #[serde(default)]
     texts: BTreeMap<String, Value>,
+    #[serde(default)]
+    look: Option<Value>,
     #[serde(default)]
     audio: Option<Value>,
     #[serde(default)]
@@ -293,6 +300,8 @@ impl Doc {
             kinds.len(),
             kinds.iter().collect::<BTreeSet<_>>(),
         );
+        let look = self.parsed.look.as_ref().map_or_else(String::new, |look| format!("colour look {} at strength {:.0}\n", look["name"].as_str().unwrap_or("?"), look["strength"].as_f64().unwrap_or(1.0) * 100.0));
+        let now = now + &look;
         // The title is words of the video too.
         untrusted::block(&now)
     }
@@ -697,7 +706,13 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 // A look over all of it leaves room for no other.
                 let others = parsed.effects.iter().filter(|(_, effect)| effect["kind"] == "look");
                 effects.extend(others.map(|(id, _)| (id.clone(), Value::Null)));
-                patch.insert("look".into(), if look == "none" { Value::Null } else { json!({"name": look}) });
+                let strength = op.strength.unwrap_or(100);
+                if !(5..=100).contains(&strength) {
+                    return Err("a look's strength is 5 to 100".into());
+                }
+                // Left out of the document, it is the whole look.
+                let strength = (strength < 100).then(|| f64::from(strength) / 100.0);
+                patch.insert("look".into(), if look == "none" { Value::Null } else { json!({"name": look, "strength": strength}) });
             }
             Kind::FadeOut => {
                 patch.insert("ending".into(), json!({"fade_out": 0.5, "audio_fade": 0.3}));
@@ -955,7 +970,7 @@ fn said(doc: &Doc, patch: &Map<String, Value>, cuts: &Cuts) -> Vec<String> {
     }
     match patch.get("look") {
         Some(Value::Null) => said.push("removed the colour look".into()),
-        Some(look) => said.extend(look["name"].as_str().map(|name| format!("added the {name} colour look"))),
+        Some(look) => said.push(look["name"].as_str().map_or_else(|| "changed how strong the colour look is".into(), |name| format!("added the {} colour look", name.replace('_', " ")))),
         None => {}
     }
     let new = added(effects, &parsed.effects);

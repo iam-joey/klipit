@@ -78,6 +78,7 @@ fn schema() -> Value {
             "value": {"type": "string", "maxLength": 80},
             "lines": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 60}},
             "scale": {"type": "number", "minimum": 1.05, "maximum": 1.6},
+            "strength": {"type": "integer", "minimum": 5, "maximum": 100},
         }}},
     }})
 }

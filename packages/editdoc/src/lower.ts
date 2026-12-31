@@ -5,7 +5,7 @@ import type { ClipFile } from '../../captions/src/clipfile.ts';
 import type { Issue } from './schema.ts';
 import { layout, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
-import { SHORTEST_SEGMENT } from './validate.ts';
+import { LUT_LOOKS, SHORTEST_SEGMENT } from './validate.ts';
 
 /** What the server knows about the source video and the document does not say (a document holds ids, never paths or links). */
 export interface Source {
@@ -131,6 +131,9 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     return run ? sourceSpans(lay, run.source).map((s) => ({ start: inside(s.start), end: inside(s.end) })).filter((s) => s.end - s.start >= 1e-3) : [];
   };
 
+  // (The clip file takes half a strength for one that is not said; a lookup table look is meant whole.)
+  const lookStrength = (name: unknown, strength: number | undefined) => strength ?? (LUT_LOOKS.includes(name as string) ? 1 : undefined);
+
   const effects: NonNullable<ClipFile['effects']> = [];
   for (const [id, effect] of byId(doc.effects)) {
     let spans = stretches(effect.from, effect.to);
@@ -142,10 +145,11 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     if (effect.kind === 'flash' || effect.kind === 'whip') spans = spans.slice(0, 1);
     for (const [index, span] of spans.entries()) {
       const params = index && effect.params ? given({ ...effect.params, sfx: undefined, sfx_volume: undefined }) : effect.params;
-      effects.push(given({ kind: effect.kind, start: span.start, end: span.end, strength: effect.strength, params }));
+      const strength = effect.kind === 'look' ? lookStrength(effect.params?.name, effect.strength) : effect.strength;
+      effects.push(given({ kind: effect.kind, start: span.start, end: span.end, strength, params }));
     }
   }
-  if (doc.look) effects.push(given({ kind: 'look', start: first, end: last, strength: doc.look.strength, params: { name: doc.look.name } }));
+  if (doc.look) effects.push(given({ kind: 'look', start: first, end: last, strength: lookStrength(doc.look.name, doc.look.strength), params: { name: doc.look.name } }));
 
   // Held close-ups are steps on the source's clock: at each edge of one, the close-up that started last of those that are on.
   const held: (Span & { scale: number; order: number })[] = [];

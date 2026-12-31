@@ -24,7 +24,10 @@ use super::{ClipFile, CueSource, Cut, CutReason, Hide, SoundCue, Span};
 use crate::problem::{Code, Problem};
 
 /// The colour looks, by name.
-pub const LOOKS: [&str; 7] = ["warm", "cool", "punchy", "bw", "film", "dark", "teal"];
+/// The first [`FILTER_LOOKS`] are ffmpeg filters (`export/settings.json`), which have no strength; the others are our lookup tables
+/// (`export/looks`), drawn at the effect's strength.
+const FILTER_LOOKS: usize = 7;
+pub const LOOKS: [&str; 14] = ["warm", "cool", "punchy", "bw", "film", "dark", "teal", "warm_film", "teal_orange", "clean", "moody", "mono", "vintage", "cinema"];
 
 /// A stretch shorter than this is not worth keeping after a cut, in seconds.
 const SHORTEST_PIECE: f64 = 0.12;
@@ -181,6 +184,13 @@ impl Effect {
             strength: usual_strength(),
             params: BTreeMap::new(),
             source: EffectSource::User,
+        }
+    }
+
+    /// A lookup table look made with no strength said is the whole look: its strength is how much of it is drawn.
+    pub fn draw_whole_table(&mut self) {
+        if self.kind == EffectKind::Look && self.text("name").is_some_and(|name| LOOKS[FILTER_LOOKS..].contains(&name)) {
+            self.strength = 1.0;
         }
     }
 
@@ -443,7 +453,9 @@ impl ClipFile {
             .collect();
         if let Some(name) = name {
             let (start, end) = self.extent();
-            effects.push(Effect::new(EffectKind::Look, start, end).with("name", json!(name)));
+            let mut look = Effect::new(EffectKind::Look, start, end).with("name", json!(name));
+            look.draw_whole_table();
+            effects.push(look);
         }
         self.set_effects(effects)
     }

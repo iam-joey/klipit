@@ -32,7 +32,10 @@ export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 
  */
 export const MOST_STICKER_PICTURES = 1800;
 export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
-export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
+/** The looks that are our lookup tables (`crates/engine/src/export/looks`): they have a strength, and are drawn whole when none is said. */
+export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
+/** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
+export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
 const DAY = 86_400;
