@@ -27,6 +27,30 @@ that leaves something out). The document is made from the clip file and from wha
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
   the cost the engine reports × margin, when the clip is delivered, as for any job.
 
+## Switches
+
+- `EDITOR_ENABLED` (default `false`): the edit routes, and "Edit" on finished clips. Turn on once the engine writes the
+  previews below (the editor also works without them, with no picture).
+- `EDIT_RENDERS` (default `false`): export. Turn on once the engine renders edits.
+
+## Engine: the preview (to build)
+
+For each clip it makes, the `render` step also writes, under the job's own folder:
+
+- `u/<userId>/j/<jobId>/preview/<n>.mp4`: the whole source picture (not cropped to the clip's frame: the editor frames it
+  itself), the source's shape, 480 pixels high (never upscaled), H.264 yuv420p, about 600 kbit/s, AAC mono sound, a key
+  frame every second, `+faststart`. From 10 s before the clip's first kept moment to 10 s after its last (the stretch
+  already fetched, so a link costs no more through the proxy), within the video.
+- `u/<userId>/j/<jobId>/preview/<n>.json`, at most 1 MB:
+  `{ "version": 1, "start": 90.0, "end": 190.0, "width": 854, "height": 480, "words": [{ "s": 90.1, "e": 90.4, "text": "Most" }] }`.
+  `start` and `end`: the seconds of the source at the video's first and last picture. `words`: the transcript from 30 s
+  before the clip to 30 s after, in seconds of the source, spelled as the captions would be (Roman letters), at most 5000
+  words of 100 characters.
+
+`grant` for `render` must allow writing both. A preview that cannot be made must not fail the clip. They go with the job's
+files after 30 days (the API already removes the whole folder). `GET /api/edits/:id/media` answers the video as a signed
+link and the words; `videoUrl: null` when either file is missing.
+
 ## Engine: render an edit (to build; `EDIT_RENDERS` stays `false` until it is deployed)
 
 `start_job` for a render has two more fields, and its job is a normal job to the API (same events):
@@ -56,8 +80,8 @@ that leaves something out). The document is made from the clip file and from wha
 Before the flag goes on, also fix L3 and L4 of `SECURITY-REVIEW-editdoc.md`: an accepted document can make one export time out
 or pass ffmpeg's argument limit.
 
-Also needed from the engine later, for the editor itself: a small preview video of each clip's stretch, and the transcript
-words 30 s either side of it. Until then a part that is stretched past the clip has no captions.
+The editor does not yet add the preview's words to the document when a part is stretched past the clip: until it does,
+that stretch has no captions.
 
 ## AI edit (design only; AI calls go through the engine)
 

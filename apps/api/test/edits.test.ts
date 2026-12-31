@@ -326,6 +326,27 @@ describe("the preview", () => {
 });
 
 describe("the editor switched off", () => {
+  it("answers no edit route, also for a document made while it was on", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const off = as(who, { EDITOR_ENABLED: "false" });
+    for (const [method, path, body] of [
+      ["GET", ""],
+      ["GET", "/media"],
+      ["PATCH", "", { rev: 0, patch: title("x") }],
+      ["POST", "/undo", { rev: 0 }],
+      ["POST", "/redo", { rev: 0 }],
+      ["POST", "/render", { rev: 0 }],
+      ["DELETE", ""],
+    ] as const) {
+      const response = await call(method, `/api/edits/${id}${path}`, body, off);
+      expect(response.status, `${method} ${path}`).toBe(503);
+      expect((await read(response)).code).toBe("not_yet");
+    }
+    expect((await call("GET", `/api/edits/${id}`, undefined, { env: { EDITOR_ENABLED: "false" } })).status).toBe(401);
+    expect(await count("SELECT COUNT(*) AS n FROM edits WHERE id = ?1 AND rev = 0", id)).toBe(1);
+  });
+
   it("offers no editing and makes no document", async () => {
     const who = await made();
     const job = (more: Partial<Env>) => call("GET", `/api/jobs/${who.job}`, undefined, as(who, more)).then(read);

@@ -45,6 +45,11 @@ interface EditRow {
   doc_json: string;
 }
 
+/** Every edit route, while the website has no editor (`EDITOR_ENABLED`): after the sign-in check, so a stranger learns nothing. */
+function editorOn(env: Env): void {
+  if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing is not open yet.");
+}
+
 const tooBig = () => new Problem(413, "bad_edit", "That edit has grown too big.", "Undo some changes.");
 const stale = (rev: number) => new Problem(409, "stale_edit", "This edit was changed somewhere else.", "Load it again.", { rev });
 const full = () => new Problem(413, "edits_full", "Your edits take up all the room there is for them.", "Delete some edits.");
@@ -58,6 +63,7 @@ const usedSql = (user: string) => `((SELECT COALESCE(SUM(length(CAST(doc_json AS
 /** The signed-in person's own edit, of a job whose files are still there. */
 async function own(context: Context): Promise<{ userId: string; edit: EditRow }> {
   const user = await requireUser(context);
+  editorOn(context.env);
   const edit = await context.env.DB.prepare(
     `SELECT e.id, e.job_id, e.clip, e.rev, e.doc_json FROM edits e JOIN jobs j ON j.id = e.job_id
      WHERE e.id = ?1 AND e.user_id = ?2 AND j.user_id = ?2 AND j.purged_at IS NULL`,
@@ -105,7 +111,7 @@ async function sources(env: Env, userId: string, jobId: string, n: number) {
 export async function createEdit(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
-  if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing is not open yet.");
+  editorOn(env);
   const body = await readJson(request);
   const jobId = text(body.jobId);
   const n = body.clip;
