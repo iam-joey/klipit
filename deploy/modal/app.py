@@ -11,10 +11,11 @@ import asyncio
 import ctypes
 import logging
 import os
+import queue
 import resource
 import sys
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import modal
@@ -90,7 +91,7 @@ def _on(name: str) -> dict:
     )
 
 
-def _run(function: str, step: str, payload: dict) -> dict:
+def _run(function: str, step: str, payload: dict, stop=None, told=None) -> dict:
     size = sizes.SIZES[function]
     return runner.run_step(
         step,
@@ -100,7 +101,37 @@ def _run(function: str, step: str, payload: dict) -> dict:
         timeout=size.timeout - 30,
         # ffmpeg would count the cores of the whole host.
         env={"CLIPKIT_FFMPEG_THREADS": str(max(2, round(size.cpu * 1.5)))},
+        stop=stop,
+        told=told,
     )
+
+
+def _stream(function: str, step: str, payload: dict):
+    """`_run` for a step that tells of its clips as it goes. Yields this call's id (what cancels it), then
+    ``{"told": clip}`` for each clip as it is told, then ``{"result": ...}``."""
+    came, stop = queue.Queue(), threading.Event()
+
+    def run():
+        try:
+            came.put({"result": _run(function, step, payload, stop, lambda clip: came.put({"told": clip}))})
+        except BaseException as error:  # noqa: BLE001 - raised below
+            came.put(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield {"call": modal.current_function_call_id()}
+        while True:
+            item = came.get()
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+            if "result" in item:
+                return
+    finally:
+        # A call that is cancelled leaves no step behind.
+        stop.set()
+        thread.join(timeout=10)
 
 
 @app.function(**_on("fetch"))
@@ -114,8 +145,8 @@ def transcript(step: str, payload: dict) -> dict:
 
 
 @app.function(**_on("pick"))
-def pick(step: str, payload: dict) -> dict:
-    return _run("pick", step, payload)
+def pick(step: str, payload: dict):
+    yield from _stream("pick", step, payload)
 
 
 @app.function(**_on("render"))
@@ -139,8 +170,8 @@ def transcript_big(step: str, payload: dict) -> dict:
 
 
 @app.function(**_on("pick_big"))
-def pick_big(step: str, payload: dict) -> dict:
-    return _run("pick_big", step, payload)
+def pick_big(step: str, payload: dict):
+    yield from _stream("pick_big", step, payload)
 
 
 @app.function(**_on("render_big"))
@@ -184,28 +215,56 @@ class ModalBackend:
         except Exception as error:  # noqa: BLE001 - whatever it was, the orchestrator decides what is next
             return self.lost(error, function, began)
 
-    def fan_out(self, function: str, step: str, payloads: list):
-        """Every payload at once; results as they finish, each with the index of its payload. A call of its own for
-        each (not `.map`), so that the ones not finished can be cancelled when the job is."""
-        began = time.monotonic()
-        calls = [self.functions[function].spawn(step, payload) for payload in payloads]
-        waiters = ThreadPoolExecutor(max_workers=max(1, len(calls)))
-        waiting = {waiters.submit(call.get): index for index, call in enumerate(calls)}
-        try:
-            for future in as_completed(waiting):
+    def running(self) -> orchestrator.Running:
+        """Steps side by side. Each render is a call of its own (not `.map`), so that the ones not finished can be
+        cancelled when the job is; how many run at once is its function's `max_containers`."""
+
+        def begin(function: str, step: str, payload: dict, told):
+            if step == "pick":
+                return self.streamed(function, step, payload, told)
+            began = time.monotonic()
+            call = self.functions[function].spawn(step, payload)
+
+            def wait():
                 try:
-                    result = future.result()
+                    return call.get()
                 except Exception as error:  # noqa: BLE001 - as in `run`
-                    result = self.lost(error, function, began)
-                yield waiting[future], result
-        finally:
-            for future, index in waiting.items():
-                if not future.done():
-                    try:
-                        calls[index].cancel()
-                    except Exception:  # noqa: BLE001 - it finishes on its own; the others are still to be cancelled
-                        log.warning("a render could not be cancelled", exc_info=True)
-            waiters.shutdown(wait=False)
+                    return self.lost(error, function, began)
+
+            return wait, call.cancel
+
+        return orchestrator.Running(begin)
+
+    def streamed(self, function: str, step: str, payload: dict, told):
+        """(wait, stop) for a generator function (`_stream`), which cannot be spawned: it is read as it goes, and
+        cancelled by the id it says first."""
+        began, stopped, call = time.monotonic(), threading.Event(), []
+
+        def cancel():
+            if call:
+                modal.FunctionCall.from_id(call[0]).cancel()
+
+        def wait():
+            try:
+                for item in self.functions[function].remote_gen(step, payload):
+                    if "told" in item:
+                        told(item["told"])
+                    elif "result" in item:
+                        return item["result"]
+                    elif item.get("call"):
+                        call.append(item["call"])
+                        # Stopped before it had said which call it is.
+                        if stopped.is_set():
+                            cancel()
+                raise RuntimeError("the step ended with no result")
+            except Exception as error:  # noqa: BLE001 - as in `run`
+                return self.lost(error, function, began)
+
+        def stop():
+            stopped.set()
+            cancel()
+
+        return wait, stop
 
 
 STEP_FUNCTIONS = {

@@ -61,12 +61,8 @@ class Backend:
             return ok({"n": which, "title": "t" * 400, "seconds": 30.0, "key": f"{which}.mp4", "usage": []})
         return ok({"usage": []})
 
-    def fan_out(self, function, step, payloads):
-        try:
-            for index, payload in enumerate(payloads):
-                yield index, self.run(function, step, payload)
-        finally:
-            self.closed = True
+    def running(self):
+        return common.InTurn(self)
 
 
 def run(backend, send=None, **more):

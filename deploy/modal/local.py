@@ -19,7 +19,7 @@ import shutil
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -42,16 +42,16 @@ class LocalBackend:
         cores = os.cpu_count() or 4
         self.env = {"CLIPKIT_FFMPEG_THREADS": str(max(2, cores // parallel))}
 
-    def run(self, function: str, step: str, payload: dict, stop=None) -> dict:
+    def run(self, function: str, step: str, payload: dict, stop=None, told=None) -> dict:
         name = step if step != "render" else f"render-{payload.get('clip')}"
         # As long as on Modal, where a probe is stopped 30 s under its function's timeout.
         timeout = sizes.SIZES[function].timeout - 30 if step == "probe" else None
         if not self.logs:
-            return runner.run_step(step, payload, env=self.env, stop=stop, timeout=timeout)
+            return runner.run_step(step, payload, env=self.env, stop=stop, timeout=timeout, told=told)
         self.logs.mkdir(parents=True, exist_ok=True)
         of = payload["job"]["jobId"] if "job" in payload else "video"
         with open(self.logs / f"{of}-{name}.log", "ab") as out:
-            return runner.run_step(step, payload, env=self.env, stderr=out, stop=stop, timeout=timeout)
+            return runner.run_step(step, payload, env=self.env, stderr=out, stop=stop, timeout=timeout, told=told)
 
     def grant(self, step: str, payload: dict) -> dict:
         result = runner.run_step("grant", {**payload, "for": step})
@@ -62,17 +62,23 @@ class LocalBackend:
     def trusted(self, step: str, payload: dict) -> dict:
         return runner.run_step(step, payload, timeout=600)
 
-    def fan_out(self, function: str, step: str, payloads: list):
-        stop = threading.Event()
-        waiting = {self.pool.submit(self.run, function, step, payload, stop): index for index, payload in enumerate(payloads)}
-        try:
-            for future in as_completed(waiting):
-                yield waiting[future], future.result()
-        finally:
-            # Closed early (the job was cancelled): nothing still waiting starts, and what runs is stopped.
-            for future in waiting:
+    def running(self) -> orchestrator.Running:
+        """Steps side by side: the renders share the pool, `pick` goes on beside them."""
+
+        def begin(function: str, step: str, payload: dict, told):
+            stop = threading.Event()
+            if step != "render":
+                return lambda: self.run(function, step, payload, stop, told), stop.set
+            future = self.pool.submit(self.run, function, step, payload, stop)
+
+            def end():
+                # Nothing still waiting starts, and what runs is stopped.
                 future.cancel()
-            stop.set()
+                stop.set()
+
+            return future.result, end
+
+        return orchestrator.Running(begin)
 
 
 def default_environment() -> None:

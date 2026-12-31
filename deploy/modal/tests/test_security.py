@@ -36,14 +36,14 @@ class Backend:
             output["video"] = {"duration": 60, "width": 1280, "height": 720}
         elif step == "pick":
             output["clips"] = self.picked
-        return {"ok": True, "output": output, "error": None, "oom": False, "seconds": 1.0}
-
-    def fan_out(self, function, step, payloads):
-        for index, payload in enumerate(payloads):
+        elif step == "render":
             self.renders += 1
             n = payload["clip"]
-            output = {"n": n, "title": "t", "seconds": 30, "key": f"u/u1/j/j1/clips/{n}.mp4", "usage": [], **self.render(n)}
-            yield index, {"ok": True, "output": output, "error": None, "oom": False, "seconds": 1.0}
+            output.update({"n": n, "title": "t", "seconds": 30, "key": f"u/u1/j/j1/clips/{n}.mp4", **self.render(n)})
+        return {"ok": True, "output": output, "error": None, "oom": False, "seconds": 1.0}
+
+    def running(self):
+        return common.InTurn(self)
 
 
 def run(backend, **more):

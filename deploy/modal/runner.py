@@ -44,6 +44,8 @@ STORE = ("CLIPKIT_STORAGE", "CLIPKIT_S3_", "CLIPKIT_STEP_STORE")
 NEVER = STORE + ("CLIPKIT_CALLBACK", "CLIPKIT_YTDLP_")
 #: The most a step may answer with: held in this process, which its memory limit does not watch.
 MOST_OUTPUT = 8 * 1024 * 1024
+#: The most clips a step is listened to about before it ends: more than any job has, and its second try's again.
+MOST_TOLD = 200
 
 
 def step_env(step: str, environ, link: bool = True) -> dict:
@@ -175,6 +177,15 @@ def left_behind(given: dict, pid: int, step: str) -> int:
     return total
 
 
+def told_clip(line: bytes) -> Optional[dict]:
+    """The clip of a line `{"told": {...}}`, which `pick` prints for each clip while it goes on; otherwise None."""
+    try:
+        said = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return said["told"] if isinstance(said, dict) and isinstance(said.get("told"), dict) else None
+
+
 def failed(code: str, message: str, seconds: float = 0.0, oom: bool = False, fix: Optional[str] = None) -> dict:
     return {"ok": False, "output": None, "error": {"code": code, "message": message, "fix": fix}, "oom": oom, "seconds": seconds}
 
@@ -187,9 +198,11 @@ def run_step(
     env: Optional[dict] = None,
     stderr=None,
     stop=None,
+    told=None,
 ) -> dict:
     """Runs ``clipkit-step <step>`` with `payload` on its stdin. The engine's log goes to `stderr` (ours when None).
-    Setting `stop` (a `threading.Event`) ends it."""
+    Setting `stop` (a `threading.Event`) ends it. `told(clip)` is called, from another thread, as the step tells of each
+    clip."""
     began = time.monotonic()
     source = (payload.get("job") or payload).get("source") or {}
     user = as_step_user()
@@ -213,11 +226,19 @@ def run_step(
     said, flood = bytearray(), threading.Event()
 
     def read():
+        line, heard = 0, 0
         for piece in iter(lambda: process.stdout.read1(65536), b""):
             if len(said) + len(piece) > MOST_OUTPUT:
                 flood.set()
-            else:
-                said.extend(piece)
+                continue
+            new = len(said)
+            said.extend(piece)
+            while told and (end := said.find(b"\n", new)) >= 0:
+                clip = told_clip(bytes(said[line:end]))
+                line = new = end + 1
+                if clip is not None and heard < MOST_TOLD:
+                    heard += 1
+                    told(clip)
 
     def write():
         try:
@@ -274,7 +295,8 @@ def run_step(
         lines = bytes(said).decode(errors="replace").strip().splitlines()
         try:
             output = json.loads(lines[-1])
-            if not isinstance(output, dict):
+            # A step that ended on a clip it told of never answered.
+            if not isinstance(output, dict) or "told" in output:
                 raise ValueError
         except (IndexError, ValueError, RecursionError):
             return failed("crashed", f"The {step} step stopped without an answer (exit {process.returncode}).", seconds)
