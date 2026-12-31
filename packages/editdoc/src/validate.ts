@@ -98,7 +98,7 @@ const document = obj(
     version: oneOf(VERSION),
     id,
     rev: num(0, Number.MAX_SAFE_INTEGER, true),
-    canvas: obj({ width: oneOf(1080), height: oneOf(1920, 1080, 1350), fps: num(1, 120) }),
+    canvas: obj({ width: oneOf(1080), height: oneOf(1920, 1080, 1350, 608), fps: num(1, 120) }),
     assets: map(obj({ kind: oneOf('video', 'image', 'audio') }, { width: num(1, 16_384, true), height: num(1, 16_384, true), duration: time, fps: num(1, 240) }), 100, 1),
     video: obj({
       order: arr(id, 500, 1),
