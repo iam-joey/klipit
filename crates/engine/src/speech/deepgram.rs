@@ -671,7 +671,7 @@ mod tests {
     fn a_refusal_that_names_the_key_terms_is_told_apart_so_that_the_request_is_sent_again_without_them() {
         let refused = |body: &'static str| {
             let (deepgram, server) = stand_in("400 Bad Request", body);
-            let error = deepgram.send("test-key", &sound("deepgram-refused"), Some("en"), &["Nvidia".to_string()], &mut |_| {}).unwrap_err();
+            let error = deepgram.send("test-key", &sound("deepgram-refused-terms"), Some("en"), &["Nvidia".to_string()], &mut |_| {}).unwrap_err();
             server.join().unwrap();
             refused_key_terms(&error)
         };

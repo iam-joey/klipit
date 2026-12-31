@@ -2729,7 +2729,7 @@ mod tests {
 
     /// The built-in opening rules for Hinglish, as the engine uses them.
     fn hinglish_rules() -> Opening {
-        crate::picks::settings::opening(&crate::process::scratch("checks-hinglish"), "hi").unwrap().expect("a list for Hindi")
+        crate::picks::settings::opening(&crate::process::scratch(&format!("checks-hinglish-{:?}", std::thread::current().id())), "hi").unwrap().expect("a list for Hindi")
     }
 
     fn mended_hinglish(clip: Candidate, sentences: &[Sentence], talkers: &[Option<u32>], settled: &Settled) -> Vec<Draft> {

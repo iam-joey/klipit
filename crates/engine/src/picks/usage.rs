@@ -2,6 +2,7 @@
 //! person can see how much of their plan a video took.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,7 +10,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model::cache::Answers;
 use crate::model::prices::{self, Usage};
+use crate::model::tiers::Tiers;
 use crate::model::{self, AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
 
@@ -38,6 +41,9 @@ pub struct Call {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Log {
     pub calls: Vec<Call>,
+    /// Questions answered from the saved answers, which asked nothing of the model and cost nothing.
+    #[serde(default)]
+    pub cached: usize,
 }
 
 impl Log {
@@ -70,9 +76,22 @@ pub fn saved(folder: &Path) -> Log {
 #[derive(Default)]
 pub struct Meter {
     calls: Mutex<Vec<Call>>,
+    /// Where answers are kept by what was asked; `None` asks the model every time.
+    answers: Option<Answers>,
+    cached: AtomicUsize,
 }
 
 impl Meter {
+    /// A meter that keeps answers in `answers`, and gives a question asked before the answer it had.
+    pub fn keeping(answers: Option<Answers>) -> Self {
+        Self { answers, ..Self::default() }
+    }
+
+    /// The meter for a step on `provider`: answers are kept when the video's work is split between two models.
+    pub fn for_provider(provider: &dyn ModelProvider) -> Self {
+        Self::keeping(Tiers::for_provider(provider).and_then(|_| Answers::standard()))
+    }
+
     /// A provider that does what `inner` does and notes each request under `step`.
     pub fn step<'a>(
         &'a self,
@@ -95,11 +114,13 @@ impl Meter {
     /// Adds this run's requests to the video's saved log.
     pub fn save(&self, folder: &Path) -> Result<()> {
         let calls = self.calls.lock().unwrap();
-        if calls.is_empty() {
+        let cached = self.cached.load(Ordering::SeqCst);
+        if calls.is_empty() && cached == 0 {
             return Ok(());
         }
         let mut log = saved(folder);
         log.calls.extend(calls.iter().cloned());
+        log.cached += cached;
         paths::write_atomic(
             &folder.join(USAGE_FILE),
             &serde_json::to_string_pretty(&log)?,
@@ -135,12 +156,15 @@ impl ModelProvider for Metered<'_> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let started = Instant::now();
-        let model = self
-            .inner
-            .model_for(options)
-            .filter(|model| !model.is_empty())
-            .map(|model| model::model_label(self.inner.id(), &model));
+        let asked = self.inner.model_for(options).filter(|model| !model.is_empty());
         prices::reset_usage();
+        let kept = self.meter.answers.as_ref().and_then(|answers| Answers::key(self.inner.id(), asked.as_deref(), prompt, schema, options).map(|key| (answers, key)));
+        if let Some(answer) = kept.as_ref().and_then(|(answers, key)| answers.get(key, schema)) {
+            self.meter.cached.fetch_add(1, Ordering::SeqCst);
+            tracing::info!(step = self.step, "model answer reused");
+            return Ok(answer);
+        }
+        let model = asked.map(|model| model::model_label(self.inner.id(), &model));
         let reply = self.inner.ask_json(prompt, schema, options);
         let call = Call {
             step: self.step.clone(),
@@ -151,6 +175,9 @@ impl ModelProvider for Metered<'_> {
             usage: prices::last_usage(),
         };
         self.meter.calls.lock().unwrap().push(call);
+        if let (Some((answers, key)), Ok(reply)) = (&kept, &reply) {
+            answers.put(key, schema, reply);
+        }
         reply
     }
 }

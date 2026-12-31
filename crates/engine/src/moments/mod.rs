@@ -150,6 +150,14 @@ pub fn find(
     Ok((file, found))
 }
 
+/// Saves a moment file with no moments for `transcript` in `folder`, so that a test of what comes after needs no sound.
+#[cfg(test)]
+pub(crate) fn save_empty(folder: &Path, transcript: &Transcript, content_type: &str) {
+    let made_from = Basis::new(&paths::home(), transcript, Some(content_type)).unwrap();
+    let found = Moments { made_from, scores: Vec::new(), moments: Vec::new() };
+    std::fs::write(folder.join(MOMENTS_FILE), serde_json::to_string(&found).unwrap()).unwrap();
+}
+
 /// Seconds as hours, minutes and seconds: 3725 -> "1:02:05".
 pub fn clock(seconds: f64) -> String {
     let whole = seconds as u64;

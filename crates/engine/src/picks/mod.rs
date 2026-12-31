@@ -18,6 +18,9 @@ pub(crate) mod offline;
 mod prompts;
 mod replay;
 mod run;
+mod scout;
+#[cfg(test)]
+mod tiered_tests;
 mod settings;
 mod tags;
 pub mod usage;
@@ -31,6 +34,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::export::Cancel;
 use crate::intake::VideoInfo;
+use crate::model::cache::Answers as SavedAnswers;
+use crate::model::tiers::Tiers;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::moments::{self, Moment};
 use crate::music::Mood;
@@ -593,6 +598,9 @@ struct ModelBasis {
     /// The chapters the model was shown (start second and name). Left out of the saved file when there are none, as before chapters were read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     chapters: Vec<(u64, String)>,
+    /// The two models the work was split between (see [`Tiers::id`]); empty when one model did it all, as before there were two.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    recipe: String,
 }
 
 /// Everything the picks were made from: the model's answers, and the data
@@ -733,14 +741,49 @@ pub fn pick_reporting(
     cancel: &Cancel,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Finished> {
+    pick_by(folder, info, transcript, provider, options, Recipe::for_provider(provider), cancel, on_progress)
+}
+
+/// How the model is used in a run of picking.
+#[derive(Debug, Clone, Default)]
+pub struct Recipe {
+    /// A cheap model for a first pass and a strong one for the final picks; `None` when one model does it all. Only a
+    /// podcast is picked in two passes: a gaming video has steps of its own.
+    pub tiers: Option<Tiers>,
+    /// Where the answers are kept by what was asked, so that the same question costs nothing.
+    pub answers: Option<SavedAnswers>,
+}
+
+impl Recipe {
+    /// The way `provider` is used unless something else is asked for.
+    pub fn for_provider(provider: &dyn ModelProvider) -> Self {
+        let tiers = Tiers::for_provider(provider);
+        let answers = tiers.as_ref().and_then(|_| SavedAnswers::standard());
+        Self { tiers, answers }
+    }
+}
+
+/// [`pick_reporting`] with the way of using the model given, for setting two ways side by side.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_by(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    options: &Options,
+    recipe: Recipe,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Finished> {
     let started = Instant::now();
-    let meter = usage::Meter::default();
+    let meter = usage::Meter::keeping(recipe.answers);
     let result = pick_with(
         folder,
         info,
         transcript,
         provider,
         options,
+        recipe.tiers,
         &meter,
         cancel,
         on_progress,
@@ -766,6 +809,7 @@ fn pick_with(
     transcript: &Transcript,
     provider: &dyn ModelProvider,
     options: &Options,
+    tiers: Option<Tiers>,
     meter: &usage::Meter,
     cancel: &Cancel,
     on_progress: &mut dyn FnMut(Progress),
@@ -780,7 +824,7 @@ fn pick_with(
         Some(name) => settings::content_type(name)?,
         // With no model nothing can be asked: it is a podcast (a talking video), which is what the offline picker picks for.
         None if model::heuristic::is_offline(provider) => "podcast",
-        None => kind_of_video(folder, info, transcript, provider, meter)?,
+        None => kind_of_video(folder, info, transcript, provider, tiers.as_ref(), meter)?,
     };
     let settled = options.settle(info.duration, content_type)?;
     let settled = if content_type == "gaming" && options.length.is_none() && crate::gaming::saved(folder).is_none() { settled.unshaped() } else { settled };
@@ -796,6 +840,7 @@ fn pick_with(
         scores: &found.scores,
         settled,
         provider,
+        tiers: tiers.filter(|_| content_type == "podcast"),
         meter,
         cancel,
         gaming: Default::default(),
@@ -810,6 +855,7 @@ fn kind_of_video(
     info: &VideoInfo,
     transcript: &Transcript,
     provider: &dyn ModelProvider,
+    tiers: Option<&Tiers>,
     meter: &usage::Meter,
 ) -> Result<&'static str> {
     #[derive(Serialize, Deserialize)]
@@ -825,14 +871,13 @@ fn kind_of_video(
             }
         }
     }
+    let asked = AskOptions { timeout: run::KIND_TIMEOUT, ..AskOptions::default() };
     let reply = model::ask_json(
         &meter.step(provider, "kind of video"),
         &prompts::kind_prompt(info, transcript),
         &prompts::kind_schema(),
-        &AskOptions {
-            timeout: run::KIND_TIMEOUT,
-            ..AskOptions::default()
-        },
+        // A small question: the cheap model's, when there are two.
+        &tiers.map_or_else(|| asked.clone(), |tiers| tiers.cheap.options(asked.clone())),
     )?;
     let said = reply
         .get("content_type")
@@ -866,6 +911,7 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBu
             prompt: settings::prompt(job.home, &job.settled.content_type)?
                 + &job.gaming().map(|(signals, _)| crate::gaming::prompt::fingerprint(signals)).unwrap_or_default(),
             chapters: job.chapters.basis(),
+            recipe: job.tiers.as_ref().map(Tiers::id).unwrap_or_default(),
         },
         weights: settings::weights(job.home, &job.settled.content_type)?,
         lean: settings::lean(job.home, &job.settled.content_type)?,
@@ -1042,6 +1088,7 @@ mod tests {
             scores: &[],
             settled,
             provider,
+            tiers: None,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1069,6 +1116,7 @@ mod tests {
             scores: &[],
             settled,
             provider: &model,
+            tiers: None,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1103,6 +1151,7 @@ mod tests {
             scores: &[],
             settled,
             provider: &model,
+            tiers: None,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1162,6 +1211,7 @@ mod tests {
                 scores: &[],
                 settled: old_range(&Options::default()).settle(info.duration, "gaming").unwrap(),
                 provider: &model,
+                tiers: None,
                 meter: &meter,
                 cancel,
                 gaming: Default::default(),
@@ -1496,17 +1546,17 @@ mod tests {
         let (info, transcript, model, meter) =
             (info(6), talk(6), Fake::default(), usage::Meter::default());
         assert_eq!(
-            kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(),
+            kind_of_video(&folder, &info, &transcript, &model, None, &meter).unwrap(),
             "gaming"
         );
         assert_eq!(
-            kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(),
+            kind_of_video(&folder, &info, &transcript, &model, None, &meter).unwrap(),
             "gaming"
         );
         assert_eq!(meter.this_run().0, 1);
         // Another video in the same folder (a new transcript) is asked about again.
         let longer = talk(7);
-        kind_of_video(&folder, &info, &longer, &model, &meter).unwrap();
+        kind_of_video(&folder, &info, &longer, &model, None, &meter).unwrap();
         assert_eq!(meter.this_run().0, 2);
     }
 
@@ -1527,6 +1577,7 @@ mod tests {
             scores: &[],
             settled,
             provider: &model,
+            tiers: None,
             meter: &meter,
             cancel: &Cancel::default(),
             gaming: Default::default(),
@@ -1697,6 +1748,7 @@ mod tests {
             settled: Options::default().settle(600.0, "podcast").unwrap(),
             prompt: String::new(),
             chapters: Vec::new(),
+            recipe: String::new(),
         };
         assert!(!serde_json::to_string(&basis).unwrap().contains("chapters"));
         let older: ModelBasis = serde_json::from_str(&serde_json::to_string(&basis).unwrap()).unwrap();

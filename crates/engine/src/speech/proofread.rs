@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 
 use super::{hindi, keyterms, roman, sentences, Transcript};
 use crate::intake::{Kind, VideoInfo};
+use crate::model::tiers::Tiers;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::paths;
 use crate::picks::usage::Meter;
@@ -217,6 +218,11 @@ fn ask(provider: &dyn ModelProvider, context: &Context, batch: &[(usize, Vec<&st
         timeout: TIMEOUT,
         ..AskOptions::default()
     };
+    // Small, plain work: the cheap model's, when there are two.
+    let options = match Tiers::for_provider(provider) {
+        Some(tiers) => tiers.cheap.options(options),
+        None => options,
+    };
     let reply = model::ask_json(provider, &prompt(context, batch), &schema(), &options)?;
     let fixes: Vec<Fix> = serde_json::from_value(reply.get("fixes").cloned().unwrap_or_default())
         .map_err(|error| Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string()))?;
@@ -252,7 +258,7 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
         let answered = Mutex::new(Vec::<(usize, Vec<String>)>::new());
         // The sentences of the batches that were answered, so that a failed request is asked again next time.
         let done = Mutex::new(Vec::<usize>::new());
-        let meter = Meter::default();
+        let meter = Meter::for_provider(provider);
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..AT_ONCE.min(batches.len()) {

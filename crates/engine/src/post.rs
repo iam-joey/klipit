@@ -20,6 +20,7 @@ use crate::clips::{self, ClipFile, POST_MOST};
 use crate::intake::{Kind, VideoInfo};
 use crate::layouts::run::clip_files;
 use crate::model::{self, AskOptions, ModelProvider};
+use crate::model::tiers::Tiers;
 use crate::picks::usage::Meter;
 use crate::problem::Problem;
 
@@ -278,6 +279,11 @@ fn ask(
         timeout: TIMEOUT,
         ..AskOptions::default()
     };
+    // With two models the strong one writes the captions, without thinking long about it.
+    let options = match Tiers::for_provider(provider) {
+        Some(tiers) => tiers.strong.options(options),
+        None => options,
+    };
     let reply = model::ask_json(provider, &prompt(info, clips, gaming), &schema(), &options)?;
     let written: Vec<Written> = serde_json::from_value(reply.get("posts").cloned().unwrap_or_default()).map_err(|error| {
         Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string())
@@ -320,7 +326,7 @@ pub fn fill(
         }
     }
     let gaming = for_gaming(folder, &todo.iter().map(|(_, clip)| clip).collect::<Vec<_>>());
-    let meter = Meter::default();
+    let meter = Meter::for_provider(provider);
     let mut made = 0;
     let mut failure = None;
     for group in todo.chunks_mut(AT_ONCE) {
