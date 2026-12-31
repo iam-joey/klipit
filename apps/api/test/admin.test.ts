@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { account, call, fakeOutside, read } from "./helpers";
 
 beforeAll(fakeOutside);
@@ -46,5 +46,29 @@ describe("metrics", () => {
     const response = await ask(`Bearer ${SECRET}`);
     expect(response.status).toBe(200);
     expect(await read(response)).toEqual({ jobsToday: 5, running: 2, queued: 1, failedToday: 1, spendTodayUsd: 1.23, capUsd: 100 });
+  });
+});
+
+describe("who may ask", () => {
+  const from = (ip: string, list: string, bearer = SECRET) =>
+    call("GET", "/api/admin/metrics", undefined, { ip, headers: { authorization: `Bearer ${bearer}` }, env: { ADMIN_SECRET: SECRET, ADMIN_ALLOWED_IPS: list } });
+
+  it("is any address while the list is empty, and only those on it otherwise, however IPv6 is written", async () => {
+    expect((await from("198.51.100.20", " , ")).status).toBe(200);
+    expect((await from("2001:db8::1", "203.0.113.50, 2001:0DB8:0:0:0:0:0:1")).status).toBe(200);
+    // One address, not its whole network.
+    expect((await from("2001:db8::2", "2001:db8::1")).status).toBe(404);
+    expect((await from("198.51.100.21", "not an address")).status).toBe(404);
+  });
+
+  it("does not count right secrets, and writes wrong ones to the log without them or the address", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let n = 0; n < 15; n++) expect((await from("198.51.100.22", "")).status).toBe(200);
+    for (let n = 0; n < 11; n++) await from("198.51.100.23", "", "guess-guess-guess");
+    const lines = log.mock.calls.map((line) => line.join(" "));
+    expect(lines.filter((line) => line === "admin: a wrong secret was sent")).toHaveLength(10);
+    expect(lines).toContain("admin: refused, too many wrong secrets from one address");
+    expect(lines.join("\n")).not.toMatch(/guess|198\.51|test-admin-secret/);
+    log.mockRestore();
   });
 });

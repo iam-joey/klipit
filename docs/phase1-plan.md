@@ -73,7 +73,7 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   - It reads what is known of the video and downloads nothing. The rules for `yt-dlp` (no cookies, the URL after `--`)
     and for the token are those of `fetch` and `start_job`. `fetch` still enforces `maxSeconds`.
   - The Worker keeps each answer for an hour by video id (D1), and one person gets 30 new ones an hour, 100 a day.
-    Uploads are not probed.
+    Uploads are not probed. While `ADMISSION_PAUSED` is `1` the engine is not asked (503 `busy`; a kept answer still counts).
 - Worker admits a job (fair share: max running jobs per user; global cap) and calls Modal `start_job`
   `{ jobId, userId, source, options, videoId?, maxSeconds, r2Prefix, callbackUrl }` with
   `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is `{ type: "youtube", url }` or `{ type: "upload", key }`.
@@ -129,7 +129,8 @@ Jobs and credits:
 Other:
 - `GET /api/health` · `GET /api/admin/metrics` with `Authorization: Bearer <ADMIN_SECRET>` →
   `{jobsToday, running, queued, failedToday, spendTodayUsd, capUsd}` (last 24 hours; counts and money only; 404 without
-  the secret, or when none is set).
+  the secret, when none is set, to an address not in a non-empty `ADMIN_ALLOWED_IPS`, or after 10 wrong secrets in 15
+  minutes from that address).
 - Errors: `{ code, message, fix }` with fitting HTTP status (same shape as the engine's Problem).
 - Phase 1 progress: the website polls `GET /api/jobs/:id` every 2 s while a job runs.
 

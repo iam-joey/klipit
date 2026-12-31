@@ -19,6 +19,9 @@ const FAILURES: Record<string, [string, string]> = {
   service_down: ["A service we rely on did not answer.", "Try again in a few minutes."],
 };
 
+/** No new work for the engine: the pause switch, or the day's cost cap. */
+export const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
+
 export function failureWords(code: string): { code: string; message: string; fix: string } {
   const known = Object.hasOwn(FAILURES, code) ? FAILURES[code] : undefined;
   const [message, fix] = known ?? ["This video could not be processed.", "Try again, or try another video."];

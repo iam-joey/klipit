@@ -99,6 +99,7 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 200, 2, 5 | fair share; 200 so that a launch crowd is not left waiting (Modal queues what its plan cannot run at once) |
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
 | `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking jobs: at this reported cost in 24 hours (about 300 videos), or at `1` |
+| `ADMIN_ALLOWED_IPS` | any | comma-separated addresses that may read the metrics |
 | `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap, once a day each; the log gets `alert {"alert":"daily_cost",...}` either way |
 
 Secrets (`npx wrangler secret put NAME`):
@@ -111,7 +112,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
-| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics |
+| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics (after 10 wrong ones in 15 minutes an address is refused) |
 
 ## Putting it on Cloudflare (needs the founder's account)
 

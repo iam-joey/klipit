@@ -1,7 +1,7 @@
 // How long a YouTube video is, asked of the engine (`probe`) before any credits are held. Its answer is kept for an hour
 // for each video: the price and then the job ask once, and so do two people with the same video.
 import { now, secretIsGood, type Env } from "./env";
-import { failureProblem } from "./failures";
+import { failureProblem, paused } from "./failures";
 import { jsonObject, readBody, text } from "./http";
 import { limit } from "./ratelimit";
 
@@ -67,6 +67,7 @@ export async function probeVideo(env: Env, userId: string, videoId: string, url:
     .bind(videoId, now() - PROBE_CACHE_SECONDS)
     .first<Probed>();
   if (kept) return kept;
+  if (env.ADMISSION_PAUSED === "1") throw paused();
   await limit(env.DB, `probe:hour:${userId}`, PROBES_AN_HOUR, 60 * 60);
   await limit(env.DB, `probe:day:${userId}`, PROBES_A_DAY, 24 * 60 * 60);
   const found = await ask(env, url);

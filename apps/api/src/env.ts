@@ -51,6 +51,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
   ADMIN_SECRET?: string;
+  /** Comma-separated addresses that may use it; empty: any address with the secret. */
+  ADMIN_ALLOWED_IPS?: string;
 }
 
 function number(text: string | undefined, fallback: number): number {

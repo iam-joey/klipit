@@ -3,7 +3,7 @@ import { randomHex } from "./crypto";
 import { spentToday } from "./costcap";
 import { balances, FREE_SQL, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
-import { failureWords } from "./failures";
+import { failureWords, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { MAX_SECONDS, price } from "./pricing";
@@ -150,7 +150,6 @@ export async function createJob(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request, ctx } = context;
   const { maxQueuedPerUser, dailyCap, dailyCostCapUsd } = limits(env);
-  const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
   if (env.ADMISSION_PAUSED === "1") throw paused();
   if (!secretIsGood(env.MODAL_START_TOKEN) || !secretIsGood(env.ENGINE_EVENTS_SECRET)) {
     console.error("MODAL_START_TOKEN or ENGINE_EVENTS_SECRET is missing or shorter than 32 characters");
