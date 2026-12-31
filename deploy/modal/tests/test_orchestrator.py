@@ -134,6 +134,12 @@ class Orchestrator(unittest.TestCase):
         # What the refused fetch cost is still told.
         self.assertGreater(events[-1]["usage"][0]["costUsd"], 0)
 
+    # SECURITY-REVIEW-errors.md, E2. Expected to fail while the finding is open: take the mark off with the fix.
+    @unittest.expectedFailure
+    def test_a_link_fetch_that_failed_still_bills_what_it_took_through_the_proxy(self):
+        _, events = run(Backend({("fetch", "fetch"): no("blocked")}), source={"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+        self.assertIn("proxy", [line["kind"] for line in events[-1]["usage"]])
+
     def test_every_step_is_handed_the_addresses_of_its_own_files(self):
         backend = Backend()
         run(backend)
