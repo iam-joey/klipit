@@ -175,6 +175,22 @@ describe("asking the AI for a change", () => {
     expect(await one("SELECT COALESCE(-SUM(delta), 0) AS n FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge'", job)).toEqual({ n: 6 });
   });
 
+  it("charges a failed job what the model cost, unless the fault was ours or no model was paid", async () => {
+    const charged = async (usage: object[], code: string) => {
+      const who = await made();
+      const job = await asked(who);
+      expect((await event(job, { type: "failed", step: "aiedit", usage, error: { code } })).status).toBe(200);
+      expect((await balance(who)).held).toBe(0);
+      expect(await status(who, job)).toMatchObject({ status: "failed" });
+      return (await one<{ n: number }>("SELECT COALESCE(-SUM(delta), 0) AS n FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge'", job))!.n;
+    };
+    const machine = { kind: "compute", provider: "modal", units: 10, costUsd: 0.001 };
+    // 0.021 dollars times the margin of 3, rounded up.
+    expect(await charged([...spent.usage, machine], "bad_reply")).toBe(7);
+    expect(await charged(spent.usage, "key_refused")).toBe(0);
+    expect(await charged([machine], "bad_input")).toBe(0);
+  });
+
   it("fails the job when what comes back is not a change the editor takes", async () => {
     const changes = [{ assets: { main: { duration: 1 } } }, { canvas: { fps: 60 } }, { video: { order: [] } }, { audio: { voice: { gain: 3 } } }];
     for (const file of [...changes.map((change) => ({ patch: change, summary: "x" })), null, "not json", { patch: "no", summary: "x" }]) {
@@ -185,7 +201,8 @@ describe("asking the AI for a change", () => {
       expect(await status(who, job), JSON.stringify(file)).toMatchObject({ status: "failed", error: { code: "bad_reply" } });
       expect(await one("SELECT suggestion_json AS kept FROM edits WHERE id = ?1", who.edit)).toEqual({ kept: null });
       expect((await balance(who)).held).toBe(0);
-      expect(await one("SELECT COUNT(*) AS n FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge'", job)).toEqual({ n: 0 });
+      // The model was paid for, so it is charged.
+      expect(await one("SELECT COALESCE(-SUM(delta), 0) AS n FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge'", job)).toEqual({ n: 6 });
     }
   });
 
@@ -227,7 +244,7 @@ describe("asking the AI for a change", () => {
     expect(out.jobs.map((job: any) => job.instruction).filter(Boolean)).toEqual(["make a better title", "make a better title"]);
   });
 
-  it("stops after ten a day that cost us and made nothing, and leaves clip-making alone", async () => {
+  it("stops after ten failed a day, charged as they are, and leaves clip-making alone", async () => {
     const who = await made();
     for (let n = 0; n < 10; n++) {
       const job = await asked(who);
