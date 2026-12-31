@@ -106,7 +106,7 @@ the certificate file (`crates/step/src/env.rs`), so the ffmpeg that reads a job'
 
 A signed PUT address cannot limit what is put there. After each step, and when the job ends, the orchestrator runs
 `clipkit-step sweep`: it lists the job's files, removes what is larger than the paid length can need (`sweep.rs`), and the
-job then fails. The size found is told once as `usage` of kind `storage`, in GB. An address lives for an hour, so a taken-over
+job then fails. It fails too (`service_down`) when the look itself cannot be had, after three tries. The size found is told once as `usage` of kind `storage`, in GB. An address lives for an hour, so a taken-over
 step could still put a file after the job's last sweep; R2's lifecycle rule removes it with the job's files.
 
 ### Accepted risks (Phase 1)
@@ -142,8 +142,45 @@ Posted to `callbackUrl` with `X-Clipkit-Signature` = hex HMAC-SHA256 of the raw 
 
 `seq` is fixed by what happened (not by when), so a job started twice repeats numbers the API already has. `usage` is only what
 that event adds: the API sums it. An answer of `{"cancel": true}`, a 404, 401 or 403 stops the job and the renders still going.
+What ran and had not been told of then goes in one last `failed` event (`cancelled`), which the API only counts.
 `start_job` needs `maxSeconds`; a source longer than it fails in `fetch` with `too_long_for_credits` (a link before it is
 downloaded). `usage` of kind `proxy` is in GB, priced at `CLIPKIT_PROXY_USD_PER_GB` (4 when not set).
+
+## Compute cost
+
+Every run of a step adds a `usage` line `{ kind: "compute", provider: "modal", units: <seconds>, costUsd }`, the failed and
+second tries too, so the API's cost caps count the machines as well as speech and AI. The runner measures the step's
+seconds, the CPU-seconds of the step and of what it started (ffmpeg, Node, yt-dlp) and the most memory it was seen to hold.
+The price is Modal's list price (`sizes.py`: $0.0000131 a core-second, $0.00000222 a GiB-second) on what was asked for or
+what was used, whichever is more:
+
+```
+max(cpu asked x seconds, CPU-seconds) x core price + max(memory asked, most held) x seconds x GiB price
+```
+
+A CPU-second on Modal is one of a vCPU and its price is for a physical core (two vCPUs), so a busy step is counted up to
+twice over: on the safe side for a cap. A step Modal gave up on is charged the time waited, up to its timeout.
+
+Not counted: container start-up and image load, the orchestrator and web containers and the steps it runs itself
+(`cache`, `spent`, `sweep`, `grant`), `probe` (the API counts it on its own), a step still running when a job is cancelled other than a render,
+and the CPU of what a stopped step had started (the machine asked for is still counted).
+
+### Estimate for a podcast (not yet measured on Modal)
+
+From the Mac timings below, taking a Modal render to be 90 s and 180 CPU-seconds on 2 cores and 3 GiB (over twice the Mac's),
+and guessing the steps that mostly wait on the network:
+
+| step | 1 hour, 10 clips | cost | 2 hours, 15 clips | cost |
+|---|---|---|---|---|
+| fetch (1 core) | 120 s | $0.002 | 240 s | $0.004 |
+| transcript (1 core) | 90 s | $0.001 | 150 s | $0.002 |
+| pick (0.5 core) | 180 s | $0.002 | 300 s | $0.003 |
+| renders (2 cores each) | 10 x 90 s | $0.030 | 15 x 90 s | $0.044 |
+| finish (0.25 core) | 10 s | under $0.001 | 10 s | under $0.001 |
+| **compute in all** | | **about $0.035** | | **about $0.055** |
+
+A source above 1080p renders on `render_big` (4 cores, 8 GiB): about $0.07 and $0.10. Speech, AI, the proxy and storage
+are lines of their own and are not in these. Replace the guesses with the `compute` lines of the first real jobs.
 
 ## Deploy (needs a Modal account)
 

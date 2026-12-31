@@ -28,7 +28,7 @@ import time
 from typing import Callable, List, Optional
 
 from events import Cancelled, callback_allowed
-from sizes import USD_PER_PROXY_GB, USD_PER_STORED_GB, compute_cost
+from sizes import SIZES, USD_PER_PROXY_GB, USD_PER_STORED_GB, compute_cost
 
 log = logging.getLogger("clipkit.job")
 
@@ -61,6 +61,9 @@ BIG_PICTURE = 1920 * 1080 * 1.5
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
+#: A look at the job's files that cannot be had is tried this many times, a little longer apart (seconds) each time.
+SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
+
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
@@ -74,7 +77,8 @@ def number(value, least: float = 0.0, most: float = 1e12) -> Optional[float]:
     """`value` when it is a number from `least` to `most`; otherwise None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(value) and least <= value <= most else None
+    # The range first: `isfinite` raises on an integer too large for a float.
+    return value if least <= value <= most and math.isfinite(value) else None
 
 
 def text(value, most: int) -> str:
@@ -97,10 +101,9 @@ def model_usage(result: dict) -> List[dict]:
 
 
 class StepFailed(Exception):
-    def __init__(self, step: str, error: dict, usage=None):
+    def __init__(self, step: str, error: dict):
         super().__init__(f"{step}: {error.get('message')}")
-        #: `usage`: what the step used before it failed, not told of yet.
-        self.step, self.error, self.usage = step, error, usage
+        self.step, self.error = step, error
 
 
 def public_error(error: dict) -> dict:
@@ -124,8 +127,12 @@ def summed(usage: List[dict]) -> List[dict]:
     return list(lines.values())
 
 
-def machine_usage(function: str, seconds: float) -> dict:
-    return {"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(compute_cost(function, seconds), 6)}
+def machine_usage(function: str, result: dict) -> dict:
+    """What one run of a step cost in machine time, from what the runner measured. `units` is its seconds."""
+    seconds, cpu, memory = (number(result.get(name), 0, 1e7) or 0.0 for name in ("seconds", "cpuSeconds", "peakMemoryMb"))
+    cost = min(compute_cost(function, seconds, cpu, memory), MOST_USD)
+    log.info("%s: %.1f s, %.1f CPU-seconds, %.0f MB, $%.5f", function, seconds, cpu, memory, cost)
+    return {"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(cost, 6)}
 
 
 class Job:
@@ -136,6 +143,13 @@ class Job:
         self.proxy_gb = 0.0
         #: The most the job was seen to have in the store, in bytes.
         self.stored = 0.0
+        #: What ran and no event has told of yet: however the job ends, the last event takes it.
+        self.unsaid: List[dict] = []
+
+    def told(self) -> List[dict]:
+        """What no event has told of, for the one being made."""
+        lines, self.unsaid = self.unsaid, []
+        return lines
 
     def usage_of(self, step: str, function: str, result: dict) -> List[dict]:
         """What a step used: the machine's time, and what it says itself as far as a step of its kind may say it."""
@@ -148,7 +162,7 @@ class Job:
                     self.proxy_gb += gb
                     # The price is ours, not the step's.
                     own.append({"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)})
-        own.append(machine_usage(function, result.get("seconds") or 0.0))
+        own.append(machine_usage(function, result))
         return own
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
@@ -171,7 +185,7 @@ class Job:
         Returns (function, result), or None when trying again is of no use."""
         big = f"{step}_big"
         if result["oom"]:
-            if function == big:
+            if function == big or big not in SIZES:
                 return None
             function = big
         elif result["error"]["code"] in FINAL:
@@ -188,19 +202,29 @@ class Job:
             log.exception("%s could not be run", step)
             return None
 
-    def sweep(self) -> bool:
+    def sweep(self) -> Optional[bool]:
         """Looks at what the job has in the store: a signed address cannot limit what is put there. False when
-        something was larger than the job can need; it has been removed. A look that could not be had fails nothing."""
-        result = self.trusted("sweep")
-        if not result or not result["ok"]:
+        something was larger than the job can need (it has been removed), None when no look could be had."""
+        for attempt in range(SWEEP_TRIES):
+            time.sleep(SWEEP_PAUSE * attempt)
+            result = self.trusted("sweep")
+            if result and result["ok"]:
+                self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
+                return not result["output"].get("removed")
             log.warning("the job's files could not be looked at")
-            return True
-        self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
-        return not result["output"].get("removed")
+        return None
 
-    def swept(self, step: str, usage: list) -> None:
-        if not self.sweep():
-            raise StepFailed(step, {"code": "unexpected", "message": "This job's files grew larger than they can be.", "fix": "Try again."}, usage)
+    def swept(self, step: str) -> None:
+        """The job goes on only when its files were looked at and are no larger than they can be."""
+        within = self.sweep()
+        if within:
+            return
+        code, message = (
+            ("service_down", "This job's files could not be checked.")
+            if within is None
+            else ("unexpected", "This job's files grew larger than they can be.")
+        )
+        raise StepFailed(step, {"code": code, "message": message, "fix": "Try again."})
 
     def stored_usage(self) -> list:
         """Told once, when the job ends."""
@@ -227,17 +251,17 @@ class Job:
             if result and not result["ok"]:
                 log.warning("nothing was shared: %s", result["error"]["message"])
 
-    def step(self, step: str, payload: dict, function: Optional[str] = None) -> tuple:
-        """Runs one step, with its second try. Returns (result, usage of both tries)."""
+    def step(self, step: str, payload: dict, function: Optional[str] = None) -> dict:
+        """Runs one step, with its second try. What both used is left in `unsaid`."""
         function = function or step
         result = self.backend.run(function, step, payload)
-        usage = self.usage_of(step, function, result)
+        self.unsaid += self.usage_of(step, function, result)
         seconds = result["seconds"]
         if not result["ok"]:
             second = self.again(function, step, payload, result)
             if second:
                 function, result = second
-                usage += self.usage_of(step, function, result)
+                self.unsaid += self.usage_of(step, function, result)
                 seconds += result["seconds"]
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
@@ -245,15 +269,15 @@ class Job:
                 # What the tries paid for before they failed or were killed.
                 told = self.trusted("spent")
                 if told and told["ok"]:
-                    usage += model_usage(told)
-            raise StepFailed(step, result["error"], usage)
-        self.swept(step, usage)
-        return result, usage
+                    self.unsaid += model_usage(told)
+            raise StepFailed(step, result["error"])
+        self.swept(step)
+        return result
 
     def simple(self, step: str) -> dict:
         self.emit("step_started", step)
-        result, usage = self.step(step, self.payload(step))
-        self.emit("step_done", step, usage=usage)
+        result = self.step(step, self.payload(step))
+        self.emit("step_done", step, usage=self.told())
         return result["output"]
 
     def skip(self, step: str) -> None:
@@ -289,41 +313,51 @@ class Job:
 
     def render(self, numbers: List[int], function: str) -> tuple:
         """All the clips at once, best first. Each is told of as soon as it is ready; the ones that failed get their
-        second try after. Returns (clips, numbers that failed, usage not told of yet)."""
+        second try after. Returns (clips, the numbers that failed, each with its error)."""
         payloads = [self.payload("render", clip=n) for n in numbers]
-        done, failed, unsaid, later = [], [], [], []
+        done, failed, later = [], [], []
 
-        def ready(function, n, result):
+        def ready(n, result, usage):
             clip = self.clip(n, result["output"])
             done.append(clip)
-            self.emit("clip_ready", "render", clip=clip, usage=self.usage_of("render", function, result), seq=CLIP_SEQ + n)
+            self.emit("clip_ready", "render", clip=clip, usage=usage, seq=CLIP_SEQ + n)
 
         per_clip = {}
+        waiting = set(range(len(numbers)))
+        began = time.monotonic()
         stream = self.backend.fan_out(function, "render", payloads)
         try:
             for index, result in stream:
+                waiting.discard(index)
                 per_clip[numbers[index]] = (result.get("output") or {}).get("timings")
+                usage = self.usage_of("render", function, result)
                 if result["ok"]:
-                    ready(function, numbers[index], result)
+                    ready(numbers[index], result, usage)
                 else:
+                    self.unsaid += usage
                     later.append((index, result))
+        except Exception:
+            # The renders about to be stopped have had their machines until now.
+            ran = {"seconds": min(time.monotonic() - began, SIZES[function].timeout)}
+            self.unsaid += [machine_usage(function, ran) for _ in waiting]
+            raise
         finally:
             # A job that is cancelled here stops the renders still going and the ones still waiting.
             stream.close()
         for index, result in later:
-            unsaid += self.usage_of("render", function, result)
             second = self.again(function, "render", payloads[index], result)
-            if second and second[1]["ok"]:
-                per_clip[numbers[index]] = second[1]["output"].get("timings")
-                ready(second[0], numbers[index], second[1])
-                continue
             if second:
-                unsaid += self.usage_of("render", *second)
+                usage = self.usage_of("render", *second)
                 result = second[1]
+                if result["ok"]:
+                    per_clip[numbers[index]] = result["output"].get("timings")
+                    ready(numbers[index], result, usage)
+                    continue
+                self.unsaid += usage
             log.warning("clip %s could not be made: %s", numbers[index], result["error"]["message"])
             failed.append((numbers[index], result["error"]))
         self.timings["clips"] = per_clip
-        return done, failed, unsaid
+        return done, failed
 
     def run(self) -> dict:
         """Runs the job. Returns ``{"status": "done"|"failed"|"cancelled", ...}``; never raises for a job's own failure."""
@@ -348,31 +382,42 @@ class Job:
             video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
             big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
             self.emit("step_started", step)
-            done, failed, unsaid = self.render(numbers, "render_big" if big else "render")
+            done, failed = self.render(numbers, "render_big" if big else "render")
             if not done:
-                error = failed[0][1] if failed else {"code": "no_picks", "message": "There was no clip to make."}
-                raise StepFailed(step, error, unsaid)
-            self.swept(step, unsaid)
-            self.emit("step_done", step, usage=unsaid)
+                raise StepFailed(step, failed[0][1] if failed else {"code": "no_picks", "message": "There was no clip to make."})
+            self.swept(step)
+            self.emit("step_done", step, usage=self.told())
             step = "finish"
             self.emit("step_started", step)
-            result, usage = self.step("finish", self.payload("finish", clips=done, failed=[n for n, _ in failed]))
-            self.emit("step_done", step, usage=usage)
+            self.step("finish", self.payload("finish", clips=done, failed=[n for n, _ in failed]))
+            self.emit("step_done", step, usage=self.told())
             self.emit("done", usage=self.stored_usage() or None)
             return {"status": "done", "clips": len(done), "failed": [n for n, _ in failed]}
         except Cancelled:
             log.info("the API says this job is over: stopping")
             self.sweep()
+            self.close(step)
             return {"status": "cancelled"}
         except StepFailed as error:
-            return self.fail(error.step, error.error, error.usage)
+            return self.fail(error.step, error.error)
         except Exception:  # A bug or a lost container: the API is still told, so that it can give the credits back.
             log.exception("the job stopped unexpectedly in %s", step)
             return self.fail(step, {"code": "unexpected", "message": "Something went wrong while making the clips.", "fix": "Try again."})
 
-    def fail(self, step: str, error: dict, usage=None) -> dict:
+    def close(self, step: str) -> None:
+        """A cancelled job hears of nothing more, but the API still counts what ran: one last event when some of it
+        has not been told of."""
+        if not self.unsaid:
+            return
+        error = {"code": "cancelled", "message": "The job was cancelled.", "fix": None}
+        try:
+            self.emit("failed", step=step, error=error, usage=self.told() + self.stored_usage())
+        except Cancelled:
+            pass  # The answer to any event of a job that is over.
+
+    def fail(self, step: str, error: dict) -> dict:
         self.sweep()
-        usage = (usage or []) + self.stored_usage() or None
+        usage = self.told() + self.stored_usage() or None
         try:
             self.emit("failed", step=step, error=public_error(error), usage=usage)
         except Cancelled:

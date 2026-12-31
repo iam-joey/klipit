@@ -27,6 +27,9 @@ class Backend:
     def grant(self, step, payload):
         return {}
 
+    def trusted(self, step, payload):
+        return {"ok": True, "output": {"bytes": 0, "removed": 0}, "error": None, "oom": False, "seconds": 0.0}
+
     def run(self, function, step, payload):
         output = {"usage": []}
         if step == "fetch":

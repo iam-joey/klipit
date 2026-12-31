@@ -28,7 +28,10 @@ fn span(clip: &ClipFile) -> Option<(f64, f64)> {
 
 pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let job = &input.job;
-    let n = input.clip.filter(|n| *n > 0).ok_or_else(|| Problem::new(Code::BadInput, "Which clip to render was not said."))?;
+    let n = input
+        .clip
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Problem::new(Code::BadInput, "Which clip to render was not said."))?;
     let video = work.video(job, store)?;
     let folder = work.folder(&video, Vec::new())?;
     work.audio(job, store, &video, &folder)?;
@@ -40,12 +43,16 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
     trusted_clip(&fetched, &video)?;
     let clip = clips::load(&fetched)?;
-    let file = folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id));
+    let file = folder
+        .join(clips::CLIPS_FOLDER)
+        .join(format!("{}.json", clip.id));
     std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER))?;
     std::fs::copy(&fetched, &file)?;
 
     let window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
-    work.time("download_part", || part(job, store, work, &video, &folder, window))?;
+    work.time("download_part", || {
+        part(job, store, work, &video, &folder, window)
+    })?;
 
     let out = work.scratch.join("out");
     let content_type = picks::saved_kind(&folder);
@@ -61,18 +68,34 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     };
     // How long each of the engine's phases took.
     let mut began = Instant::now();
-    let made = make::run(&video.info.origin, &options, &Cancel::default(), &mut |event| match event {
-        make::Event::Starting { .. } => began = Instant::now(),
-        make::Event::Finished { number, .. } if number > 5 => {
-            work.took(make::PHASES[number - 1], began.elapsed().as_secs_f64());
-        }
-        _ => {}
-    })?;
-    let exported = made.exported.first().ok_or_else(|| anyhow!("no video came out"))?;
+    let made = make::run(
+        &video.info.origin,
+        &options,
+        &Cancel::default(),
+        &mut |event| match event {
+            make::Event::Starting { .. } => began = Instant::now(),
+            make::Event::Finished { number, .. } if number > 5 => {
+                work.took(make::PHASES[number - 1], began.elapsed().as_secs_f64());
+            }
+            _ => {}
+        },
+    )?;
+    let exported = made
+        .exported
+        .first()
+        .ok_or_else(|| anyhow!("no video came out"))?;
     if !exported.report.passed() {
-        return Err(Problem::new(Code::Unexpected, "The clip's video did not pass its checks.").detail(exported.report.problems.join("; ")).into());
+        return Err(Problem::new(
+            Code::Unexpected,
+            "The clip's video did not pass its checks.",
+        )
+        .detail(exported.report.problems.join("; "))
+        .into());
     }
-    let (key, thumb) = (job.key(&format!("clips/{n}.mp4")), job.key(&format!("clips/{n}.jpg")));
+    let (key, thumb) = (
+        job.key(&format!("clips/{n}.mp4")),
+        job.key(&format!("clips/{n}.jpg")),
+    );
     let picture = cover::file_path(&exported.file);
     let thumb = work.time("upload", || {
         store.put(&key, &exported.file)?;
@@ -88,12 +111,13 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     Ok(json!({
         "n": n,
         "id": id,
-        "title": rendered.hook.lines.join(" "),
+        // The words drawn on the video are in Roman letters; what is shown beside it is too, whatever the model wrote.
+        "title": speech::roman::transliterate_text(&rendered.hook.lines.join(" ")),
         "seconds": (exported.report.seconds * 10.0).round() / 10.0,
         "score": rendered.scorecard.as_ref().map(|card| (card.total * 10.0).round() / 10.0),
         "key": key,
         "thumbKey": thumb,
-        "post": rendered.post,
+        "post": rendered.post.as_deref().map(speech::roman::transliterate_text),
         "bytes": exported.report.bytes,
         "width": exported.report.width,
         "height": exported.report.height,
@@ -104,8 +128,15 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
 /// where the video came from is what the job says.
 fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
     let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
-    let bad = || Problem::new(Code::BadFile, "A clip of this job is not what the picker writes.");
-    if !clip["id"].as_str().is_some_and(checked::plain_name) || clip["video"]["key"].as_str() != Some(video.info.key.as_str()) {
+    let bad = || {
+        Problem::new(
+            Code::BadFile,
+            "A clip of this job is not what the picker writes.",
+        )
+    };
+    if !clip["id"].as_str().is_some_and(checked::plain_name)
+        || clip["video"]["key"].as_str() != Some(video.info.key.as_str())
+    {
         return Err(bad().into());
     }
     clip["video"]["origin"] = json!(video.info.origin);
@@ -115,21 +146,48 @@ fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
 }
 
 /// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides.
-fn part(job: &Job, store: &Store, work: &Work, video: &Video, folder: &Path, window: (f64, f64)) -> Result<()> {
+fn part(
+    job: &Job,
+    store: &Store,
+    work: &Work,
+    video: &Video,
+    folder: &Path,
+    window: (f64, f64),
+) -> Result<()> {
     match &job.source {
         // yt-dlp takes only the stretch asked for, and the engine finds where it starts by its sound.
         Source::Youtube { .. } => {
-            let manifest = intake::fetch_sections(folder, &[window], 1080, &AtomicBool::new(false), &mut |_| {})?;
-            let bytes = manifest.sections.iter().filter_map(|section| std::fs::metadata(folder.join(&section.file)).ok()).map(|file| file.len());
+            let manifest = intake::fetch_sections(
+                folder,
+                &[window],
+                1080,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )?;
+            let bytes = manifest
+                .sections
+                .iter()
+                .filter_map(|section| std::fs::metadata(folder.join(&section.file)).ok())
+                .map(|file| file.len());
             super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
         }
         Source::Upload { key } => {
-            let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;
+            let format = video
+                .format
+                .as_deref()
+                .ok_or_else(|| anyhow!("the upload's format is not known"))?;
             let start = (window.0 - SECTION_PADDING).max(0.0);
             let end = (window.1 + SECTION_PADDING).min(video.info.duration);
             let name = PathBuf::from("sections/part.mp4");
             std::fs::create_dir_all(folder.join("sections"))?;
-            media::cut(&store.link(key)?, format, (start, end - start), (video.info.width, video.info.height), video.info.fps, &folder.join(&name))?;
+            media::cut(
+                &store.link(key)?,
+                format,
+                (start, end - start),
+                (video.info.width, video.info.height),
+                video.info.fps,
+                &folder.join(&name),
+            )?;
             let mut manifest = intake::open(folder)?;
             manifest.info.kind = Kind::File;
             let (width, height) = media::part_size(video.info.width, video.info.height);
@@ -143,7 +201,10 @@ fn part(job: &Job, store: &Store, work: &Work, video: &Video, folder: &Path, win
                 source_start: start,
                 match_score: 1.0,
             }];
-            std::fs::write(folder.join("video.json"), serde_json::to_string_pretty(&manifest)?)?;
+            std::fs::write(
+                folder.join("video.json"),
+                serde_json::to_string_pretty(&manifest)?,
+            )?;
         }
     }
     Ok(())

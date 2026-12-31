@@ -81,9 +81,9 @@ try {
   assert.equal((await call("GET", "/api/credits")).balance, 100);
   console.log("ok  sign up, confirm, sign in");
 
-  // Ten minutes, as the fake probe says: (10 / 60 x 0.45 + 0.02) x 300, rounded up.
+  // Ten minutes, as the fake probe says: (10 / 60 x 0.50 + 0.04) x 300, rounded up.
   const link = { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" } };
-  assert.equal((await call("POST", "/api/jobs/estimate", link)).credits, 29);
+  assert.equal((await call("POST", "/api/jobs/estimate", link)).credits, 37);
   console.log("ok  a link priced by its real length");
 
   const file = new Uint8Array(20 * 1024 * 1024).map((_, at) => at % 251);

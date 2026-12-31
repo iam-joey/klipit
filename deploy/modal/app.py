@@ -160,9 +160,11 @@ class ModalBackend:
         self.functions = functions
 
     @staticmethod
-    def lost(error: BaseException) -> dict:
-        """A step Modal itself gave up on: a timeout or a container that kept crashing."""
-        return runner.failed("crashed", f"The machine running this step stopped ({type(error).__name__}).")
+    def lost(error: BaseException, function: str, began: float) -> dict:
+        """A step Modal itself gave up on: a timeout or a container that kept crashing. Its machine is still paid for:
+        the time waited, no longer than the function may run."""
+        waited = min(time.monotonic() - began, sizes.SIZES[function].timeout)
+        return runner.failed("crashed", f"The machine running this step stopped ({type(error).__name__}).", waited)
 
     def grant(self, step: str, payload: dict) -> dict:
         """Made here, in the orchestrator, which holds the bucket's keys and opens no one's video."""
@@ -176,14 +178,16 @@ class ModalBackend:
         return runner.run_step(step, payload, timeout=600)
 
     def run(self, function: str, step: str, payload: dict) -> dict:
+        began = time.monotonic()
         try:
             return self.functions[function].remote(step, payload)
         except Exception as error:  # noqa: BLE001 - whatever it was, the orchestrator decides what is next
-            return self.lost(error)
+            return self.lost(error, function, began)
 
     def fan_out(self, function: str, step: str, payloads: list):
         """Every payload at once; results as they finish, each with the index of its payload. A call of its own for
         each (not `.map`), so that the ones not finished can be cancelled when the job is."""
+        began = time.monotonic()
         calls = [self.functions[function].spawn(step, payload) for payload in payloads]
         waiters = ThreadPoolExecutor(max_workers=max(1, len(calls)))
         waiting = {waiters.submit(call.get): index for index, call in enumerate(calls)}
@@ -192,7 +196,7 @@ class ModalBackend:
                 try:
                     result = future.result()
                 except Exception as error:  # noqa: BLE001 - as in `run`
-                    result = self.lost(error)
+                    result = self.lost(error, function, began)
                 yield waiting[future], result
         finally:
             for future, index in waiting.items():

@@ -38,6 +38,16 @@ class Runner(unittest.TestCase):
         self.assertEqual(step("error")["error"]["code"], "private")
         self.assertEqual(step("crash")["error"]["code"], "crashed")
 
+    def test_the_cpu_and_memory_of_a_step_and_what_it_starts_are_measured(self):
+        result = step("busy", timeout=60)
+        self.assertTrue(result["ok"])
+        self.assertGreaterEqual(result["cpuSeconds"], 0.6)
+        self.assertGreaterEqual(result["peakMemoryMb"], 80)
+        # A step that is stopped is paid for too.
+        stopped = step("slow", timeout=1)
+        self.assertGreaterEqual(stopped["seconds"], 1)
+        self.assertIn("cpuSeconds", stopped)
+
     def test_a_step_over_its_memory_is_stopped(self):
         result = step("hog", memory_limit_mb=200, timeout=20)
         self.assertEqual((result["oom"], result["error"]["code"]), (True, "out_of_memory"))
@@ -141,7 +151,9 @@ class Local(unittest.TestCase):
         began = time.monotonic()
         outcome, events = self.run_job("slow-renders", lambda event: (200, {"ok": True, "cancel": event["type"] == "clip_ready"}))
         self.assertEqual(outcome["status"], "cancelled")
-        self.assertEqual(events[-1]["type"], "clip_ready")
+        # Then only what the renders that were stopped cost.
+        self.assertEqual([event["type"] for event in events[-2:]], ["clip_ready", "failed"])
+        self.assertEqual({line["kind"] for line in events[-1]["usage"]}, {"compute"})
         self.assertLess(time.monotonic() - began, 15)
 
 
@@ -207,6 +219,20 @@ class Modal(unittest.TestCase):
             with mock.patch.object(app, "PROBE_WAIT", 0.2):
                 answer = client.post("/", json=body, headers={"Authorization": "Bearer tok"})
             self.assertEqual((answer.status_code, answer.json()), (503, {"code": "service_down"}))
+
+    def test_a_step_that_modal_gave_up_on_is_still_paid_for(self):
+        import app
+
+        def stopped(step, payload):
+            time.sleep(0.1)
+            raise TimeoutError()
+
+        function = mock.Mock()
+        function.remote = stopped
+        result = app.ModalBackend({"render": function}).run("render", "render", {})
+        self.assertEqual(result["error"]["code"], "crashed")
+        self.assertGreaterEqual(result["seconds"], 0.09)
+        self.assertGreater(orchestrator.machine_usage("render", result)["costUsd"], 0)
 
     def test_closing_the_fan_out_cancels_what_has_not_finished(self):
         import app

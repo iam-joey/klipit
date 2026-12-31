@@ -91,7 +91,10 @@ def total_containers() -> int:
     return sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
 
 
-def compute_cost(name: str, seconds: float) -> float:
-    """What `seconds` on the function `name` cost: the machine asked for, at list price."""
+def compute_cost(name: str, seconds: float, cpu_seconds: float = 0.0, memory_mb: float = 0.0) -> float:
+    """What a run of `seconds` on the function `name` cost, at list price. Modal bills what was asked for or what was
+    used, whichever is more; `cpu_seconds` and `memory_mb` (the most seen) are what the runner measured."""
     size = SIZES[name]
-    return seconds * (size.cpu * USD_PER_CORE_SECOND + size.memory / 1024 * USD_PER_GIB_SECOND)
+    core_seconds = max(size.cpu * seconds, cpu_seconds)
+    gib_seconds = max(size.memory, memory_mb) / 1024 * seconds
+    return core_seconds * USD_PER_CORE_SECOND + gib_seconds * USD_PER_GIB_SECOND
