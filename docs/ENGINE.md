@@ -206,6 +206,40 @@ The prototype's own tests: `cd prototype && uv run pytest`.
 - **Cost:** each video folder has `speech-usage.json`, `pick-usage.json` and `cost.json` (totals, per hour, and `usage: [{kind, provider, units, costUsd}]`). A job run in steps on different machines has to carry these files along.
 - **Comparing:** `cargo run -p clipkit-engine --bin pick-compare -- <video folder or transcript.json> --out report.html` picks the old and the new way and writes both with their costs. Add `--fake` for a trial that calls nothing.
 
+### Clips while the picking goes on (`picks::pick_streaming`)
+
+For a podcast picked with two models, the good finds of the first windows that answer are judged at once (at most 2 requests,
+4 finds), checked like every clip (ending check included) and told as `Progress::Clip`, at most 3. The n-th clip told is the
+n-th of `Picks::best()`; its ends, title and scores do not change. They are kept in `pick-answers.json`, so a run taken up
+again tells the same ones. `pick_reporting` (the desktop) does none of this. Code: `picks/{early,scout}.rs`.
+
+Measured with a fake that waits like the real models (2 h 06 min, `picks/stream_tests.rs`; assumed Haiku 1.5 s + 200 tok/s,
+Sonnet 5 s + 100 tok/s, so read the figures as estimates): first clip 119 s before, 42 s now; whole pick 119 s before,
+102 s now (the ending check is also asked in parts of 12 side by side); model cost $0.24 before, $0.31 now.
+
+**In the cloud.** `clipkit-step pick` uses it. As each clip is told it uploads `pick-answers.json` and `clips/{n}.json` (post
+caption included: one small request a clip, which the figures above do not count) and prints one line on stdout, `{"told":{n,title,seconds,score,reason,post}}`; the
+last line is the result as before and lists every clip, the told ones too. A second try brings `pick-answers.json` back (only
+`pick` is granted it; entries that do not fit the transcript are dropped) and tells the same clips under the same numbers.
+`render` works from the clip file alone, `picks.json` need not be there yet.
+
+**What Modal must change (`deploy/modal`, not done: until then the told lines are ignored and clips render after `pick`).**
+
+1. `runner.py`, `run_step`: hand each whole stdout line to a callback as it arrives (today it is all read at the end). A line
+   that parses as `{"told": {...}}` is a told clip; the last line stays the result, and `MOST_OUTPUT` still holds for the sum.
+2. `app.py` / `local.py`: `pick` and `pick_big` have to stream those lines back while they run (Modal: a generator function
+   read with `remote_gen`, yielding each told clip and then the result).
+3. `orchestrator.py`: take only `n` from a told line (the step reads a stranger's sound): an integer from 1 to the job's most
+   clips, each once, as `numbers()` checks. Start its `render` at once with a grant of its own (`payload("render", clip=n)`,
+   `render_big` by the video's size as now). Emit `step_started render` (seq 40) with the first of them and each `clip_ready`
+   (seq 1000 + n) as it comes. When `pick` ends, render only the numbers not started, then `step_done render` as now.
+4. A second try of `pick` says the same numbers again: do not start them again.
+5. A cancelled job must stop the pick's generator and the renders already started.
+6. When `pick` fails for good after clips were told (to decide): recommended, let the renders started finish, send their
+   `clip_ready`, then `failed` as now; `docs/security/phase1-requirements.md` X3 already charges and keeps delivered clips.
+
+The API shows `pick` as done once a render has started (`apps/api/src/jobs.ts`, `stepStates`): cosmetic, the API lane's.
+
 ## The web app
 
 `apps/web` is the website: a React + TypeScript front end (Vite). It is the only app. The front end only draws and asks; the engine
