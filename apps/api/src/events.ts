@@ -1,5 +1,6 @@
 // What the engine says about a job: `POST /internal/jobs/:id/events`, signed with HMAC-SHA256 over the body.
 import { admit } from "./admission";
+import { dropFiles, keepSuggestion } from "./aiedit";
 import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, type Context } from "./http";
@@ -81,7 +82,9 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (!(typeof body.ts === "number" && Math.abs(now() - body.ts) <= MAX_TIME_SKEW)) throw badInput("The event's ts is not the time now.");
   const event = readEvent(body);
 
-  const job = await env.DB.prepare("SELECT id, user_id, status FROM jobs WHERE id = ?1").bind(params.id!).first<{ id: string; user_id: string; status: string }>();
+  const job = await env.DB.prepare("SELECT id, user_id, status, kind, source_json FROM jobs WHERE id = ?1")
+    .bind(params.id!)
+    .first<{ id: string; user_id: string; status: string; kind: string; source_json: string }>();
   const at = now();
   const insert = (step: string | null, clip: number | null, conflict = "") =>
     env.DB.prepare(
@@ -99,6 +102,9 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     ctx.waitUntil(admit(env));
     return json(job.status === "done" ? { ok: true, ignored: true } : { ok: true, cancel: true });
   }
+
+  // An AI edit makes no clips, whatever its engine says.
+  if (job.kind === "ai_edit" && event.clip) throw badInput("The event's clip is not right.");
 
   const statements = [
     // The key (job, seq) makes a repeat fail here and undo the whole batch.
@@ -125,7 +131,11 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     );
   }
   const ends = event.type === "done" || event.type === "failed";
-  if (event.type === "done") statements.push(...finishStatements(env, job.id, "done"));
+  if (event.type === "done") {
+    // What the AI suggests is kept only when the editor would take it; if not, the job failed, and nothing is charged.
+    const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : [];
+    statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: "bad_reply" })));
+  }
   if (event.type === "failed") statements.push(...finishStatements(env, job.id, "failed", { code: event.errorCode }));
 
   try {
@@ -135,6 +145,7 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     throw error;
   }
   if (ends) {
+    if (job.kind === "ai_edit") ctx.waitUntil(dropFiles(env, job));
     if (event.type === "done") ctx.waitUntil(noteShortfall(env, job.id));
     ctx.waitUntil(admit(env));
   }

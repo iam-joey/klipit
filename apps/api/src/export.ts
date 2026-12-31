@@ -50,7 +50,7 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at",
       // The documents of the editor, newest first, up to `MOST_EDIT_BYTES` of them.
       `SELECT id, job_id, clip, rev, updated_at, CASE WHEN SUM(length(doc_json)) OVER (ORDER BY updated_at DESC, id) <= ${MOST_EDIT_BYTES}
-         THEN doc_json END AS doc FROM edits WHERE user_id = ?1`,
+         THEN doc_json END AS doc, suggestion_json FROM edits WHERE user_id = ?1`,
       "SELECT edit_id, seq, by, label, undone, created_at FROM edit_steps WHERE user_id = ?1 ORDER BY edit_id, seq",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
@@ -90,6 +90,8 @@ export async function exportMe(context: Context): Promise<Response> {
       rev: row.rev,
       updatedAt: date(row.updated_at),
       document: row.doc === null ? undefined : parsed(row.doc),
+      // A change the AI suggested that was never applied.
+      aiSuggestion: row.suggestion_json === null ? undefined : parsed(row.suggestion_json),
       steps: editSteps!
         .filter((step) => step.edit_id === row.id)
         .map((step) => ({ by: step.by, label: step.label, undone: Boolean(step.undone), at: date(step.created_at) })),
@@ -114,6 +116,8 @@ export async function exportMe(context: Context): Promise<Response> {
           file: typeof source.key === "string" ? source.key.slice(prefix.length) : undefined,
           title: source.title,
         },
+        // What the AI was asked to change (a job of the editor).
+        instruction: (source.ai as { instruction?: unknown } | undefined)?.instruction,
         options: parsed(row.options_json),
         errorCode: parsed(row.error_json).code ?? null,
         estimatedCredits: row.estimate_credits,

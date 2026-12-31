@@ -25,6 +25,7 @@ export default defineConfig({
           TURNSTILE_SECRET_KEY: "test-turnstile",
           RESEND_API_KEY: "test-resend",
           EDITOR_ENABLED: "true",
+          AI_EDIT_ENABLED: "true",
         },
       },
     })),
