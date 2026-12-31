@@ -13,12 +13,17 @@ import { sendMail } from "./email";
 import { alertEmail } from "./emails";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
-import { limit } from "./ratelimit";
+import { finishJob } from "./lifecycle";
+import { attempt, limit } from "./ratelimit";
 import { scrub } from "./scrub";
 import { report } from "./sentry";
 import { requireUser } from "./session";
 
 export const CURRENCY = "USD";
+
+/** Under these names the webhook counts what it could not take, for watch.ts to tell the founder. */
+export const WEBHOOK_REFUSED = "payments:refused";
+export const WEBHOOK_FAILED = "payments:failed";
 
 /** PLACEHOLDER prices, for the founder to decide. 1 credit is 1 US cent. Each Dodo product must have the same price. */
 export const PACKS = [
@@ -279,9 +284,15 @@ async function sync(env: Env, paymentId: string): Promise<void> {
   statements.push(move(env, paymentId));
   await env.DB.batch(statements);
   if (back > 0 || disputes.length) {
+    // What waits in line would be made with the credits now owed: it is cancelled, and its hold taken back.
+    if (await owedCredits(env, ours.user_id)) {
+      const { results: waiting } = await env.DB.prepare("SELECT id FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(ours.user_id).all<{ id: string }>();
+      for (const job of waiting) await finishJob(env, job.id, "cancelled");
+      await collectOwed(env, ours.user_id);
+    }
     const owed = await owedCredits(env, ours.user_id);
     const what = disputes.length ? "disputed" : "refunded";
-    await tell(env, `pay_${what}_${paymentId}`, `a payment was ${what}`, `Payment ${paymentId} was ${what}; its credits were taken back${owed ? `, except ${owed} already spent, which the account now owes` : ""}. Disputes are answered in Dodo within 10 days.`);
+    await tell(env, `pay_${what}_${paymentId}${back ? `_${back}` : ""}`, `a payment was ${what}`, `Payment ${paymentId} was ${what}; its credits were taken back${owed ? `, except ${owed} already spent, which the account now owes` : ""}. Disputes are answered in Dodo within 10 days.`);
   }
 }
 
@@ -295,6 +306,7 @@ export async function dodoWebhook(context: Context): Promise<Response> {
   const body = await readBody(request, 256 * 1024);
   const fresh = /^\d{1,12}$/.test(timestamp) && Math.abs(now() - Number(timestamp)) <= TOLERANCE_SECONDS;
   if (!ID.test(id) || !fresh || !(await signed(key, id, timestamp, body, request.headers.get("webhook-signature") ?? ""))) {
+    await attempt(env.DB, WEBHOOK_REFUSED, 100, 60 * 60);
     throw new Problem(401, "bad_input", "That signature is not right.");
   }
   if (await env.DB.prepare("SELECT 1 FROM payment_events WHERE id = ?1").bind(id).first()) return json({ ok: true, duplicate: true });
@@ -302,7 +314,14 @@ export async function dodoWebhook(context: Context): Promise<Response> {
   if (!event) throw badInput("Send a JSON object.");
   const data = (typeof event.data === "object" && event.data !== null ? event.data : {}) as Record<string, unknown>;
   const paymentId = text(data.payment_id);
-  if (ABOUT_A_PAYMENT.test(text(event.type)) && ID.test(paymentId)) await sync(env, paymentId);
+  if (ABOUT_A_PAYMENT.test(text(event.type)) && ID.test(paymentId)) {
+    try {
+      await sync(env, paymentId);
+    } catch (error) {
+      await attempt(env.DB, WEBHOOK_FAILED, 100, 60 * 60);
+      throw error;
+    }
+  }
   // Only now: a message that failed half way is wanted again.
   await env.DB.prepare("INSERT INTO payment_events (id, at) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING").bind(id, now()).run();
   return json({ ok: true });

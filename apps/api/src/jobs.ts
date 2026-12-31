@@ -1,13 +1,13 @@
 import { admit } from "./admission";
 import { randomHex } from "./crypto";
 import { spentToday, userAtCap } from "./costcap";
-import { balances, HELD_SQL, outOfCredits } from "./credits";
+import { balances, HELD_SQL, needsCredits, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
-import { MAX_SECONDS, price } from "./pricing";
+import { MAX_JOB_MICRO_USD, MAX_SECONDS, price } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
@@ -57,6 +57,8 @@ async function readRequest(env: Env, userId: string, request: Request) {
     const link: Source = { type: "youtube", url, videoId, title: url };
     source = link;
     length = async () => {
+      // A look at a link costs us: only for an account that could pay for something.
+      await needsCredits(env, userId);
       const found = await probeVideo(env, userId, videoId, url);
       link.title = found.title || url;
       return found.durationSeconds;
@@ -144,6 +146,37 @@ const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
   AND (j.kind = 'ai_edit' OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`;
 
+/** Of what was bought, this share may be lost to jobs that are never charged, on top of `UNPAID_BUDGET_USD`. */
+const UNPAID_BOUGHT_SHARE = 0.1;
+
+/**
+ * Whether the account has cost us, in jobs that failed or were cancelled and it did not pay for, all it ever may
+ * (SECURITY review round 2, M4). Unlike the daily counts, this does not renew by itself: only credits bought (or given by
+ * us) add to it. An account that never bought any has its waiting and running jobs counted too, so that it cannot line
+ * them up and cancel them together; a cancelled one the engine has not yet answered for counts as its estimate.
+ */
+async function lostTooMuch(env: Env, userId: string): Promise<boolean> {
+  const { margin, unpaidBudgetUsd } = limits(env);
+  const microPerCredit = Math.round(10_000 / (margin || 1));
+  const row = (await env.DB.prepare(
+    `SELECT
+       (SELECT COALESCE(SUM(MAX(0,
+           MAX(MIN(COALESCE((SELECT SUM(cost_microusd) FROM job_events WHERE job_id = j.id), 0), ${MAX_JOB_MICRO_USD}),
+               CASE WHEN j.stopping_until > ?3 THEN j.estimate_credits * ?2 ELSE 0 END)
+           - (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = j.id AND kind = 'charge') * ?2)), 0)
+         FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled')
+           AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})) AS lost,
+       (SELECT COALESCE(SUM(estimate_credits), 0) * ?2 FROM jobs WHERE user_id = ?1 AND status IN ${ACTIVE}) AS waiting,
+       (SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'grant' AND json_extract(detail_json, '$.refund') IS NULL) AS bought`,
+  )
+    .bind(userId, microPerCredit, now())
+    .first<{ lost: number; waiting: number; bought: number }>())!;
+  const bought = Math.max(0, row.bought);
+  // A credit is a cent: 10,000 millionths of a dollar.
+  const budget = unpaidBudgetUsd * 1_000_000 + bought * 10_000 * UNPAID_BOUGHT_SHARE;
+  return row.lost > 0 && row.lost + (bought ? 0 : row.waiting) >= budget;
+}
+
 /** The credits this person has used or set aside in the day since `since` (SQL). `?1` is the user. */
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
@@ -168,6 +201,9 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
     throw new Problem(429, "busy", what, "Try again tomorrow.");
   }
   if (await userAtCap(env, userId)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
+  if (await lostTooMuch(env, userId)) {
+    throw new Problem(402, "unpaid_limit", "Too many of your jobs were cancelled or could not be made.", "Buy credits, or write to us, to go on.");
+  }
   await collectOwed(env, userId);
   const owed = await owedCredits(env, userId);
   if (owed > 0) {

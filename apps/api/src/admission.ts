@@ -77,6 +77,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     // docs/phase2-editing.md, "AI edit".
     ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction } }),
     r2Prefix: prefix,
+    // The one place the engine takes these from: what was quoted and what is charged must not differ.
+    proxy: { on: limits(env).youtubeProxy, usdPerGb: limits(env).proxyUsdPerGb },
     callbackUrl: `${api}/internal/jobs/${job.id}/events`,
   };
   let status = 0;

@@ -223,6 +223,10 @@ class Job:
     def proxy_usage(self, step: str, result: dict) -> List[dict]:
         """What one run of a step took through the proxy. A run of a link's step that failed or was stopped is billed
         what was seen of it, and at least the page: it may have said nothing."""
+        terms = self.job.get("proxy") or {}
+        # Off: the runner gives no step a proxy, so there is nothing to bill.
+        if terms.get("on") is False:
+            return []
         said = [number(line.get("units")) for line in used_lines(result) if line.get("kind") == "proxy"]
         said = [gb for gb in said if gb is not None]
         self.proxied = result.get("proxied", self.proxied)
@@ -235,7 +239,7 @@ class Job:
         gb = min(sum(said), PROXY_GB[step], PROXY_GB_PER_JOB - self.proxy_gb)
         self.proxy_gb += gb
         # The price is ours, not the step's.
-        return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)}]
+        return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(min(gb * terms.get("usdPerGb", USD_PER_PROXY_GB), MOST_USD), 6)}]
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
         # The API takes an event only with its job's id and the time it was made.
@@ -723,6 +727,13 @@ def check_options(options) -> dict:
     return options
 
 
+def check_proxy(terms) -> dict:
+    """The API's word on the YouTube proxy: whether this job may use one, and what a GB of it costs."""
+    if not isinstance(terms, dict) or type(terms.get("on")) is not bool or number(terms.get("usdPerGb"), 0, 1000) is None:
+        raise ValueError("proxy is {on, usdPerGb}")
+    return {"on": terms["on"], "usdPerGb": terms["usdPerGb"]}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -751,6 +762,9 @@ def check_start(body, need_max: bool = True) -> tuple:
     if (need_max or most is not None) and not number(most, 1e-9, 1e9):
         raise ValueError("maxSeconds is a number of seconds")
     job = {name: body.get(name) for name in JOB_FIELDS}
+    # Kept with the job up to the runner, which takes it out before a step reads the job.
+    if body.get("proxy") is not None:
+        job["proxy"] = check_proxy(body["proxy"])
     job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
     job["options"] = options
     return job, body["callbackUrl"]

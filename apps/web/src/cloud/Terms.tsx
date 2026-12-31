@@ -60,7 +60,12 @@ export function Terms() {
       <ul>
         <li>The service is paid for in credits. One credit stands for one US cent of our price. Credits are not money, cannot be transferred or cashed out, and free credits have no cash value.</li>
         <li>When a job starts, the estimated number of credits is set aside. You are charged as clips are delivered, and what was set aside and not used is returned when the job ends.</li>
-        <li>A job that fails or that you cancel costs no more than the clips it delivered to you.</li>
+        <li>The number of credits shown when you start a job is the most you are charged for it.</li>
+        <li>
+          A job that fails or that you cancel costs no more than the clips it delivered to you. The exception is a change you ask the AI for: if it fails after the AI model has
+          worked on it, you are charged what that work cost.
+        </li>
+        <li>If jobs of yours are often cancelled or cannot be made, we may take no new ones until you buy credits or write to us.</li>
         <li>
           <strong>Credits that have been charged or bought are not refundable, except for clips you were charged for that were not delivered to you,</strong> and where the law gives
           you a right that cannot be excluded.

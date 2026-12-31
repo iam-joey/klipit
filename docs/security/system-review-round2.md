@@ -110,3 +110,28 @@ a paid proxy, L1 and L2 before the editor flags.
 | Database (editor on) | 50 MB an account, so about 200 full accounts fill 10 GB | alerts at 60% and 80% |
 
 The dollar figures come from the code's limits and `pricing.ts` estimates; none was measured against a provider's bill.
+
+## After the fixes (2027-01-01, branch `p2-sysreview`)
+
+All four medium and four low are fixed; the findings above are as they were found.
+
+- **M1:** every charge is at most the job's hold, never from the free balance. The AI edit hold went from 6 to 8 credits.
+  `charge_overrun` tells the founder when the last day's cost passes the quotes by 10%.
+- **M2:** alerts for signed messages that fail, repeated refused signatures, and checkouts with no webhook at all.
+- **M3:** the settings check wants the proxy secret and flag together; `start_job` carries `proxy: {on, usdPerGb}`; an
+  engine told `off` uses and bills none. An engine deployed before this change ignores the field.
+- **M4:** uncharged cost of failed and cancelled jobs is counted for good (our own faults aside).
+- **Lows:** the check refuses a flag the engine cannot serve; legal pages say what the AI gets, and the instruction is
+  removed with the old files; no credits, no link look or upload, and a storage alert; a refund cancels what waits, is
+  told of each time, and the incident plan has the `DODO_API_KEY` row.
+
+What an attacker can make us pay now (from the code's limits, not measured):
+
+| Who | Cancelled work, in all (not per day) | Each day besides |
+|---|---|---|
+| Free account | about $1, plus what the job that reaches it overruns its estimate | $0 |
+| Account that bought the $5 pack | $1.50, plus the jobs already started or in line when it is reached (at most 7, within the $10 daily cap) | $0 |
+| Paid work that costs over its quote | bounded by the account's daily cap ($10) and the cap in all ($100) | alert at 10% |
+
+So the cap in all can no longer be kept full by cancelling: it takes new accounts, which the invite code (or the 50 a
+day sign-up total) bounds.

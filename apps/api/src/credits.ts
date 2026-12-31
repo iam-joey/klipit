@@ -37,6 +37,12 @@ export async function getCredits(context: Context): Promise<Response> {
 export const outOfCredits = (balance: number, needed: number) =>
   new Problem(402, "out_of_credits", "Out of credits.", `This video needs about ${needed} credits; you have ${balance}.`, { balance, needed });
 
+/** For what costs us before any hold is taken (a look at a link, an upload): refused to an account with nothing to spend. */
+export async function needsCredits(env: Env, userId: string): Promise<void> {
+  const { free } = await balances(env, userId);
+  if (free <= 0) throw new Problem(402, "out_of_credits", "Out of credits.", "Add credits to go on.", { balance: free, needed: 1 });
+}
+
 /** Welcome credits handed out to everybody in the day since `since` (SQL). */
 export const signupGivenSql = (since: string) =>
   `(SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE kind = 'signup' AND created_at > ${since})`;

@@ -70,6 +70,7 @@ const DEFAULTS = {
   DAILY_COST_CAP_USD: '100',
   USER_DAILY_COST_CAP_USD: '10',
   NEW_USER_DAILY_COST_CAP_USD: '1',
+  UNPAID_BUDGET_USD: '1',
   MAIL_DAILY_CAP: '500',
   SIGNUP_CREDITS_DAILY_CAP: '5000',
   MAX_RUNNING_GLOBAL: '200',
@@ -78,6 +79,8 @@ const DEFAULTS = {
   EDITOR_ENABLED: 'false',
   AI_EDIT_ENABLED: 'false',
 };
+/** What `deploy/modal/orchestrator.py` holds once the engine does what a flag offers. */
+const ENGINE_DOES = { EDIT_RENDERS: 'def check_edit', EDITOR_ENABLED: 'def check_edit', AI_EDIT_ENABLED: 'def check_ai' };
 const DODO_LIVE = 'https://live.dodopayments.com';
 const DODO_SETTINGS = ['DODO_API_URL', 'DODO_API_KEY', 'DODO_WEBHOOK_SECRET', 'DODO_PRODUCT_SMALL', 'DODO_PRODUCT_MEDIUM', 'DODO_PRODUCT_LARGE'];
 
@@ -146,6 +149,15 @@ export function check(values, environment, have = []) {
   bad('DODO_WEBHOOK_SECRET', (v) => v.startsWith('whsec_') && v.length >= 32, "is the webhook's signing secret, starting with whsec_");
   bad('YOUTUBE_PROXY', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('PROXY_COST_TO_USER', (v) => ['on', 'off'].includes(v), 'is on or off');
+  // The engine's proxy and the API's quotes go together: a link fetched through one is priced with it.
+  if (values.MODAL_PROXY_SECRET && values.YOUTUBE_PROXY !== 'true') problems.push('YOUTUBE_PROXY must be true when MODAL_PROXY_SECRET is set');
+  if (values.YOUTUBE_PROXY === 'true' && !values.MODAL_PROXY_SECRET) problems.push('MODAL_PROXY_SECRET is needed when YOUTUBE_PROXY is true');
+  // An engine that does not know a kind of job would run it as a whole new video.
+  const on = Object.keys(ENGINE_DOES).filter((key) => values[key] === 'true');
+  const engine = on.length ? readFileSync(join(ROOT, 'deploy/modal/orchestrator.py'), 'utf8') : '';
+  for (const key of on) {
+    if (!engine.includes(ENGINE_DOES[key])) problems.push(`${key} may not be true: the engine in deploy/modal does not do it yet (merge it, deploy the engine, then switch on)`);
+  }
   const numbers = [
     'SIGNUP_CREDITS',
     'CREDIT_MARGIN',
@@ -157,6 +169,7 @@ export function check(values, environment, have = []) {
     'MAIL_DAILY_CAP',
     'SIGNUP_CREDITS_DAILY_CAP',
     'MAX_RUNNING_GLOBAL',
+    'UNPAID_BUDGET_USD',
   ];
   for (const key of numbers) bad(key, (v) => Number(v) >= 0, 'is a number');
   return { missing, problems };

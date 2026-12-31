@@ -62,7 +62,9 @@ into a chat, a commit or a command line.
 - [C] `modal token new` (the founder approves in the browser).
 - On Starter put `MODAL_MAX_CONTAINERS=250` in both env files.
 - Only with a proxy: first `modal environment create staging`; [F] in Modal's dashboard add a secret `clipkit-proxy` with
-  `CLIPKIT_YTDLP_PROXY`, in environment `staging` (and later `main`); then `MODAL_PROXY_SECRET=clipkit-proxy`.
+  `CLIPKIT_YTDLP_PROXY`, in environment `staging` (and later `main`); then `MODAL_PROXY_SECRET=clipkit-proxy` **and**
+  `YOUTUBE_PROXY=true` (the two go together, the settings check refuses one without the other). A price other than $4 a GB
+  goes in `PROXY_USD_PER_GB`.
 - Check: `modal profile current` shows the right workspace; the limit is visible on the billing page.
 
 ## 7. Sentry and PostHog [F]
@@ -167,6 +169,17 @@ wrangler d1 migrations list clipkit-staging --remote -c deploy/cloudflare/.gener
 - Security contact in `docs/security/incident-plan.md`, a second person, recovery codes stored; practise one key rotation.
 - Groq's higher limits granted; Modal plan and spend limit raised to the launch size; OpenRouter key limit set for production.
 - All of step 13 passed.
+
+## Editor flags, each on its own, later [C+F]
+
+Off until the engine that does the work is deployed (the engine branch merged to `main`); the settings check refuses a
+flag the engine in the checkout cannot serve. For each: set it in the env file, `go-live.sh <env> --apply` **without**
+`--skip-modal`, then try it on staging before production.
+
+- [ ] `EDITOR_ENABLED=true`: make a clip, open it in the editor, the preview plays, a change is kept.
+- [ ] `EDIT_RENDERS=true`: export that edit; the new file has the change; the charge is at most the price shown.
+- [ ] `AI_EDIT_ENABLED=true` (OpenRouter key and spend limit set): ask for one change; a suggestion comes; the charge is
+  at most the price shown.
 
 ## 15. Production [F+C]
 
