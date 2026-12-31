@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::http::{self, Request, Service};
 use super::prices::{self, Usage};
 use super::turn::{estimate, Ask, Call, Chatter, Message, Round, Stop, ToolSpec};
-use super::{api, AskOptions, ModelChoice, ModelProvider, ProviderStatus};
+use super::{api, openrouter, privacy, AskOptions, ModelChoice, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 use crate::secrets;
 
@@ -61,6 +61,9 @@ impl Compat {
     fn extras(&self, body: &mut Value) {
         if self.0.reports_cost {
             body["usage"] = json!({"include": true});
+        }
+        if self.0.id == openrouter::ID {
+            privacy::openrouter(body);
         }
     }
 
@@ -323,7 +326,7 @@ impl Chatter for Compat {
 mod tests {
     use super::*;
     use crate::model::http::fake::{serve, Reply};
-    use crate::model::{gemini, openrouter};
+    use crate::model::gemini;
     use crate::problem::Code;
 
     fn with_fake<T>(name: &str, spec: &Spec, key: &str, replies: Vec<Reply>, body: impl FnOnce(&crate::model::http::fake::Server) -> T) -> T {
@@ -412,6 +415,33 @@ mod tests {
             assert_eq!((prices::last_usage().unwrap().input_tokens, round.usage.output_tokens), (500, 20));
             let request = server.request(0);
             assert!(request.contains("\"stream\":true") && request.contains("include_usage") && request.contains("\"function\""), "{request}");
+        });
+    }
+
+    #[test]
+    fn every_openrouter_request_asks_that_nothing_is_kept_and_gemini_is_asked_nothing_of_the_kind() {
+        let reply = json!({"choices": [{"message": {"content": "{}"}}], "usage": {"cost": 0.0}});
+        let chunks = [("", json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}))];
+        let rules = "\"provider\":{\"data_collection\":\"deny\",\"zdr\":true}";
+        with_fake("openrouter-privacy", &openrouter::SPEC, "sk-or-fake", vec![Reply::json("200 OK", reply.clone()), Reply::sse(&chunks)], |server| {
+            let provider = openrouter::provider();
+            provider.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
+            let history = [Message::User("hi".into())];
+            provider.round(&Ask { model: "anthropic/claude-haiku-5.5", system: "S", history: &history, tools: &[], max_tokens: 100, stop: None }, &mut |_| {}).unwrap();
+            for at in [0, 1] {
+                assert!(server.request(at).contains(rules), "{}", server.request(at));
+            }
+        });
+        with_fake("openrouter-other-maker", &openrouter::SPEC, "sk-or-fake", vec![Reply::json("200 OK", reply.clone())], |server| {
+            let options = AskOptions { model: Some("deepseek/deepseek-v4.1-flash".into()), ..AskOptions::default() };
+            openrouter::provider().ask_json("x", &json!({}), &options).unwrap();
+            assert!(server.request(0).contains("\"ignore\":[\"google-vertex\",\"google-ai-studio\",\"openai\",\"azure\"]"), "{}", server.request(0));
+            let offered: Vec<&str> = crate::model::model_choices(openrouter::ID).iter().map(|choice| choice.id).collect();
+            assert_eq!(offered, ["anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash"]);
+        });
+        with_fake("gemini-privacy", &gemini::SPEC, "k", vec![Reply::json("200 OK", reply)], |server| {
+            gemini::provider().ask_json("x", &json!({}), &AskOptions::default()).unwrap();
+            assert!(!server.request(0).contains("\"provider\""), "{}", server.request(0));
         });
     }
 }

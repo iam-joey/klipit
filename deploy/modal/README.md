@@ -58,7 +58,7 @@ For `wrangler dev` the endpoint is `http://127.0.0.1:8787/cdn-cgi/local/r2/s3`.
 A step is never given the bucket. The orchestrator asks `clipkit-step grant` for the files one step of one job may use and
 hands it those, each as a signed address for that one method, good for an hour (`crates/step/src/grant.rs`). The environment
 of a step is a short list (`runner.step_env`): no bucket or API keys anywhere, speech and AI keys only in `transcript` and
-`pick`, the YouTube proxy only in `fetch`, `render` and `probe` of a link. In the image a step runs as user 10001, and the
+`pick` (Groq's, Deepgram's and OpenRouter's, and no other's), the YouTube proxy only in `fetch`, `render` and `probe` of a link. In the image a step runs as user 10001, and the
 Python process that holds the secrets is closed to it (not dumpable, another user).
 
 **A step that reads a stranger's media is not trusted.** It may have been taken over by it, so the orchestrator takes what it
@@ -151,7 +151,7 @@ downloaded). `usage` of kind `proxy` is in GB, priced at `CLIPKIT_PROXY_USD_PER_
 2. Three secrets:
    - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
      `CLIPKIT_S3_SECRET_ACCESS_KEY`.
-   - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY`).
+   - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY` for Groq, Deepgram and OpenRouter).
    - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and

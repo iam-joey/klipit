@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::prices::{self, Usage};
-use super::{AskOptions, ModelProvider, ProviderStatus};
+use super::{privacy, AskOptions, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 use crate::{paths, secrets};
 
@@ -34,7 +34,11 @@ pub struct ApiProvider {
 
 /// The API providers the user has set up. A missing or unreadable file means none.
 pub fn configured() -> Vec<ApiProvider> {
-    paths::read_json(&paths::home().join("providers.json")).unwrap_or_default()
+    let mut list: Vec<ApiProvider> = paths::read_json(&paths::home().join("providers.json")).unwrap_or_default();
+    for provider in list.iter_mut().filter(|provider| privacy::is_openrouter(&provider.id, &provider.base_url)) {
+        privacy::replace_earlier_default(&mut provider.model);
+    }
+    list
 }
 
 impl ApiProvider {
@@ -123,11 +127,15 @@ impl ModelProvider for ApiProvider {
         let model = self
             .model_for(options)
             .unwrap_or_else(|| self.model.clone());
-        let body = json!({
+        let mut body = json!({
             "model": &model,
             "messages": messages,
             "response_format": {"type": "json_object"},
         });
+        // An OpenRouter set up by hand is held to the same rules as the built-in one.
+        if privacy::is_openrouter(&self.id, &self.base_url) {
+            privacy::openrouter(&mut body);
+        }
 
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let mut request = ureq::AgentBuilder::new()
@@ -279,6 +287,38 @@ mod tests {
             request.contains("Which line?") && request.contains("integer"),
             "{request}"
         );
+    }
+
+    #[test]
+    fn an_openrouter_set_up_by_hand_is_asked_to_keep_nothing_either() {
+        // A home, a Keychain service and a key of the test's own: the developer's real key is never read.
+        crate::process::with_home("api-openrouter", || {
+            std::env::set_var("CLIPKIT_OPENROUTER_API_KEY", "sk-or-fake");
+            let body = json!({"choices": [{"message": {"content": "{}"}}]}).to_string();
+            for (id, asked) in [("openrouter", true), ("test-api", false)] {
+                let (base_url, server) = serve_once("200 OK", body.clone());
+                ApiProvider { id: id.into(), ..provider(base_url) }.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
+                let request = server.join().unwrap();
+                assert_eq!(request.contains("\"provider\":{\"data_collection\":\"deny\""), asked, "{request}");
+                assert_eq!(request.contains("Bearer sk-or-fake"), asked, "{request}");
+            }
+            std::env::remove_var("CLIPKIT_OPENROUTER_API_KEY");
+        });
+    }
+
+    #[test]
+    fn an_openrouter_saved_with_the_earlier_default_is_read_with_the_one_of_now() {
+        crate::process::with_home("api-earlier-default", || {
+            let entry = |id: &str, url: &str| json!({"id": id, "label": id, "base_url": url, "model": "openai/gpt-4o"});
+            let saved = json!([entry("openrouter", "https://openrouter.ai/api/v1"), entry("other", "https://example.com/v1")]);
+            crate::paths::write_atomic(&crate::paths::home().join("providers.json"), &saved.to_string()).unwrap();
+            let typed = json!({"thinking_models": {"openrouter": "openai/gpt-4o", "other": "openai/gpt-4o"}});
+            crate::paths::write_atomic(&crate::paths::home().join("settings.json"), &typed.to_string()).unwrap();
+            let models: Vec<String> = configured().into_iter().map(|provider| provider.model).collect();
+            assert_eq!(models, ["anthropic/claude-sonnet-5.5", "openai/gpt-4o"]);
+            let typed = crate::settings::load().thinking_models;
+            assert_eq!((typed["openrouter"].as_str(), typed["other"].as_str()), ("anthropic/claude-sonnet-5.5", "openai/gpt-4o"));
+        });
     }
 
     #[test]
