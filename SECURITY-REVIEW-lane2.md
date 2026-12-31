@@ -198,3 +198,31 @@ and Node still inherit `CLIPKIT_YTDLP_PROXY` with its password (yt-dlp alone nee
 3. **A taken-over `fetch` can spoil one video's shared copy: accept.** It needs an exploit carried in YouTube's own
    re-encoded stream, touches one video id, and `cache/` is deleted after 30 days. Add to the incident plan: delete
    `cache/yt/<id>/` on a report.
+
+---
+
+# Final gate (46f0ced, with `main` merged in)
+
+**Verdict: PASS.** Critical 0, High 0, Medium 0. N1, N2 and N3 are closed.
+
+Run, after touching `lib.rs` and `main.rs` (shared target): `clipkit-step` 38/38 (the two N1/N2 tests among them), engine
+`intake::` 80/80 and `process::` 13/13, `deploy/modal/tests` 49 run, 45 passed, 4 skipped (`app.py`, unchanged since it
+ran in full above). No release build. Still not done: image build, anything on Modal, Linux or R2.
+
+- **N1 closed.** `process::pass_only` gives every child only `env::PASSED_ON`; all production spawns go through
+  `process::start` (`/bin/kill` aside). `runner.step_env` hands the AI steps Groq's, Deepgram's and OpenRouter's keys only;
+  Anthropic, Gemini and other tokens reach no step (tested).
+- **N2 closed.** The address and any other URL are taken out before ffprobe's words are read.
+- **N3 closed.** `p1-ytfetch` is merged and `env.example` names `CLIPKIT_YTDLP_PROXY`. Tried with a fake yt-dlp through
+  `clipkit-step probe`: it gets `http_proxy`, not `CLIPKIT_YTDLP_PROXY` or the AI key; the password is in no argument or log.
+- **Size sweep: accepted.** Only the keys a grant names can be written (a PUT address cannot start a multipart upload or
+  take another name), so many small objects are not a way round; the S3 list is paged. A PUT still in flight, or made after
+  the last sweep with a kept address (1 h), stays until the `u/` lifecycle rule (31 days), which
+  `deploy/cloudflare/lib/setup.mjs` applies from `r2-lifecycle.json`. The limits leave room for real jobs: sound twice its
+  bit rate, 300 MiB a clip on average up to 600 MiB + 4 MiB a paid second, and 512 MiB spare.
+
+Low, not blocking: a failed sweep (store error) lets the job go on; a clip removed by the sweep after `clip_ready` stays
+listed and charged (only after a takeover of `render`); proxy bytes of yt-dlp's failed tries are not billed to the job.
+
+To check once on real R2 (not verifiable here): a presigned PUT sent with an unsigned `x-amz-copy-source` header must be
+refused. If it were accepted, a taken-over step could copy another object whose key it knew into its own.
