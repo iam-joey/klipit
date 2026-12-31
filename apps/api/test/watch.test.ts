@@ -76,6 +76,21 @@ describe("alerts", () => {
     expect(await look()).toHaveLength(1);
   });
 
+  it("the database at 60% of its limit, and again at 80%, once a day each", async () => {
+    const size = (await env.DB.prepare("SELECT 1").run()).meta.size_after;
+    const holding = (share: number) => watch({ ...founder, DATABASE_LIMIT_BYTES: String(Math.round(size / share)) });
+    const told = () => alarms().filter((subject) => subject.includes("database"));
+    await holding(0.45);
+    expect(told()).toEqual([]);
+    await holding(0.7);
+    await holding(0.7);
+    expect(told()).toEqual(["Clipkit: the database is filling up"]);
+    expect(mails().at(-1)!.text).toContain("over 60%");
+    await holding(0.92);
+    await holding(0.92);
+    expect(told()).toEqual(["Clipkit: the database is filling up", "Clipkit: the database is nearly full"]);
+  });
+
   it("many failures that are ours, told by reason and without the engine's own words", async () => {
     await env.DB.batch([...failed("private", 5), ...failed("bad_file", 2), ...failed("service_down", 2)]);
     expect(await look()).toEqual([]);

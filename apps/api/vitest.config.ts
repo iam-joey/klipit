@@ -24,6 +24,7 @@ export default defineConfig({
           SIGNUP_HASH_SECRET: "test-signup-secret-0123456789abcdef",
           TURNSTILE_SECRET_KEY: "test-turnstile",
           RESEND_API_KEY: "test-resend",
+          EDITOR_ENABLED: "true",
         },
       },
     })),

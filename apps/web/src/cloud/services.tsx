@@ -2,9 +2,10 @@
 // (`?mock`, development only: the mock is not part of a production build).
 
 import { createContext, useContext, type ReactNode } from "react";
-import { createCloudApi, type CloudApi } from "../bridge/cloudApi";
+import { createCloudApi, createRequest, type CloudApi } from "../bridge/cloudApi";
 import { xhrTransport, type PartTransport } from "../bridge/cloudUpload";
 import type { EditsApi } from "./editor/edits";
+import { createHttpEdits } from "./editor/httpEdits";
 
 export interface Services {
   api: CloudApi;
@@ -12,7 +13,7 @@ export interface Services {
   transport: PartTransport;
   /** How often a running job is asked about. */
   pollMs: number;
-  /** The editor's documents. null: this build has no editor (the API for it is not open yet), and nothing offers one. */
+  /** The editor's documents. null: no editor at all (tests). Whether a clip is offered for editing is the API's to say (`Job.editable`). */
   edits: EditsApi | null;
   /** null: no bot check in this build (see Turnstile.tsx). */
   turnstileSiteKey: string | null;
@@ -22,11 +23,12 @@ export interface Services {
 
 export function createServices(overrides: { fetch?: typeof fetch; transport?: PartTransport; pollMs?: number; edits?: EditsApi } = {}): Services {
   const listeners = new Set<() => void>();
+  const config = { baseUrl: import.meta.env.VITE_API_BASE ?? "", fetch: overrides.fetch, onSignedOut: () => listeners.forEach((listener) => listener()) };
   return {
     transport: overrides.transport ?? xhrTransport,
     pollMs: overrides.pollMs ?? 2000,
-    edits: overrides.edits ?? null,
-    api: createCloudApi({ baseUrl: import.meta.env.VITE_API_BASE ?? "", fetch: overrides.fetch, onSignedOut: () => listeners.forEach((listener) => listener()) }),
+    edits: overrides.edits ?? createHttpEdits(createRequest(config)),
+    api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,
     onSignedOut: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
   };

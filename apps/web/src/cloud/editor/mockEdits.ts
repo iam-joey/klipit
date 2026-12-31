@@ -44,7 +44,12 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     return stored;
   }
   const save = (id: string, stored: Stored) => storage.setItem(PREFIX + id, JSON.stringify(stored));
-  const view = (id: string, { jobId, clip, history: h }: Stored): Edit => ({ id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0 });
+  // The rev this window was last answered with, which "start over" is said about (httpEdits.ts).
+  const seen = new Map<string, number>();
+  const view = (id: string, { jobId, clip, history: h }: Stored): Edit => {
+    seen.set(id, h.doc.rev);
+    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0 };
+  };
 
   /** The stored edit, when it is still at the rev the caller saw. */
   function at(id: string, rev: number): Stored {
@@ -95,6 +100,7 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
       return move(id, rev, redo, "There is nothing to redo.");
     },
     async reset(id) {
+      at(id, seen.get(id)!);
       storage.removeItem(PREFIX + id);
     },
     async render(id, rev) {

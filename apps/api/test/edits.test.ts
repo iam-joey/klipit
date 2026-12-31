@@ -220,7 +220,13 @@ describe("an edit", () => {
     for (let rev = 0; rev < 205; rev++) expect((await patch(who, id, rev, title(`Title ${rev}`))).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(200);
     expect(await count("SELECT MIN(seq) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(6);
-    expect((await call("DELETE", `/api/edits/${id}`, undefined, as(who))).status).toBe(200);
+    // Starting over is a change like any other: it names the rev it was made on.
+    expect((await call("DELETE", `/api/edits/${id}`, undefined, as(who))).status).toBe(400);
+    const stale = await call("DELETE", `/api/edits/${id}`, { rev: 204 }, as(who));
+    expect(stale.status).toBe(409);
+    expect(await read(stale)).toMatchObject({ code: "stale_edit", rev: 205 });
+    expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(200);
+    expect((await call("DELETE", `/api/edits/${id}`, { rev: 205 }, as(who))).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(0);
     expect((await opened(who)).rev).toBe(0);
   });
@@ -276,6 +282,94 @@ describe("an edit", () => {
     expect(await count("SELECT COUNT(*) AS n FROM edits WHERE id = ?1", id)).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(0);
     expect((await create(who)).status).toBe(404);
+  });
+});
+
+describe("the preview", () => {
+  const media = (who: Account, id: string) => call("GET", `/api/edits/${id}/media`, undefined, as(who));
+  const files = (who: Made) => `u/${who.id}/j/${who.job}/preview/1`;
+
+  it("is a short-lived link to the engine's small video, and the words around the clip, for the owner only", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const none = await media(who, id);
+    expect(await read(none)).toEqual({ videoUrl: null, start: 0, end: 0, words: [] });
+
+    const words = [
+      { s: 90, e: 90.4, text: "Before", speaker: "x" },
+      { s: 100.1, e: 100.4, text: "Most" },
+      { s: "101", e: 101.4, text: "no moment" },
+      { s: 102, e: 101, text: "backwards" },
+      { s: 103, e: 104, text: "x".repeat(101) },
+    ];
+    await env.FILES.put(`${files(who)}.json`, JSON.stringify({ version: 1, start: 90, end: 150, width: 854, height: 480, words }));
+    await env.FILES.put(`${files(who)}.mp4`, "made-up picture");
+    const answer = await media(who, id);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    const body = await read(answer);
+    expect(body).toMatchObject({ start: 90, end: 150, words: [{ s: 90, e: 90.4, text: "Before" }, { s: 100.1, e: 100.4, text: "Most" }] });
+    expect(body.words).toHaveLength(2);
+    const link = new URL(body.videoUrl);
+    expect(decodeURIComponent(link.pathname)).toContain(`/${files(who)}.mp4`);
+    expect(link.searchParams.get("X-Amz-Expires")).toBe("3600");
+    expect(link.searchParams.get("X-Amz-Signature")).toBeTruthy();
+
+    const other = await made();
+    expect((await media(other, id)).status).toBe(404);
+    expect((await call("GET", `/api/edits/${id}/media`)).status).toBe(401);
+  });
+
+  it("is nothing without a words file that says where the video starts", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    await env.FILES.put(`${files(who)}.mp4`, "made-up picture");
+    for (const bad of ["not json", JSON.stringify({ start: 5, end: 1, words: [] }), JSON.stringify({ words: [] }), `{"start":0,"end":9,"words":[],"pad":"${"x".repeat(1_000_001)}"}`]) {
+      await env.FILES.put(`${files(who)}.json`, bad);
+      expect(await read(await media(who, id))).toMatchObject({ videoUrl: null, words: [] });
+    }
+  });
+});
+
+describe("the editor switched off", () => {
+  it("answers no edit route, also for a document made while it was on", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const off = as(who, { EDITOR_ENABLED: "false" });
+    for (const [method, path, body] of [
+      ["GET", ""],
+      ["GET", "/media"],
+      ["PATCH", "", { rev: 0, patch: title("x") }],
+      ["POST", "/undo", { rev: 0 }],
+      ["POST", "/redo", { rev: 0 }],
+      ["POST", "/render", { rev: 0 }],
+      ["DELETE", ""],
+    ] as const) {
+      const response = await call(method, `/api/edits/${id}${path}`, body, off);
+      expect(response.status, `${method} ${path}`).toBe(503);
+      expect((await read(response)).code).toBe("not_yet");
+    }
+    expect((await call("GET", `/api/edits/${id}`, undefined, { env: { EDITOR_ENABLED: "false" } })).status).toBe(401);
+    expect(await count("SELECT COUNT(*) AS n FROM edits WHERE id = ?1 AND rev = 0", id)).toBe(1);
+  });
+
+  it("offers no editing and makes no document", async () => {
+    const who = await made();
+    const job = (more: Partial<Env>) => call("GET", `/api/jobs/${who.job}`, undefined, as(who, more)).then(read);
+    expect((await job({})).editable).toBe(true);
+    for (const off of [{ EDITOR_ENABLED: "false" }, { EDITOR_ENABLED: undefined }]) {
+      expect((await job(off)).editable).toBe(false);
+      const refused = await call("POST", "/api/edits", { jobId: who.job, clip: 1 }, as(who, off));
+      expect(refused.status).toBe(503);
+      expect((await read(refused)).code).toBe("not_yet");
+    }
+  });
+
+  it("is never offered on a render's own clips", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const { jobId } = await read(await render(who, id, 0));
+    expect((await read(await call("GET", `/api/jobs/${jobId}`, undefined, as(who)))).editable).toBe(false);
   });
 });
 

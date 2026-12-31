@@ -5,7 +5,8 @@ For the editor UI (and its mock adapter). Code: `apps/api/src/edits.ts`; the doc
 `docs/phase2-editing.md`.
 
 All requests: session cookie (`credentials: "include"`), from the website's origin. A body is JSON with
-`content-type: application/json`. Another person's edit is 404.
+`content-type: application/json`. Another person's edit is 404. While `EDITOR_ENABLED` is not `true`, every route here
+answers 503 `not_yet` (a signed-out caller still 401).
 
 ## Types
 
@@ -21,6 +22,13 @@ interface Edit {            // the answer of create, get, patch, undo, redo
   canUndo: boolean;
   canRedo: boolean;
 }                           // header `etag: "<rev>"` (not readable across origins: use `rev`)
+
+interface Media {
+  videoUrl: string | null;  // a signed link to the small preview video, good for 30 to 60 minutes; null: there is none
+  start: number;            // the second of the source at the video's time 0
+  end: number;              // the last second of the source it was made for (0 when there is nothing)
+  words: { s: number; e: number; text: string }[]; // said around the clip, in seconds of the source
+}
 
 interface ApiError {        // every answer that is not 2xx
   code: string;
@@ -38,7 +46,8 @@ interface ApiError {        // every answer that is not 2xx
 |---|---|---|
 | `POST /api/edits` | `{ jobId: string, clip: number }` | `Edit` (made the first time, the same one afterwards) |
 | `GET /api/edits/:id` | | `Edit` |
-| `DELETE /api/edits/:id` | | `{ ok: true }` (creating again starts the clip over, `rev` 0) |
+| `GET /api/edits/:id/media` | | `Media` |
+| `DELETE /api/edits/:id` | `{ rev: number }` | `{ ok: true }` (creating again starts the clip over, `rev` 0) |
 | `PATCH /api/edits/:id` | `{ rev: number, patch: object, label?: string }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/undo` | `{ rev: number }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/redo` | `{ rev: number }` | `Edit` with `rev + 1` |
@@ -74,8 +83,13 @@ interface ApiError {        // every answer that is not 2xx
 | 422 `unsupported` | render: the export cannot draw some of it yet | `unsupported: string[]`, for example `"texts.t1"` |
 | 422 `too_spread` | render: the kept parts lie over 15 minutes apart in the source | |
 | 429 `busy` | rate limits (header `retry-after: 300`; renders asked for: 120 an hour), 200 edits kept, 5 renders waiting | |
-| 503 `not_yet` | render is not switched on (`EDIT_RENDERS`), which is so until the engine can | |
+| 503 `not_yet` | the editor is off (`EDITOR_ENABLED`); render: not switched on (`EDIT_RENDERS`) | |
 | 503 `busy` / `service_down` | render: no new jobs right now | |
+
+## The job's page
+
+`GET /api/jobs/:jobId` has `editable: boolean`: offer "Edit" on its clips only when it is true (the editor is on, and the
+job is not a render of an edit).
 
 ## After render
 
@@ -95,6 +109,5 @@ cancels it. It is not in `GET /api/jobs`, so keep the `jobId`; asking to render 
 
 ## For the mock
 
-Render may answer 503 `not_yet`: show it as "export is coming". There is no preview video or waveform from the API yet
-(`docs/phase2-editing.md`); use the clip's own `previewUrl` from `GET /api/jobs/:jobId` of the edit's `jobId` meanwhile,
-knowing its captions and title are already drawn into it.
+Render may answer 503 `not_yet`: show it as "export is coming". The preview may be `videoUrl: null` (clips made before the
+engine wrote previews): the editor then draws the words with no picture.

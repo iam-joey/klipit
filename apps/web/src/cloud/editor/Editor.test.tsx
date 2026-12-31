@@ -1,6 +1,11 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import { CloudError } from "../../bridge/cloudApi";
+import { CloudApp } from "../CloudApp";
+import { ServicesProvider } from "../services";
+import { SessionProvider } from "../session";
 import { createMockEdits } from "./mockEdits";
 import { renderCloud } from "../testing";
 
@@ -115,16 +120,122 @@ describe("the editor", () => {
     await saved();
   });
 
-  it("shows the other change when the clip was changed somewhere else", async () => {
-    const { stored, other } = await open();
-    const { id } = await stored();
-    await other.patch(id, 0, { captions: { style: "soft" } }, "elsewhere");
+  const style = () => (screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value;
+  /** Changed in another window, and then cut here, on what was on the screen. */
+  async function conflict() {
+    const view = await open();
+    const { id } = await view.stored();
+    await view.other.patch(id, 0, { captions: { style: "soft" } }, "elsewhere");
     await userEvent.click(button("Cut in two here"));
     await userEvent.keyboard("{ArrowRight}s");
     // The first try at a cut was at the very start, which is no cut; the second is refused as stale.
-    expect((await screen.findByRole("alert")).textContent).toContain("changed somewhere else");
-    await waitFor(() => expect((screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value).toBe("soft"));
+    const asked = await screen.findByRole("dialog", { name: "This clip was changed somewhere else" });
+    expect(asked.textContent).toContain("Cut in two");
+    await waitFor(() => expect(style()).toBe("soft"));
     expect(partButtons()).toHaveLength(2);
+    return view;
+  }
+
+  it("shows the other change when the clip was changed somewhere else, and can keep it", async () => {
+    const { stored } = await conflict();
+    await userEvent.click(button("Keep the newer version"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((await stored()).rev).toBe(1);
+  });
+
+  it("makes the change again on the newer version when asked to", async () => {
+    const { stored } = await conflict();
+    await userEvent.click(button("Make my change again"));
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    expect((await stored()).doc.captions.style).toBe("soft");
+    await saved();
+  });
+
+  it("never takes back another's change with an undo that came too late", async () => {
+    const { stored, other } = await open();
+    const { id } = await stored();
+    await userEvent.keyboard("{ArrowRight}s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    await other.patch(id, 1, { captions: { style: "soft" } }, "elsewhere");
+    await userEvent.click(button("Undo"));
+    await screen.findByRole("dialog", { name: "This clip was changed somewhere else" });
+    expect(screen.queryByRole("button", { name: "Make my change again" })).toBeNull();
+    expect((await stored()).rev).toBe(2);
+  });
+
+  it("does not start over a newer version from a page that has not seen it", async () => {
+    const { stored, other } = await open();
+    const { id } = await stored();
+    await other.patch(id, 0, { captions: { style: "soft" } }, "elsewhere");
+    const user = userEvent.setup();
+    await user.click(button("Start over"));
+    await user.click(screen.getAllByRole("button", { name: "Start over" }).at(-1)!);
+    const asked = await screen.findByRole("dialog", { name: "This clip was changed somewhere else" });
+    expect(asked.textContent).toContain("Start over");
+    expect(screen.queryByRole("button", { name: "Make my change again" })).toBeNull();
+    expect((await stored()).rev).toBe(1);
+    await user.click(button("Keep the newer version"));
+    await waitFor(() => expect(style()).toBe("soft"));
+    // Seen now: asked again, it starts over.
+    await user.click(button("Start over"));
+    await user.click(screen.getAllByRole("button", { name: "Start over" }).at(-1)!);
+    await waitFor(() => expect(style()).toBe("bold"));
+    expect((await stored()).rev).toBe(0);
+  });
+
+  it("keeps a change made while offline, and sends it when the connection is back", async () => {
+    const view = await open();
+    const edits = view.services.edits!;
+    const real = edits.patch;
+    edits.patch = () => Promise.reject(new CloudError(0, "offline", "Cannot reach Clipkit."));
+    await userEvent.keyboard("{ArrowRight}s");
+    expect((await screen.findByRole("alert")).textContent).toContain("not saved yet");
+    expect((button("Export video") as HTMLButtonElement).disabled).toBe(true);
+    expect((await view.stored()).rev).toBe(0);
+    // Another change waits behind the first.
+    await userEvent.click(screen.getByRole("switch", { name: "Show captions" }));
+    edits.patch = real;
+    fireEvent(window, new Event("online"));
+    await waitFor(async () => expect((await view.stored()).rev).toBe(2));
+    expect((await view.stored()).doc.captions.off).toBe(true);
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await saved();
+  });
+
+  it("asks before sending again when the server has moved on since the connection was lost", async () => {
+    const view = await open();
+    const edits = view.services.edits!;
+    const real = edits.patch;
+    // The change is saved, but its answer never arrives.
+    edits.patch = async (...change) => {
+      await real(...change);
+      throw new CloudError(0, "offline", "Cannot reach Clipkit.");
+    };
+    await userEvent.keyboard("{ArrowRight}s");
+    await screen.findByRole("alert");
+    edits.patch = real;
+    await userEvent.click(button("Try again"));
+    await screen.findByRole("dialog", { name: "This clip was changed somewhere else" });
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    await userEvent.click(button("Keep the newer version"));
+    expect((await view.stored()).rev).toBe(1);
+  });
+
+  it("says it is not open yet when the API says so", async () => {
+    const view = await renderCloud("/", { signedIn: true, editor: { storage: storage() } });
+    view.services.edits!.open = () => Promise.reject(new CloudError(503, "not_yet", "Editing is not open yet."));
+    view.unmount();
+    render(
+      <ServicesProvider services={view.services}>
+        <MemoryRouter initialEntries={["/edit/job1/1"]}>
+          <SessionProvider>
+            <CloudApp />
+          </SessionProvider>
+        </MemoryRouter>
+      </ServicesProvider>,
+    );
+    await screen.findByRole("heading", { name: "Editing is not open yet" });
   });
 
   it("starts over, and exports to the job's page", async () => {
@@ -152,6 +263,16 @@ describe("the editor", () => {
   it("is not offered where there is no editor", async () => {
     await renderCloud("/edit/job1/1", { signedIn: true });
     await screen.findByRole("heading", { name: "Editing is not open yet" });
+  });
+
+  it("is not offered on a clip the API does not call editable", async () => {
+    await renderCloud("/", { signedIn: true, queueMs: 0, stepMs: 20, editable: false, editor: { storage: storage() } });
+    await userEvent.type(await screen.findByLabelText("YouTube link"), "https://youtu.be/abcdefghijk");
+    const make = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
+    await waitFor(() => expect(make.disabled).toBe(false));
+    await userEvent.click(make);
+    await screen.findAllByRole("link", { name: "Download" }, { timeout: 5000 });
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
   it("is reached from a finished clip", async () => {

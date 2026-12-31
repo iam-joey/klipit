@@ -7,7 +7,7 @@ import { useServices } from "./services";
 import { clipLength } from "./words";
 
 /** One clip: the preview and the download. */
-export function ClipCard({ jobId, clip, onStale }: { jobId: string; clip: Clip; onStale: () => void }) {
+export function ClipCard({ jobId, clip, editable, onStale }: { jobId: string; clip: Clip; editable: boolean; onStale: () => void }) {
   const { edits } = useServices();
   // Every answer signs the links afresh. The player keeps its first one, or it would start over every 2 seconds.
   const [src, setSrc] = useState(clip.previewUrl);
@@ -26,7 +26,7 @@ export function ClipCard({ jobId, clip, onStale }: { jobId: string; clip: Clip; 
       <div className="row spread">
         <span className="muted small">{clipLength(clip.seconds)}</span>
         <span className="row">
-          {edits ? (
+          {edits && editable ? (
             <Link className="btn" to={paths.edit(jobId, clip.n)}>
               Edit
             </Link>

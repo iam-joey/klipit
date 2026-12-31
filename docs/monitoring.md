@@ -34,6 +34,7 @@ All have defaults; set only to change them.
 | `SENTRY_DSN` (secret) | off | where the API's errors go |
 | `STUCK_JOB_MINUTES` | 65 | a running job silent this long is failed (at least 5) |
 | `QUEUE_ALERT_MINUTES` | 10 | a video waiting this long raises `queue_wait` |
+| `DATABASE_LIMIT_BYTES` | 10000000000 | the database's size limit, for `database_size_*`; 500000000 on D1's free plan |
 | `ENGINE_CHECK_MINUTES` | 15 | how often the engine's address is called; `0`: never |
 | `SUMMARY_HOUR_UTC` | 3 | the daily summary is sent after this hour (08:30 in India) |
 
@@ -113,6 +114,15 @@ At 100% no new video is taken until the last 24 hours cost less.
 1. `/api/admin/metrics`: how many jobs? A real rush, or a few expensive ones?
 2. Abuse: look up the accounts (`tools/admin`), disable them.
 3. A real rush: raise `DAILY_COST_CAP_USD` after checking the balances at Modal, OpenRouter, Deepgram and Groq.
+
+### "the database is filling up" / "nearly full" (`database_size_60`, `database_size_80`)
+
+The D1 database holds over 60% or 80% of its limit (10 GB). At the limit every write fails. Once a day while it lasts.
+1. What is big: `wrangler d1 execute clipkit --remote --command "SELECT SUM(length(CAST(doc_json AS BLOB))) FROM edits"`,
+   the same for `patch_json` and `inverse_json` of `edit_steps`, and row counts of `jobs`, `job_events`, `audit`.
+2. Editor documents (each account may keep 50 MB): switch the editor off (`EDITOR_ENABLED=false`) to stop new ones.
+   They go with their jobs after 30 days.
+3. Many made-up accounts: close sign-up (`SIGNUPS=invite`) and disable them.
 
 ### Daily summary
 

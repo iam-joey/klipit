@@ -26,6 +26,27 @@ const asProblem = (error: unknown): Problem =>
     ? { code: error.code, message: error.message, fix: error.fix, subject: null, detail: error.detail }
     : { code: "editor", message: "That did not work.", fix: "Reload the page and try again.", subject: null, detail: null };
 
+/** A change on its way: what the person would call it, how it is made on the newest document, and whether it can be made again on another's version
+ * (not an undo, which would take theirs back). */
+interface Change {
+  label: string;
+  work: (now: Edit) => Promise<Edit | null>;
+  again: boolean;
+}
+
+/** Changes that are not saved, and why: the server could not be reached, or somebody else's version came first. */
+interface Held {
+  why: "offline" | "conflict";
+  changes: Change[];
+}
+
+const offline = (error: unknown) => error instanceof CloudError && error.status === 0;
+const code = (error: unknown) => (error instanceof CloudError ? error.code : null);
+
+/** A preview's link works for at least this long, and a little: it is asked for afresh. */
+const MEDIA_MS = 25 * 60_000;
+const NO_MEDIA: EditMedia = { videoUrl: null, start: 0 };
+
 /** A style's name as a person reads it: "giant_caps" is "Giant caps". */
 const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
 
@@ -50,6 +71,12 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const line = useRef<Promise<void>>(Promise.resolve());
   /** Where to put the player once the next document is drawn. */
   const goTo = useRef<number | null>(null);
+  const held = useRef<Held | null>(null);
+  const [waiting, setWaiting] = useState<Held | null>(null);
+  const hold = (next: Held | null) => {
+    held.current = next;
+    setWaiting(next);
+  };
 
   const show = useCallback((next: Edit) => {
     latest.current = next;
@@ -58,42 +85,108 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
 
   const load = useCallback(async () => {
     const opened = await api.open(jobId, clip);
-    setMedia(await api.media(opened));
+    // The editor works without the picture: a preview that cannot be had is no reason to show nothing.
+    setMedia(await api.media(opened).catch(() => NO_MEDIA));
+    setProblem(null);
     show(opened);
   }, [api, jobId, clip, show]);
-  useEffect(() => void load().catch((error) => setProblem(asProblem(error))), [load]);
+  const start = useCallback(() => void load().catch((error) => setProblem(asProblem(error))), [load]);
+  useEffect(start, [start]);
 
-  function inTurn(work: (now: Edit) => Promise<Edit | null>) {
+  const opened = edit?.id;
+  useEffect(() => {
+    if (!opened) return;
+    const timer = setInterval(() => void api.media(latest.current!).then(setMedia, () => {}), MEDIA_MS);
+    return () => clearInterval(timer);
+  }, [api, opened]);
+
+  /** Makes one change now, or keeps it when it cannot be saved. */
+  async function run(change: Change) {
+    const now = latest.current;
+    if (!now) return;
+    // Behind one that is held, it waits too: each is made on the one before.
+    if (held.current) return hold({ why: held.current.why, changes: [...held.current.changes, change] });
+    try {
+      const next = await change.work(now);
+      if (next) {
+        setProblem(null);
+        show(next);
+      }
+    } catch (error) {
+      goTo.current = null;
+      if (offline(error)) return hold({ why: "offline", changes: [change] });
+      if (code(error) !== "stale_edit") throw error;
+      // Somebody else changed it: show theirs, and ask what to do with ours.
+      try {
+        show(await api.get(now.id));
+      } catch (lost) {
+        if (offline(lost)) return hold({ why: "offline", changes: [change] });
+        throw lost;
+      }
+      hold({ why: "conflict", changes: [change] });
+    }
+  }
+
+  function queue(work: () => Promise<void>) {
     setSaving((n) => n + 1);
     line.current = line.current
-      .then(async () => {
-        const now = latest.current;
-        if (!now) return;
-        const next = await work(now);
-        if (next) {
-          setProblem(null);
-          show(next);
-        }
-      })
-      .catch(async (error) => {
-        setProblem(asProblem(error));
-        goTo.current = null;
-        // Somebody else changed it: show theirs, and the person does again what they meant.
-        if (error instanceof CloudError && error.code === "stale_edit" && latest.current) show(await api.get(latest.current.id));
-      })
+      .then(work)
       .catch((error) => setProblem(asProblem(error)))
       .finally(() => setSaving((n) => n - 1));
+  }
+  const inTurn = (change: Change) => queue(() => run(change));
+
+  /** The connection may be back: see what the server has now, and send what waited if nothing else came first. */
+  const tryAgain = () =>
+    queue(async () => {
+      const kept = held.current;
+      const now = latest.current;
+      if (kept?.why !== "offline" || !now) return;
+      let newest: Edit;
+      try {
+        newest = await api.get(now.id);
+      } catch (error) {
+        if (offline(error)) return;
+        hold(null);
+        // Gone: what was being started over (the answer was lost), or the clip's files.
+        if (code(error) === "not_found") return load();
+        throw error;
+      }
+      // A newer version may be another's, or this very change, saved while its answer was lost: the person looks and says.
+      if (newest.rev !== now.rev) {
+        show(newest);
+        return hold({ why: "conflict", changes: kept.changes });
+      }
+      hold(null);
+      for (const change of kept.changes) await run(change);
+    });
+  const retry = useRef(tryAgain);
+  retry.current = tryAgain;
+  useEffect(() => {
+    const online = () => retry.current();
+    window.addEventListener("online", online);
+    return () => window.removeEventListener("online", online);
+  }, []);
+
+  function makeMineAgain() {
+    const kept = held.current;
+    hold(null);
+    kept?.changes.filter((change) => change.again).forEach(inTurn);
   }
 
   /** Makes a change to the document: `make` says it from the document as it is when its turn comes. */
   function change(label: string, make: (doc: EditDoc) => Patch | null) {
-    inTurn(async (now) => {
-      const patch = make(now.doc);
-      return patch ? api.patch(now.id, now.rev, patch, label) : null;
+    inTurn({
+      label,
+      again: true,
+      work: async (now) => {
+        const patch = make(now.doc);
+        return patch ? api.patch(now.id, now.rev, patch, label) : null;
+      },
     });
   }
-  const undo = () => inTurn(async (now) => (now.canUndo ? api.undo(now.id, now.rev) : null));
-  const redo = () => inTurn(async (now) => (now.canRedo ? api.redo(now.id, now.rev) : null));
+  const undo = () => inTurn({ label: "Undo", again: false, work: async (now) => (now.canUndo ? api.undo(now.id, now.rev) : null) });
+  const redo = () => inTurn({ label: "Redo", again: false, work: async (now) => (now.canRedo ? api.redo(now.id, now.rev) : null) });
 
   // A changed clip is drawn again where the player was, or where the change says to look.
   const rev = edit?.rev;
@@ -137,12 +230,16 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     const shown = latest.current?.doc;
     if (!shown) return;
     const moment = momentAt(shown, preview.current?.time() ?? time);
-    inTurn(async (now) => {
-      const found = partOf(now.doc, moment);
-      const patch = found && make(now.doc, found.part, moment, found.t);
-      if (!found || !patch) return null;
-      goTo.current = then(found.part, found.t);
-      return api.patch(now.id, now.rev, patch, label);
+    inTurn({
+      label,
+      again: true,
+      work: async (now) => {
+        const found = partOf(now.doc, moment);
+        const patch = found && make(now.doc, found.part, moment, found.t);
+        if (!found || !patch) return null;
+        goTo.current = then(found.part, found.t);
+        return api.patch(now.id, now.rev, patch, label);
+      },
     });
   }
   const cut = () => atPlayer("Cut in two", (now, _part, _moment, t) => split(now, t), (_part, t) => t);
@@ -172,6 +269,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     try {
       // Whatever is still being saved is part of what is exported.
       await line.current;
+      // Not while something is not saved: the banner or the question on the screen says so.
+      if (held.current) return void (setDialog(null), setExporting(false));
       const now = latest.current!;
       const { jobId: made } = await api.render(now.id, now.rev);
       creditsChanged();
@@ -180,18 +279,26 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       setProblem(asProblem(error));
       setDialog(null);
       setExporting(false);
+      if (code(error) === "stale_edit") await api.get(latest.current!.id).then(show, () => {});
     }
   }
 
   function startOver() {
     setDialog(null);
-    inTurn(async (now) => {
-      await api.reset(now.id);
-      goTo.current = 0;
-      await load();
-      return null;
+    inTurn({
+      label: "Start over",
+      again: false,
+      work: async (now) => {
+        await api.reset(now.id);
+        goTo.current = 0;
+        await load();
+        return null;
+      },
     });
   }
+
+  // The API has editing switched off (`EDITOR_ENABLED`).
+  if (!edit && problem?.code === "not_yet") return <NotOpen jobId={jobId} />;
 
   if (!edit || !drawn || !look || !media) {
     return (
@@ -200,7 +307,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         {problem ? (
           <>
             <ErrorNotice problem={problem} />
-            <Link to={paths.job(jobId)}>Back to the clips</Link>
+            <div className="row">
+              <Button onClick={start}>Try again</Button>
+              <Link to={paths.job(jobId)}>Back to the clips</Link>
+            </div>
           </>
         ) : (
           <Spinner />
@@ -220,7 +330,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         </div>
         <div className="row">
           <span className="muted small" role="status">
-            {saving ? "Saving…" : "Saved"}
+            {saving ? "Saving…" : waiting ? "Not saved" : "Saved"}
           </span>
           <Button onClick={undo} disabled={!edit.canUndo} title="Undo (⌘ Z)">
             Undo
@@ -228,12 +338,18 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Button onClick={redo} disabled={!edit.canRedo} title="Redo (⌘ Shift Z)">
             Redo
           </Button>
-          <Button variant="primary" onClick={() => setDialog("export")}>
+          <Button variant="primary" onClick={() => setDialog("export")} disabled={!!waiting}>
             Export video
           </Button>
         </div>
       </div>
       {problem ? <ErrorNotice problem={problem} /> : null}
+      {waiting?.why === "offline" ? (
+        <div className="notice row spread" role="alert">
+          <span>Cannot reach Clipkit. What you changed last is not saved yet; it is sent when the connection is back.</span>
+          <Button onClick={tryAgain}>Try again</Button>
+        </div>
+      ) : null}
       <div className="editor-columns">
         <div className="editor-watch">
           <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={edit.doc.canvas.height} behind={null} startPaused onTime={told} />
@@ -306,6 +422,19 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           </div>
         </div>
       </div>
+      {waiting?.why === "conflict" ? (
+        <Dialog title="This clip was changed somewhere else" onClose={() => hold(null)}>
+          <p>The newer version is shown. Not saved: {waiting.changes.map((change) => change.label).join(", ")}.</p>
+          <div className="dialog-actions">
+            <Button onClick={() => hold(null)}>Keep the newer version</Button>
+            {waiting.changes.some((change) => change.again) ? (
+              <Button variant="primary" onClick={makeMineAgain}>
+                Make my change again
+              </Button>
+            ) : null}
+          </div>
+        </Dialog>
+      ) : null}
       {dialog === "export" ? (
         <Dialog title="Export this clip?" onClose={() => setDialog(null)}>
           <p>It is made into a new video with your changes. The clip you have now stays as it is.</p>
@@ -333,18 +462,20 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   );
 }
 
+function NotOpen({ jobId }: { jobId: string }) {
+  return (
+    <div className="page">
+      <PageHeader title="Editing is not open yet">You can download your clips from their page.</PageHeader>
+      <Link to={paths.job(jobId)}>Back to the clips</Link>
+    </div>
+  );
+}
+
 export function EditorPage() {
   const { jobId = "", clip = "" } = useParams();
   const { edits } = useServices();
   const n = Number(clip);
-  if (!edits || !Number.isInteger(n) || n < 1) {
-    return (
-      <div className="page">
-        <PageHeader title="Editing is not open yet">You can download your clips from their page.</PageHeader>
-        <Link to={paths.job(jobId)}>Back to the clips</Link>
-      </div>
-    );
-  }
+  if (!edits || !Number.isInteger(n) || n < 1) return <NotOpen jobId={jobId} />;
   // Another clip is another editor, with nothing kept from this one.
   return <Editor key={`${jobId}/${n}`} api={edits} jobId={jobId} clip={n} />;
 }

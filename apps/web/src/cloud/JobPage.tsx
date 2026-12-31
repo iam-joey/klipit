@@ -112,7 +112,7 @@ function JobView({ jobId }: { jobId: string }) {
           </h2>
           <ul className="clip-grid">
             {job.clips.map((clip) => (
-              <ClipCard key={clip.n} jobId={jobId} clip={clip} onStale={refresh} />
+              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} onStale={refresh} />
             ))}
           </ul>
         </section>

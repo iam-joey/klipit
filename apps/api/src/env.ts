@@ -52,12 +52,16 @@ export interface Env {
   SENTRY_DSN?: string;
   STUCK_JOB_MINUTES?: string;
   QUEUE_ALERT_MINUTES?: string;
+  /** The most the D1 database may hold, for the size alert: 10 GB on the paid plan (500 MB on the free one). */
+  DATABASE_LIMIT_BYTES?: string;
   /** How often the engine's address is called to see that it answers; "0": never. */
   ENGINE_CHECK_MINUTES?: string;
   /** The hour (UTC) after which the daily summary is sent. */
   SUMMARY_HOUR_UTC?: string;
   /** "true": an edited clip can be rendered. Only once the engine does docs/phase2-editing.md, "Engine: render an edit". */
   EDIT_RENDERS?: string;
+  /** "true": the website offers to edit finished clips, and documents can be made. */
+  EDITOR_ENABLED?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */
@@ -124,6 +128,7 @@ export function watchLimits(env: Env) {
     // The longest step (a long fetch or transcript, first try and then the big machine) may say nothing for 60 minutes.
     stuckMinutes: Math.max(5, number(env.STUCK_JOB_MINUTES, 65)),
     queueMinutes: number(env.QUEUE_ALERT_MINUTES, 10),
+    databaseLimitBytes: number(env.DATABASE_LIMIT_BYTES, 10_000_000_000),
     // Every 15 minutes keeps the calls to Modal within its free credits.
     engineCheckMinutes: number(env.ENGINE_CHECK_MINUTES, 15),
     // 08:30 in India.
