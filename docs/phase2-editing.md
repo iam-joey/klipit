@@ -95,7 +95,7 @@ that stretch has no captions.
 
 `clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of
 edits (cut these words, caption style, title, zoom, ...) and names words by number; the engine builds the merge patch and
-checks the limits. So it can only touch `video`, `captions`, `title`, `zooms`, `effects`, `look`, `ending` (and unpins
+checks the limits (a filler or pause whose cut would crowd sounds, effects or other cuts past them stays in). So it can only touch `video`, `captions`, `title`, `zooms`, `effects`, `look`, `ending` (and unpins
 items from a removed segment), never a path, link or asset. A plain "remove the ums / cut the pauses" uses no model.
 An answer that does not pass is asked for once more; then the step fails `bad_reply`.
 
@@ -104,8 +104,8 @@ An answer that does not pass is asked for once more; then the step fails `bad_re
 - reads `<r2Prefix>edit.json` (the stored `EditDoc` as it is; instead of the `view.json` designed before), writes
   `<r2Prefix>patch.json` `{patch, summary}`. An empty `patch` means nothing to change; `summary` says why.
 - prints `{summary, changed, modelCalls, usage}`.
-- Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), at most about
-  $0.17; $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
+- Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), never more than
+  $0.17 (a request that could pass it is not sent); $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
 
 ### Modal (`deploy/modal`, built)
 

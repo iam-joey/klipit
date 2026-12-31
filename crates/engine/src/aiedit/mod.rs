@@ -17,15 +17,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::model::{self, openrouter, untrusted, AskOptions, ModelProvider};
+use crate::picks::budget;
 use crate::picks::usage::{self, Meter};
 use crate::problem::{Code, Problem};
 use ops::{Doc, Kind, Op};
 
 /// The longest instruction, in characters (the API takes no more).
 pub const MOST_INSTRUCTION: usize = 500;
-/// The most one edit may spend on the model: once this much is spent there is no second try. The job's own ceiling
-/// (`CLIPKIT_JOB_MAX_USD`) holds as for every request.
-const MOST_USD: f64 = 0.10;
+/// The most one edit may spend on the model: a request that could pass it, with what is already spent, is not sent. The
+/// job's own ceiling (`CLIPKIT_JOB_MAX_USD`) holds as for every request.
+const MOST_USD: f64 = 0.17;
+/// The longest question, in bytes: about three 10 minute clips' worth of words. Under it a first request cannot cost more
+/// than `MOST_USD` even at half as much again as the model's listed price.
+const MOST_ASKED: usize = 60_000;
 /// The longest answer asked for, thinking included: an edit is a short list.
 const MOST_TOKENS: u32 = 6000;
 /// Choosing what to cut takes judgement; it is one small request.
@@ -152,11 +156,18 @@ fn ask(doc: &Doc, instruction: &str, folder: &Path, meter: &Meter, provider: &dy
     };
     let mut rejected: Option<String> = None;
     let mut asked = 0;
-    while asked < 2 && (asked == 0 || spent(folder) < MOST_USD) {
+    while asked < 2 {
         let question = match &rejected {
             Some(reason) => format!("{question}\nYour previous reply was rejected: {reason}. Reply again with edits that can be made."),
             None => question.clone(),
         };
+        let worst = budget::worst(options.model.as_deref(), budget::input_tokens(&question, &schema, &options), options.most_tokens).cost_usd.unwrap_or(MOST_USD);
+        if question.len() + SYSTEM.len() > MOST_ASKED || (usage::paid(provider.id()) && spent(folder) + worst > MOST_USD) {
+            if asked == 0 {
+                return Err(Problem::new(Code::TooLong, "This clip has too much in it to edit by instruction.").into());
+            }
+            break;
+        }
         asked += 1;
         let reply = meter.step(provider, "ai edit").ask_json(&question, &schema, &options);
         let made = match reply {
