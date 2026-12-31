@@ -1,6 +1,7 @@
 //! A record of every request made to the language model for a video, so the
 //! person can see how much of their plan a video took.
 
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -39,6 +40,16 @@ pub struct Call {
     /// The job it was sent for, in a process that works for more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    /// Only on the entry of a request that is on its way: what it is found by when the answer takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A name for a note that no other has, also one left in the log by a process that ended.
+fn note_name() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    format!("{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Everything asked of the model for one video, over all the runs it took.
@@ -107,8 +118,9 @@ fn spent_on(folder: &Path, job: Option<&str>) -> f64 {
 }
 
 /// Collects the requests of one run, from every thread, and keeps them in the video's saved log.
-#[derive(Default)]
 pub struct Meter {
+    /// The job of the thread that made the meter: what is asked through it is counted against that job, whichever thread asks.
+    job: Option<String>,
     calls: Mutex<Vec<Call>>,
     /// Where answers are kept by what was asked; `None` asks the model every time.
     answers: Option<Answers>,
@@ -117,6 +129,12 @@ pub struct Meter {
     folder: Option<PathBuf>,
     /// What the job has spent, once a request has been made under a limit.
     account: OnceLock<Arc<Account>>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self { job: crate::credits::current(), calls: Mutex::default(), answers: None, cached: AtomicUsize::new(0), folder: None, account: OnceLock::new() }
+    }
 }
 
 impl Meter {
@@ -153,19 +171,19 @@ impl Meter {
 
     fn account(&self) -> &Arc<Account> {
         self.account.get_or_init(|| {
-            let job = crate::credits::current();
+            let job = &self.job;
             let folder = self.folder.as_deref();
             let key = format!("{}|{}", folder.map_or_else(String::new, |folder| folder.display().to_string()), job.as_deref().unwrap_or_default());
             budget::account(&key, || folder.map_or(0.0, |folder| spent_on(folder, job.as_deref())))
         })
     }
 
-    /// Keeps a request: in this run's list, and in the video's log in place of what was noted while it was on the way.
-    fn keep(&self, call: Call, on_the_way: Option<&Call>) {
+    /// Keeps a request: in this run's list, and in the video's log in place of the note made while it was on the way.
+    fn keep(&self, call: Call, note: Option<&str>) {
         if let Some(folder) = &self.folder {
             let kept = change(folder, |log| {
-                if let Some(at) = on_the_way.and_then(|noted| log.calls.iter().position(|one| one == noted)) {
-                    log.calls.remove(at);
+                if note.is_some() {
+                    log.calls.retain(|one| one.note.as_deref() != note);
                 }
                 log.calls.push(call.clone());
             });
@@ -238,12 +256,12 @@ impl ModelProvider for Metered<'_> {
         }
         let name = asked.as_deref().map(|model| model::model_label(self.inner.id(), model));
         let input = budget::input_tokens(prompt, schema, &options);
-        let call = |seconds: f64, answered: bool, usage: Option<Usage>| Call { step: self.step.clone(), at, seconds, answered, model: name.clone(), usage, job: crate::credits::current() };
+        let call = |seconds: f64, answered: bool, usage: Option<Usage>| Call { step: self.step.clone(), at, seconds, answered, model: name.clone(), usage, job: self.meter.job.clone(), note: None };
 
         // Under a limit, the most the request could cost is set aside before it is sent, and noted in the log in case this
         // process ends before the answer.
         let mut held = None;
-        let mut on_the_way = None;
+        let mut note = None;
         if let Some(ceiling) = budget::ceiling() {
             let worst = budget::worst(asked.as_deref(), input);
             let stopped = || options.stop.as_ref().is_some_and(|stop| stop.flag().load(Ordering::SeqCst));
@@ -252,16 +270,25 @@ impl ModelProvider for Metered<'_> {
                 budget::Refusal::Spent => Problem::new(Code::Refused, "This video reached the most that may be spent on it, so no more was asked of the AI."),
                 budget::Refusal::NoRoom => Problem::new(Code::TookTooLong, "This video is close to the most that may be spent on it, and the requests on the way did not finish in time."),
             })?;
-            held = Some(hold);
             if let (Some(folder), true) = (&self.meter.folder, paid(self.inner.id())) {
-                let noted = call(0.0, false, Some(worst));
-                add(folder, &Log { calls: vec![noted.clone()], cached: 0 })?;
-                on_the_way = Some(noted);
+                let name = note_name();
+                let noted = Call { note: Some(name.clone()), ..call(0.0, false, Some(worst)) };
+                if let Err(error) = add(folder, &Log { calls: vec![noted], cached: 0 }) {
+                    // Nothing was sent, so nothing is spent.
+                    hold.settle(0.0);
+                    return Err(error);
+                }
+                note = Some(name);
             }
+            held = Some(hold);
         }
 
         let started = Instant::now();
-        let mut reply = self.inner.ask_json(prompt, schema, &options);
+        // A provider that panics may have been billed all the same: it is settled like any lost request, and then goes on.
+        let (mut reply, panic) = match std::panic::catch_unwind(AssertUnwindSafe(|| self.inner.ask_json(prompt, schema, &options))) {
+            Ok(reply) => (reply, None),
+            Err(panic) => (Err(Problem::new(Code::Interrupted, "The request to the AI broke off.").into()), Some(panic)),
+        };
         if let Ok(reply) = &mut reply {
             untrusted::clean_reply(reply);
         }
@@ -275,7 +302,10 @@ impl ModelProvider for Metered<'_> {
             hold.settle(usage.as_ref().filter(|used| !used.included_in_plan).and_then(|used| used.cost_usd).unwrap_or(0.0));
         }
         let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-        self.meter.keep(call(seconds, reply.is_ok(), usage), on_the_way.as_ref());
+        self.meter.keep(call(seconds, reply.is_ok(), usage), note.as_deref());
+        if let Some(panic) = panic {
+            std::panic::resume_unwind(panic);
+        }
         if let (Some((answers, key)), Ok(reply)) = (&kept, &reply) {
             answers.put(key, schema, reply);
         }

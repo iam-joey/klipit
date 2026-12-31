@@ -1060,9 +1060,12 @@ fn recut(
     }
     let batches: Vec<&[&(usize, Option<String>)]> = asked.chunks(limits.clips_per_request.max(1)).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
+    // The threads work for the job this one works for: what they ask is counted against it.
+    let for_job = crate::credits::current();
     std::thread::scope(|scope| {
         for _ in 0..3.min(batches.len()) {
             scope.spawn(|| loop {
+                let _credits = crate::credits::enter_as(for_job.clone());
                 let at = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let Some(batch) = batches.get(at) else { break };
                 let out = job.folder.join(format!("standalone-frames-{at}"));

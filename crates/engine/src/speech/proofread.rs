@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -25,6 +24,7 @@ use super::{hindi, keyterms, roman, sentences, Transcript};
 use crate::intake::{Kind, VideoInfo};
 use crate::model::tiers::Tiers;
 use crate::model::untrusted;
+use crate::parallel;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::paths;
 use crate::picks::usage::Meter;
@@ -261,21 +261,13 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
         // The sentences of the batches that were answered, so that a failed request is asked again next time.
         let done = Mutex::new(Vec::<usize>::new());
         let meter = Meter::for_provider(folder, provider);
-        let next = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..AT_ONCE.min(batches.len()) {
-                scope.spawn(|| {
-                    while let Some(batch) = batches.get(next.fetch_add(1, Ordering::SeqCst)) {
-                        match ask(&meter.step(provider, "proofreading"), context, batch) {
-                            Ok(fixes) => {
-                                answered.lock().unwrap().extend(fixes);
-                                done.lock().unwrap().extend(batch.iter().map(|(id, _)| *id));
-                            }
-                            Err(error) => tracing::warn!("some of the speech was not proofread by the model: {error:#}"),
-                        }
-                    }
-                });
+        // `map_parallel`'s threads work for the job this one works for.
+        parallel::map_parallel(&batches, AT_ONCE, |batch| match ask(&meter.step(provider, "proofreading"), context, batch) {
+            Ok(fixes) => {
+                answered.lock().unwrap().extend(fixes);
+                done.lock().unwrap().extend(batch.iter().map(|(id, _)| *id));
             }
+            Err(error) => tracing::warn!("some of the speech was not proofread by the model: {error:#}"),
         });
         if let Err(error) = meter.save(folder) {
             tracing::warn!("the model's use for proofreading was not saved: {error:#}");
