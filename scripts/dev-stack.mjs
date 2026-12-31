@@ -22,6 +22,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DEV, startFake } from "../apps/api/e2e/fake-outside.mjs";
+import { startTimedAi } from "./dev-stack/fake_ai.mjs";
 
 const USAGE = `node scripts/dev-stack.mjs [options]
   --port-base N     API on N+1, engine N+2, Turnstile and mail N+3, website N (default 8930)
@@ -29,6 +30,7 @@ const USAGE = `node scripts/dev-stack.mjs [options]
   --video FILE      what the fake yt-dlp "downloads" for every link (default: a 3 minute test video, made once)
   --skip-build      use the website already built in the state folder
   --no-engine       start no engine: something else answers on the engine's port (security suite, load test)
+  --timed-ai        speech and picker answer as slowly as the real services (port N+5), for timing; see dev-stack/fake_ai.mjs
   --test-hooks      the API's local test routes (/__test/outbox, /__test/credits); no mail is sent
   --parallel N      renders at once (default 2)
   --var NAME=VALUE  set an API variable (repeatable), e.g. --var MAX_RUNNING_GLOBAL=1000
@@ -41,6 +43,7 @@ const { values: options } = parseArgs({
     video: { type: "string" },
     "skip-build": { type: "boolean", default: false },
     "no-engine": { type: "boolean", default: false },
+    "timed-ai": { type: "boolean", default: false },
     "test-hooks": { type: "boolean", default: false },
     parallel: { type: "string", default: "2" },
     var: { type: "string", multiple: true, default: [] },
@@ -61,7 +64,7 @@ const step = [join(target, "release/clipkit-step"), join(target, "debug/clipkit-
 const wrangler = join(apiDir, "node_modules/.bin/wrangler");
 
 const base = Number(options["port-base"]);
-const ports = { site: base, api: base + 1, engine: base + 2, outside: base + 3, inspector: base + 4 };
+const ports = { site: base, api: base + 1, engine: base + 2, outside: base + 3, inspector: base + 4, ai: base + 5 };
 const api = `http://127.0.0.1:${ports.api}`;
 const engine = `http://127.0.0.1:${ports.engine}`;
 // The host name "localhost": the browser then keeps the API's Secure cookie over plain http.
@@ -211,7 +214,8 @@ function named(option) {
   );
 }
 Object.assign(vars, named("var"));
-const engineVars = named("engine-var");
+const timed = options["timed-ai"] ? await startTimedAi(ports.ai, (line) => console.log(`[ai] ${line}`)) : null;
+const engineVars = { ...timed?.engineVars, ...named("engine-var") };
 
 run("api", wrangler, ["dev", "--test-scheduled", "--port", String(ports.api), "--ip", "127.0.0.1", "--inspector-port", String(ports.inspector),
   "--persist-to", join(state, "d1"), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])], { cwd: apiDir, env: quiet });
