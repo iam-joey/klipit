@@ -32,8 +32,6 @@ export interface Env {
   DAILY_COST_CAP_USD?: string;
   /** Who is emailed when the daily cost cap is nearly or fully used. */
   ALERT_EMAIL?: string;
-  /** Addresses that may use /internal/admin (comma-separated); any, when empty. */
-  ADMIN_ALLOWED_IPS?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -51,6 +49,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
   ADMIN_SECRET?: string;
+  /** Comma-separated addresses that may use it; empty: any address with the secret. */
+  ADMIN_ALLOWED_IPS?: string;
 }
 
 function number(text: string | undefined, fallback: number): number {

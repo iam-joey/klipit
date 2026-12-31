@@ -17,10 +17,17 @@ type Body = Record<string, unknown>;
 
 const conflict = (message: string) => new Problem(409, "bad_input", message);
 
+/** One spelling for each address (an IPv6 one can be written several ways), as `GET /api/admin/metrics` reads the list. */
+function canonical(address: string): string {
+  const plain = address.trim().toLowerCase();
+  return plain.includes(":") && URL.canParse(`http://[${plain}]`) ? new URL(`http://[${plain}]`).hostname : plain;
+}
+
 async function requireAdmin({ request, env }: Context): Promise<void> {
-  const ip = addressKey(clientIp(request, env));
-  const allowed = (env.ADMIN_ALLOWED_IPS ?? "").split(",").map((one) => one.trim()).filter(Boolean);
-  if (!secretIsGood(env.ADMIN_SECRET) || (allowed.length && !allowed.some((one) => addressKey(one) === ip))) throw notFound();
+  const address = clientIp(request, env);
+  const allowed = (env.ADMIN_ALLOWED_IPS ?? "").split(",").map(canonical).filter(Boolean);
+  if (!secretIsGood(env.ADMIN_SECRET) || (allowed.length && !allowed.includes(canonical(address)))) throw notFound();
+  const ip = addressKey(address);
   // Counted before it is checked, and taken back when right, as for a password.
   const tried = await attempt(env.DB, `admin:ip:${ip}`, 5, 15 * 60);
   if (!tried) throw tooMany();

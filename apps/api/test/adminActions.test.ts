@@ -37,10 +37,11 @@ describe("the admin routes", () => {
   it("are not there without a secret, or from an address not allowed", async () => {
     expect((await admin("invites", {}, { env: {} })).status).toBe(404);
     expect((await admin("invites", {}, { env: { ADMIN_SECRET: "short" }, secret: "short" })).status).toBe(404);
-    const limited = { ADMIN_SECRET: SECRET, ADMIN_ALLOWED_IPS: "192.0.2.7, 2001:db8:1:2::1" };
+    const limited = { ADMIN_SECRET: SECRET, ADMIN_ALLOWED_IPS: "192.0.2.7, 2001:DB8:1:2:0:0:0:1" };
     expect((await admin("invites", {}, { env: limited, ip: "192.0.2.8" })).status).toBe(404);
     expect((await admin("invites", {}, { env: limited, ip: "192.0.2.7" })).status).toBe(200);
-    expect((await admin("invites", {}, { env: limited, ip: "2001:db8:1:2::99" })).status).toBe(200);
+    expect((await admin("invites", {}, { env: limited, ip: "2001:db8:1:2::1" })).status).toBe(200);
+    expect((await admin("invites", {}, { env: limited, ip: "2001:db8:1:2::99" })).status).toBe(404);
     expect((await admin("nothing")).status).toBe(404);
     expect((await admin("constructor")).status).toBe(404);
   });
