@@ -223,22 +223,22 @@ The plan is followed everywhere else. These five points leave a hole if built ex
   *Test:* Suite (`95-logs`) with `SEC_LOG_FILE`: the canary password, tokens and emails of the run are not in the log.
 - **L2 (P0, 3) Audit trail** (D1 table, no secrets): sign-in success/failure, password reset, account delete, credit
   grants, admin actions. *Test:* review.
-- **D1 (P0, 3) `DELETE /api/me`** requires the password again (body `{password}`, a small contract addition) or a session
+- **DEL1 (P0, 3) `DELETE /api/me`** requires the password again (body `{password}`, a small contract addition) or a session
   younger than 10 min; cancels running jobs; deletes sessions, tokens, uploads, jobs, clips and every object under
   `u/<userId>/`; keeps ledger and payment rows without the email (tax records). Later events for its jobs answer 404 and
   create nothing. Finishes within 24 h even if R2 errors (retry queue). *Test:* Suite (`80-delete`).
-- **D2 (P1, C+4) Privacy text and terms** say what is stored, for how long, which outside services see audio and text
+- **DEL2 (P1, C+4) Privacy text and terms** say what is stored, for how long, which outside services see audio and text
   (Groq, Deepgram, OpenRouter and the models behind it: choose no-training/zero-retention settings), how to delete, and
   that people may upload only what they have the right to; a contact for abuse and takedowns. *Test:* page review.
 
 ## 10. Dependencies and builds
 
-- **P1a (P0, all) Lockfiles committed**; CI installs with `npm ci` and `cargo --locked`; new dependencies are few and named
+- **DEP1 (P0, all) Lockfiles committed**; CI installs with `npm ci` and `cargo --locked`; new dependencies are few and named
   in the commit message. *Test:* review.
-- **P2a (P0, all) Audit** before each merge to main: `npm audit --omit=dev` and `npm audit`, `cargo audit` (or
+- **DEP2 (P0, all) Audit** before each merge to main: `npm audit --omit=dev` and `npm audit`, `cargo audit` (or
   `tools/security-tests/audit-rust.py` with a clone of RustSec's advisory-db), `pip-audit` for the Modal image. No known
   high or critical in shipped code without a written reason. *Test:* `audit-2026-12-31.md` and later ones.
-- **P3a (P1, C) GitHub:** 2FA, protected `main`, secret scanning and push protection, Dependabot alerts.
+- **DEP3 (P1, C) GitHub:** 2FA, protected `main`, secret scanning and push protection, Dependabot alerts.
 - **T1 (P0, 3) Test hooks exist only in local development.** See section 13. *Test:* Suite (`95-logs`) with
   `SEC_EXPECT_NO_HOOKS=1` against preview/production: `/__test/*` is 404.
 
