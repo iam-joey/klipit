@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EditsApi } from "./edits";
 import { createMockEdits } from "./mockEdits";
 import { renderCloud } from "../testing";
 
@@ -10,9 +11,9 @@ const storage = () => {
 };
 
 /** The editor of a clip, over a stand-in whose documents the test can reach too. */
-async function open() {
+async function open(change?: (edits: EditsApi) => void) {
   const kept = storage();
-  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept } });
+  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
   await screen.findByRole("heading", { name: "Edit clip 1" });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
@@ -164,5 +165,85 @@ describe("the editor", () => {
     await userEvent.click(links[0]!);
     await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
     view.unmount();
+  });
+
+  it("captions what a part grows by with the words the preview answers", async () => {
+    const { stored } = await open((edits) => {
+      edits.media = async () => ({ videoUrl: null, start: 0, words: [{ s: 9.92, e: 9.99, text: "listen" }] });
+    });
+    const user = userEvent.setup();
+    screen.getByRole("slider", { name: "Start of part 1" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    await screen.findByRole("button", { name: "listen" });
+    expect((await stored()).doc.captions.words.h9920).toMatchObject({ text: "listen" });
+    await user.click(button("Undo"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "listen" })).toBeNull());
+  });
+
+  const ask = async (user: ReturnType<typeof userEvent.setup>, what: string) => {
+    await user.type(screen.getByRole("textbox", { name: "What should the AI change?" }), what);
+    await user.click(button("Apply"));
+  };
+
+  it("applies the change the AI answers, says what it does, and takes it back", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    await ask(user, "Remove the last part");
+    await waitFor(() => expect(partButtons()).toHaveLength(1));
+    expect(await screen.findByText("Removed the last part.")).toBeTruthy();
+    await user.click(button("Undo this"));
+    await waitFor(() => expect(partButtons()).toHaveLength(2));
+    expect(screen.queryByText("Removed the last part.")).toBeNull();
+    expect((await stored()).doc.video.order).toEqual(["s1", "s2"]);
+
+    await ask(user, "make it sing");
+    expect((await screen.findByRole("alert")).textContent).toContain("did not understand");
+  });
+
+  it("does not put an AI change over one made while it was being worked out", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const { stored } = await open((edits) => {
+      const aiEdit = edits.aiEdit!;
+      edits.aiEdit = async (...sent) => {
+        const made = await aiEdit(...sent);
+        await held;
+        return made;
+      };
+    });
+    const user = userEvent.setup();
+    await ask(user, "remove the last part");
+    await user.click(screen.getByRole("switch", { name: "Show captions" }));
+    answer();
+    expect((await screen.findByRole("alert")).textContent).toContain("changed while the AI was working");
+    expect((await stored()).doc.video.order).toEqual(["s1", "s2"]);
+  });
+
+  it("has no box for the AI where there is none to ask", async () => {
+    await open((edits) => {
+      delete edits.aiEdit;
+    });
+    expect(screen.queryByRole("textbox", { name: "What should the AI change?" })).toBeNull();
+  });
+
+  describe("on a phone", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("trims and fixes caption words, and nothing else", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 640px)", addEventListener() {}, removeEventListener() {} }));
+      const { stored } = await open();
+      const user = userEvent.setup();
+      for (const name of ["Cut in two here", "Delete part", "Apply", "Start over"]) expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+      // Nor do the keys of a keyboard plugged in do what the screen does not offer.
+      await user.keyboard("{ArrowRight}s{Delete}{ArrowRight}o");
+      await waitFor(async () => expect((await stored()).doc.video.segments.s1!.out).toBe(14));
+      expect(partButtons()).toHaveLength(2);
+      await user.click(button("motivation"));
+      await user.clear(screen.getByRole("textbox", { name: 'Caption for "motivation"' }));
+      await user.type(screen.getByRole("textbox", { name: 'Caption for "motivation"' }), "drive{Enter}");
+      expect(await screen.findByRole("button", { name: "drive" })).toBeTruthy();
+    });
   });
 });

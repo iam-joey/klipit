@@ -13,11 +13,13 @@ export interface Edit {
   canRedo: boolean;
 }
 
-/** What the preview shows behind the words. Not in the API yet: a small video of the clip's stretch of the source is still to be made by the engine. */
+/** What the preview shows behind the words (`GET /api/edits/:id/media`): the engine's small video of the clip's stretch of the source, when it made one. */
 export interface EditMedia {
   videoUrl: string | null;
   /** The moment of the source video at the file's time zero. */
   start: number;
+  /** The words said around the clip, in seconds of the source. */
+  words?: { s: number; e: number; text: string }[];
 }
 
 export interface EditsApi {
@@ -36,4 +38,9 @@ export interface EditsApi {
   /** `POST /api/edits/:id/render {rev}`; the job is read like any other. */
   render(id: string, rev: number): Promise<{ jobId: string; credits: number }>;
   media(edit: Edit): Promise<EditMedia>;
+  /**
+   * Asks the AI for a change: a patch, sent like any other, and what it does in words. The editor shows its box only where this is there. Only the
+   * stand-in has it: the real one runs as a job (docs/phase2-editing.md, "AI edit") and is still being built.
+   */
+  aiEdit?(docId: string, instruction: string): Promise<{ patch: Patch; summary: string }>;
 }

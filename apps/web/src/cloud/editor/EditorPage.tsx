@@ -15,16 +15,21 @@ import { ShortcutsDialog, ShortcutsLink } from "../../ui/Shortcuts";
 import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
+import { AiBox } from "./AiBox";
 import type { Edit, EditMedia, EditsApi } from "./edits";
 import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
 import { Timeline } from "./Timeline";
 import { Words } from "./Words";
+import { useMediaQuery } from "./useMediaQuery";
 import "./editor.css";
 
 const asProblem = (error: unknown): Problem =>
   error instanceof CloudError
     ? { code: error.code, message: error.message, fix: error.fix, subject: null, detail: error.detail }
     : { code: "editor", message: "That did not work.", fix: "Reload the page and try again.", subject: null, detail: null };
+
+/** A screen this narrow is a phone. */
+const PHONE = "(max-width: 640px)";
 
 /** A style's name as a person reads it: "giant_caps" is "Giant caps". */
 const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
@@ -44,6 +49,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
+  // A phone trims and fixes caption words; the rest is for a bigger screen.
+  const phone = useMediaQuery(PHONE);
 
   // The newest document, for changes made before the screen has caught up, and the line they wait in so that each is made on the one before.
   const latest = useRef<Edit | null>(null);
@@ -146,9 +153,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     });
   }
   const cut = () => atPlayer("Cut in two", (now, _part, _moment, t) => split(now, t), (_part, t) => t);
-  const startHere = () => atPlayer("Start the part here", (now, part, moment) => trim(now, part.id, "in", moment), (part) => part.start);
+  const startHere = () => atPlayer("Start the part here", (now, part, moment) => trim(now, part.id, "in", moment, media?.words), (part) => part.start);
   // (A little before the new end, so that the player stays in the part it was in.)
-  const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment), (part, t) => Math.max(part.start, t - 0.05));
+  const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment, media?.words), (part, t) => Math.max(part.start, t - 0.05));
   const deletePart = () => atPlayer("Delete a part", (now, part) => remove(now, part.id), (part) => part.start);
 
   useShortcuts("editor", {
@@ -158,10 +165,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       setTime(preview.current?.time() ?? 0);
     },
     sound: () => preview.current?.toggleSound(),
-    split: cut,
+    split: phone ? undefined : cut,
     startHere,
     endHere,
-    remove: deletePart,
+    remove: phone ? undefined : deletePart,
     undo,
     redo,
     help: () => setDialog("keys"),
@@ -247,63 +254,87 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
                   {clock(time)} of {clock(length)}
                 </span>
               </div>
-              <Timeline parts={parts} time={time} current={current.id} onSeek={seek} onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to))} />
+              <Timeline parts={parts} time={time} current={current.id} onSeek={seek} onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to, media.words))} />
               <div className="row editor-tools">
-                <Button onClick={cut} title="S">
-                  Cut in two here
-                </Button>
+                {phone ? null : (
+                  <Button onClick={cut} title="S">
+                    Cut in two here
+                  </Button>
+                )}
                 <Button onClick={startHere} title="I">
                   Start part here
                 </Button>
                 <Button onClick={endHere} title="O">
                   End part here
                 </Button>
-                <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
-                  Delete part
-                </Button>
+                {phone ? null : (
+                  <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
+                    Delete part
+                  </Button>
+                )}
               </div>
               <p className="muted small">These act on the part the player is in. Drag the ends of a part to make it longer or shorter.</p>
             </div>
           </Card>
-          <Card>
-            <div className="stack">
-              <h2>Captions and title</h2>
-              <div className="row spread">
-                <span>Show captions</span>
-                <Switch label="Show captions" checked={!edit.doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
+          {phone ? null : (
+            <Card>
+              <div className="stack">
+                <h2>Captions and title</h2>
+                <div className="row spread">
+                  <span>Show captions</span>
+                  <Switch label="Show captions" checked={!edit.doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
+                </div>
+                <label className="labelled">
+                  <span>Caption style</span>
+                  <select className="field" value={edit.doc.captions.style} onChange={(event) => {
+                    const style = event.target.value;
+                    change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
+                  }}>
+                    {[...new Set([edit.doc.captions.style, ...captionStyleNames()])].map((name) => (
+                      <option key={name} value={name}>
+                        {styleTitle(name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="labelled">
+                  <span>Title</span>
+                  <TitleBox key={edit.doc.title?.lines.join("\n") ?? ""} lines={edit.doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
+                </label>
               </div>
-              <label className="labelled">
-                <span>Caption style</span>
-                <select className="field" value={edit.doc.captions.style} onChange={(event) => {
-                  const style = event.target.value;
-                  change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
-                }}>
-                  {[...new Set([edit.doc.captions.style, ...captionStyleNames()])].map((name) => (
-                    <option key={name} value={name}>
-                      {styleTitle(name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="labelled">
-                <span>Title</span>
-                <TitleBox key={edit.doc.title?.lines.join("\n") ?? ""} lines={edit.doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
-              </label>
-            </div>
-          </Card>
+            </Card>
+          )}
           <Card>
             <div className="stack">
               <h2>Words</h2>
-              <p className="muted small">Click a word to fix its spelling or take it out of the captions.</p>
+              <p className="muted small">{phone ? "Tap" : "Click"} a word to fix its spelling or take it out of the captions.</p>
               <Words doc={edit.doc} parts={parts} time={time} onSeek={seek} onChange={(id, text) => change("Change a word", (now) => setWord(now, id, text))} />
             </div>
           </Card>
-          <div className="row spread">
-            <Button variant="plain" onClick={() => setDialog("reset")}>
-              Start over
-            </Button>
-            <ShortcutsLink onClick={() => setDialog("keys")} />
-          </div>
+          {phone ? (
+            <p className="muted small">On a phone you can trim the clip and fix caption words. Open it on a bigger screen for the rest.</p>
+          ) : (
+            <>
+              {api.aiEdit ? (
+                <AiBox
+                  rev={edit.rev}
+                  ask={(instruction) => api.aiEdit!(edit.id, instruction)}
+                  settled={async () => {
+                    await line.current;
+                    return latest.current!.rev;
+                  }}
+                  onApply={(label, patch) => change(label, () => patch)}
+                  onUndo={undo}
+                />
+              ) : null}
+              <div className="row spread">
+                <Button variant="plain" onClick={() => setDialog("reset")}>
+                  Start over
+                </Button>
+                <ShortcutsLink onClick={() => setDialog("keys")} />
+              </div>
+            </>
+          )}
         </div>
       </div>
       {dialog === "export" ? (
