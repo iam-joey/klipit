@@ -6,7 +6,16 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::{ClipFile, Fix, VERSION};
+use crate::export::plan::readings;
 use crate::problem::{Code, Problem};
+
+/// How far the kept parts may be moved about: each step back in the video is a join the export cannot read straight through, and each reading of the
+/// picture file it must have open at once is a decoder of its own (about 28 MB at 1080p). The editor's document is held to the same two numbers
+/// (`packages/editdoc`).
+const MOST_STEPS_BACK: usize = 20;
+const MOST_READINGS: usize = 8;
+/// The most effects a clip file has: every pair of them is compared, and each is drawn.
+const MOST_EFFECTS: usize = 2000;
 
 /// Refuses a clip file that is broken, saying why.
 pub fn check(clip: &ClipFile) -> Result<()> {
@@ -86,6 +95,11 @@ fn kept_fault(clip: &ClipFile) -> Option<String> {
     by_start.sort_by(|&a, &b| clip.kept[a].start.total_cmp(&clip.kept[b].start));
     if let Some(pair) = by_start.windows(2).find(|pair| clip.kept[pair[1]].start < clip.kept[pair[0]].end) {
         return Some(format!("kept parts {} and {} show the same moment of the video", pair[0].min(pair[1]) + 1, pair[0].max(pair[1]) + 1));
+    }
+    let back = clip.kept.windows(2).filter(|pair| pair[1].start < pair[0].start).count();
+    let open = readings(clip.kept.iter().map(|span| (span.start * 1000.0).round() as i64)).into_iter().max().map_or(0, |last| last + 1);
+    if back > MOST_STEPS_BACK || open > MOST_READINGS {
+        return Some(format!("its kept parts are moved about too much (more than {MOST_STEPS_BACK} steps back, or {MOST_READINGS} readings of the video at once)"));
     }
     if clip.cuts.len() != clip.kept.len() - 1 {
         return Some(format!(
@@ -224,6 +238,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     }
     if clip.mature.iter().any(|range| !(range.start.is_finite() && range.end.is_finite() && range.start < range.end && inside(range.start) && inside(range.end))) {
         return Some("an 18+ stretch is empty, or is outside the video".into());
+    }
+    if clip.effects.len() > MOST_EFFECTS {
+        return Some(format!("it has more than {MOST_EFFECTS} effects"));
     }
     if let Some(reason) = clip
         .effects

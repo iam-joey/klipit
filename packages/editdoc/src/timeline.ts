@@ -107,15 +107,39 @@ export function anchorAt(lay: Layout, t: number): Anchor {
   return { src, ...(s.asset === lay.asset ? {} : { asset: s.asset }), ...(twice ? { seg: s.id } : {}) };
 }
 
+const worked = new WeakMap<Layout, (t: number) => number>();
+
+/** How much of the kept source lies before a moment of it. Worked out once for a layout: a long document asks thousands of times. */
+function covered(lay: Layout): (t: number) => number {
+  let found = worked.get(lay);
+  if (found) return found;
+  const kept = lay.segments.filter((s) => s.asset === lay.asset).sort((a, b) => a.in - b.in);
+  const sums = [0];
+  for (const s of kept) sums.push(sums.at(-1)! + s.out - s.in);
+  found = (t) => {
+    // The number of kept stretches that have begun by `t`.
+    let [low, high] = [0, kept.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (kept[middle]!.in <= t) low = middle + 1;
+      else high = middle;
+    }
+    const last = kept[low - 1];
+    return last ? sums[low - 1]! + Math.min(t, last.out) - last.in : 0;
+  };
+  worked.set(lay, found);
+  return found;
+}
+
 /**
  * The stretches of the source that say the same as `pieces` (which play one after the other): the one from the first moment of the source in them to the
  * last, when nothing else that is kept lies in it, else one for each run of pieces that go forward in the source with nothing kept between them.
  */
 export function sourceSpans(lay: Layout, pieces: Span[]): Span[] {
   if (pieces.length === 0) return [];
-  const kept = lay.segments.filter((s) => s.asset === lay.asset);
+  const before = covered(lay);
   // How much kept source lies from `from` to `to`.
-  const keptIn = (from: number, to: number) => kept.reduce((sum, s) => sum + Math.max(0, Math.min(to, s.out) - Math.max(from, s.in)), 0);
+  const keptIn = (from: number, to: number) => Math.max(0, before(to) - before(from));
   const hull = { start: Math.min(...pieces.map((p) => p.start)), end: Math.max(...pieces.map((p) => p.end)) };
   if (keptIn(hull.start, hull.end) - pieces.reduce((sum, p) => sum + p.end - p.start, 0) < 1e-3) return [hull];
   const spans: Span[] = [];

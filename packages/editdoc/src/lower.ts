@@ -2,8 +2,10 @@
 // the preview and the server calls it before an export, so the two cannot read a document differently. It takes a document that passed `parseEditDoc`.
 
 import type { ClipFile } from '../../captions/src/clipfile.ts';
+import type { Issue } from './schema.ts';
 import { layout, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
+import { SHORTEST_SEGMENT } from './validate.ts';
 
 /** What the server knows about the source video and the document does not say (a document holds ids, never paths or links). */
 export interface Source {
@@ -13,6 +15,10 @@ export interface Source {
   title: string;
   language: string;
   transcript: string;
+  /** As measured from the file. What the document says of these is for the editor's screen only. */
+  width: number;
+  height: number;
+  duration: number;
   /** The sound file or library track an audio asset of the document stands for. */
   track?: (asset: string) => string | undefined;
 }
@@ -42,6 +48,33 @@ export interface Lowered {
   unsupported: string[];
 }
 
+/** The document asks for more of the source than there is. */
+export class SourceMismatch extends Error {
+  issues: Issue[];
+  constructor(issues: Issue[]) {
+    super(`the document does not fit its source video: ${issues[0]!.path}: ${issues[0]!.message}`);
+    this.issues = issues.slice(0, 30);
+  }
+}
+
+/** The entries of a map by id. A map's own order is not kept by undo, so nothing that is drawn may follow it. */
+const byId = <T>(map: Record<string, T> = {}): [string, T][] => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : 1));
+
+/** Refuses what reaches past the measured source. */
+function fits(doc: EditDoc, lay: Layout, { width, height, duration }: Source): void {
+  if (!(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 && Number.isFinite(duration) && duration > 0)) throw new Error('the source video has not been measured');
+  const issues: Issue[] = [];
+  for (const s of lay.segments) {
+    if (s.out > duration + 0.05 || s.in > duration - SHORTEST_SEGMENT + 1e-9) issues.push({ path: `video.segments.${s.id}`, message: 'reaches past the end of the source video' });
+  }
+  const framing = byId(doc.framing).filter(([, f]) => f.asset === lay.asset);
+  for (const [id, f] of framing) {
+    if (Object.values(f.crop ?? {}).some((r) => r.x + r.width > width || r.y + r.height > height)) issues.push({ path: `framing.${id}.crop`, message: 'reaches outside the picture of the source video' });
+  }
+  if (!framing.some(([, f]) => f.at <= duration)) issues.push({ path: 'framing', message: 'does not say how the source video is framed' });
+  if (issues.length) throw new SourceMismatch(issues);
+}
+
 /** `value` without its `undefined` fields: a field is there or it is not. */
 const given = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 
@@ -50,8 +83,8 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   // Exact seconds, as the clip file and the engine count: `layout`'s whole frames are for what is shown.
   const lay = layout(doc, { frames: false });
   const main = lay.asset;
-  const video = doc.assets[main]!;
-  const duration = video.duration!;
+  fits(doc, lay, source);
+  const { width, height, duration } = source;
   const inside = (time: number) => Math.min(duration, Math.max(0, time));
 
   // Segments that carry straight on from the one before are one kept part (a split alone changes nothing).
@@ -73,19 +106,20 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const cuts = moves.size === 1 ? joins[0] : undefined;
   if (moves.size > 1) unsupported.push('video.segments: the cuts do not all move the same way');
 
-  const words = Object.values(doc.captions.words)
-    .filter((w) => (w.asset ?? main) === main)
+  const words = byId(doc.captions.words)
+    .map(([, w]) => w)
+    .filter((w) => (w.asset ?? main) === main && w.s <= duration)
     .sort((a, b) => a.s - b.s || a.e - b.e)
     .map((w) => ({
       text: w.text,
       start: w.s,
-      end: w.e,
+      end: inside(w.e),
       confidence: 1,
       ...(w.hidden ? { fix: { change: 'removed' as const } } : w.show !== undefined ? { fix: { change: 'text' as const, text: w.show } } : {}),
     }));
 
   const parts = Object.values(doc.framing)
-    .filter((f) => f.asset === main)
+    .filter((f) => f.asset === main && f.at <= duration)
     .sort((a, b) => a.at - b.at)
     .map((f) => given({ start: f.at, layout: f.layout, crop: f.crop, speaker: f.speaker }));
   // The engine wants the first to hold from the start of what is used.
@@ -98,7 +132,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   };
 
   const effects: NonNullable<ClipFile['effects']> = [];
-  for (const [id, effect] of Object.entries(doc.effects ?? {})) {
+  for (const [id, effect] of byId(doc.effects)) {
     let spans = stretches(effect.from, effect.to);
     if (effect.kind === 'progress_bar' && spans.length > 1) {
       unsupported.push(`effects.${id}: a progress bar over moved segments that does not cover the video`);
@@ -115,7 +149,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
 
   // Held close-ups are steps on the source's clock: at each edge of one, the close-up that started last of those that are on.
   const held: (Span & { scale: number; order: number })[] = [];
-  for (const [id, zoom] of Object.entries(doc.zooms ?? {})) {
+  for (const [id, zoom] of byId(doc.zooms)) {
     if (zoom.keys.length !== 1) unsupported.push(`zooms.${id}: a moving zoom`);
     else {
       if (zoom.focus) unsupported.push(`zooms.${id}.focus`);
@@ -130,7 +164,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   }
 
   const cues: Cue[] = [];
-  for (const sound of Object.values(doc.audio?.sfx ?? {})) {
+  for (const [, sound] of byId(doc.audio?.sfx)) {
     const { at } = sound;
     let moment: number | undefined;
     if ('src' in at) moment = sourceRun(lay, at.asset ?? main, at.src, at.src, at.seg) ? at.src : undefined;
@@ -146,8 +180,8 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     else unsupported.push('audio.music: no track is known for it');
   }
   if (doc.audio?.voice?.gain) unsupported.push('audio.voice.gain');
-  for (const id of Object.keys(doc.overlays ?? {})) unsupported.push(`overlays.${id}`);
-  for (const id of Object.keys(doc.texts ?? {})) unsupported.push(`texts.${id}`);
+  for (const [id] of byId(doc.overlays)) unsupported.push(`overlays.${id}`);
+  for (const [id] of byId(doc.texts)) unsupported.push(`texts.${id}`);
 
   const { off, anim, place } = doc.captions;
   const size = doc.canvas.height === 1080 ? '1:1' : doc.canvas.height === 1350 ? '4:5' : undefined;
@@ -165,7 +199,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const clip: EngineClip = {
     version: 2,
     id: doc.id,
-    video: { key: source.key, origin: source.origin, title: source.title, duration, width: video.width!, height: video.height!, language: source.language, transcript: source.transcript },
+    video: { key: source.key, origin: source.origin, title: source.title, duration, width, height, language: source.language, transcript: source.transcript },
     kept,
     // (A cut's room is where the parts on its two sides end and begin, whichever comes first in the source.)
     cuts: kept.slice(1).map((part, index) => ({ reason: 'hand', earliest: kept[index]!.end, latest: part.start, hide: 'zoom' })),

@@ -14,7 +14,7 @@ export const changed = (doc: EditDoc, edit: (copy: EditDoc) => void): EditDoc =>
   return copy;
 };
 
-export const source: Source = { key: 'a-video-1', origin: 'video.mp4', title: 'A video', language: 'en', transcript: 'test-model', track: (asset) => `track-of-${asset}` };
+export const source: Source = { key: 'a-video-1', origin: 'video.mp4', title: 'A video', language: 'en', transcript: 'test-model', width: 1920, height: 1080, duration: 60, track: (asset) => `track-of-${asset}` };
 
 export const lower = (doc: EditDoc) => {
   const parsed = parseEditDoc(doc, { reorder: true });

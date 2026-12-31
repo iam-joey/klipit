@@ -126,3 +126,18 @@ test('random damage to a document never makes the check throw', () => {
   }
   assert.ok(refused > 1500, String(refused));
 });
+
+test('moving segments about is fine up to what an export can have open at once', () => {
+  // `n` seconds of the source, played last first.
+  const backwards = (n: number) =>
+    changed(example('podcast-clip'), (d) => {
+      const names = Array.from({ length: n }, (_, i) => `s${i}`);
+      d.video = { order: [...names].reverse(), segments: Object.fromEntries(names.map((name, i) => [name, { asset: 'main', in: i * 2, out: i * 2 + 1 }])) };
+      delete d.overlays;
+      delete d.effects;
+      delete d.zooms;
+      delete d.audio;
+    });
+  assert.deepEqual(errors(backwards(8)), []);
+  assert.deepEqual(errors(backwards(9)), ['video.order: segments are moved about too much']);
+});

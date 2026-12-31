@@ -2,7 +2,7 @@
 // cannot say (that the things it names are there, and that the video it describes is one the engine can make).
 
 import { arr, bool, isPlainObject, Issues, map, num, obj, oneOf, str, type Check, type Issue } from './schema.ts';
-import { layout, range } from './timeline.ts';
+import { at, layout, range, sourceSpans, type Layout } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
 
 export const FORMAT = 'clipkit.edit';
@@ -12,6 +12,20 @@ export const VERSION = 1;
 export const MAX_BYTES = 1_900_000;
 /** The shortest segment, in seconds. */
 export const SHORTEST_SEGMENT = 0.1;
+/** The longest finished video, in seconds. */
+export const MOST_SECONDS = 600;
+/**
+ * How far segments may be moved about. Each step back in the source is a join the export cannot read straight through, and each reading it must have open at
+ * once is a decoder of its own (about 28 MB at 1080p). The engine holds a clip file to the same two numbers (`clips/check.rs`).
+ */
+export const MOST_STEPS_BACK = 20;
+export const MOST_READINGS = 8;
+/** The most stretches of the source that the effects, and the close-ups, of a document may come to: over moved segments one item is several. */
+export const MOST_LOWERED = 2000;
+/** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
+export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
+/** The most that may be on the picture at once. */
+export const AT_ONCE = { effects: 8, zooms: 8, overlays: 4, texts: 8 };
 export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
@@ -30,8 +44,8 @@ const name = str(64, { pattern: /^[A-Za-z0-9_-]+$/ });
 
 /** A rectangle of a source picture, in whole pixels. */
 const crop = obj({ x: num(0, 16_384, true), y: num(0, 16_384, true), width: num(1, 16_384, true), height: num(1, 16_384, true) });
-/** A rectangle of the frame. */
-const rect = obj({ x: num(-16_384, 16_384), y: num(-16_384, 16_384), width: num(1, 16_384), height: num(1, 16_384) });
+/** A rectangle of the frame, in whole pixels (that it is inside the canvas of this document is checked with the rest). */
+const rect = obj({ x: num(0, 1080, true), y: num(0, 1920, true), width: num(1, 1080, true), height: num(1, 1920, true) });
 
 const anchor: Check = (value, path, issues) => {
   if (!isPlainObject(value)) return issues.add(path, 'must be an object');
@@ -61,7 +75,7 @@ const effect: Check = (value, path, issues) => {
 };
 
 const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40) });
-const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 16_384), 16), measures: map(num(-16_384, 16_384), 64), enlargement: num(0, 100) });
+const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 1080), 16), measures: map(num(-1920, 1920), 64), enlargement: num(0, 100) });
 const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(100), hidden: bool });
 const zoomKey = obj({ at: time, scale: num(1, 4) }, { ease: oneOf('linear', 'in', 'out', 'smooth', 'hold') });
 
@@ -111,6 +125,74 @@ const document = obj(
     ),
   },
 );
+
+/** Whether more than `most` of these moments lie within one second of each other. */
+function crowded(times: number[], most: number): boolean {
+  const sorted = [...times].sort((a, b) => a - b);
+  return sorted.some((t, index) => index >= most && t - sorted[index - most]! < 1 - 1e-6);
+}
+
+/** The most of these stretches that are on at one moment. */
+function atOnce(stretches: { start: number; end: number }[]): number {
+  // An end before a start at the same moment: stretches that only touch are not on together.
+  const edges = stretches.flatMap(({ start, end }) => [[start, 1], [end - 1e-6, -1]] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let [on, most] = [0, 0];
+  for (const [, step] of edges) most = Math.max(most, (on += step));
+  return most;
+}
+
+/** How many readings of the source are needed to play stretches starting at `starts` in this order, each reading going forward only (the export's rule). */
+function readings(starts: number[]): number {
+  const reached: number[] = [];
+  for (const start of starts) {
+    // The one that has the least to pass over.
+    let near = -1;
+    reached.forEach((last, index) => {
+      if (last <= start && (near < 0 || last > reached[near]!)) near = index;
+    });
+    if (near < 0) reached.push(start);
+    else reached[near] = start;
+  }
+  return reached.length;
+}
+
+/** The limits on how much is on the video: what it costs to draw goes with these, not with the size of the document. */
+function load(doc: EditDoc, lay: Layout, issues: Issues): void {
+  if (lay.duration > MOST_SECONDS + 1e-6) issues.add('video', `the video must be at most ${MOST_SECONDS / 60} minutes long`);
+  if (crowded(lay.segments.map((s) => s.start), PER_SECOND.segments)) issues.add('video.order', `at most ${PER_SECOND.segments} segments can begin in one second`);
+  const starts = lay.segments.map((s) => s.in);
+  if (starts.filter((start, index) => index > 0 && start < starts[index - 1]!).length > MOST_STEPS_BACK) issues.add('video.order', `segments are moved back more than ${MOST_STEPS_BACK} times`);
+  else if (readings(starts) > MOST_READINGS) issues.add('video.order', 'segments are moved about too much');
+
+  const said = new Map<string, number[]>();
+  for (const w of Object.values(doc.captions.words)) {
+    const key = w.asset ?? lay.asset;
+    if (!said.has(key)) said.set(key, []);
+    said.get(key)!.push(w.s);
+  }
+  if ([...said.values()].some((times) => crowded(times, PER_SECOND.words))) issues.add('captions.words', `at most ${PER_SECOND.words} words can begin in one second`);
+
+  const items = (name: 'effects' | 'zooms' | 'overlays' | 'texts') => {
+    const stretches: { start: number; end: number }[] = [];
+    let lowered = 0;
+    for (const item of Object.values(doc[name] ?? {})) {
+      const run = range(lay, item.from, item.to);
+      if (!run) continue;
+      stretches.push(run);
+      // (Only counted until there are too many: working them all out is the very cost that is being kept out.)
+      if ((name === 'effects' || name === 'zooms') && lowered <= MOST_LOWERED) lowered += sourceSpans(lay, run.source).length;
+    }
+    if (lowered > MOST_LOWERED) issues.add(name, 'there are too many of these over moved segments');
+    if (atOnce(stretches) > AT_ONCE[name]) issues.add(name, `at most ${AT_ONCE[name]} can be on at once`);
+    return stretches;
+  };
+  if (crowded(items('effects').map((s) => s.start), PER_SECOND.effects)) issues.add('effects', `at most ${PER_SECOND.effects} effects can begin in one second`);
+  items('zooms');
+  items('overlays');
+  items('texts');
+  const sounds = Object.values(doc.audio?.sfx ?? {}).flatMap((sound) => at(lay, sound.at) ?? []);
+  if (crowded(sounds, PER_SECOND.sounds)) issues.add('audio.sfx', `at most ${PER_SECOND.sounds} sounds can begin in one second`);
+}
 
 /** What the shape cannot say. Only for a document that has the right shape. */
 function cross(doc: EditDoc, options: Options, issues: Issues): void {
@@ -169,6 +251,16 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     if (doc.title.highlight.some((n) => n >= words) || new Set(doc.title.highlight).size !== doc.title.highlight.length) issues.add('title.highlight', 'must name different words of the title');
   }
 
+  const inCanvas = (path: string, r: { x: number; y: number; width: number; height: number }) => {
+    if (r.x + r.width > doc.canvas.width || r.y + r.height > doc.canvas.height) issues.add(path, 'reaches outside the frame');
+  };
+  for (const [key, layoutSettings] of Object.entries(doc.layouts)) {
+    for (const part of ['placement', 'safe_zones'] as const) {
+      for (const [piece, r] of Object.entries(layoutSettings[part] ?? {})) inCanvas(`layouts.${key}.${part}.${piece}`, r);
+    }
+  }
+  for (const [key, o] of Object.entries(doc.overlays ?? {})) if (o.rect) inCanvas(`overlays.${key}.rect`, o.rect);
+
   const anchored = (path: string, a: Anchor) => {
     if (!('src' in a)) return;
     if (a.asset !== undefined) asset(`${path}.asset`, a.asset, 'video');
@@ -199,6 +291,8 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
 
   // The engine takes one progress bar and no two colour looks at once.
   const lay = layout(doc, { frames: false });
+  load(doc, lay, issues);
+  if (issues.list.length > before) return;
   const effects = Object.entries(doc.effects ?? {});
   if (effects.filter(([, e]) => e.kind === 'progress_bar').length > 1) issues.add('effects', 'a video has one progress bar at most');
   const looks = effects.filter(([, e]) => e.kind === 'look');

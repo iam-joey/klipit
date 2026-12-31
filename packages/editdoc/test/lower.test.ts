@@ -95,6 +95,10 @@ test('close-ups that lie over each other end where they should', () => {
 const everything = changed(example('podcast-clip'), (d) => {
   d.id = 'everything';
   d.canvas.height = 1080;
+  for (const settings of Object.values(d.layouts)) {
+    settings.placement = { picture: { x: 0, y: 0, width: 1080, height: 1080 } };
+    delete settings.safe_zones;
+  }
   delete d.title;
   delete d.overlays;
   Object.assign(d.captions, { off: false, anim: 'popin', place: 'banner', swears: 'star_bleep' });
