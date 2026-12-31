@@ -17,6 +17,7 @@ pub mod heuristic;
 pub mod http;
 pub mod openrouter;
 pub mod prices;
+pub mod privacy;
 pub mod schema;
 pub mod tiers;
 pub mod turn;

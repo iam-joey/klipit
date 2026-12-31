@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::prices::{self, Usage};
-use super::{AskOptions, ModelProvider, ProviderStatus};
+use super::{privacy, AskOptions, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 use crate::{paths, secrets};
 
@@ -123,11 +123,15 @@ impl ModelProvider for ApiProvider {
         let model = self
             .model_for(options)
             .unwrap_or_else(|| self.model.clone());
-        let body = json!({
+        let mut body = json!({
             "model": &model,
             "messages": messages,
             "response_format": {"type": "json_object"},
         });
+        // An OpenRouter set up by hand is held to the same rules as the built-in one.
+        if privacy::is_openrouter(&self.id, &self.base_url) {
+            privacy::openrouter(&mut body);
+        }
 
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let mut request = ureq::AgentBuilder::new()
@@ -279,6 +283,17 @@ mod tests {
             request.contains("Which line?") && request.contains("integer"),
             "{request}"
         );
+    }
+
+    #[test]
+    fn an_openrouter_set_up_by_hand_is_asked_to_keep_nothing_either() {
+        let body = json!({"choices": [{"message": {"content": "{}"}}]}).to_string();
+        for (id, asked) in [("openrouter", true), ("test-api", false)] {
+            let (base_url, server) = serve_once("200 OK", body.clone());
+            ApiProvider { id: id.into(), ..provider(base_url) }.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
+            let request = server.join().unwrap();
+            assert_eq!(request.contains("\"provider\":{\"data_collection\":\"deny\",\"zdr\":true}"), asked, "{request}");
+        }
     }
 
     #[test]
