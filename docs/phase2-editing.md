@@ -88,8 +88,8 @@ Before the flag goes on: deploy the Modal app and engine image first (an older e
 as a new video), then export once from a link and once from an upload, one resized and one with parts out of order and far
 apart, and look at the `render` times. L3 and L4 of `SECURITY-REVIEW-editdoc.md` are fixed.
 
-The editor does not yet add the preview's words to the document when a part is stretched past the clip: until it does,
-that stretch has no captions.
+When a part is made longer, the editor adds the words said in what it grew by (from the preview's transcript words) to the
+document in the same change, so they are captioned in the preview and the export.
 
 ## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 

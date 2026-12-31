@@ -15,16 +15,22 @@ import { ShortcutsDialog, ShortcutsLink } from "../../ui/Shortcuts";
 import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
-import type { Edit, EditMedia, EditsApi } from "./edits";
+import { AiBox } from "./AiBox";
+import { useAi } from "./useAi";
+import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
 import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
 import { Timeline } from "./Timeline";
 import { Words } from "./Words";
+import { useMediaQuery } from "./useMediaQuery";
 import "./editor.css";
 
 const asProblem = (error: unknown): Problem =>
   error instanceof CloudError
     ? { code: error.code, message: error.message, fix: error.fix, subject: null, detail: error.detail }
     : { code: "editor", message: "That did not work.", fix: "Reload the page and try again.", subject: null, detail: null };
+
+/** A screen this narrow is a phone. */
+const PHONE = "(max-width: 640px)";
 
 /** A change on its way: what the person would call it, how it is made on the newest document, and whether it can be made again on another's version
  * (not an undo, which would take theirs back). */
@@ -65,6 +71,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
+  // A phone trims and fixes caption words; the rest is for a bigger screen.
+  const phone = useMediaQuery(PHONE);
 
   // The newest document, for changes made before the screen has caught up, and the line they wait in so that each is made on the one before.
   const latest = useRef<Edit | null>(null);
@@ -186,17 +194,49 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     });
   }
   const undo = () => inTurn({ label: "Undo", again: false, work: async (now) => (now.canUndo ? api.undo(now.id, now.rev) : null) });
+  /** Takes back the change that made version `rev`: nothing when something else has been done since. */
+  const undoAt = (rev: number) => inTurn({ label: "Undo", again: false, work: async (now) => (now.rev === rev && now.canUndo ? api.undo(now.id, now.rev) : null) });
   const redo = () => inTurn({ label: "Redo", again: false, work: async (now) => (now.canRedo ? api.redo(now.id, now.rev) : null) });
 
-  // A changed clip is drawn again where the player was, or where the change says to look.
   const rev = edit?.rev;
+  const ai = useAi({
+    api,
+    rev,
+    settled: async () => {
+      await line.current;
+      if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
+      return latest.current!;
+    },
+    // On the version it was made on and on no other, so it is not made again over somebody else's.
+    send: async (label: string, suggestion: AiSuggestion) => {
+      let saved = false;
+      inTurn({
+        label,
+        again: false,
+        work: async (now) => {
+          if (now.rev !== suggestion.rev) return null;
+          const next = await api.patch(now.id, suggestion.rev, suggestion.patch, label);
+          saved = true;
+          return next;
+        },
+      });
+      await line.current;
+      return saved;
+    },
+  });
+  // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
+  const reviewing = !!ai.preview && !phone;
+
+  // A changed clip is drawn again where the player was, or where the change says to look.
   useEffect(() => {
     if (rev === undefined) return;
     preview.current?.seek(goTo.current ?? preview.current.time());
     goTo.current = null;
-  }, [rev]);
+  }, [rev, reviewing]);
 
-  const doc = edit?.doc;
+  const doc = reviewing ? ai.preview! : edit?.doc;
+  const shown = useRef(doc);
+  shown.current = doc;
   const drawn = useMemo(() => (doc ? previewClip(doc) : null), [doc]);
   const look = useMemo<StudioLook | null>(
     () =>
@@ -220,7 +260,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   };
   // While it plays the screen follows ten times a second, not at every frame, but never lags into another part than the player's.
   const told = useCallback((t: number) => {
-    const now = latest.current?.doc;
+    const now = shown.current;
     setTime((was) => (now && Math.abs(t - was) < 0.1 && partAt(now, t).id === partAt(now, was).id ? was : t));
   }, []);
 
@@ -243,9 +283,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     });
   }
   const cut = () => atPlayer("Cut in two", (now, _part, _moment, t) => split(now, t), (_part, t) => t);
-  const startHere = () => atPlayer("Start the part here", (now, part, moment) => trim(now, part.id, "in", moment), (part) => part.start);
+  const startHere = () => atPlayer("Start the part here", (now, part, moment) => trim(now, part.id, "in", moment, media?.words), (part) => part.start);
   // (A little before the new end, so that the player stays in the part it was in.)
-  const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment), (part, t) => Math.max(part.start, t - 0.05));
+  const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment, media?.words), (part, t) => Math.max(part.start, t - 0.05));
   const deletePart = () => atPlayer("Delete a part", (now, part) => remove(now, part.id), (part) => part.start);
 
   useShortcuts("editor", {
@@ -255,12 +295,12 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       setTime(preview.current?.time() ?? 0);
     },
     sound: () => preview.current?.toggleSound(),
-    split: cut,
-    startHere,
-    endHere,
-    remove: deletePart,
-    undo,
-    redo,
+    split: phone || reviewing ? undefined : cut,
+    startHere: reviewing ? undefined : startHere,
+    endHere: reviewing ? undefined : endHere,
+    remove: phone || reviewing ? undefined : deletePart,
+    undo: reviewing ? undefined : undo,
+    redo: reviewing ? undefined : redo,
     help: () => setDialog("keys"),
   });
 
@@ -285,6 +325,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
 
   function startOver() {
     setDialog(null);
+    // What the AI was asked or has done is about the version that is thrown away.
+    ai.stop();
     inTurn({
       label: "Start over",
       again: false,
@@ -300,7 +342,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // The API has editing switched off (`EDITOR_ENABLED`).
   if (!edit && problem?.code === "not_yet") return <NotOpen jobId={jobId} />;
 
-  if (!edit || !drawn || !look || !media) {
+  if (!edit || !doc || !drawn || !look || !media) {
     return (
       <div className="page wide">
         <PageHeader title="Edit clip" />
@@ -319,7 +361,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     );
   }
 
-  const current = partAt(edit.doc, time);
+  const current = partAt(doc, time);
   const length = parts[parts.length - 1]!.end;
   return (
     <div className="page wide editor">
@@ -332,13 +374,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <span className="muted small" role="status">
             {saving ? "Saving…" : waiting ? "Not saved" : "Saved"}
           </span>
-          <Button onClick={undo} disabled={!edit.canUndo} title="Undo (⌘ Z)">
+          <Button onClick={undo} disabled={!edit.canUndo || reviewing} title="Undo (⌘ Z)">
             Undo
           </Button>
-          <Button onClick={redo} disabled={!edit.canRedo} title="Redo (⌘ Shift Z)">
+          <Button onClick={redo} disabled={!edit.canRedo || reviewing} title="Redo (⌘ Shift Z)">
             Redo
           </Button>
-          <Button variant="primary" onClick={() => setDialog("export")} disabled={!!waiting}>
+          <Button variant="primary" onClick={() => setDialog("export")} disabled={!!waiting || reviewing}>
             Export video
           </Button>
         </div>
@@ -352,10 +394,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ) : null}
       <div className="editor-columns">
         <div className="editor-watch">
-          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={edit.doc.canvas.height} behind={null} startPaused onTime={told} />
+          {reviewing ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
+          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
         </div>
         <div className="stack editor-work">
-          <Card>
+          <Card inert={reviewing}>
             <div className="stack">
               <div className="row spread">
                 <h2>Cut and trim</h2>
@@ -363,63 +406,76 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
                   {clock(time)} of {clock(length)}
                 </span>
               </div>
-              <Timeline parts={parts} time={time} current={current.id} onSeek={seek} onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to))} />
+              <Timeline parts={parts} time={time} current={current.id} onSeek={seek} onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to, media.words))} />
               <div className="row editor-tools">
-                <Button onClick={cut} title="S">
-                  Cut in two here
-                </Button>
+                {phone ? null : (
+                  <Button onClick={cut} title="S">
+                    Cut in two here
+                  </Button>
+                )}
                 <Button onClick={startHere} title="I">
                   Start part here
                 </Button>
                 <Button onClick={endHere} title="O">
                   End part here
                 </Button>
-                <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
-                  Delete part
-                </Button>
+                {phone ? null : (
+                  <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
+                    Delete part
+                  </Button>
+                )}
               </div>
               <p className="muted small">These act on the part the player is in. Drag the ends of a part to make it longer or shorter.</p>
             </div>
           </Card>
-          <Card>
-            <div className="stack">
-              <h2>Captions and title</h2>
-              <div className="row spread">
-                <span>Show captions</span>
-                <Switch label="Show captions" checked={!edit.doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
+          {phone ? null : (
+            <Card inert={reviewing}>
+              <div className="stack">
+                <h2>Captions and title</h2>
+                <div className="row spread">
+                  <span>Show captions</span>
+                  <Switch label="Show captions" checked={!doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
+                </div>
+                <label className="labelled">
+                  <span>Caption style</span>
+                  <select className="field" value={doc.captions.style} onChange={(event) => {
+                    const style = event.target.value;
+                    change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
+                  }}>
+                    {[...new Set([doc.captions.style, ...captionStyleNames()])].map((name) => (
+                      <option key={name} value={name}>
+                        {styleTitle(name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="labelled">
+                  <span>Title</span>
+                  <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
+                </label>
               </div>
-              <label className="labelled">
-                <span>Caption style</span>
-                <select className="field" value={edit.doc.captions.style} onChange={(event) => {
-                  const style = event.target.value;
-                  change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
-                }}>
-                  {[...new Set([edit.doc.captions.style, ...captionStyleNames()])].map((name) => (
-                    <option key={name} value={name}>
-                      {styleTitle(name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="labelled">
-                <span>Title</span>
-                <TitleBox key={edit.doc.title?.lines.join("\n") ?? ""} lines={edit.doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
-              </label>
-            </div>
-          </Card>
-          <Card>
+            </Card>
+          )}
+          <Card inert={reviewing}>
             <div className="stack">
               <h2>Words</h2>
-              <p className="muted small">Click a word to fix its spelling or take it out of the captions.</p>
-              <Words doc={edit.doc} parts={parts} time={time} onSeek={seek} onChange={(id, text) => change("Change a word", (now) => setWord(now, id, text))} />
+              <p className="muted small">{phone ? "Tap" : "Click"} a word to fix its spelling or take it out of the captions.</p>
+              <Words doc={doc} parts={parts} time={time} onSeek={seek} onChange={(id, text) => change("Change a word", (now) => setWord(now, id, text))} />
             </div>
           </Card>
-          <div className="row spread">
-            <Button variant="plain" onClick={() => setDialog("reset")}>
-              Start over
-            </Button>
-            <ShortcutsLink onClick={() => setDialog("keys")} />
-          </div>
+          {phone ? (
+            <p className="muted small">On a phone you can trim the clip and fix caption words. Open it on a bigger screen for the rest.</p>
+          ) : (
+            <>
+              {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
+              <div className="row spread">
+                <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
+                  Start over
+                </Button>
+                <ShortcutsLink onClick={() => setDialog("keys")} />
+              </div>
+            </>
+          )}
         </div>
       </div>
       {waiting?.why === "conflict" ? (

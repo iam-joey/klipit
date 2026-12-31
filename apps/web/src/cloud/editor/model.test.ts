@@ -38,6 +38,39 @@ describe("the editor's changes to a document", () => {
     expect(partOf(made, momentAt(doc(), 4))).toBeNull();
   });
 
+  // What the media endpoint answers: the transcript around the clip. The sample's own words start at 10.2.
+  const heard = [
+    { s: 8.6, e: 8.9, text: "so" },
+    { s: 9.3, e: 9.7, text: "listen" },
+    { s: 9.75, e: 9.9, text: "\u0007" },
+    { s: 10.21, e: 10.5, text: "Most" },
+    { s: 29.9, e: 30.3, text: "right" },
+    { s: 31, e: 31.4, text: "after" },
+  ];
+
+  it("gives a part made longer the words heard there, in the preview and the export", () => {
+    const earlier = after(doc(), trim(doc(), "s1", "in", 9, heard));
+    expect(wordsOf(earlier, parts(earlier)[0]!).slice(0, 2).map(([, word]) => word.text)).toEqual(["listen", "Most"]);
+    // The clip's own "Most" is not said twice, and what was not stretched over is left out.
+    expect(Object.keys(earlier.captions.words)).toHaveLength(Object.keys(doc().captions.words).length + 1);
+    expect((previewClip(earlier) as unknown as { words: { text: string }[] }).words.map((word) => word.text)).toContain("listen");
+
+    const later = after(doc(), trim(doc(), "s2", "out", 30.5, heard));
+    expect(wordsOf(later, parts(later)[1]!).at(-1)![1]).toEqual({ s: 29.9, e: 30.3, text: "right" });
+    expect(later.captions.words.h31000).toBeUndefined();
+
+    // Cut back and stretched again: they are there already. Made shorter: nothing is added.
+    const back = after(earlier, trim(earlier, "s1", "in", 10, heard));
+    expect(trim(back, "s1", "in", 9, heard)).not.toHaveProperty("captions");
+    expect(trim(doc(), "s1", "out", 18, heard)).not.toHaveProperty("captions");
+  });
+
+  it("leaves out words the document would not take, instead of refusing the stretch", () => {
+    const crowd = Array.from({ length: 60 }, (_, index) => ({ s: 8 + index * 0.01, e: 8 + index * 0.01, text: `w${index}` }));
+    const made = after(doc(), trim(doc(), "s1", "in", 7, [...crowd, { s: 7.5, e: 7.2, text: "x".repeat(101) }]));
+    expect(Object.keys(made.captions.words).filter((key) => key.startsWith("h"))).toHaveLength(20);
+  });
+
   it("does not cut off a sliver", () => {
     expect(split(doc(), 0.1)).toBeNull();
     expect(split(doc(), 9.3)).toBeNull();

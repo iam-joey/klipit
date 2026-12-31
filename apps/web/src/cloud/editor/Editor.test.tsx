@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloudError } from "../../bridge/cloudApi";
 import { CloudApp } from "../CloudApp";
 import { ServicesProvider } from "../services";
 import { SessionProvider } from "../session";
+import type { EditsApi } from "./edits";
+import { createHttpEdits } from "./httpEdits";
 import { createMockEdits } from "./mockEdits";
+import { sampleDoc } from "./sample";
 import { renderCloud } from "../testing";
 
 const storage = () => {
@@ -15,9 +18,9 @@ const storage = () => {
 };
 
 /** The editor of a clip, over a stand-in whose documents the test can reach too. */
-async function open() {
+async function open(change?: (edits: EditsApi) => void) {
   const kept = storage();
-  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept } });
+  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
   await screen.findByRole("heading", { name: "Edit clip 1" });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
@@ -285,5 +288,235 @@ describe("the editor", () => {
     await userEvent.click(links[0]!);
     await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
     view.unmount();
+  });
+
+  it("captions what a part grows by with the words the preview answers", async () => {
+    const { stored } = await open((edits) => {
+      edits.media = async () => ({ videoUrl: null, start: 0, words: [{ s: 9.92, e: 9.99, text: "listen" }] });
+    });
+    const user = userEvent.setup();
+    screen.getByRole("slider", { name: "Start of part 1" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    await screen.findByRole("button", { name: "listen" });
+    expect((await stored()).doc.captions.words.h9920).toMatchObject({ text: "listen" });
+    await user.click(button("Undo"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "listen" })).toBeNull());
+  });
+
+  const ask = async (user: ReturnType<typeof userEvent.setup>, what: string) => {
+    const box = screen.getByRole("textbox", { name: "What should the AI change?" });
+    await user.clear(box);
+    await user.type(box, what);
+    await user.click(button("Ask"));
+  };
+  /** A stand-in whose AI answers only when the test lets it. */
+  const slow = () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const change = (edits: EditsApi) => {
+      const aiEdit = edits.aiEdit!;
+      edits.aiEdit = async (...sent) => {
+        const made = await aiEdit(...sent);
+        await held;
+        return made;
+      };
+    };
+    return { change, answer: () => answer() };
+  };
+
+  it("shows what the AI suggests before it is applied, applies it, and takes it back", async () => {
+    const { change, answer } = slow();
+    const { stored } = await open(change);
+    const user = userEvent.setup();
+    await ask(user, "Remove the last part");
+    expect((await screen.findByText("Working…")).textContent).toContain("Working");
+    expect(screen.queryByRole("button", { name: "Ask" })).toBeNull();
+    answer();
+    // The screen shows the clip as it would be, nothing is saved, and nothing else can change it.
+    await screen.findByText("Suggestion: Removed the last part.");
+    expect(partButtons()).toHaveLength(1);
+    expect((await stored()).rev).toBe(0);
+    expect((button("Export video") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("switch", { name: "Show captions" }).closest("section")!.hasAttribute("inert")).toBe(true);
+    await user.keyboard("{Delete}s{Control>}z{/Control}");
+    expect((await stored()).rev).toBe(0);
+
+    await user.click(button("Apply"));
+    await screen.findByText("Applied: Removed the last part.");
+    expect((await stored()).doc.video.order).toEqual(["s1"]);
+    expect((button("Export video") as HTMLButtonElement).disabled).toBe(false);
+    await user.click(button("Undo this"));
+    await waitFor(() => expect(partButtons()).toHaveLength(2));
+    expect(screen.queryByText("Applied: Removed the last part.")).toBeNull();
+  });
+
+  it("drops a suggestion that is discarded, and says why there is none", async () => {
+    let dropped = "";
+    const { stored } = await open((edits) => {
+      edits.discardAi = async (_id, jobId) => void (dropped = jobId);
+    });
+    const user = userEvent.setup();
+    await ask(user, "title: A new one");
+    await screen.findByText(/^Suggestion:/);
+    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLTextAreaElement).value).toBe("A new one");
+    await user.click(button("Discard"));
+    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLTextAreaElement).value).toBe("Start before you are ready");
+    expect(dropped).toBe("ai-0");
+    expect((await stored()).rev).toBe(0);
+    await ask(user, "make it sing");
+    expect((await screen.findByRole("alert")).textContent).toContain("did not understand");
+  });
+
+  it("can be stopped while it works", async () => {
+    const { change, answer } = slow();
+    const { stored } = await open(change);
+    const user = userEvent.setup();
+    await ask(user, "remove the last part");
+    await user.click(button("Stop"));
+    answer();
+    await waitFor(() => expect(button("Ask")).toBeTruthy());
+    expect(screen.queryByText(/^Suggestion:/)).toBeNull();
+    expect((await stored()).rev).toBe(0);
+  });
+
+  it("does not offer an AI change made on a version that has changed since", async () => {
+    const { change, answer } = slow();
+    const { stored } = await open(change);
+    const user = userEvent.setup();
+    await ask(user, "remove the last part");
+    await user.click(screen.getByRole("switch", { name: "Show captions" }));
+    answer();
+    expect((await screen.findByRole("alert")).textContent).toContain("changed while the AI was working");
+    expect((await stored()).doc.video.order).toEqual(["s1", "s2"]);
+  });
+
+  it("has no box for the AI where the server does not do it", async () => {
+    await open((edits) => {
+      delete edits.aiEdit;
+    });
+    expect(screen.queryByRole("textbox", { name: "What should the AI change?" })).toBeNull();
+  });
+
+  // The real adapter, over a server played by hand: what is sent is what the API is documented to take.
+  it.each([true, false])("asks the API for a change as documented (AI_EDIT_ENABLED %s)", async (on) => {
+    const sent: [string, string, unknown?][] = [];
+    const patch = { title: { lines: ["From the AI"], highlight: [] } };
+    const doc = sampleDoc("e1");
+    let now = { id: "e1", jobId: "job1", clip: 1, rev: 3, doc: { ...doc, rev: 3 }, canUndo: false, canRedo: false, ai: on };
+    await renderCloud("/edit/job1/1", {
+      signedIn: true,
+      editor: {},
+      edits: () =>
+        createHttpEdits(
+          async (method, path, body) => {
+            sent.push([method, path, body]);
+            if (path.endsWith("/media")) return { videoUrl: null, start: 0, words: [] };
+            if (method === "POST" && path.endsWith("/ai")) return { jobId: "j9", credits: 15, rev: 3 };
+            if (path.endsWith("/ai/j9")) return { jobId: "j9", status: "ready", rev: 3, patch, summary: "Wrote a title." };
+            if (method === "PATCH") now = { ...now, rev: 4, canUndo: true, doc: { ...now.doc, rev: 4, title: patch.title } };
+            return now;
+          },
+          async () => {},
+        ),
+    });
+    await screen.findByRole("heading", { name: "Edit clip 1" });
+    if (!on) return void expect(screen.queryByRole("textbox", { name: "What should the AI change?" })).toBeNull();
+    const user = userEvent.setup();
+    await ask(user, "a better title");
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    await screen.findByText("Applied: Wrote a title.");
+    expect(sent.filter(([, path]) => !path.endsWith("/media")).slice(1)).toEqual([
+      ["POST", "/api/edits/e1/ai", { instruction: "a better title", rev: 3 }],
+      ["GET", "/api/edits/e1/ai/j9", undefined],
+      ["PATCH", "/api/edits/e1", { rev: 3, patch, label: "AI: a better title" }],
+    ]);
+  });
+
+  describe("on a phone", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("trims and fixes caption words, and nothing else", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 640px)", addEventListener() {}, removeEventListener() {} }));
+      const { stored } = await open();
+      const user = userEvent.setup();
+      for (const name of ["Cut in two here", "Delete part", "Ask", "Start over"]) expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+      // Nor do the keys of a keyboard plugged in do what the screen does not offer.
+      await user.keyboard("{ArrowRight}s{Delete}{ArrowRight}o");
+      await waitFor(async () => expect((await stored()).doc.video.segments.s1!.out).toBe(14));
+      expect(partButtons()).toHaveLength(2);
+      await user.click(button("motivation"));
+      await user.clear(screen.getByRole("textbox", { name: 'Caption for "motivation"' }));
+      await user.type(screen.getByRole("textbox", { name: 'Caption for "motivation"' }), "drive{Enter}");
+      expect(await screen.findByRole("button", { name: "drive" })).toBeTruthy();
+    });
+  });
+});
+
+// Security review (SECURITY-REVIEW-editor2.md). Each states what must hold; it fails until fixed.
+describe("review: asking the AI", () => {
+  const askFor = async (user: ReturnType<typeof userEvent.setup>, what: string) => {
+    await user.type(screen.getByRole("textbox", { name: "What should the AI change?" }), what);
+    await user.click(button("Ask"));
+  };
+
+  it("L1. does not say a suggestion was applied, or offer to undo it, when the server refused it as stale", async () => {
+    const { stored, other } = await open();
+    const user = userEvent.setup();
+    await askFor(user, "remove the last part");
+    await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
+    // Another window changes the clip, once. This one does not know.
+    const now = await stored();
+    await other.patch(now.id, now.rev, { captions: { off: true } }, "Captions off");
+    await user.click(button("Apply"));
+    await screen.findByText("This clip was changed somewhere else");
+    await user.click(button("Keep the newer version"));
+    expect((await stored()).doc.video.order).toEqual(["s1", "s2"]);
+    expect(screen.queryByText(/^Applied:/)).toBeNull();
+    // "Undo this" would take back what the other window did.
+    expect(screen.queryByRole("button", { name: "Undo this" })).toBeNull();
+  });
+
+  it("L2. sends nothing to the AI once Stop was pressed while the last change was still saving", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let asked = 0;
+    await open((edits) => {
+      const patch = edits.patch;
+      const aiEdit = edits.aiEdit!;
+      edits.patch = async (...sent) => {
+        await held;
+        return patch(...sent);
+      };
+      edits.aiEdit = async (...sent) => {
+        asked++;
+        return aiEdit(...sent);
+      };
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("switch", { name: "Show captions" }));
+    await askFor(user, "remove the last part");
+    await user.click(button("Stop"));
+    answer();
+    await saved();
+    await new Promise((done) => setTimeout(done, 20));
+    // Every request sent holds credits and starts a job, to be stopped at once.
+    expect(asked).toBe(0);
+  });
+
+  it("L3. stops the job when the tab is closed or reloaded, not only on going to another screen", async () => {
+    let signal: AbortSignal | undefined;
+    await open((edits) => {
+      edits.aiEdit = (_id, _instruction, stop) => {
+        signal = stop;
+        return new Promise(() => {});
+      };
+    });
+    const user = userEvent.setup();
+    await askFor(user, "remove the last part");
+    await waitFor(() => expect(signal).toBeDefined());
+    fireEvent(window, new Event("pagehide"));
+    expect(signal!.aborted).toBe(true);
   });
 });

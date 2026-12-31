@@ -25,8 +25,17 @@
   top: 0;
 }
 
+.editor-head .row {
+  flex-wrap: wrap;
+}
+
 .editor .studio-stage {
   width: min(100%, calc((100vh - 220px) * 0.5625));
+}
+
+/* Seen, not to be changed: a suggestion is being looked at. */
+.editor .card[inert] {
+  opacity: 0.6;
 }
 
 .editor h2 {
@@ -43,8 +52,33 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* One column (a tablet upright, a phone): the picture is on top, small enough that the work below it begins on the same screen. */
   .editor-watch {
     position: static;
+  }
+
+  .editor .studio-stage {
+    width: min(100%, calc(38vh * 0.5625));
+    margin: 0 auto;
+  }
+}
+
+/* A tablet upright has the height to keep the picture in sight while the work is scrolled. A phone has not: there it would cover what is being changed. */
+@media (min-width: 641px) and (max-width: 800px), (min-width: 641px) and (max-width: 1024px) and (orientation: portrait) {
+  .editor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .editor-watch {
+    position: sticky;
+    z-index: 3;
+    padding-bottom: 8px;
+    background: var(--bg);
+  }
+
+  .editor .studio-stage {
+    width: min(100%, calc(36vh * 0.5625));
+    margin: 0 auto;
   }
 }
 
@@ -187,4 +221,34 @@
 .editor textarea.field {
   font: inherit;
   resize: vertical;
+}
+
+/* Fingers need more to hit than a pointer (and a window as narrow as a phone's is taken to be touched). */
+@media (pointer: coarse), (max-width: 640px) {
+  .timeline {
+    height: 64px;
+  }
+
+  .timeline-handle {
+    top: 4px;
+    bottom: 4px;
+    width: 24px;
+  }
+
+  .timeline-handle.in {
+    left: -12px;
+  }
+
+  .timeline-handle.out {
+    right: -12px;
+  }
+
+  .word {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  .editor .btn {
+    min-height: 40px;
+  }
 }
