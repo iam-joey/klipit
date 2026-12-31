@@ -48,6 +48,9 @@ that leaves something out). The document is made from the clip file and from wha
   - Output is clip 1: events `step_started`/`step_done` `render`, `clip_ready {n: 1, title, seconds}`, `done`, with `usage`.
     `failed` releases the hold.
 
+Before the flag goes on, also fix L3 and L4 of `SECURITY-REVIEW-editdoc.md`: an accepted document can make one export time out
+or pass ffmpeg's argument limit.
+
 Also needed from the engine later, for the editor itself: a small preview video of each clip's stretch, and the transcript
 words 30 s either side of it. Until then a part that is stretched past the clip has no captions.
 
