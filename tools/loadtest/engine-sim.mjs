@@ -147,7 +147,9 @@ export async function startEngine({
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(value));
       };
-      if (request.method !== 'POST' || (request.url !== '/start_job' && request.url !== '/probe')) return answer(404, {});
+      // As on Modal, only POST is served; the API's watchdog reads a 404 as the engine not being there.
+      if (request.method !== 'POST') return answer(405, {});
+      if (request.url !== '/start_job' && request.url !== '/probe') return answer(404, {});
       if (token && request.headers.authorization !== `Bearer ${token}`) return answer(401, {});
       // Not one of the job machines: a probe is small and quick.
       if (request.url === '/probe') return void sleep(STEP_SECONDS.probe * timeScale * 1000).then(() => answer(200, { durationSeconds: 3600, title: 'A simulated video', width: 1920, height: 1080 }));
