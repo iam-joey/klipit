@@ -138,6 +138,52 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
 undoable change to the person's own clip.
 
+## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
+
+Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
+the data export and go with the account.
+
+| Request | Body | 200 |
+|---|---|---|
+| `GET /api/brand` | | `{ colours, font, fonts, logo: { url, type, width, height, bytes } \| null }` |
+| `PATCH /api/brand` | `{ colours?: string[], font?: string \| null }` | the same |
+| `POST /api/brand/logo` | `{ type, size }` | `{ url, headers }`: `PUT` the file there within 10 minutes |
+| `POST /api/brand/logo/complete` | | the brand kit |
+| `DELETE /api/brand/logo` | | the brand kit |
+| `GET /api/templates` | | `{ templates: [{ id, name, style, isDefault }], limit }` |
+| `POST /api/templates` | `{ name, style, isDefault? }` | the same |
+| `PATCH\|DELETE /api/templates/:id` | `{ name?, style?, isDefault? }` | the same |
+
+- Colours: at most 4, `#rrggbb`. Font: one of `packages/captions/fonts/fonts.json`; no font files from people.
+- Logo: one. PNG, JPEG or WebP, not animated, at most 2 MB, 16 to 4096 pixels a side; never SVG. 10 uploads a day.
+- Templates: 20, names of 1 to 40 characters, at most one the default.
+- A template's `style` (`packages/editdoc/src/style.ts`, checked by `parseStyle`): `captions { style, anim?, place?, off? }`,
+  `look { name | "none", strength? }`, `zoom` (1 to 2: how far the close-ups the clip already has go; 1 removes them),
+  `ending` (replaces the clip's; `{}` is none), `title: "off"`. What it does not say is left alone. Nothing in it names a
+  word, a time, a path or an asset.
+- The editor applies one with `stylePatch(doc, style)` through the ordinary `PATCH`, so it is one step to undo.
+- The default is copied into the job (`source_json.template`) when a video is made, and put on each of its clips as a step
+  when the clip is first opened in the editor. The first render, and so the clips as delivered, do not have it: that
+  needs the engine.
+
+### The logo: what is checked, and what the engine must do
+
+The browser uploads to one place per person (`u/<userId>/brand/upload`, size and type signed into the link).
+`complete` reads it, checks size and type and the file's structure (`apps/api/src/picture.ts`: header, dimensions, no
+animation, nothing after the end of a PNG), and writes those very bytes as `u/<userId>/brand/logo-<hex>.<ext>`, which
+no upload link reaches. An upload not completed is removed after a day. The Worker does not decode the pixels, so the
+file is still untrusted. Before the engine draws it, it must:
+
+1. Be given the key by the API in `start_job` (not built), and a grant to read that one object; fetch it with a 2 MB cap.
+2. Probe it itself: a single still picture whose real format is PNG, JPEG or WebP, 16 to 4096 a side. Name the input
+   format to ffmpeg (no guessing from content, no playlists or URLs: `-protocol_whitelist file`), with a time limit.
+3. Re-encode it to a new PNG (RGBA, no metadata, scaled down to what is drawn) and use only that file, as
+   `recipe.ending.logo.image`. Never pass the person's file to the renderer, and never accept SVG.
+4. A logo that fails these is left out of the clip; the clip is still made.
+
+Colours and font need the engine (and the caption styles) to take them; until then the website says they are only kept,
+and the colours are offered for a template's end card.
+
 ## Open (founder)
 
 Uploads are removed after 7 days, so an edit of an uploaded video can be exported only that long; a YouTube link only while

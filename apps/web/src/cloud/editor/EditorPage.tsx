@@ -16,6 +16,7 @@ import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
+import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
 import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
@@ -63,6 +64,7 @@ function TitleBox({ lines, onSave }: { lines: string[]; onSave: (text: string) =
 
 function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: number }) {
   const navigate = useNavigate();
+  const { brand } = useServices();
   const [edit, setEdit] = useState<Edit | null>(null);
   const [media, setMedia] = useState<EditMedia | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -467,6 +469,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             <p className="muted small">On a phone you can trim the clip and fix caption words. Open it on a bigger screen for the rest.</p>
           ) : (
             <>
+              {brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null}
               {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
               <div className="row spread">
                 <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>

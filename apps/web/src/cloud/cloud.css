@@ -260,3 +260,23 @@ a.btn {
     flex-direction: column;
   }
 }
+
+.brand-logo {
+  max-width: 160px;
+  max-height: 96px;
+  object-fit: contain;
+}
+
+.brand-colours {
+  flex-wrap: wrap;
+}
+
+.brand-templates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.brand-templates .row {
+  flex-wrap: wrap;
+}

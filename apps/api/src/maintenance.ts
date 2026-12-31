@@ -1,6 +1,7 @@
 // Once a minute: what was left behind is put right.
 import { admit } from "./admission";
 import { raise } from "./alerts";
+import { sweepLogoUploads } from "./brand";
 import { alertOnCost } from "./costcap";
 import { signupGivenSql } from "./credits";
 import { deletePrefix } from "./deletion";
@@ -117,6 +118,8 @@ export async function maintain(env: Env): Promise<void> {
       .all<{ id: string; key: string; r2_upload_id: string; status: "pending" | "complete" }>();
     for (const upload of stale) await step(`upload ${upload.id}`, () => removeUpload(env, upload));
   });
+
+  await step("logo uploads", () => sweepLogoUploads(env));
 
   await step("old results", async () => {
     const { results: old } = await env.DB.prepare("SELECT id, user_id FROM jobs WHERE finished_at < ?1 AND purged_at IS NULL LIMIT 20")

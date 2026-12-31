@@ -5,6 +5,8 @@
 export interface Me {
   id: string;
   email: string;
+  /** The API has editing on (`EDITOR_ENABLED`): the editor, templates and the brand kit. */
+  editor?: boolean;
 }
 
 export type JobSource =
@@ -286,7 +288,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;

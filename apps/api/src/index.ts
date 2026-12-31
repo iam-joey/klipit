@@ -5,6 +5,7 @@ import { admit } from "./admission";
 import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
+import { completeLogo, getBrand, removeLogo, setBrand, uploadLogo } from "./brand";
 import { createEdit, deleteEdit, editMedia, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
@@ -16,6 +17,7 @@ import { createCheckout, dodoWebhook } from "./payments";
 import { adminAction } from "./adminActions";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
+import { createTemplate, deleteTemplate, listTemplates, updateTemplate } from "./templates";
 import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
 import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
 import { watch } from "./watch";
@@ -52,6 +54,15 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/undo", undoEdit)
   .on("POST", "/api/edits/:id/redo", redoEdit)
   .on("POST", "/api/edits/:id/render", renderEdit)
+  .on("GET", "/api/brand", getBrand)
+  .on("PATCH", "/api/brand", setBrand)
+  .on("POST", "/api/brand/logo", uploadLogo)
+  .on("POST", "/api/brand/logo/complete", completeLogo)
+  .on("DELETE", "/api/brand/logo", removeLogo)
+  .on("GET", "/api/templates", listTemplates)
+  .on("POST", "/api/templates", createTemplate)
+  .on("PATCH", "/api/templates/:id", updateTemplate)
+  .on("DELETE", "/api/templates/:id", deleteTemplate)
   .on("POST", "/api/edits/:id/ai", askAi)
   .on("GET", "/api/edits/:id/ai/:jobId", getAi)
   .on("DELETE", "/api/edits/:id/ai/:jobId", discardAi)
