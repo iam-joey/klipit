@@ -52,6 +52,9 @@ interface ApiError {        // every answer that is not 2xx
 | `POST /api/edits/:id/undo` | `{ rev: number }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/redo` | `{ rev: number }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/render` | `{ rev: number }` | `{ jobId: string, credits: number }` |
+| `POST /api/edits/:id/ai` | `{ instruction: string, rev?: number }` | see "AI edit" |
+| `GET /api/edits/:id/ai/:jobId` | | see "AI edit" |
+| `DELETE /api/edits/:id/ai/:jobId` | | `{ ok: true }` (discards the suggestion, or cancels the job) |
 
 - `patch` is an RFC 7386 merge patch of the `EditDoc` (`null` takes a key away), at most 256 KB. It may not name `assets`,
   `canvas.fps`, `id` or `rev`, or be `canvas: null`. `label` is cut to 80 characters.
@@ -85,6 +88,23 @@ interface ApiError {        // every answer that is not 2xx
 | 429 `busy` | rate limits (header `retry-after: 300`; renders asked for: 120 an hour), 200 edits kept, 5 renders waiting | |
 | 503 `not_yet` | the editor is off (`EDITOR_ENABLED`); render: not switched on (`EDIT_RENDERS`) | |
 | 503 `busy` / `service_down` | render: no new jobs right now | |
+
+## AI edit
+
+`Edit` has `ai: boolean`: show the box only when it is true. `instruction` is 1 to 500 characters.
+
+`POST .../ai` answers one of:
+
+- `{ patch, summary, credits: 0, rev }`: done at once (removing filler words or pauses). `patch` is `{}` when there was
+  nothing to remove.
+- `{ jobId, credits, rev }`: a job. Poll `GET .../ai/:jobId` every 2 seconds. Asking the same again while it works
+  answers the same `jobId` with `credits: 0`; anything else is `429 busy`.
+
+`GET .../ai/:jobId` → `{ jobId, status: "working" | "ready" | "failed", rev, patch?, summary?, error?: { code, message, fix } }`.
+`rev` is the version that was asked about; a `rev` sent with `POST` that is not the newest is `409 stale_edit`.
+
+Apply a suggestion with `PATCH /api/edits/:id { rev, patch, label }`, the patch as it came: it is recorded as the AI's.
+A `patch` of `{}` changes nothing and `summary` says why. Errors of `POST`: as for render (`402`, `429`, `503`).
 
 ## The job's page
 

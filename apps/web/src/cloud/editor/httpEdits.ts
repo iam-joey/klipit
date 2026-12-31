@@ -1,6 +1,7 @@
 // The edit API itself (docs/design/edit-api.md), over the Cloud website's client: the same session, the same errors. What comes back is held to its shape
 // before the editor works on it; the document itself was checked by the server with the same package.
 
+import type { Patch } from "@editdoc/index.ts";
 import { CloudError, webAddress, type ApiRequest } from "../../bridge/cloudApi";
 import type { Edit, EditMedia, EditsApi } from "./edits";
 
@@ -10,6 +11,23 @@ const num = (value: unknown): value is number => typeof value === "number" && Nu
 const id = encodeURIComponent;
 
 const unknownAnswer = () => new CloudError(502, "server_error", "Clipkit answered in a way this page does not know.", "Reload the page and try again.");
+
+/** How often an AI edit is looked for, and for how long (it may wait in line behind other work). */
+const AI_EVERY_MS = 2000;
+const AI_LOOKS = 150;
+
+export interface AiAnswer {
+  patch: Patch;
+  summary: string;
+}
+
+/** A suggestion as the server says it. One that changes nothing is the AI saying why, and is shown as such. */
+function readSuggestion(body: Body): AiAnswer {
+  const { patch, summary } = body;
+  if (!isBody(patch) || typeof summary !== "string") throw unknownAnswer();
+  if (!Object.keys(patch).length) throw new CloudError(422, "ai_unsure", summary || "Nothing was changed.", null);
+  return { patch: patch as Patch, summary };
+}
 
 function readEdit(body: Body): Edit {
   const { id: edit, jobId, clip, rev, doc } = body;
@@ -30,20 +48,39 @@ function explained(error: unknown): unknown {
   return new CloudError(error.status, error.code, error.message, `${first.message.slice(0, 1).toUpperCase()}${first.message.slice(1)}.`, error.requestId, error.extra);
 }
 
-export function createHttpEdits(request: ApiRequest): EditsApi {
+export function createHttpEdits(
+  request: ApiRequest,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): EditsApi & { aiEdit?(docId: string, instruction: string): Promise<AiAnswer> } {
   const call = (method: string, path: string, body?: unknown) =>
     request(method, path, body).catch((error) => {
       throw explained(error);
     });
   // The rev each edit was last answered with: what this page shows, and so what "start over" is said about.
   const seen = new Map<string, number>();
-  const edit = async (method: string, path: string, body?: unknown) => {
-    const answer = readEdit(await call(method, path, body));
-    seen.set(answer.id, answer.rev);
-    return answer;
-  };
   const one = (editId: string) => `/api/edits/${id(editId)}`;
-  return {
+  /** Asks the server, and waits for the job that answers. */
+  async function aiEdit(editId: string, instruction: string): Promise<AiAnswer> {
+    const started = await call("POST", `${one(editId)}/ai`, { instruction, rev: seen.get(editId) });
+    // What needs no model is answered at once.
+    if (started.patch !== undefined) return readSuggestion(started);
+    if (typeof started.jobId !== "string" || !started.jobId) throw unknownAnswer();
+    const job = `${one(editId)}/ai/${id(started.jobId)}`;
+    for (let look = 0; look < AI_LOOKS; look++) {
+      await wait(AI_EVERY_MS);
+      const body = await call("GET", job);
+      if (body.status === "ready") return readSuggestion(body);
+      if (body.status === "working") continue;
+      const error = isBody(body.error) ? body.error : {};
+      if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
+      throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
+    }
+    // Given up: the job is stopped, so that it costs no more and the next request is not refused.
+    await call("DELETE", job);
+    throw new CloudError(504, "took_too_long", "The AI took too long.", "Try again in a few minutes.");
+  }
+
+  const api: EditsApi & { aiEdit?: typeof aiEdit } = {
     open: (jobId, clip) => edit("POST", "/api/edits", { jobId, clip }),
     get: (editId) => edit("GET", one(editId)),
     patch: (editId, rev, patch, label) => edit("PATCH", one(editId), { rev, patch, label }),
@@ -57,4 +94,14 @@ export function createHttpEdits(request: ApiRequest): EditsApi {
     },
     media: async (of) => readMedia(await call("GET", `${one(of.id)}/media`)),
   };
+  // The editor shows its box only where `aiEdit` is there: each answer says whether the server does it.
+  const edit = async (method: string, path: string, body?: unknown) => {
+    const raw = await call(method, path, body);
+    const answer = readEdit(raw);
+    seen.set(answer.id, answer.rev);
+    if (raw.ai === true) api.aiEdit = aiEdit;
+    else delete api.aiEdit;
+    return answer;
+  };
+  return api;
 }

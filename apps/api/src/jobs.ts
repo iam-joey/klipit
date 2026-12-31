@@ -170,8 +170,8 @@ export async function mayStartJob(env: Env, userId: string): Promise<void> {
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit";
-  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts). */
+  kind: "clips" | "edit" | "ai_edit";
+  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts). */
   source: object;
   options: object;
   credits: number;
@@ -180,7 +180,7 @@ export interface NewJob {
 
 /**
  * Puts a job in line and takes its hold, in one transaction. False when the same rev of the same edit is already being
- * rendered or has been: nothing is made or held then.
+ * rendered or has been, or when the person's AI is already working on an edit: nothing is made or held then.
  */
 export async function queueJob(env: Env, userId: string, job: NewJob): Promise<boolean> {
   const { maxQueuedPerUser, dailyCap } = limits(env);
@@ -195,7 +195,8 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
          SELECT ?2, ?1, ?3, ?4, 'queued', ${LANE_SQL}, ?5, ?5, ?6, ?7, ?10
          WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
            AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)
-           AND NOT EXISTS (${sameRenderSql("?3")})`,
+           AND NOT EXISTS (${sameRenderSql("?3")})
+           AND (?10 <> 'ai_edit' OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}))`,
       ).bind(userId, id, source, JSON.stringify(job.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap, job.kind),
       env.DB.prepare(
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
@@ -208,6 +209,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
   }
   if (made.meta.changes) return true;
   if (await sameRender(env, userId, job.source)) return false;
+  if (job.kind === "ai_edit" && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}`).bind(userId).first())) return false;
   const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(userId).first<{ n: number }>();
   if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
   throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");

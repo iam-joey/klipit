@@ -44,6 +44,8 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 `POST /api/edits`, `GET|PATCH|DELETE /api/edits/:id`, `POST /api/edits/:id/{undo,redo,render}` (`docs/phase2-editing.md`;
 `render` answers 503 until `EDIT_RENDERS = "true"`, which needs the engine's part first), `GET /api/edits/:id/media`;
 editing is offered and documents are made only with `EDITOR_ENABLED = "true"`.
+Changes by instruction (`POST /api/edits/:id/ai`, then `GET` or `DELETE /api/edits/:id/ai/:jobId`) also need
+`AI_EDIT_ENABLED = "true"`.
 
 The session cookie is `__Host-clipkit_session`: the browser takes it from this host only, over https (or on
 `localhost` in Chrome and Firefox; Safari keeps no `Secure` cookie over plain http).
@@ -124,6 +126,7 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `PROXY_COST_TO_USER` | on | `off`: we absorb the proxy's cost, which is then in no quote and no charge (the cost caps still count it) |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
 | `EDITOR_ENABLED` | `false` | the website's editor; only once the engine makes previews (`docs/phase2-editing.md`) |
+| `AI_EDIT_ENABLED` | `false` | changes by instruction; only once the engine can (`docs/phase2-editing.md`, "AI edit") |
 | `EDIT_RENDERS` | `false` | export of edited clips; only once the engine can (`docs/phase2-editing.md`) |
 | `NEW_USER_DAILY_COST_CAP_USD`, `USER_DAILY_COST_CAP_USD` | 1, 10 | cost cap of one account, see Money |
 | `SIGNUP_CREDITS_DAILY_CAP` | 5000 | welcome credits handed out in 24 hours; over it an account gets none |
