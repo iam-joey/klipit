@@ -112,6 +112,37 @@ pub fn price_of(name: &str) -> Option<&'static Price> {
 /// What Deepgram's pre-recorded speech-to-text (Nova-3) costs a minute of audio. An estimate: the service's own bill is the
 /// last word.
 pub const DEEPGRAM_PER_MINUTE: f64 = 0.0043;
+/// The same for code-switching speech (`language=multi`, used for Hindi and Hinglish). The higher of the figures found, until
+/// an invoice says (see `docs/integrations/deepgram.md`).
+pub const DEEPGRAM_MULTI_PER_MINUTE: f64 = 0.0058;
+
+/// What Groq charges for an hour of sound, and the least it bills for one request (see `docs/integrations/groq.md`).
+pub const GROQ_TURBO_PER_HOUR: f64 = 0.04;
+pub const GROQ_LARGE_PER_HOUR: f64 = 0.111;
+pub const GROQ_LEAST_SECONDS: f64 = 10.0;
+
+/// One request to a speech service: how much sound it was billed for, and what that costs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeechUsage {
+    /// The service's id: "groq", "deepgram".
+    pub provider: String,
+    pub model: String,
+    pub seconds: f64,
+    pub cost_usd: f64,
+}
+
+/// What a request to Groq with `seconds` of sound costs.
+pub fn groq_usage(model: &str, seconds: f64) -> SpeechUsage {
+    let seconds = seconds.max(GROQ_LEAST_SECONDS);
+    let per_hour = if model.contains("turbo") { GROQ_TURBO_PER_HOUR } else { GROQ_LARGE_PER_HOUR };
+    SpeechUsage { provider: "groq".into(), model: model.into(), seconds, cost_usd: seconds / 3600.0 * per_hour }
+}
+
+/// What a request to Deepgram with `seconds` of sound costs; `multi` when it was asked for code-switching speech.
+pub fn deepgram_usage(model: &str, multi: bool, seconds: f64) -> SpeechUsage {
+    let per_minute = if multi { DEEPGRAM_MULTI_PER_MINUTE } else { DEEPGRAM_PER_MINUTE };
+    SpeechUsage { provider: "deepgram".into(), model: model.into(), seconds, cost_usd: seconds / 60.0 * per_minute }
+}
 
 /// What one request to a model used.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

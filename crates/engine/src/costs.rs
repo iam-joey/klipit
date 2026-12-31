@@ -6,6 +6,9 @@
 //!
 //! The amounts are **API prices**. A person who uses Claude Code on a subscription is not charged them: [`AiCost::included_in_plan`]
 //! says so, and the screens say "included in your plan" with the amount as what it would have cost.
+//!
+//! What a cloud speech service billed is kept too (`speech-usage.json`, see [`crate::speech::usage`]). [`record`] puts both in
+//! one file per video, `cost.json`, and in the log: that is what a video cost.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -71,12 +74,13 @@ pub fn ai_cost(calls: &[Call]) -> Option<AiCost> {
     Some(total)
 }
 
-/// What the cloud speech service is estimated to have charged for the video's sound.
+/// What cloud speech charged for the video's sound.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SpeechCost {
     pub service: String,
+    /// The sound billed; for a transcript made before that was kept, the video's length.
     pub minutes: f64,
-    /// An estimate: the service's price by the minute times the video's length.
+    /// The service's price for those minutes.
     pub usd: f64,
 }
 
@@ -102,14 +106,143 @@ pub fn ai_of(folder: &Path) -> Option<AiCost> {
 }
 
 fn speech_of(folder: &Path) -> Option<SpeechCost> {
+    let billed = speech::usage::saved(folder).used;
+    if !billed.is_empty() {
+        let mut services: Vec<&str> = Vec::new();
+        for one in &billed {
+            let name = speech::services::find(&one.provider).map_or(one.provider.as_str(), |service| service.label);
+            if !services.contains(&name) {
+                services.push(name);
+            }
+        }
+        return Some(SpeechCost {
+            service: services.join(" + "),
+            minutes: billed.iter().map(|one| one.seconds).sum::<f64>() / 60.0,
+            usd: billed.iter().map(|one| one.cost_usd).sum(),
+        });
+    }
     let transcript = speech::saved(folder).ok()?;
     let service = speech::services::find(&transcript.model)?;
     let minutes = intake::open(folder).ok()?.info.duration / 60.0;
-    Some(SpeechCost {
-        service: service.label.to_string(),
-        minutes,
-        usd: prices::speech_cost(minutes),
-    })
+    let usd = if service.id == "groq" { minutes / 60.0 * prices::GROQ_TURBO_PER_HOUR } else { prices::speech_cost(minutes) };
+    Some(SpeechCost { service: service.label.to_string(), minutes, usd })
+}
+
+/// Where what a video cost is written, in its folder.
+pub const SUMMARY_FILE: &str = "cost.json";
+
+/// One line of what a job used, in the shape a worker reports it in.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Used {
+    /// "speech" or "ai".
+    pub kind: &'static str,
+    /// The speech service, or the model.
+    pub provider: String,
+    /// Seconds of sound billed, or tokens in and out.
+    pub units: f64,
+    #[serde(rename = "costUsd")]
+    pub cost_usd: f64,
+}
+
+/// What a video cost, over all the runs made of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Summary {
+    pub total_usd: f64,
+    pub speech_usd: f64,
+    pub ai_usd: f64,
+    /// The video's length, and the total for each hour of it.
+    pub video_seconds: f64,
+    pub usd_per_hour: Option<f64>,
+    pub speech_seconds: f64,
+    pub calls: usize,
+    /// Requests whose cost is not known; they are not in `ai_usd`.
+    pub unpriced_calls: usize,
+    /// Questions answered from the saved answers, at no cost.
+    pub answers_reused: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub usage: Vec<Used>,
+}
+
+/// Adds up what the video in `folder` cost.
+pub fn summary(folder: &Path) -> Summary {
+    let mut summary = Summary::default();
+    let billed = speech::usage::saved(folder).used;
+    for one in &billed {
+        summary.speech_seconds += one.seconds;
+        summary.speech_usd += one.cost_usd;
+        add(&mut summary.usage, "speech", &one.provider, one.seconds, one.cost_usd);
+    }
+    let log = usage::saved(folder);
+    summary.answers_reused = log.cached;
+    if let Some(ai) = ai_cost(&log.calls) {
+        summary.calls = ai.calls;
+        summary.unpriced_calls = ai.unpriced_calls;
+        summary.ai_usd = ai.usd.unwrap_or(0.0);
+        summary.input_tokens = ai.input_tokens;
+        summary.output_tokens = ai.output_tokens;
+        summary.cache_read_tokens = ai.cache_read_tokens;
+        summary.cache_write_tokens = ai.cache_write_tokens;
+    }
+    for call in &log.calls {
+        let Some(used) = &call.usage else { continue };
+        let model = used.model.as_ref().or(call.model.as_ref()).map_or("Unknown model", String::as_str);
+        add(&mut summary.usage, "ai", model, (used.input_tokens + used.output_tokens) as f64, used.cost_usd.unwrap_or(0.0));
+    }
+    summary.total_usd = summary.speech_usd + summary.ai_usd;
+    summary.video_seconds = intake::open(folder).map_or(0.0, |manifest| manifest.info.duration);
+    summary.usd_per_hour = (summary.video_seconds > 0.0).then(|| summary.total_usd * 3600.0 / summary.video_seconds);
+    summary
+}
+
+fn add(usage: &mut Vec<Used>, kind: &'static str, provider: &str, units: f64, cost_usd: f64) {
+    match usage.iter_mut().find(|used| used.kind == kind && used.provider == provider) {
+        Some(used) => {
+            used.units += units;
+            used.cost_usd += cost_usd;
+        }
+        None => usage.push(Used { kind, provider: provider.to_string(), units, cost_usd }),
+    }
+}
+
+/// Writes what the video in `folder` has cost so far next to it, and logs it. Called after each step that costs money.
+pub fn record(folder: &Path) {
+    let summary = summary(folder);
+    if summary.usage.is_empty() && summary.calls == 0 && summary.answers_reused == 0 {
+        return;
+    }
+    tracing::info!(
+        total_usd = summary.total_usd,
+        speech_usd = summary.speech_usd,
+        ai_usd = summary.ai_usd,
+        usd_per_hour = summary.usd_per_hour.unwrap_or_default(),
+        input_tokens = summary.input_tokens,
+        output_tokens = summary.output_tokens,
+        calls = summary.calls,
+        answers_reused = summary.answers_reused,
+        "video cost so far"
+    );
+    let written = serde_json::to_string_pretty(&summary).map_err(anyhow::Error::from).and_then(|text| paths::write_atomic(&folder.join(SUMMARY_FILE), &text));
+    if let Err(error) = written {
+        tracing::warn!("what the video cost was not saved: {error:#}");
+    }
+}
+
+/// Takes what was used in a work folder of its own (`from`) over to the video's folder.
+pub fn carry(from: &Path, to: &Path) {
+    let speech = speech::usage::saved(from).used;
+    let log = usage::saved(from);
+    let carried = (if speech.is_empty() { Ok(()) } else { speech::usage::add(to, speech) }).and_then(|()| usage::add(to, &log));
+    match carried {
+        Ok(()) => {
+            let _ = std::fs::remove_file(from.join(speech::usage::USAGE_FILE));
+            usage::remove(from);
+            record(to);
+        }
+        Err(error) => tracing::warn!("what was used was not kept with the video: {error:#}"),
+    }
 }
 
 /// The use of one model over a stretch of time.
@@ -234,6 +367,8 @@ mod tests {
             answered: true,
             model: Some("Sonnet".into()),
             usage,
+            job: None,
+            note: None,
         }
     }
 
@@ -437,5 +572,33 @@ mod tests {
             report_in(&scratch("costs-empty"), now),
             UsageReport::default()
         );
+    }
+
+    #[test]
+    fn a_videos_summary_has_speech_and_every_model_with_the_total_by_the_hour() {
+        with_home("costs-summary", || {
+            let folder = paths::videos_dir().join("youtube-sum");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("video.json"), serde_json::json!({"info": {"key": "youtube-sum", "kind": "link", "origin": "https://youtu.be/sum", "title": "t",
+                "channel": null, "duration": 7200.0, "width": 1920, "height": 1080, "fps": 30.0, "chapters": [], "has_captions": false, "language": null}, "audio": null, "speech": "speech.m4a", "sections": []}).to_string()).unwrap();
+            // A work folder's usage is taken over, as for a stream whose sound is transcribed apart.
+            let work = scratch("costs-work");
+            speech::usage::add(&work, vec![prices::groq_usage("whisper-large-v3-turbo", 3600.0), prices::groq_usage("whisper-large-v3-turbo", 3600.0)]).unwrap();
+            let calls = vec![call(1, Some(used(1_000_000, 100_000, "sonnet", false))), call(2, Some(used(1_000_000, 0, "claude-haiku-5-5", false)))];
+            std::fs::write(folder.join("pick-usage.json"), serde_json::json!({"calls": calls, "cached": 3}).to_string()).unwrap();
+            carry(&work, &folder);
+            assert_eq!(speech::usage::saved(&work).used, []);
+
+            let summary = summary(&folder);
+            assert!((summary.speech_usd - 0.08).abs() < 1e-9, "{summary:?}");
+            assert!((summary.ai_usd - 3.1).abs() < 1e-9, "{summary:?}");
+            assert!((summary.usd_per_hour.unwrap() - 1.59).abs() < 1e-9, "{summary:?}");
+            assert_eq!((summary.calls, summary.answers_reused, summary.speech_seconds), (2, 3, 7200.0));
+            let lines: Vec<(&str, &str)> = summary.usage.iter().map(|used| (used.kind, used.provider.as_str())).collect();
+            assert_eq!(lines, [("speech", "groq"), ("ai", "Sonnet 5.5"), ("ai", "Haiku 5.5")]);
+            assert_eq!(of_video(&folder).speech.unwrap().service, "Groq");
+            let saved: serde_json::Value = paths::read_json(&folder.join(SUMMARY_FILE)).unwrap();
+            assert!(saved["usage"][0]["costUsd"].as_f64().is_some(), "{saved}");
+        });
     }
 }

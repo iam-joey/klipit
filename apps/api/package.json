@@ -1,0 +1,26 @@
+{
+  "name": "@clipkit/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Clipkit Cloud's API: a Cloudflare Worker (accounts, credits, uploads, jobs).",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "migrate:local": "wrangler d1 migrations apply clipkit --local",
+    "check": "tsc --noEmit && tsc --noEmit -p test",
+    "test": "vitest run",
+    "e2e": "node e2e/run.mjs",
+    "fake": "node e2e/fake-outside.mjs"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^24.19.5",
+    "typescript": "~5.9",
+    "vitest": "4.1",
+    "wrangler": "^4.177.0"
+  }
+}

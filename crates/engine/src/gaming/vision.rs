@@ -6,6 +6,7 @@
 //! names the event and a line saying what is on the screen, which the README and the clip file keep. Only a provider that can be shown
 //! pictures is asked (`ModelProvider::sees_pictures`); with another, the titles are checked from the words alone as before.
 
+use crate::model::untrusted;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -156,6 +157,8 @@ pub fn prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -> Stri
         title::EMOJI,
         if hinglish { title::HINGLISH } else { "" }
     );
+    // What follows is the video's own words, marked off.
+    let said = text.len();
     for subject in subjects {
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\nclip id {}\ncurrent title: {}\n", subject.id, subject.title));
         let seconds: Vec<String> = subject.frames.iter().enumerate().map(|(number, at)| format!("picture {} at {at:.0} s", number + 1)).collect();
@@ -172,6 +175,8 @@ pub fn prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -> Stri
         }
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!("signals: {}\n", if subject.seen.is_empty() { "none".to_string() } else { subject.seen.join("; ") }));
     }
+    let clips = text.split_off(said);
+    text.push_str(&untrusted::block(&clips));
     text
 }
 

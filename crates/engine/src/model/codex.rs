@@ -15,7 +15,7 @@ use crate::process::{find_binary, run, run_stoppable};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
-const ID: &str = "codex";
+pub const ID: &str = "codex";
 
 pub struct Codex;
 

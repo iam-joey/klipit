@@ -16,6 +16,10 @@ pub fn unwanted(step: Step, name: &str) -> bool {
     if NEVER.iter().any(|start| name.starts_with(start)) || name.starts_with("R2_") {
         return true;
     }
+    // A proxy's address holds its password: only the steps that ask a video site keep it.
+    if name.contains("PROXY") {
+        return !matches!(step, Step::Fetch | Step::Probe | Step::Render);
+    }
     if matches!(step, Step::Transcript | Step::Pick) {
         return false;
     }
@@ -49,6 +53,12 @@ mod tests {
             assert!(!unwanted(step, "CLIPKIT_SECRET_STORE") && !unwanted(step, "PATH") && !unwanted(step, "CLIPKIT_FFMPEG"));
         }
         assert!(!unwanted(Step::Pick, "CLIPKIT_OPENROUTER_API_KEY"));
+        for step in [Step::Fetch, Step::Probe, Step::Render] {
+            assert!(!unwanted(step, "CLIPKIT_YTDLP_PROXY"), "{step:?}");
+        }
+        for step in [Step::Transcript, Step::Pick, Step::Finish] {
+            assert!(unwanted(step, "CLIPKIT_YTDLP_PROXY"), "{step:?}");
+        }
         for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish] {
             for name in ["CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE", "CLIPKIT_CALLBACK_SECRET", "MODAL_START_TOKEN", "AWS_ACCESS_KEY_ID"] {
                 assert!(unwanted(step, name), "{step:?} {name}");

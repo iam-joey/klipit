@@ -53,6 +53,23 @@ impl ModelProvider for FakePicker {
                 .collect();
             return Ok(json!({"clips": clips}));
         }
+        // The final picks of the two-model way: a clip for each proposal, as it was proposed.
+        if prompt.contains("\nProposed: sentences ") {
+            let Some(item) = schema.pointer("/properties/clips/items") else {
+                return Err(Problem::busy("The test model", "fake").into());
+            };
+            let clips: Vec<Value> = prompt
+                .lines()
+                .filter_map(|line| {
+                    let rest = line.strip_prefix("Proposed: sentences ")?;
+                    let mut parts = rest.split_whitespace();
+                    let first: usize = parts.next()?.parse().ok()?;
+                    let last: usize = parts.nth(1)?.parse().ok()?;
+                    Some(clip_of(item, first, last))
+                })
+                .collect();
+            return Ok(json!({"clips": clips}));
+        }
         // A window of the transcript: one clip of eight sentences just after its first, whatever the kind of video (the clip is built from
         // what the schema requires of it).
         // The window's lines are "<number> [h:mm:ss] <words>". The clip starts at the second line and goes on for about 40 seconds, or to
@@ -74,24 +91,31 @@ impl ModelProvider for FakePicker {
             return Err(Problem::busy("The test model", "fake").into());
         };
         let last = lines.iter().rev().find(|(_, at)| *at <= begins + 36.0).map_or(first, |(number, _)| *number);
-        let mut clip = filled(item);
-        clip["first"] = json!(first);
-        clip["last"] = json!(last);
-        clip["title"] = json!(format!("Test clip from sentence {first}"));
-        clip["reason"] = json!("A fixed test moment.");
-        clip["share_reason"] = json!("For a test.");
-        // The clip is about 40 seconds: a long one.
-        if clip.get("length_kind").is_some() {
-            clip["length_kind"] = json!("long");
-        }
-        if clip.get("story").is_some() {
-            clip["story"]["payoff"] = json!(first);
-        }
-        if let Some(keywords) = clip.get_mut("keywords") {
-            *keywords = json!([{"sentence": first, "words": ["test"]}]);
-        }
-        Ok(json!({"clips": [clip]}))
+        Ok(json!({"clips": [clip_of(item, first, last)]}))
     }
+}
+
+/// A clip from sentence `first` to `last` with everything its schema requires.
+fn clip_of(item: &Value, first: usize, last: usize) -> Value {
+    let mut clip = filled(item);
+    clip["first"] = json!(first);
+    clip["last"] = json!(last);
+    for (name, value) in [("title", format!("Test clip from sentence {first}")), ("reason", "A fixed test moment.".into()), ("share_reason", "For a test.".into())] {
+        if item.pointer(&format!("/properties/{name}")).is_some() {
+            clip[name] = json!(value);
+        }
+    }
+    // The clip is about 40 seconds: a long one.
+    if clip.get("length_kind").is_some() {
+        clip["length_kind"] = json!("long");
+    }
+    if clip.get("story").is_some() {
+        clip["story"]["payoff"] = json!(first);
+    }
+    if let Some(keywords) = clip.get_mut("keywords") {
+        *keywords = json!([{"sentence": first, "words": ["test"]}]);
+    }
+    clip
 }
 
 /// A value that satisfies `schema` as far as the engine's schemas go: what is required, with the first choice of each list, the

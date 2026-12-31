@@ -81,3 +81,30 @@ video, the estimate on the button, live progress, clips; Settings, Credits histo
 mp4 with ffprobe; a second user sees nothing of the first; credits taken to zero with `clipkit-cloud credits grant` refuse a job in plain words; sign out and in. Set
 `FULL_REUSE=1` to use a stack already running, `E2E_KEEP=1` to keep the scratch folder. The self-hosted path (token gate, upload, find clips, export, download) is in
 `e2e/`.
+
+## The Cloud website (`npm run test:e2e:phase1`)
+
+The website of `docs/phase1-plan.md` (`apps/web/src/cloud/`) is a second entry of the same Vite project. The self-hosted app is not part of it.
+
+```sh
+npm run dev:cloud        # http://localhost:5173, /api proxied to apps/api on 127.0.0.1:8787 (CLIPKIT_API to change)
+                         # add ?mock to the address to work without any API (accounts and links are printed in the console)
+npm run build:cloud      # dist-cloud, with the Cloudflare Pages `_headers` file
+npm run test:e2e:phase1  # needs ffmpeg and the Playwright headless shell, as above; no Rust build
+```
+
+Build settings (all public values; a feature is off when its setting is empty): `VITE_TURNSTILE_SITEKEY`, `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST`,
+`VITE_SENTRY_DSN`, `VITE_API_BASE` (only if the API is not on the site's own address), `VITE_FILES_ORIGIN` (R2's address, for the security headers).
+`build:cloud` fails without `VITE_TURNSTILE_SITEKEY` and `VITE_FILES_ORIGIN` (`https://<account id>.r2.cloudflarestorage.com`); the browser tests build
+without the key, with `CLIPKIT_TEST_BUILD=1`.
+
+`e2e-phase1/server.ts` builds the site twice (without and with analytics keys), serves it with its `_headers`, answers `/api` with the mock of the
+contract (`src/bridge/cloudMock.ts`, also used by vitest) and stands in for R2 on a second origin, so presigned part uploads cross origins as they will.
+`SHOTS_DIR=<folder>` saves screenshots; `E2E_SKIP_BUILD=1` reuses the last builds.
+
+**Against a local `apps/api`** (not the mock): `PHASE1_API=local npm run test:e2e:phase1`. It starts the API as `apps/api/README.md` does (after
+`npm install` there): a throwaway local database and bucket, `wrangler dev` on 8787 with the made-up settings of `.dev.vars.example` and
+`TEST_HOOKS=1`, and `npm run fake` on 8799; those two ports must be free. `PHASE1_API_DIR` points at another checkout of the API.
+`PHASE1_API_URL` uses one that is already running instead (the site is then on `http://localhost:5173`, the API's default `APP_URL`; the API
+needs `TEST_HOOKS=1` and an invite `BETA-1`, or `PHASE1_INVITE`). The upload-fault, cancel and analytics tests only run against the mock, and the fake engine's clips are not playable, so that check is
+skipped.

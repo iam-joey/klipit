@@ -139,7 +139,8 @@ const COMMON_KEY_VARIABLES: [&str; 6] = [
 
 /// Takes every environment variable that can hold one of the person's keys out of what a program Clipkit starts inherits.
 /// yt-dlp, ffmpeg, Node and the thinking models' own programs never need a key from Clipkit's side, and a transcript or a
-/// page that talks one of them into printing its environment must find nothing.
+/// page that talks one of them into printing its environment must find nothing. The download proxy's setting goes too: it
+/// holds a password, and yt-dlp is handed the one address it needs by [`crate::intake::route`].
 pub fn scrub(command: &mut Command) {
     let names = COMMON_KEY_VARIABLES
         .iter()
@@ -148,7 +149,7 @@ pub fn scrub(command: &mut Command) {
         .chain(
             crate::speech::services::CATALOGUE
                 .iter()
-                .map(|spec| spec.key_env.to_string()),
+                .flat_map(|spec| [spec.key_env.to_string()].into_iter().chain(variables_for(spec.id))),
         )
         .chain(
             crate::model::api::configured()
@@ -158,6 +159,7 @@ pub fn scrub(command: &mut Command) {
     for name in names {
         command.env_remove(name);
     }
+    command.env_remove(crate::intake::route::PROXY);
 }
 
 /// `text` (a program's complaint) with `key` taken out of it, so that a key never gets into a message shown or logged.

@@ -1,0 +1,65 @@
+# Clipkit Cloud's API. No real ids or secrets belong in this file: see README.md for what to fill in when there is an account.
+name = "clipkit-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+# Cloudflare's own line for each request holds the address asked for and the headers, the caller's IP among them, which
+# must not be in the logs (rule L1). The Worker writes its own line (src/index.ts).
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[vars]
+APP_URL = "http://localhost:5173"          # the website: links in emails, and the only other origin allowed to call the API
+API_URL = "http://127.0.0.1:8787"          # this Worker's own public address: Modal posts job events to it
+SIGNUPS = "invite"                         # open | invite | closed
+MAIL_FROM = "Clipkit <no-reply@example.com>"
+MODAL_START_URL = "http://127.0.0.1:8799/start_job"
+MODAL_PROBE_URL = "http://127.0.0.1:8799/probe"   # how long a YouTube video is; same token as start_job
+R2_BUCKET_NAME = "clipkit-files"
+R2_S3_ENDPOINT = "http://127.0.0.1:8787/cdn-cgi/local/r2/s3"   # production: https://<account id>.r2.cloudflarestorage.com
+SIGNUP_CREDITS = "100"
+CREDIT_MARGIN = "3"
+MAX_RUNNING_GLOBAL = "200"                  # jobs running on Modal at once, all users
+MAX_RUNNING_PER_USER = "2"
+MAX_QUEUED_PER_USER = "5"                  # waiting, on top of those running
+MAX_UPLOAD_BYTES = "5368709120"            # 5 GiB
+UPLOAD_URL_SECONDS = "3600"                # life of an upload part's link
+DAILY_COST_CAP_USD = "100"                  # no new jobs once the last 24 hours cost this much, all users; alert at 80%
+NEW_USER_DAILY_COST_CAP_USD = "1"           # the same for one account that has only its welcome credits
+USER_DAILY_COST_CAP_USD = "10"              # and for one that has been given more
+DAILY_CREDIT_CAP = ""                       # credits one account may use in 24 hours; empty: no limit
+MAIL_DAILY_CAP = "500"                      # emails in 24 hours, all users
+SIGNUP_CREDITS_DAILY_CAP = "5000"           # welcome credits handed out in 24 hours, all users
+
+[[d1_databases]]
+binding = "DB"
+database_name = "clipkit"
+database_id = "00000000-0000-0000-0000-000000000000"   # placeholder: `wrangler d1 create clipkit` prints the real one
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "clipkit-files"
+
+# Only for `wrangler dev`: serves the local bucket over an S3 API so that presigned URLs work. These are made-up values.
+[r2_buckets.local_dev.experimental_s3_credentials]
+accessKeyId = "local-access-key-id"
+secretAccessKey = "local-secret-access-key"
+
+[[queues.producers]]
+binding = "ADMIT_QUEUE"
+queue = "clipkit-admit"
+
+[[queues.consumers]]
+queue = "clipkit-admit"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 5
+
+[triggers]
+crons = ["* * * * *"]

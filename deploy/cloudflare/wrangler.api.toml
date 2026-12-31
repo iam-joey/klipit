@@ -1,0 +1,74 @@
+# Template of the API Worker's config for staging and production. setup.sh and deploy.sh fill ${...} from
+# env/<environment>.env and write .generated/<environment>/wrangler.api.toml. Local development uses apps/api/wrangler.toml;
+# test/golive.test.mjs keeps the two in step. No real ids or secrets here.
+name = "${API_WORKER}"
+main = "../../../../apps/api/src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+account_id = "${CLOUDFLARE_ACCOUNT_ID}"
+# The only way in is the site's own host (the session cookie needs one host for both).
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "${DOMAIN}/api/*", zone_name = "${ZONE_NAME}" },
+  { pattern = "${DOMAIN}/internal/*", zone_name = "${ZONE_NAME}" },
+]
+
+[observability]
+enabled = true
+
+# Cloudflare's own line for each request holds the address asked for and the headers, the caller's IP among them, which
+# must not be in the logs (rule L1). The Worker writes its own line (apps/api/src/index.ts).
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[vars]
+APP_URL = "https://${DOMAIN}"
+API_URL = "https://${DOMAIN}"
+SIGNUPS = "${SIGNUPS}"
+MAIL_FROM = "${MAIL_FROM}"
+MODAL_START_URL = "${MODAL_START_URL}"
+# How long a link is, asked before any credits are held; the same token as start_job.
+MODAL_PROBE_URL = "${MODAL_PROBE_URL}"
+R2_BUCKET_NAME = "${FILES_BUCKET}"
+R2_S3_ENDPOINT = "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+SIGNUP_CREDITS = "${SIGNUP_CREDITS}"
+CREDIT_MARGIN = "${CREDIT_MARGIN}"
+MAX_RUNNING_GLOBAL = "${MAX_RUNNING_GLOBAL}"
+MAX_RUNNING_PER_USER = "2"
+MAX_QUEUED_PER_USER = "5"
+MAX_UPLOAD_BYTES = "5368709120"
+UPLOAD_URL_SECONDS = "3600"
+DAILY_COST_CAP_USD = "${DAILY_COST_CAP_USD}"
+NEW_USER_DAILY_COST_CAP_USD = "${NEW_USER_DAILY_COST_CAP_USD}"
+USER_DAILY_COST_CAP_USD = "${USER_DAILY_COST_CAP_USD}"
+DAILY_CREDIT_CAP = "${DAILY_CREDIT_CAP}"
+MAIL_DAILY_CAP = "${MAIL_DAILY_CAP}"
+SIGNUP_CREDITS_DAILY_CAP = "${SIGNUP_CREDITS_DAILY_CAP}"
+ALERT_EMAIL = "${ALERT_EMAIL}"
+ADMIN_ALLOWED_IPS = "${ADMIN_ALLOWED_IPS}"
+# ADMISSION_PAUSED is left out on purpose: `wrangler secret put ADMISSION_PAUSED` (1) pauses, `secret delete` resumes.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "${D1_NAME}"
+database_id = "${D1_ID}"
+migrations_dir = "../../../../apps/api/migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "${FILES_BUCKET}"
+
+[[queues.producers]]
+binding = "ADMIT_QUEUE"
+queue = "${QUEUE}"
+
+[[queues.consumers]]
+queue = "${QUEUE}"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 5
+
+[triggers]
+crons = ["* * * * *"]

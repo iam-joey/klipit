@@ -13,6 +13,7 @@ use super::settings;
 use super::windows::Window;
 use super::{Category, HookType, JokeKind, LengthKind, Settled, TagKind};
 use crate::intake::VideoInfo;
+use crate::model::untrusted;
 use crate::moments::{self, Moment};
 use crate::music::Mood;
 use crate::speech::Transcript;
@@ -246,7 +247,7 @@ pub fn window_prompt(
         note => note.to_string(),
     };
     format!(
-        "Video: \"{title}\"{who}.\n\
+        "{video}\
          You are reading the part of it from {from} to {until}.\n\n\
          {chapter_note}{choose} {wish} \
          A later step ranks the clips of the whole video against each other, so include every stretch that could be a clip, not only the sure things. Choose fewer, or none, only when this part really has nothing worth watching.\n\
@@ -256,8 +257,9 @@ pub fn window_prompt(
          Name each clip by sentence numbers (the number at the start of every line): \"first\" is its first sentence and \"last\" its last. Never write a time. \
          Start on a sentence that makes sense without the one before it, and end on the sentence that completes the thought. Clips must not overlap.\n\n\
          Lines marked >> fall in a stretch that a program found loud or lively, so someone is often reacting there even when the words are few (game noise, shouting, laughter). Look closely at those stretches. They are only a hint, though: read all of the transcript, because a good quiet moment is as welcome as a loud one, and a loud moment with nothing behind it is not a clip.\n\n{note}\
-         Transcript:\n{lines}",
-        title = info.title,
+         {spoken}",
+        video = untrusted::block(&format!("Video: \"{}\"{who}.", info.title)),
+        spoken = untrusted::block(&format!("Transcript:\n{lines}")),
         note = note,
         from = moments::clock(window.from),
         until = moments::clock(window.until),
@@ -286,7 +288,7 @@ fn chapter_note(chapters: &Chapters, window: &Window) -> String {
          A line \"== Chapter N: ... ==\" in the transcript marks where one begins. Use the chapter names only as a hint of what a stretch is about: to find its strong moments and to write the hook title in your own words. \
          Never copy a chapter name as a clip's title. A new chapter is a change of topic, so a clip starts and ends inside one chapter, unless one thought clearly runs across the change. \
          When two clips are about equally good, take them from different chapters, so that the clips cover the video's topics instead of bunching up in one.\n\n",
-        chapters.listing(window.from, window.until)
+        untrusted::block(&chapters.listing(window.from, window.until))
     )
 }
 
@@ -313,6 +315,8 @@ pub fn ranking_prompt(
     if let Some(instruction) = instruction {
         text.push_str(&format!("The person who asked for these clips wants this: \"{instruction}\". For each clip also give \"on_topic\", from 0 (nothing to do with it) to 10 (exactly it), on one scale for all of them.\n"));
     }
+    // Everything about the candidates is the video's words, or was written from them.
+    let mut clips = String::new();
     for (index, draft) in drafts.iter().enumerate() {
         let spoken: Vec<&str> = (draft.first..=draft.last)
             .map(|number| transcript.sentences[number - 1].text.as_str())
@@ -321,7 +325,7 @@ pub fn ranking_prompt(
             .chapter
             .and_then(|number| chapters.title(number))
             .map_or(String::new(), |title| format!(" [chapter: {title}]"));
-        text.push_str(&format!(
+        clips.push_str(&format!(
             "\nid {}: {}{} \"{}\"{chapter} (opening: {}; why: {})\n",
             index + 1,
             draft
@@ -334,17 +338,18 @@ pub fn ranking_prompt(
         ));
         // A short stands on its first and last line, so they are shown on their own as well.
         if draft.length_kind == Some(LengthKind::Short) {
-            text.push_str(&format!(
+            clips.push_str(&format!(
                 "first line: \"{}\"\nlast line: \"{}\"\n",
                 spoken[0],
                 spoken[spoken.len() - 1]
             ));
         }
         if let Some(joke) = &draft.joke {
-            text.push_str(&format!("joke ({}, the picker's laugh score {}): \"{}\" because {}\n", joke.kind.name(), joke.laugh, joke.line, joke.why));
+            clips.push_str(&format!("joke ({}, the picker's laugh score {}): \"{}\" because {}\n", joke.kind.name(), joke.laugh, joke.line, joke.why));
         }
-        text.push_str(&format!("{}\n", spoken.join(" ")));
+        clips.push_str(&format!("{}\n", spoken.join(" ")));
     }
+    text.push_str(&untrusted::block(&clips));
     text
 }
 
@@ -382,12 +387,10 @@ pub fn kind_prompt(info: &VideoInfo, transcript: &Transcript) -> String {
         .take(SAMPLE_SENTENCES)
         .map(|sentence| sentence.text.chars().take(160).collect())
         .collect();
+    let video = format!("Title: \"{}\"\nChannel: {}\n\nSome sentences from it, in order:\n{}\n", info.title, info.channel.as_deref().unwrap_or("unknown"), sample.join("\n"));
     format!(
-        "What kind of video is this? \"gaming\" is someone playing a video game, usually a live stream. \"podcast\" is people talking: a conversation, an interview or a show.\n\n\
-         Title: \"{}\"\nChannel: {}\n\nSome sentences from it, in order:\n{}\n",
-        info.title,
-        info.channel.as_deref().unwrap_or("unknown"),
-        sample.join("\n")
+        "What kind of video is this? \"gaming\" is someone playing a video game, usually a live stream. \"podcast\" is people talking: a conversation, an interview or a show.\n\n{}",
+        untrusted::block(&video)
     )
 }
 
@@ -507,10 +510,10 @@ mod tests {
         hindi.language = "hi".into();
         let podcast = Settled { content_type: "podcast".into(), ..settled() };
         let prompt = window_prompt(&info(), &hindi, &[], &podcast, &window, &[(None, 4)], &Chapters::default());
-        assert!(prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")), "{prompt}");
+        assert!(prompt.contains(note) && prompt.contains(&format!("{note}<from_the_video>\nTranscript:\n2 [")), "{prompt}");
         // A gaming video is told the same, and that its titles keep their own length, not the podcast's 70 characters.
         let gaming = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)], &Chapters::default());
-        assert!(gaming.contains(note.trim_end()) && gaming.contains("5 to 8 words, at most 48 characters), not 70 characters.\n\nTranscript:\n2 ["), "{gaming}");
+        assert!(gaming.contains(note.trim_end()) && gaming.contains("5 to 8 words, at most 48 characters), not 70 characters.\n\n<from_the_video>\nTranscript:\n2 ["), "{gaming}");
         let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(!english.contains("Hinglish"));
         // The ranking that follows is told the same.

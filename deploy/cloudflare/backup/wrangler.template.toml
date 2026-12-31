@@ -1,0 +1,26 @@
+# Template of the backup Worker (src/index.ts), filled by ../lib/config.mjs.
+name = "${BACKUP_WORKER}"
+main = "../../backup/src/index.ts"
+compatibility_date = "2026-12-01"
+account_id = "${CLOUDFLARE_ACCOUNT_ID}"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+
+[vars]
+BACKUP_AGE_RECIPIENT = "${BACKUP_AGE_RECIPIENT}"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "${D1_NAME}"
+database_id = "${D1_ID}"
+
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "${BACKUP_BUCKET}"
+
+[triggers]
+# 21:17 UTC is 02:47 in India. Crons of a day apart may run for up to 15 minutes.
+crons = ["17 21 * * *"]

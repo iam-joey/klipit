@@ -166,6 +166,23 @@ pub fn upload_copy(source: &Path, dest: &Path) -> Result<()> {
     )
 }
 
+/// Writes `length` seconds of the sound of `source`, from `start` seconds in, as the small copy a cloud speech service is sent.
+/// The sound is decoded and encoded again, so that the piece starts exactly where asked.
+pub fn upload_piece(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command
+        .args(OPEN_ONLY)
+        .args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"])
+        .arg(source)
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-compression_level", OPUS_EFFORT])
+        .arg(dest);
+    let out = run(&mut command, None, Duration::from_secs(600))?;
+    if !out.success {
+        bail!("ffmpeg could not cut a piece of the sound: {}", out.last_error_line());
+    }
+    Ok(())
+}
+
 /// A copy of a file's sound as one channel at the rate speech models use.
 fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);

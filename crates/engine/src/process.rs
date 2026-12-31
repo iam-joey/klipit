@@ -489,7 +489,8 @@ impl Ran {
                 tracing::info!(program, args, code, secs, "program finished");
             }
         } else {
-            let stderr_tail = logging::tail(stderr, STDERR_LINES);
+            // A download program's complaint can name the proxy it went through, password and all.
+            let stderr_tail = logging::tail(&crate::intake::route::hide_secrets(stderr), STDERR_LINES);
             tracing::warn!(program, args, code, secs, stderr_tail, "program failed");
         }
     }

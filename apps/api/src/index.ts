@@ -1,0 +1,162 @@
+import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
+import { metrics } from "./admin";
+import { admit } from "./admission";
+import { getCredits } from "./credits";
+import { randomHex } from "./crypto";
+import { localOnlySettings, type AdmitMessage, type Env } from "./env";
+import { jobEvent } from "./events";
+import { health } from "./health";
+import { notFound, Problem, Router } from "./http";
+import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
+import { maintain } from "./maintenance";
+import { adminAction } from "./adminActions";
+import { errorInfo } from "./scrub";
+import { report, type About } from "./sentry";
+import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
+import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
+import { watch } from "./watch";
+
+export const router = new Router()
+  .on("GET", "/api/health", health)
+  .on("POST", "/internal/admin/:action", adminAction)
+  .on("POST", "/api/auth/signup", signup)
+  .on("POST", "/api/auth/verify", verify)
+  .on("POST", "/api/auth/signin", signin)
+  .on("POST", "/api/auth/signout", signout)
+  .on("POST", "/api/auth/forgot", forgot)
+  .on("POST", "/api/auth/reset", reset)
+  .on("GET", "/api/me", getMe)
+  .on("DELETE", "/api/me", deleteMe)
+  .on("GET", "/api/credits", getCredits)
+  .on("POST", "/api/uploads", createUpload)
+  .on("GET", "/api/uploads/:id", getUpload)
+  .on("POST", "/api/uploads/:id/complete", completeUpload)
+  .on("DELETE", "/api/uploads/:id", deleteUpload)
+  .on("POST", "/api/jobs/estimate", estimate)
+  .on("POST", "/api/jobs", createJob)
+  .on("GET", "/api/jobs", listJobs)
+  .on("GET", "/api/jobs/:id", getJob)
+  .on("DELETE", "/api/jobs/:id", cancelJob)
+  .on("POST", "/internal/jobs/:id/events", jobEvent)
+  .on("GET", "/api/admin/metrics", metrics)
+  .on("GET", "/__test/outbox", outbox)
+  .on("POST", "/__test/credits", setCredits);
+
+/** The website's own origin, when it is not the API's. */
+function appOrigin(env: Env): string {
+  return new URL(env.APP_URL).origin;
+}
+
+function withCors(response: Response, request: Request, env: Env, url: URL): Response {
+  const origin = request.headers.get("origin");
+  if (!origin || origin === url.origin || origin !== appOrigin(env)) return response;
+  const out = new Response(response.body, response);
+  out.headers.set("access-control-allow-origin", origin);
+  out.headers.set("access-control-allow-credentials", "true");
+  // So that the website can show which request failed.
+  out.headers.set("access-control-expose-headers", "x-request-id");
+  out.headers.append("vary", "origin");
+  return out;
+}
+
+/**
+ * A change asked by the browser must come from our own pages: the cookie is SameSite=Lax, and this is the second lock.
+ * A body must be JSON, which another site's plain form cannot send. /internal is signed instead.
+ */
+function sameSite(request: Request, env: Env, url: URL): void {
+  if (!url.pathname.startsWith("/api/") || request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  const ours = origin ? origin === url.origin || origin === appOrigin(env) : request.headers.get("sec-fetch-site") === "same-origin";
+  if (!ours) throw new Problem(403, "bad_input", "Another site may not ask this.");
+  const body = request.body && request.headers.get("content-length") !== "0";
+  if (body && !request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) throw new Problem(415, "bad_input", "Send JSON.");
+}
+
+/** An error nobody expected: a line in the log and a report to Sentry, both without personal data. */
+async function unexpected(env: Env, error: unknown, about: About): Promise<void> {
+  console.error(JSON.stringify({ msg: "unexpected", ...about, ...errorInfo(error, env) }));
+  await report(env, error, about);
+}
+
+export async function handle(request: Request, bindings: Env, ctx: ExecutionContext): Promise<Response> {
+  const began = Date.now();
+  const requestId = randomHex(8);
+  const url = new URL(request.url);
+  // The test hooks exist only for requests to this machine.
+  const env = hooksAllowed(bindings, url) ? bindings : { ...bindings, TEST_HOOKS: undefined };
+  const found = router.match(request.method, url.pathname);
+  // What the log calls this request: a route we have, never the address as asked.
+  const route = found?.route ?? "unmatched";
+  let code: string | undefined;
+
+  async function answer(): Promise<Response> {
+    const unsafe = isLocal(url) ? [] : localOnlySettings(env);
+    if (unsafe.length) {
+      console.error("refusing to serve:", unsafe.join("; "));
+      throw new Problem(503, "service_down", "Clipkit is not set up properly.", "Try again later.");
+    }
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-methods": "GET, POST, DELETE",
+          "access-control-allow-headers": "content-type",
+          "access-control-max-age": "86400",
+        },
+      });
+    }
+    sameSite(request, env, url);
+    if (!found) throw notFound();
+    return found.handler({ request, env, ctx, url, params: found.params });
+  }
+
+  let response: Response;
+  try {
+    response = await answer();
+  } catch (error) {
+    let problem: Problem;
+    if (error instanceof Problem) problem = error;
+    else {
+      ctx.waitUntil(unexpected(env, error, { where: "request", requestId, route, method: request.method }));
+      problem = new Problem(500, "unexpected", "Something went wrong on our side.", "Try again.");
+    }
+    code = problem.code;
+    response = problem.response();
+  }
+  const allowed = withCors(response, request, env, url);
+  const out = new Response(allowed.body, allowed);
+  out.headers.set("x-request-id", requestId);
+  console.log(JSON.stringify({ msg: "request", requestId, method: request.method, route, status: out.status, ms: Date.now() - began, code }));
+  return out;
+}
+
+/**
+ * Cron and queue work: what goes wrong is reported, and still counts as a failed run. The platform writes what is thrown
+ * into its log, so it gets the scrubbed words and not the error itself.
+ */
+async function watched(env: Env, where: "cron" | "queue", work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    await unexpected(env, error, { where });
+    const { type, message } = errorInfo(error, env);
+    throw Object.assign(new Error(message), { name: type });
+  }
+}
+
+export default {
+  fetch: handle,
+  // Retries of start_job; see admission.ts.
+  async queue(batch, env) {
+    await watched(env, "queue", () => admit(env));
+    batch.ackAll();
+  },
+  async scheduled(_controller, env) {
+    // The watchdog looks even when the tidying failed: that may be what it has to tell.
+    try {
+      await watched(env, "cron", () => maintain(env));
+    } finally {
+      await watched(env, "cron", () => watch(env));
+    }
+  },
+} satisfies ExportedHandler<Env, AdmitMessage>;

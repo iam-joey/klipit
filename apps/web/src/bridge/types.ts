@@ -13,6 +13,8 @@ export interface Problem {
   subject: string | null;
   /** The technical reason, for the "Details" link. */
   detail: string | null;
+  /** Clipkit Cloud: the id of the request that failed on our side, to quote when telling us. */
+  reference?: string | null;
 }
 
 /** What a job is expected to cost (crates/engine/src/credits.rs). */
