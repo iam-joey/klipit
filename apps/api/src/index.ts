@@ -128,13 +128,17 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
   return out;
 }
 
-/** Cron and queue work: what goes wrong is reported, and still counts as a failed run. */
+/**
+ * Cron and queue work: what goes wrong is reported, and still counts as a failed run. The platform writes what is thrown
+ * into its log, so it gets the scrubbed words and not the error itself.
+ */
 async function watched(env: Env, where: "cron" | "queue", work: () => Promise<unknown>): Promise<void> {
   try {
     await work();
   } catch (error) {
     await unexpected(env, error, { where });
-    throw error;
+    const { type, message } = errorInfo(error, env);
+    throw Object.assign(new Error(message), { name: type });
   }
 }
 

@@ -24,12 +24,20 @@ function mayAsk(list: string | undefined, ip: string): boolean {
   return addresses.length === 0 || addresses.includes(canonical(ip));
 }
 
+const bearer = (request: Request) => /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+
+/** The secret and the address alone, for when the database cannot count the wrong ones (health.ts). */
+export async function isAdmin({ env, request }: Context): Promise<boolean> {
+  const given = bearer(request);
+  return Boolean(given) && secretIsGood(env.ADMIN_SECRET) && (await sameSecret(given!, env.ADMIN_SECRET)) && mayAsk(env.ADMIN_ALLOWED_IPS, clientIp(request, env));
+}
+
 /**
  * The one way in for whoever runs the service, for the metrics and the actions (adminActions.ts): without the right
  * secret, from an allowed address, there is nothing here.
  */
 export async function requireAdmin({ env, request }: Context): Promise<void> {
-  const given = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  const given = bearer(request);
   if (!given || !secretIsGood(env.ADMIN_SECRET)) throw notFound();
   // Counted before it is looked at, so that guesses sent at once cannot all get through; a right one is taken back.
   // The log gets neither what was sent nor the address.

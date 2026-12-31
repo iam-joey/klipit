@@ -1,4 +1,4 @@
-// What the checks last found (table `checks`): the engine answering, the probes of videos, the once-a-minute cron.
+// What the checks last found (table `checks`): the engine answering, and the once-a-minute cron.
 import { now, type Env } from "./env";
 
 export interface Check {
@@ -6,7 +6,7 @@ export interface Check {
   fails: number;
 }
 
-export type Name = "engine" | "probe" | "cron";
+export type Name = "engine" | "cron";
 export type Checks = Partial<Record<Name, Check>>;
 
 export async function readChecks(env: Env): Promise<Checks> {

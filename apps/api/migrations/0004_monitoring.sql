@@ -7,6 +7,14 @@ CREATE TABLE checks (
   fails INTEGER NOT NULL DEFAULT 0
 );
 
+-- Videos the engine gave no answer about, lately: who asked, and a hash of which.
+CREATE TABLE probe_failures (
+  user_id TEXT NOT NULL,
+  video TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, video)
+);
+
 -- The checks ask by time every minute: without these they would read every row there has ever been.
 CREATE INDEX job_events_at ON job_events(created_at);
 CREATE INDEX jobs_finished ON jobs(status, finished_at);

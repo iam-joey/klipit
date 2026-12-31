@@ -25,5 +25,5 @@ export async function alertOnCost(env: Env): Promise<void> {
   const usd = await spentToday(env);
   const percent = ALERT_AT.find((level) => usd >= (capUsd * level) / 100);
   if (percent === undefined) return;
-  await raise(env, `daily_cost_${percent}`, now() - DAY, { percent, usd, capUsd }, () => costAlertEmail(env.APP_URL, percent, usd, capUsd));
+  await raise(env, `daily_cost_${percent}`, DAY, { percent, usd, capUsd }, () => costAlertEmail(env.APP_URL, percent, usd, capUsd));
 }

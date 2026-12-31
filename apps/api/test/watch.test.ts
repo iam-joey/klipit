@@ -13,7 +13,7 @@ beforeEach(async () => {
   outside.reset();
   forgetHealth();
   forgetSent();
-  await env.DB.batch(["clips", "job_events", "jobs", "probes", "alerts", "checks"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  await env.DB.batch(["clips", "job_events", "jobs", "probes", "probe_failures", "alerts", "checks"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
   await env.DB.prepare("INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES ('w', 'watched@example.com', '!', 0)").run();
 });
 
@@ -112,18 +112,41 @@ describe("alerts", () => {
     expect(outside.engineSeen).toEqual([]);
   });
 
-  it("probes that get no answer three times running; one answer ends the run", async () => {
-    const who = await account();
-    const estimate = (id: string) => call("POST", "/api/jobs/estimate", { source: { type: "youtube", url: `https://youtu.be/${id}` } }, { cookie: who.cookie });
+  it("probes that get no answer for three videos from two people; one answer clears them", async () => {
+    const [one, two] = [await account(), await account()];
+    const estimate = (who: typeof one, id: string) =>
+      call("POST", "/api/jobs/estimate", { source: { type: "youtube", url: `https://youtu.be/${id}` } }, { cookie: who.cookie, ip: who.ip });
     outside.probeStatus = 503;
-    for (const id of ["aaaaaaaaaaa", "bbbbbbbbbbb"]) expect((await estimate(id)).status).toBe(503);
+    expect((await estimate(one, "aaaaaaaaaaa")).status).toBe(503);
+    await estimate(two, "bbbbbbbbbbb");
     outside.probeStatus = 200;
-    await estimate("ccccccccccc");
+    await estimate(one, "ccccccccccc");
     outside.probeStatus = 503;
-    for (const id of ["ddddddddddd", "eeeeeeeeeee"]) await estimate(id);
+    // One person's videos, however many, and two videos from two people: not enough.
+    for (const id of ["ddddddddddd", "eeeeeeeeeee", "fffffffffff"]) await estimate(one, id);
     expect(await look()).toEqual([]);
-    await estimate("fffffffffff");
+    await env.DB.prepare("DELETE FROM probe_failures").run();
+    await estimate(one, "ggggggggggg");
+    await estimate(two, "hhhhhhhhhhh");
+    expect(await look()).toEqual([]);
+    await estimate(two, "iiiiiiiiiii");
     expect(await look()).toEqual(["Clipkit: the engine is not answering"]);
+  });
+
+  it("an email that Resend already has under that key counts as sent", async () => {
+    await env.DB.batch([job("queued", { created: at() - 700 })]);
+    outside.resendStatus = 409;
+    await watch(founder);
+    outside.resendStatus = 200;
+    expect(await look()).toEqual([]);
+  });
+
+  it("no_picks from several people says that picking is broken", async () => {
+    for (const id of ["p1", "p2", "p3"]) {
+      await env.DB.prepare("INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES (?1, ?1, '!', 0)").bind(id).run();
+    }
+    await env.DB.batch(["p1", "p2", "p3"].map((user) => job("failed", { user, finished: at(), code: "no_picks" })));
+    expect(await look()).toEqual(["Clipkit: many jobs are failing"]);
   });
 
   it("an email that could not be sent is tried again at the next run", async () => {

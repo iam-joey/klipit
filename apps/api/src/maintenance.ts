@@ -6,7 +6,7 @@ import { deletePrefix } from "./deletion";
 import { alertEmail } from "./emails";
 import { now, watchLimits, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
-import { PROBE_CACHE_SECONDS } from "./probe";
+import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
 import { removeUpload } from "./uploads";
 
 /** `start_job` answers in seconds; after this the Worker that called it is gone. */
@@ -25,14 +25,17 @@ export async function maintain(env: Env): Promise<void> {
   const { results: lost } = await env.DB.prepare("SELECT id FROM jobs WHERE status = 'running' AND updated_at < ?1 LIMIT 100")
     .bind(at - stuckMinutes * 60)
     .all<{ id: string }>();
+  let stuck = 0;
   for (const job of lost) {
+    // Only if it is still silent: it may have spoken since the list was made.
+    if (!(await finishJob(env, job.id, "failed", { code: "took_too_long" }, at - stuckMinutes * 60))) continue;
     console.warn("job lost", job.id);
-    await finishJob(env, job.id, "failed", { code: "took_too_long" });
+    stuck++;
   }
-  if (lost.length) {
-    await raise(env, "stuck_jobs", at - 60 * 60, { jobs: lost.length }, () =>
+  if (stuck) {
+    await raise(env, "stuck_jobs", 60 * 60, { jobs: stuck }, () =>
       alertEmail(env.APP_URL, "jobs stopped answering", [
-        `${lost.length} job(s) said nothing for ${stuckMinutes} minutes. They are marked failed and their held credits are given back.`,
+        `${stuck} job(s) said nothing for ${stuckMinutes} minutes. They are marked failed and their held credits are given back.`,
       ]),
     );
   }
@@ -73,5 +76,6 @@ export async function maintain(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM email_tokens WHERE expires_at <= ?1").bind(at - DAY),
     env.DB.prepare("DELETE FROM rate_events WHERE at <= ?1").bind(at - DAY),
     env.DB.prepare("DELETE FROM probes WHERE at <= ?1").bind(at - PROBE_CACHE_SECONDS),
+    env.DB.prepare("DELETE FROM probe_failures WHERE at <= ?1").bind(at - PROBE_FAILURE_SECONDS),
   ]);
 }

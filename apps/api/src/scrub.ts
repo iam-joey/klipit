@@ -18,7 +18,8 @@ const SECRETS = [
 const MOST_IN = 2000;
 const MOST_OUT = 500;
 
-const FILE_NAME = /[^\n:="'`/\\[\](){}<>|]*?[^\s:="'`/\\[\](){}<>|]\.(?:mp4|mov|webm|mkv|avi|m4v|mp3|m4a|wav|aac|flac|jpe?g|png|gif|heic|srt|vtt|txt|json|pdf|zip)\b/giu;
+// Brackets and apostrophes are part of many a file's name, so only what ends a phrase or a path stops it.
+const FILE_NAME = /[^\n:="`/\\{}<>|]*?[^\s:="`/\\{}<>|]\.(?:mp4|mov|webm|mkv|avi|m4v|mp3|m4a|wav|aac|flac|jpe?g|png|gif|heic|srt|vtt|txt|json|pdf|zip)\b/giu;
 
 const PATTERNS: [RegExp, string | ((...found: string[]) => string)][] = [
   // A link keeps only its host: the rest of it can hold a signature, a token, a file's name or a video.
@@ -40,13 +41,16 @@ const PATTERNS: [RegExp, string | ((...found: string[]) => string)][] = [
 ];
 
 export function scrub(value: unknown, env?: Partial<Env>): string {
-  let text = String(value).slice(0, MOST_IN);
-  // A parser's complaint quotes a piece of what it was given, cut off anywhere.
-  if (/is not valid JSON|in JSON at position/.test(text)) return "not valid JSON";
+  let text = String(value);
+  // Secrets before anything is cut, so that no half of one is left.
   for (const name of SECRETS) {
     const secret = env?.[name];
     if (secret && secret.length >= 8) text = text.replaceAll(secret, "[redacted]");
   }
+  // A word cut in two would no longer look like what it is, so it goes altogether.
+  if (text.length > MOST_IN) text = text.slice(0, MOST_IN).replace(/\S*$/, "");
+  // A parser's complaint quotes a piece of what it was given, cut off anywhere.
+  if (/is not valid JSON|in JSON at position/.test(text)) return "not valid JSON";
   for (const [pattern, put] of PATTERNS) text = text.replace(pattern, put as string);
   return text.slice(0, MOST_OUT);
 }
@@ -70,11 +74,17 @@ function frames(stack: string): Frame[] {
   return found.slice(0, 20);
 }
 
+/** The stack without the message at its head, which can hold lines made to look like frames. None when unsure. */
+function afterMessage({ stack = "", message }: Error): string {
+  const at = stack.indexOf(message);
+  return at < 0 ? "" : stack.slice(at + message.length);
+}
+
 export function errorInfo(error: unknown, env?: Partial<Env>): { type: string; message: string; frames: Frame[] } {
   const thrown = error instanceof Error ? error : null;
   return {
     type: /^\w{1,60}$/.test(thrown?.name ?? "") ? thrown!.name : "Error",
     message: scrub(thrown ? thrown.message : error, env),
-    frames: thrown?.stack ? frames(thrown.stack) : [],
+    frames: thrown ? frames(afterMessage(thrown)) : [],
   };
 }

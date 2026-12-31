@@ -86,7 +86,8 @@ Queued jobs older than `QUEUE_ALERT_MINUTES` whose owners have room to run one.
 ### "many jobs are failing" (`failure_rate`)
 
 In the last hour at least 3 jobs failed for reasons of ours, and they are 30% or more of the jobs that ended. Failures
-that come from the video (private, not found, no speech, bad file, too long for the credits) are not counted.
+that come from the video (private, not found, no speech, bad file, too long for the credits) are not counted, and
+`no_picks` counts once for each account.
 The email lists the reasons:
 - `blocked`: YouTube refuses our servers. See `integrations/youtube-fetch.md` (proxy, yt-dlp update).
 - `service_down`: the engine refused or did not answer, or an AI/speech service did not. Check Modal, Groq, Deepgram,
@@ -100,8 +101,8 @@ ADMISSION_PAUSED` resumes.
 
 ### "the engine is not answering" (`engine_down`)
 
-Either Modal did not answer at `MODAL_START_URL` twice in a row, or the last 3 video checks (`probe`) got no answer within
-15 minutes. People see "could not check that video" and no job starts.
+Either Modal did not answer at `MODAL_START_URL` twice in a row, or in the last 15 minutes video checks (`probe`) got no
+answer for 3 different videos from at least 2 people, with no answer to anybody since. People see "could not check that video" and no job starts.
 1. Modal status page, then the dashboard: is `clipkit-engine` deployed, is the budget or spend limit reached?
 2. Redeploy (`modal deploy deploy/modal/app.py`). Are the two URLs the ones the deploy printed?
 3. The address check sends a `GET` with no token and starts no job; a 405 is the good answer.
@@ -121,7 +122,7 @@ sign-ups and confirmed. **If it stops arriving, something is wrong** (cron, Rese
 ### From UptimeRobot
 
 - **Keyword missing, `/api/health` answers `down` (503):** D1 or R2 does not answer. Cloudflare status page; the detailed
-  answer says which (it needs D1 for the secret, so with D1 gone only the logs' `health d1` line tells).
+  answer says which. (With D1 gone, wrong secrets cannot be counted, so the secret alone opens it.)
 - **`degraded`:** ask with the admin secret; the check with `"ok":false` says what: `queue`, `engine` (above), `cron`
   (the once-a-minute trigger has not run for 5 minutes: look at Workers → Triggers and the logs, redeploy), `admission`
   (paused, or the cost cap).

@@ -48,17 +48,18 @@ export function chargeStatements(env: Env, jobId: string, part: string, only: st
 
 /**
  * The statements that end a job, for one `batch`. Those after the first look for the random mark it writes, which only
- * succeeds while the job is still going. A job that ends badly pays no more than for the clips it delivered.
+ * succeeds while the job is still going (and, with `silentSince`, has said nothing since then). A job that ends badly pays
+ * no more than for the clips it delivered.
  */
-export function finishStatements(env: Env, jobId: string, ending: Ending, error: object | null = null): D1PreparedStatement[] {
+export function finishStatements(env: Env, jobId: string, ending: Ending, error: object | null = null, silentSince: number | null = null): D1PreparedStatement[] {
   const mark = randomHex(8);
   const at = now();
   const statements = [
     env.DB.prepare(
       `UPDATE jobs SET status = ?3, finished_by = ?2, finished_at = ?4, updated_at = ?4, error_json = ?5,
          stopping_until = CASE WHEN ?3 = 'cancelled' AND status IN ('starting', 'running') THEN ?4 + ${STOPPING_SECONDS} END
-       WHERE id = ?1 AND status IN ${ACTIVE}`,
-    ).bind(jobId, mark, ending, at, error && JSON.stringify(error)),
+       WHERE id = ?1 AND status IN ${ACTIVE} AND (?6 IS NULL OR updated_at < ?6)`,
+    ).bind(jobId, mark, ending, at, error && JSON.stringify(error), silentSince),
   ];
   if (ending === "done") statements.push(...chargeStatements(env, jobId, "final", "j.finished_by = ?5", mark));
   statements.push(
@@ -72,8 +73,10 @@ export function finishStatements(env: Env, jobId: string, ending: Ending, error:
   return statements;
 }
 
-export async function finishJob(env: Env, jobId: string, ending: Ending, error: object | null = null): Promise<void> {
-  await env.DB.batch(finishStatements(env, jobId, ending, error));
+/** Whether this call is the one that ended the job. */
+export async function finishJob(env: Env, jobId: string, ending: Ending, error: object | null = null, silentSince: number | null = null): Promise<boolean> {
+  const [ended] = await env.DB.batch(finishStatements(env, jobId, ending, error, silentSince));
+  return ended!.meta.changes > 0;
 }
 
 /** A job that cost more than the person had is written to the log for the founder; it is never owed. */
