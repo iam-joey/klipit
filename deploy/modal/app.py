@@ -237,8 +237,11 @@ class ModalBackend:
 
     def streamed(self, function: str, step: str, payload: dict, told):
         """(wait, stop) for a generator function (`_stream`), which cannot be spawned: it is read as it goes, and
-        cancelled by the id it says first."""
+        cancelled by the id it says first. That is when it has a machine: a call stopped while it still waits for one is
+        waited for, and cancelled then, so that none is left to run with nobody to count what it pays for."""
         began, stopped, call = time.monotonic(), threading.Event(), []
+        #: Cancelled after it said its id late, or ended: there is nothing left to wait for.
+        over = threading.Event()
 
         def cancel():
             if call:
@@ -256,13 +259,19 @@ class ModalBackend:
                         # Stopped before it had said which call it is.
                         if stopped.is_set():
                             cancel()
+                            over.set()
                 raise RuntimeError("the step ended with no result")
             except Exception as error:  # noqa: BLE001 - as in `run`
                 return self.lost(error, function, began)
+            finally:
+                over.set()
 
         def stop():
             stopped.set()
-            cancel()
+            if call:
+                return cancel()
+            # No longer than the function may run. Only this job's thread waits.
+            return lambda: over.wait(sizes.SIZES[function].timeout)
 
         return wait, stop
 

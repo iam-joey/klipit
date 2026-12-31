@@ -108,7 +108,7 @@ def model_usage(result: dict) -> List[dict]:
 class Running:
     """Steps going side by side. `begin(function, step, payload, told)` is the backend's: it starts one and returns
     (wait, stop), where `wait()` blocks until the step has ended and returns its result, calling `told(clip)` for each
-    clip the step tells of before that, and `stop()` ends it."""
+    clip the step tells of before that, and `stop()` ends it. A `stop` that cannot yet returns what waits until it has."""
 
     def __init__(self, begin):
         self.begin, self.came, self.going = begin, queue.Queue(), {}
@@ -138,11 +138,15 @@ class Running:
     def close(self) -> dict:
         """Stops whatever `next` has not said the end of, and gives it a moment to be gone. Returns {key: result} for
         those that did end: what they say they used is not to be lost."""
+        later = []
         for stop, _ in self.going.values():
             try:
-                stop()
+                later.append(stop())
             except Exception:  # noqa: BLE001 - it ends on its own; the others are still to be stopped
                 log.warning("a step could not be stopped", exc_info=True)
+        # Only after every other step was told to stop: this can take as long as a machine takes to be free.
+        for wait in filter(callable, later):
+            wait()
         until = time.monotonic() + 5
         for _, thread in self.going.values():
             thread.join(max(0.0, until - time.monotonic()))
