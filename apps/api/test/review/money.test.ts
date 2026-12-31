@@ -8,7 +8,7 @@ import { account, call, fakeOutside, outside, PASSWORD, read, type Account } fro
 beforeAll(fakeOutside);
 beforeEach(async () => {
   outside.reset();
-  await env.DB.batch(["clips", "job_events", "jobs"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  await env.DB.batch(["clips", "job_events", "jobs", "probes"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
 const link = (durationSeconds?: number) => ({
@@ -64,6 +64,7 @@ describe("the length that was paid for is the length that is processed (X6, M8)"
 
   it("H1: two jobs running at once are not both allowed to spend the same credits", async () => {
     const who = await account();
+    outside.probeAnswer = { durationSeconds: 60 };
     await create(who, link(1));
     await create(who, link(1));
     const allowed = outside.started.map((start) => creditsFor((start.body as unknown as { maxSeconds: number }).maxSeconds));

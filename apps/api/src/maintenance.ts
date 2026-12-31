@@ -4,6 +4,7 @@ import { alertOnCost } from "./costcap";
 import { deletePrefix } from "./deletion";
 import { now, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { PROBE_CACHE_SECONDS } from "./probe";
 import { removeUpload } from "./uploads";
 
 /** A job that has said nothing for this long is lost. */
@@ -62,5 +63,6 @@ export async function maintain(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(at),
     env.DB.prepare("DELETE FROM email_tokens WHERE expires_at <= ?1").bind(at - DAY),
     env.DB.prepare("DELETE FROM rate_events WHERE at <= ?1").bind(at - DAY),
+    env.DB.prepare("DELETE FROM probes WHERE at <= ?1").bind(at - PROBE_CACHE_SECONDS),
   ]);
 }

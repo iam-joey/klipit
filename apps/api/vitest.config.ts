@@ -13,6 +13,7 @@ export default defineConfig({
           APP_URL: "https://app.test",
           API_URL: "https://api.test",
           MODAL_START_URL: "https://modal.test/start_job",
+          MODAL_PROBE_URL: "https://modal.test/probe",
           R2_S3_ENDPOINT: "https://r2.test",
           RESEND_API_URL: "https://resend.test",
           TURNSTILE_VERIFY_URL: "https://turnstile.test/siteverify",

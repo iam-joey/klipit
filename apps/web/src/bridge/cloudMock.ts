@@ -62,7 +62,7 @@ interface MockJob {
   clips: number;
   credits: number;
   canceled: boolean;
-  fails: boolean;
+  fails: Failure;
   settled: boolean;
 }
 
@@ -71,6 +71,13 @@ export const MOCK_USER = { email: "me@example.com", password: "correct horse bat
 
 const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 const CLIP_TITLES = ["The part nobody tells you", "Why it took ten years", "He said it on air", "The one rule I keep", "What changed my mind", "Start before you are ready"];
+
+/** Why a mock job fails, in the API's codes and words (apps/api/src/failures.ts); null when it does not. */
+type Failure = keyof typeof FAILURES | null;
+const FAILURES = {
+  no_speech: ["No speech was found in this video.", "Try a video where people talk."],
+  too_long_for_credits: ["This video is longer than your credits pay for.", "Use a shorter video, or add credits."],
+};
 
 const fail = (status: number, code: string, message: string, fix: string): MockResponse => ({ status, body: { code, message, fix } });
 const ok = (body: unknown = {}, session?: string): MockResponse => ({ status: 200, body, session });
@@ -118,7 +125,8 @@ export function createMockCloud(options: MockOptions = {}) {
     const steps = STEPS.map((name, i) => {
       const from = start;
       start += lengths[i];
-      if (job.fails && name === "pick" && elapsed >= from) failedAt = i;
+      // The engine finds a video too long as soon as it has it; the rest goes wrong later.
+      if (job.fails && name === (job.fails === "too_long_for_credits" ? "fetch" : "pick") && elapsed >= from) failedAt = i;
       const state = failedAt === i ? "failed" : failedAt >= 0 ? "waiting" : elapsed >= start ? "done" : elapsed >= from ? "running" : "waiting";
       return { name, state };
     });
@@ -145,7 +153,7 @@ export function createMockCloud(options: MockOptions = {}) {
         downloadUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?download=1&sig=${now()}`,
         thumbnailUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.jpg?sig=${now()}`,
       })),
-      ...(status === "failed" ? { error: { code: "no_speech", message: "No speech was found in this video.", fix: "Try a video where people talk. Your credits were not used." } } : {}),
+      ...(status === "failed" && job.fails ? { error: { code: job.fails, message: FAILURES[job.fails][0], fix: FAILURES[job.fails][1] } } : {}),
     };
   }
 
@@ -156,18 +164,22 @@ export function createMockCloud(options: MockOptions = {}) {
     return { uploadId: upload.id, key: upload.key, partSize: upload.partSize, parts };
   }
 
-  /** What a source would cost: a link containing "long" is priced high, one containing "silent" fails later. */
-  function price(source: unknown, user: User): { credits: number; etaSeconds: number; approximate: boolean; title: string; fails: boolean } | MockResponse {
-    const from = source as { type?: string; url?: string; key?: string; durationSeconds?: number };
+  /**
+   * What a source would cost. By its link or name: "long" is priced high, "private" cannot be had, "silent" and "overrun"
+   * fail later.
+   */
+  function price(source: unknown, user: User): { credits: number; etaSeconds: number; title: string; fails: Failure } | MockResponse {
+    const from = source as { type?: string; url?: string; key?: string };
+    const failure = (text: string): Failure => (text.includes("silent") ? "no_speech" : text.includes("overrun") ? "too_long_for_credits" : null);
     if (from?.type === "youtube" && from.url) {
-      if (from.url.includes("private")) return fail(400, "video_unavailable", "That video is private or has been removed.", "Check the link, or upload the file instead.");
-      return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, approximate: true, title: from.url, fails: from.url.includes("silent") };
+      if (from.url.includes("private")) return fail(422, "private", "That video is private.", "Upload the file instead.");
+      return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, title: from.url, fails: failure(from.url) };
     }
     if (from?.type === "upload") {
       const upload = [...uploads.values()].find((u) => u.key === from.key && u.userId === user.id && u.completed);
       if (!upload) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
       const name = upload.key.split("/").pop() ?? "video";
-      return { credits: 8, etaSeconds: 150, approximate: !from.durationSeconds, title: name, fails: name.includes("silent") };
+      return { credits: 8, etaSeconds: 150, title: name, fails: failure(name) };
     }
     return fail(400, "bad_source", "Nothing to make clips from.", "Paste a link or upload a video.");
   }
@@ -274,6 +286,11 @@ export function createMockCloud(options: MockOptions = {}) {
         const sent = (data as unknown as { parts: { n: number; etag: string }[] }).parts ?? [];
         const all = sent.every((p) => upload.parts.get(p.n)?.etag === p.etag) && [...upload.parts.values()].reduce((sum, p) => sum + p.size, 0) === upload.size && sent.length === upload.parts.size;
         if (!all) return fail(400, "upload_incomplete", "The upload is not complete.", "Upload the file again.");
+        // A file named "broken" is one the engine cannot read: it is thrown away.
+        if (upload.key.includes("broken")) {
+          uploads.delete(upload.id);
+          return fail(400, "bad_file", "That file could not be read.", "Export it again as MP4.");
+        }
         upload.completed = true;
         return finished();
       }
@@ -281,8 +298,8 @@ export function createMockCloud(options: MockOptions = {}) {
     if (route === "POST /api/jobs/estimate" || route === "POST /api/jobs") {
       const priced = price(data.source, user);
       if ("status" in priced) return priced;
-      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds, approximate: priced.approximate });
-      if (priced.credits > user.balance) return fail(402, "out_of_credits", "You do not have enough credits for this video.", "Try a shorter video.");
+      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds });
+      if (priced.credits > user.balance) return fail(402, "out_of_credits", "Out of credits.", `This video needs about ${priced.credits} credits; you have ${user.balance}.`);
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");
       jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: Math.min(3, max), credits: priced.credits, canceled: false, fails: priced.fails, settled: false });

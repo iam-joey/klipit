@@ -39,7 +39,7 @@ own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 c
 `/api/auth/{signup,verify,signin,signout,forgot,reset}`, `GET|DELETE /api/me`, `GET /api/credits`,
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
-`POST /internal/jobs/:id/events`, `GET /api/health`.
+`POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`.
 
 For the website:
 
@@ -47,12 +47,20 @@ For the website:
   `/verify#token=` and `/reset#token=`. Neither `verify` nor `reset` signs in.
 - `signin` takes `turnstile` too and needs it after 3 failures for an address (`turnstile_failed`). An unconfirmed account
   answers like a wrong password. `signup` answers the same for a taken address.
-- Send `source.durationSeconds` when the browser can read it. Without it the hold is as much as the longest video costs,
-  as far as the balance goes (the estimate shown stays the estimate).
+- A link is one video: `watch?v=`, `youtu.be/` or `shorts/` (`/live/` and `/embed/` are refused).
+- How long a video is, a link or an upload, is asked of the engine; what a client says is ignored. So `estimate` and a new
+  job can answer 422 with why the video cannot be had (`private`, `not_found`, ...), 503 `service_down`, or 429 after 30
+  new videos an hour (100 a day). A balance too small is 402 `out_of_credits` with `needed` and `balance`, before anything
+  is started. Completing an upload asks too, and answers 400 (`bad_file`, `not_a_video`, `no_speech`) for a file the engine
+  cannot use.
 - Upload links last one hour. A clip also has `thumbnailUrl`.
 
 For the engine:
 
+- `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in (`youtube` with `url`, or `upload` with `key`),
+  `{durationSeconds, title, width, height}` out, or 422 `{code}`. `docs/phase1-plan.md`, "API and engine". A link's answer
+  is kept for an hour (table `probes`), an upload's with the upload.
+- For a link, `start_job` also carries `videoId`, the name of its folder in the shared cache. Uploads have none.
 - `start_job` also carries `maxSeconds`, the longest video the person can pay for. Probe first; if longer, send `failed`
   with `error.code` `too_long_for_credits`.
 - Every event carries `jobId` and `ts` (unix seconds) beside `seq` and `type`. `error` is `{code}`; only the code is used.
@@ -92,12 +100,14 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `SIGNUPS` | `invite` | `invite` or `open` |
 | `MAIL_FROM`, `MAIL_MODE` | | sender; `MAIL_MODE=log` prints mail instead of sending |
 | `MODAL_START_URL` | | the engine's `start_job` |
+| `MODAL_PROBE_URL` | | the engine's `probe`; without it no video is priced |
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
 | `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 200, 2, 5 | fair share; 200 so that a launch crowd is not left waiting (Modal queues what its plan cannot run at once) |
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
 | `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking jobs: at this reported cost in 24 hours (about 300 videos), or at `1` |
+| `ADMIN_ALLOWED_IPS` | any | comma-separated addresses that may read the metrics |
 | `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap, once a day each; the log gets `alert {"alert":"daily_cost",...}` either way |
 
 Secrets (`npx wrangler secret put NAME`):
@@ -110,6 +120,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
+| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics (after 10 wrong ones in 15 minutes an address is refused) |
 
 ## Putting it on Cloudflare (needs the founder's account)
 
@@ -128,12 +139,24 @@ Secrets (`npx wrangler secret put NAME`):
 7. Check once by hand, as it cannot be seen locally: a clip's `downloadUrl` saves the file (`response-content-disposition`
    is not in R2's S3 documentation and the local bucket ignores it); a sign-in works (scrypt inside the CPU limit).
 
+The emails are in `src/emails.ts` (confirm, reset, "somebody tried to sign up", account deleted, the cost alert), as text
+and HTML. In Resend, leave open and click tracking off for the sending domain: they add a picture that reports opening,
+and send the links through another address.
+
 Invites and credits, with `--remote`:
 
 ```
 INSERT INTO invites (code, max_uses) VALUES ('friend-1', 5);
 INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
   SELECT id, 500, 'grant', 'grant:2027-01-01:' || id, unixepoch() FROM users WHERE email = 'person@example.com';
+```
+
+Numbers for whoever runs it (counts and money only; "today" is the last 24 hours; a deleted account's jobs are not
+counted, what they cost is):
+
+```
+curl -H "Authorization: Bearer $ADMIN_SECRET" https://<domain>/api/admin/metrics
+# {"jobsToday":12,"running":2,"queued":0,"failedToday":1,"spendTodayUsd":4.1,"capUsd":100}
 ```
 
 D1 keeps 30 days of history on the paid plan: `npx wrangler d1 time-travel restore clipkit --timestamp=<time>`.

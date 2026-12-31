@@ -10,7 +10,7 @@ import { account, call, fakeOutside, grant, outside, read, type Account } from "
 beforeAll(fakeOutside);
 beforeEach(async () => {
   outside.reset();
-  await env.DB.batch(["clips", "job_events", "jobs"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  await env.DB.batch(["clips", "job_events", "jobs", "probes"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
 const link = (durationSeconds?: number) => ({
@@ -91,6 +91,7 @@ describe("per-clip charges", () => {
 
   it("a job that costs more than it held takes what is free, never another job's hold, and never goes below zero", async () => {
     const who = await account();
+    outside.probeAnswer = { durationSeconds: 600 };
     const first = await create(who, link(600));
     const second = await create(who, link(600));
     const kept = await held(second);

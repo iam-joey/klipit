@@ -3,6 +3,7 @@ import { hashPassword, randomHex, sha256Hex, verifyPassword } from "./crypto";
 import { signupGrant } from "./credits";
 import { deleteAccount } from "./deletion";
 import { sendMail } from "./email";
+import { accountDeletedEmail, alreadyHaveAccountEmail, resetEmail, verifyEmail } from "./emails";
 import { now, type Env } from "./env";
 import { addressKey, badInput, clientIp, json, Problem, readJson, text, type Context } from "./http";
 import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
@@ -33,8 +34,6 @@ function checkPassword(password: string): void {
 
 const who = (user: Pick<User, "id" | "email" | "verified_at">) => ({ id: user.id, email: user.email, emailVerified: user.verified_at !== null });
 
-const appUrl = (env: Env) => env.APP_URL.replace(/\/$/, "");
-
 /**
  * A new single-use link by email. A new reset link ends the earlier ones. Confirmation links stay, each with the password
  * of its own sign-up, so that somebody else's sign-up cannot take the owner's link away.
@@ -57,18 +56,7 @@ async function sendLink(env: Env, user: { id: string; email: string }, kind: "ve
   if (env.TEST_HOOKS === "1") {
     await env.DB.prepare("INSERT INTO test_outbox (email, kind, token) VALUES (?1, ?2, ?3)").bind(user.email, kind, token).run();
   }
-  // After `#`, which browsers do not send, so the token is in no server's log.
-  const link = `${appUrl(env)}/${kind}#token=${token}`;
-  const mail =
-    kind === "verify"
-      ? {
-          subject: "Confirm your email for Clipkit",
-          text: `Open this link and type the password you chose, to confirm your email address. It works for 24 hours.\n\n${link}\n\nIf you did not make a Clipkit account, ignore this email.`,
-        }
-      : {
-          subject: "Set a new Clipkit password",
-          text: `Open this link to choose a new password. It works for 30 minutes.\n\n${link}\n\nIf you did not ask for this, ignore this email: your password stays as it is.`,
-        };
+  const mail = (kind === "verify" ? verifyEmail : resetEmail)(env.APP_URL, token);
   await sendMail(env, { to: user.email, key: `${kind}-${hash.slice(0, 32)}`, ...mail });
 }
 
@@ -124,12 +112,7 @@ async function signupAgain(env: Env, email: string, passwordHash: string): Promi
   if (!user) return;
   // Not confirmed yet: one more link, which goes with the password typed this time.
   if (!user.verified_at) return sendLink(env, user, "verify", passwordHash);
-  await sendMail(env, {
-    to: email,
-    subject: "You already have a Clipkit account",
-    text: `Somebody, probably you, tried to sign up with this address. You already have an account.\n\nSign in: ${appUrl(env)}/signin\nForgot your password: ${appUrl(env)}/forgot`,
-    key: `again-${randomHex(16)}`,
-  });
+  await sendMail(env, { to: email, key: `again-${randomHex(16)}`, ...alreadyHaveAccountEmail(env.APP_URL) });
 }
 
 const badLink = () => new Problem(400, "bad_token", "That link is old or already used.", "Ask for a new one.");
@@ -295,5 +278,7 @@ export async function deleteMe(context: Context): Promise<Response> {
     throw new Problem(403, "password_needed", "Confirm it is you first.", "Sign out, sign in again, and delete the account within 10 minutes.");
   }
   await deleteAccount(env, user.id);
+  const goodbye = { to: user.email, key: `deleted-${user.id}`, ...accountDeletedEmail(env.APP_URL) };
+  context.ctx.waitUntil(sendMail(env, goodbye).catch(logged("account deleted email")));
   return json({ ok: true }, 200, { "set-cookie": clearedCookie() });
 }

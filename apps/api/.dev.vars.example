@@ -4,6 +4,7 @@ APP_URL=http://localhost:5173
 R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key
 MODAL_START_URL=http://127.0.0.1:8799/start_job
+MODAL_PROBE_URL=http://127.0.0.1:8799/probe
 MODAL_START_TOKEN=local-modal-start-token-000000000000
 ENGINE_EVENTS_SECRET=local-engine-events-secret-000000000
 SIGNUP_HASH_SECRET=local-signup-hash-secret-000000000000

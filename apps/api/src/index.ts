@@ -1,4 +1,5 @@
 import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
+import { metrics } from "./admin";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
@@ -32,6 +33,7 @@ export const router = new Router()
   .on("GET", "/api/jobs/:id", getJob)
   .on("DELETE", "/api/jobs/:id", cancelJob)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
+  .on("GET", "/api/admin/metrics", metrics)
   .on("GET", "/__test/outbox", outbox)
   .on("POST", "/__test/credits", setCredits);
 

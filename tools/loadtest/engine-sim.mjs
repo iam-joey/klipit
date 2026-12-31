@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// A pretend Modal: takes `start_job`, spends about as long as the real steps would, and posts signed events back.
+// A pretend Modal: takes `start_job`, spends about as long as the real steps would, and posts signed events back. Its
+// `probe` says every video runs an hour, after a moment.
 // Every step needs one of a limited number of containers, so that waiting shows up the way it would.
 // No AI, no speech service, no video work, nothing leaves the machine.
 //
-//   ENGINE_EVENTS_SECRET=... node engine-sim.mjs            (listens on 8799; MODAL_START_URL=http://127.0.0.1:8799/start_job)
+//   ENGINE_EVENTS_SECRET=... node engine-sim.mjs            (listens on 8799; MODAL_START_URL=http://127.0.0.1:8799/start_job
+//                                                            and MODAL_PROBE_URL=http://127.0.0.1:8799/probe)
 //
 // With SIM_S3_ENDPOINT (and the local bucket's made-up keys) it also writes small clip and thumbnail files, so that the
 // download links work against `wrangler dev`.
@@ -13,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 /** Seconds per step on one small machine, for about an hour of podcast. Guesses until the real engine is measured. */
-export const STEP_SECONDS = { coldStart: 5, fetch: 20, transcript: 30, pick: 45, render: 60, finish: 3 };
+export const STEP_SECONDS = { coldStart: 5, probe: 3, fetch: 20, transcript: 30, pick: 45, render: 60, finish: 3 };
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const mac = (key, text) => createHmac('sha256', key).update(text).digest();
@@ -145,8 +147,10 @@ export async function startEngine({
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(value));
       };
-      if (request.method !== 'POST' || request.url !== '/start_job') return answer(404, {});
+      if (request.method !== 'POST' || (request.url !== '/start_job' && request.url !== '/probe')) return answer(404, {});
       if (token && request.headers.authorization !== `Bearer ${token}`) return answer(401, {});
+      // Not one of the job machines: a probe is small and quick.
+      if (request.url === '/probe') return void sleep(STEP_SECONDS.probe * timeScale * 1000).then(() => answer(200, { durationSeconds: 3600, title: 'A simulated video', width: 1920, height: 1080 }));
       let job;
       try {
         job = JSON.parse(body);

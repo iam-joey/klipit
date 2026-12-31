@@ -26,7 +26,7 @@ test("sign up, verify, paste a link, see the price, wait, preview and download",
   await signIn(page, email);
 
   await page.getByLabel("YouTube link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-  await expect(page.getByText(/^(about )?\d+ credits$/).first()).toBeVisible();
+  await expect(page.getByText(/^\d+ credits$/).first()).toBeVisible();
   await expect(page.getByText(/ready in/)).toBeVisible();
   await shot(page, "price");
   await page.getByRole("button", { name: "Make clips" }).click();
@@ -93,7 +93,7 @@ test("a video file from the computer becomes clips", async ({ page }, info) => {
   writeFileSync(info.outputPath("talk.mp4"), video);
   await page.getByLabel("Video file").setInputFiles(info.outputPath("talk.mp4"));
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/^(about )?\d+ credits$/).first()).toBeVisible();
+  await expect(page.getByText(/^\d+ credits$/).first()).toBeVisible();
   await page.getByRole("button", { name: "Make clips" }).click();
   await expect(page.getByRole("heading", { name: "talk.mp4" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download" }).first()).toBeVisible({ timeout: 90_000 });

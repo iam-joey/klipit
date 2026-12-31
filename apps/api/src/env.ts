@@ -15,6 +15,8 @@ export interface Env {
   /** "log": emails are written to the log instead of sent. Local development only. */
   MAIL_MODE?: string;
   MODAL_START_URL: string;
+  /** The engine's `probe`; it takes the same token as `start_job`. Without it no link is priced. */
+  MODAL_PROBE_URL?: string;
   R2_BUCKET_NAME: string;
   R2_S3_ENDPOINT: string;
   RESEND_API_URL?: string;
