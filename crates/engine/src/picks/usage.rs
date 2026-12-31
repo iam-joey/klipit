@@ -203,7 +203,7 @@ impl Meter {
 }
 
 /// Whether requests to the provider called `id` are paid for by the request.
-fn paid(id: &str) -> bool {
+pub(crate) fn paid(id: &str) -> bool {
     // The test model (`CLIPKIT_FAKE_PICKER`) costs nothing: a question it refuses is not money that may have been billed.
     let test_model = id == model::fake::ID && model::fake::enabled();
     !test_model && id != model::claude::ID && id != model::codex::ID && id != model::heuristic::ID && (budget::ceiling().is_some() || model::keyed(id).is_some())
@@ -265,7 +265,7 @@ impl ModelProvider for Metered<'_> {
         let mut held = None;
         let mut note = None;
         if let Some(ceiling) = budget::ceiling() {
-            let worst = budget::worst(asked.as_deref(), input);
+            let worst = budget::worst(asked.as_deref(), input, options.most_tokens);
             let stopped = || options.stop.as_ref().is_some_and(|stop| stop.flag().load(Ordering::SeqCst));
             let hold = self.meter.account().hold(worst.cost_usd.unwrap_or_default(), ceiling, budget::PATIENCE, &stopped).map_err(|refusal| match refusal {
                 budget::Refusal::Stopped => Problem::cancelled(),
