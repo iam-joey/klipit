@@ -8,6 +8,7 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
+  html: string;
 }
 
 export interface Started {
@@ -15,17 +16,27 @@ export interface Started {
   body: { jobId: string; userId: string; source: unknown; options: unknown; r2Prefix: string; callbackUrl: string };
 }
 
+/** What the fake `probe` says unless a test says otherwise: half an hour. */
+export const VIDEO = { durationSeconds: 1800, title: "A long talk", width: 1920, height: 1080 };
+
 /** Every outside service, faked. Nothing in the tests leaves the machine. */
 export const outside = {
   mails: [] as Mail[],
   started: [] as Started[],
   modalStatus: 200,
   turnstileOk: true,
+  /** Every call to `probe`, and what it answers. */
+  probed: [] as { authorization: string | null; body: unknown }[],
+  probeStatus: 200,
+  probeAnswer: { ...VIDEO } as object,
   reset() {
     this.mails.length = 0;
     this.started.length = 0;
     this.modalStatus = 200;
     this.turnstileOk = true;
+    this.probed.length = 0;
+    this.probeStatus = 200;
+    this.probeAnswer = { ...VIDEO };
   },
 };
 
@@ -35,9 +46,13 @@ export function fakeOutside(): void {
     const url = new URL(request.url);
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
     if (url.host === "resend.test") {
-      const mail = (await request.json()) as { to: string[]; subject: string; text: string };
-      outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text });
+      const mail = (await request.json()) as { to: string[] } & Omit<Mail, "to">;
+      outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text, html: mail.html });
       return Response.json({ id: "mail" });
+    }
+    if (url.host === "modal.test" && url.pathname === "/probe") {
+      outside.probed.push({ authorization: request.headers.get("authorization"), body: await request.json() });
+      return Response.json(outside.probeAnswer, { status: outside.probeStatus });
     }
     if (url.host === "modal.test") {
       outside.started.push({ authorization: request.headers.get("authorization"), body: await request.json() });

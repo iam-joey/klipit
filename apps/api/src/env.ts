@@ -15,6 +15,8 @@ export interface Env {
   /** "log": emails are written to the log instead of sent. Local development only. */
   MAIL_MODE?: string;
   MODAL_START_URL: string;
+  /** The engine's `probe`; it takes the same token as `start_job`. Without it no link is priced. */
+  MODAL_PROBE_URL?: string;
   R2_BUCKET_NAME: string;
   R2_S3_ENDPOINT: string;
   RESEND_API_URL?: string;
@@ -47,6 +49,10 @@ export interface Env {
   SIGNUP_HASH_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
+  /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
+  ADMIN_SECRET?: string;
+  /** Comma-separated addresses that may use it; empty: any address with the secret. */
+  ADMIN_ALLOWED_IPS?: string;
 }
 
 function number(text: string | undefined, fallback: number): number {

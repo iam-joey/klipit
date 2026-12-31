@@ -10,7 +10,7 @@ import { account, call, fakeOutside, grant, outside, read, type Account } from "
 beforeAll(fakeOutside);
 beforeEach(async () => {
   outside.reset();
-  await env.DB.batch(["clips", "job_events", "jobs"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  await env.DB.batch(["clips", "job_events", "jobs", "probes"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
 const URL_ONLY = { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" };
@@ -45,6 +45,12 @@ describe("jobs", () => {
       "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ",
       "https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ",
       "https://www.youtube.com/playlist?list=abc",
+      "https://www.youtube.com/live/dQw4w9WgXcQ",
+      "https://www.youtube.com/embed/dQw4w9WgXcQ",
+      "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ",
+      "https://youtu.be/dQw4w9WgXcQ/more",
+      "https://www.youtube.com/redirect?q=http://127.0.0.1/",
       "file:///etc/passwd",
       "--exec=rm",
     ])
@@ -54,7 +60,7 @@ describe("jobs", () => {
   it("estimates, holds the estimate, and starts the engine with the token", async () => {
     const who = await account();
     const estimate = await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }));
-    expect(estimate).toMatchObject({ credits: HELD, etaSeconds: 135, approximate: false });
+    expect(estimate).toEqual({ credits: HELD, etaSeconds: 135 });
 
     const id = await create(who);
     expect(await credits(who)).toMatchObject({ balance: 100, held: HELD });
@@ -64,6 +70,7 @@ describe("jobs", () => {
       jobId: id,
       userId: who.id,
       source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+      videoId: "dQw4w9WgXcQ",
       options: { contentType: "auto", language: "auto", maxClips: 5 },
       // What the 74 credits held pay for: (74 / 300 - 0.02) / 0.45 hours, and a tenth.
       maxSeconds: 1995,
@@ -74,23 +81,6 @@ describe("jobs", () => {
     const second = await call("POST", "/api/jobs", LINK, { cookie: who.cookie });
     expect(second.status).toBe(402);
     expect(await read(second)).toMatchObject({ code: "out_of_credits", balance: 100 - HELD, needed: HELD });
-  });
-
-  it("holds as much as the balance covers for a video of unknown length", async () => {
-    const who = await account();
-    const response = await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: who.cookie });
-    expect(response.status).toBe(200);
-    expect(await credits(who)).toMatchObject({ balance: 100, held: 100 });
-    expect(outside.started[0]!.body).toMatchObject({ maxSeconds: 2758 });
-    // With plenty, what the longest video costs: (4 h x 0.45 + 0.02) x 3.
-    const rich = await account();
-    await grant(rich.id, 1000);
-    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: rich.cookie });
-    expect(await credits(rich)).toMatchObject({ held: 546 });
-    // Never past the daily cap.
-    const capped = await account();
-    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: capped.cookie, env: { DAILY_CREDIT_CAP: "80" } });
-    expect(await credits(capped)).toMatchObject({ held: 80 });
   });
 
   it("charges the real cost times the margin once, and gives back the rest", async () => {
@@ -368,7 +358,7 @@ describe("jobs", () => {
     const source = `u/${who.id}/uploads/x/a.mp4`;
     await env.FILES.put(clip, "clip");
     await env.FILES.put(source, "video");
-    await env.DB.prepare("INSERT INTO uploads VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
+    await env.DB.prepare("INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at) VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
       .bind(who.id, source)
       .run();
     await maintain(env);
@@ -388,5 +378,129 @@ describe("jobs", () => {
     expect((await call("DELETE", "/api/me", {}, { cookie: who.cookie })).status).toBe(200);
     expect((await env.FILES.list({ prefix: `u/${who.id}/` })).objects).toEqual([]);
     expect(await read(await send(id, { seq: 2, type: "done" }))).toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("the length of a link", () => {
+  const estimate = (who: Account, source: object = URL_ONLY) => call("POST", "/api/jobs/estimate", { source }, { cookie: who.cookie });
+  const make = (who: Account, source: object = URL_ONLY) => call("POST", "/api/jobs", { source }, { cookie: who.cookie });
+
+  it("is asked of the engine, with the token, and the browser's word is not taken", async () => {
+    const who = await account();
+    const response = await estimate(who, { ...URL_ONLY, durationSeconds: 5 });
+    expect(await read(response)).toMatchObject({ credits: HELD });
+    expect(outside.probed).toEqual([
+      { authorization: `Bearer ${env.MODAL_START_TOKEN}`, body: { source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" } } },
+    ]);
+  });
+
+  it("is all that is held, so a short video leaves the rest of a small balance free", async () => {
+    const who = await account();
+    outside.probeAnswer = { durationSeconds: 120 };
+    for (let at = 0; at < 2; at++) expect((await make(who)).status).toBe(200);
+    // (2 / 60 x 0.45 + 0.02) x 300 = 10.5 cents, so 11.
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 22 });
+  });
+
+  it("says how many credits are needed before anything is started", async () => {
+    const who = await account();
+    outside.probeAnswer = { durationSeconds: 3600 };
+    // (0.45 + 0.02) x 300 = 141. The price is shown all the same.
+    expect(await read(await estimate(who))).toMatchObject({ credits: 141 });
+    const refused = await make(who);
+    expect(refused.status).toBe(402);
+    expect(await read(refused)).toMatchObject({ code: "out_of_credits", needed: 141, balance: 100, fix: "This video needs about 141 credits; you have 100." });
+    expect(outside.started).toEqual([]);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+  });
+
+  it("is kept for an hour for everybody, and names the job", async () => {
+    const [who, other] = [await account(), await account()];
+    await estimate(who);
+    await make(who, { type: "youtube", url: "https://m.youtube.com/shorts/dQw4w9WgXcQ" });
+    const id = (await read(await make(other))).jobId;
+    expect(outside.probed).toHaveLength(1);
+    expect(await job(other, id)).toMatchObject({ title: "A long talk" });
+    // Both engines' starts name the same folder of the shared cache, and each their own folder for what is theirs.
+    const [first, second] = outside.started.map((started) => started.body as typeof started.body & { videoId: string });
+    expect([first!.videoId, second!.videoId]).toEqual(["dQw4w9WgXcQ", "dQw4w9WgXcQ"]);
+    expect(first!.r2Prefix.startsWith(`u/${who.id}/`)).toBe(true);
+    expect(second!.r2Prefix.startsWith(`u/${other.id}/`)).toBe(true);
+
+    await env.DB.prepare("UPDATE probes SET at = at - 3601").run();
+    await estimate(who);
+    expect(outside.probed).toHaveLength(2);
+    await env.DB.prepare("UPDATE probes SET at = at - 3601").run();
+    await maintain(env);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM probes").first()).toEqual({ n: 0 });
+  });
+
+  it("refuses a video that cannot be had, in our words, and keeps no answer", async () => {
+    const who = await account();
+    outside.probeStatus = 422;
+    outside.probeAnswer = { code: "private", message: "raw engine text /tmp/x" };
+    for (const response of [await estimate(who), await make(who)]) {
+      expect(response.status).toBe(422);
+      expect(await read(response)).toMatchObject({ code: "private", message: "That video is private.", fix: "Upload the file instead." });
+    }
+    outside.probeAnswer = { code: "constructor" };
+    expect(await read(await estimate(who))).toMatchObject({ code: "job_failed" });
+    expect(outside.probed).toHaveLength(3);
+    expect(outside.started).toEqual([]);
+    expect(await credits(who)).toMatchObject({ held: 0 });
+  });
+
+  it("says the service is down when the probe does not answer properly, and holds nothing", async () => {
+    const who = await account();
+    const answers: [number, object][] = [
+      [500, {}],
+      [401, {}],
+      [200, {}],
+      [200, { durationSeconds: 0 }],
+      [200, { durationSeconds: "600" }],
+      [200, { durationSeconds: 600, title: "x".repeat(70_000) }],
+    ];
+    for (const [status, answer] of answers) {
+      outside.probeStatus = status;
+      outside.probeAnswer = answer;
+      const response = await make(who);
+      expect(response.status).toBe(503);
+      expect(await read(response)).toMatchObject({ code: "service_down" });
+    }
+    const unset = await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: who.cookie, env: { MODAL_PROBE_URL: undefined } });
+    expect(unset.status).toBe(503);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+  });
+
+  it("refuses a video longer than four hours", async () => {
+    const who = await account();
+    await grant(who.id, 1000);
+    outside.probeAnswer = { durationSeconds: 4 * 3600 + 1 };
+    const response = await make(who);
+    expect(response.status).toBe(400);
+    expect(await read(response)).toMatchObject({ code: "bad_input" });
+    expect(outside.started).toEqual([]);
+  });
+
+  it("cleans the title, and shows the link when there is none", async () => {
+    const who = await account();
+    outside.probeAnswer = { durationSeconds: 60, title: " a\u202eb\nc " };
+    const first = (await read(await make(who))).jobId;
+    expect((await job(who, first)).title).toBe("a b c");
+    outside.probeAnswer = { durationSeconds: 60 };
+    const second = (await read(await make(who, { type: "youtube", url: "https://youtu.be/aaaaaaaaaaa" }))).jobId;
+    expect((await job(who, second)).title).toBe("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+  });
+
+  it("is asked only so often by one person, and not at all for a link that is refused", async () => {
+    const who = await account();
+    expect((await estimate(who, { type: "youtube", url: "http://169.254.169.254/" })).status).toBe(400);
+    expect(outside.probed).toEqual([]);
+    const link = (n: number) => ({ type: "youtube", url: `https://youtu.be/${String(n).padStart(11, "v")}` });
+    for (let n = 0; n < 30; n++) expect((await estimate(who, link(n))).status).toBe(200);
+    expect((await estimate(who, link(30))).status).toBe(429);
+    // What is kept costs nothing to ask again.
+    expect((await estimate(who, link(0))).status).toBe(200);
+    expect(outside.probed).toHaveLength(30);
   });
 });

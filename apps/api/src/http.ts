@@ -80,7 +80,7 @@ export class Router {
 export const MAX_JSON_BYTES = 64 * 1024;
 
 /** The body, read piece by piece and given up as soon as it is too big, whatever length it claims to have. */
-export async function readBody(request: Request, max = MAX_JSON_BYTES): Promise<Uint8Array> {
+export async function readBody(request: Pick<Request, "headers" | "body">, max = MAX_JSON_BYTES): Promise<Uint8Array> {
   const tooBig = new Problem(413, "bad_input", "That is too much to send.");
   if (Number(request.headers.get("content-length") ?? 0) > max) throw tooBig;
   const chunks: Uint8Array[] = [];

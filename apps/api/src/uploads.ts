@@ -2,7 +2,9 @@
 // and checks what arrived before a job may use it.
 import { randomHex } from "./crypto";
 import { limits, now, type Env } from "./env";
+import { failureProblem } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
+import { uploadSeconds } from "./probe";
 import { attempt } from "./ratelimit";
 import { requireUser } from "./session";
 import { partUrl } from "./storage";
@@ -150,6 +152,17 @@ export async function completeUpload(context: Context): Promise<Response> {
     throw badInput(video ? "The file that arrived is not the one announced." : "That file is not a video.", "Choose an MP4, MOV, WebM or MKV file.");
   }
   await env.DB.prepare("UPDATE uploads SET status = 'complete' WHERE id = ?1").bind(upload.id).run();
+  // Its length is asked for now, so that the price is ready. When the engine cannot say yet, the price asks again.
+  try {
+    await uploadSeconds(env, user.id, { ...upload, duration_seconds: null });
+  } catch (error) {
+    if (!(error instanceof Problem)) throw error;
+    // The engine cannot use the file (unreadable, or without sound): it is thrown away, like one that is not a video.
+    if (["bad_file", "not_a_video", "no_speech"].includes(error.code)) {
+      await removeUpload(env, { ...upload, status: "complete" });
+      throw failureProblem(400, error.code);
+    }
+  }
   return done();
 }
 

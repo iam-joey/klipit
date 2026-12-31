@@ -9,8 +9,7 @@ export interface Me {
 
 export type JobSource =
   | { type: "youtube"; url: string }
-  /** `durationSeconds`, when the browser can read it, makes the price right; without it the API guesses from the file's size. */
-  | { type: "upload"; key: string; durationSeconds?: number };
+  | { type: "upload"; key: string };
 
 export interface JobOptions {
   contentType: "auto";
@@ -26,8 +25,6 @@ export interface JobRequest {
 export interface Estimate {
   credits: number;
   etaSeconds: number;
-  /** The video's length is a guess. */
-  approximate: boolean;
 }
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "canceled";
@@ -260,7 +257,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     abortUpload: (uploadId) => nothing(request("DELETE", `/api/uploads/${id(uploadId)}`)),
     async estimate(job) {
       const body = await request("POST", "/api/jobs/estimate", job);
-      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0, approximate: body.approximate === true };
+      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0 };
     },
     async createJob(job) {
       const body = await request("POST", "/api/jobs", job);
