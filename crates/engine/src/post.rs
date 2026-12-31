@@ -348,6 +348,7 @@ pub fn fill(
         }
     }
     meter.save(folder)?;
+    crate::costs::record(folder);
     match failure {
         Some(error) if made == 0 => Err(error),
         Some(error) => {

@@ -790,6 +790,7 @@ pub fn pick_by(
     );
     // Every request counts, also those of a run that did not finish.
     let logged = meter.save(folder);
+    crate::costs::record(folder);
     let (file, picks) = result?;
     logged?;
     let (calls, model_seconds) = meter.this_run();

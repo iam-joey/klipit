@@ -375,6 +375,7 @@ fn note_usage(folder: &Path, model: &dyn SpeechModel) {
     if let Err(error) = usage::add(folder, used) {
         tracing::warn!("what the speech service was billed for was not saved: {error:#}");
     }
+    crate::costs::record(folder);
 }
 
 /// Whether the speech has Hindi in it, Hinglish or Hindi among English: a few short stretches are listened to, by a model

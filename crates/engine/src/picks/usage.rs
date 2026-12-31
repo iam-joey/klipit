@@ -72,6 +72,21 @@ pub fn saved(folder: &Path) -> Log {
     paths::read_json(&folder.join(USAGE_FILE)).unwrap_or_default()
 }
 
+/// Adds the requests of another log to the video's saved one.
+pub fn add(folder: &Path, more: &Log) -> Result<()> {
+    if more.calls.is_empty() && more.cached == 0 {
+        return Ok(());
+    }
+    let mut log = saved(folder);
+    log.calls.extend(more.calls.iter().cloned());
+    log.cached += more.cached;
+    paths::write_atomic(&folder.join(USAGE_FILE), &serde_json::to_string_pretty(&log)?)
+}
+
+pub fn remove(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(USAGE_FILE));
+}
+
 /// Collects the requests of one run, from every thread, and adds them to the saved log.
 #[derive(Default)]
 pub struct Meter {
@@ -113,18 +128,8 @@ impl Meter {
 
     /// Adds this run's requests to the video's saved log.
     pub fn save(&self, folder: &Path) -> Result<()> {
-        let calls = self.calls.lock().unwrap();
-        let cached = self.cached.load(Ordering::SeqCst);
-        if calls.is_empty() && cached == 0 {
-            return Ok(());
-        }
-        let mut log = saved(folder);
-        log.calls.extend(calls.iter().cloned());
-        log.cached += cached;
-        paths::write_atomic(
-            &folder.join(USAGE_FILE),
-            &serde_json::to_string_pretty(&log)?,
-        )
+        let log = Log { calls: self.calls.lock().unwrap().clone(), cached: self.cached.load(Ordering::SeqCst) };
+        add(folder, &log)
     }
 }
 
