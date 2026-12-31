@@ -139,3 +139,87 @@ fn l1_a_language_outside_the_short_list_is_still_given_as_its_code() {
     let _ = std::fs::remove_dir_all(&folder);
     assert_eq!(heard.unwrap().language, "sv", "the name is sent back to the service as `language` when a piece is heard again, which it refuses");
 }
+
+// ---- Re-check of 67b32b0 ----
+
+/// A model that holds each request until the test lets it go; the question's length says which it is.
+struct Held {
+    first: usize,
+    entered: AtomicUsize,
+    release: [std::sync::atomic::AtomicBool; 2],
+}
+
+impl ModelProvider for Held {
+    fn id(&self) -> &str {
+        "held"
+    }
+    fn label(&self) -> &str {
+        "Held"
+    }
+    fn status(&self) -> ProviderStatus {
+        ProviderStatus { id: "held".into(), label: "Held".into(), installed: true, signed_in: true, path: None, version: None, plan: None, problem: None }
+    }
+    fn ask_json(&self, prompt: &str, _: &Value, _: &AskOptions) -> anyhow::Result<Value> {
+        let at = usize::from(prompt.len() != self.first);
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        while !self.release[at].load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        prices::report_usage(Usage { cost_usd: Some(1.5), ..Usage::default() });
+        Ok(json!({}))
+    }
+}
+
+/// Money set aside is added and taken away as fractions, which do not come back to exactly nothing: with these two sizes
+/// about 0.0000000000000002 dollars stay "on the way" for ever, and a request that does not fit then waits for it.
+#[test]
+fn m2_a_job_near_its_ceiling_does_not_wait_for_requests_that_are_over() {
+    use clipkit_engine::export::Cancel;
+
+    let _alone = alone();
+    std::env::set_var("CLIPKIT_JOB_MAX_USD", "4.0");
+    // A question of this many letters is counted as `tokens` tokens: three letters each, with the guard and the "{}".
+    let sized = |tokens: usize| "x".repeat(3 * tokens - clipkit_engine::model::untrusted::GUARD.len() - 2);
+    let (first, second) = (sized(150), sized(152));
+    let meter = Meter::default();
+    let model = Held { first: first.len(), entered: AtomicUsize::new(0), release: Default::default() };
+    let ask = |prompt: &str, options: &AskOptions| meter.step(&model, "step").ask_json(prompt, &json!({}), options).is_ok();
+    std::thread::scope(|scope| {
+        let one = scope.spawn(|| ask(&first, &AskOptions::default()));
+        while model.entered.load(Ordering::SeqCst) < 1 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let two = scope.spawn(|| ask(&second, &AskOptions::default()));
+        while model.entered.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        model.release[0].store(true, Ordering::SeqCst);
+        one.join().unwrap();
+        model.release[1].store(true, Ordering::SeqCst);
+        two.join().unwrap();
+    });
+    // $3 of $4 is spent and nothing is on the way: the next request is sent or refused, at once.
+    let stop = Cancel::default();
+    let options = AskOptions { stop: Some(stop.clone()), ..AskOptions::default() };
+    let (answered, answer) = std::sync::mpsc::channel();
+    let waited = std::thread::scope(|scope| {
+        scope.spawn(|| answered.send(ask(&first, &options)));
+        let waited = answer.recv_timeout(Duration::from_secs(5)).is_err();
+        stop.cancel();
+        waited
+    });
+    std::env::remove_var("CLIPKIT_JOB_MAX_USD");
+    assert!(!waited, "with nothing on the way, the request waited until the job was stopped");
+}
+
+#[test]
+fn l7_a_ceiling_that_is_not_a_number_still_limits_a_job_on_a_server() {
+    let _alone = alone();
+    std::env::set_var("CLIPKIT_ANSWER_SCOPE", "review");
+    std::env::set_var("CLIPKIT_JOB_MAX_USD", "NaN");
+    let (meter, model) = (Meter::default(), Dear { usd: 2.0, sent: AtomicUsize::new(0) });
+    let asked: Vec<bool> = (0..4).map(|_| ask(&meter, &model)).collect();
+    std::env::remove_var("CLIPKIT_JOB_MAX_USD");
+    std::env::remove_var("CLIPKIT_ANSWER_SCOPE");
+    assert_eq!(asked, [true, true, false, false], "with the server's $3 ceiling, the third request is one too many");
+}
