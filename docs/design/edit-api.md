@@ -49,7 +49,9 @@ interface ApiError {        // every answer that is not 2xx
 - `rev` is the rev the change was made on. `If-Match: "<rev>"` may be sent too, and then wins over the body.
 - After a `409 stale_edit`, `GET` the edit again and make the change on what comes back.
 - Send one change at a time: wait for the answer before the next (each needs the newest `rev`).
-- Something new done after an undo forgets what could be redone. History keeps the newest 200 steps (less when they are big).
+- Something new done after an undo forgets what could be redone. History keeps the newest 200 steps (less when they pass 1 MB).
+- One account may keep 200 edits and 50 MB of them (documents and histories). Over that, `413 edits_full`: offer to delete
+  edits. An undo that does not grow the document still works.
 
 ## Errors
 
@@ -67,9 +69,11 @@ interface ApiError {        // every answer that is not 2xx
 | 410 `clip_gone` | create, render: the clip's files are not there | |
 | 410 `source_gone` | render: the upload was removed (7 days) | |
 | 413 `bad_edit` / `bad_input` | the document would pass 1 MB / the body is too big | |
+| 413 `edits_full` | create, patch, undo, redo: the account's room for edits is used up | |
 | 422 `cannot_edit` | create: this clip cannot be made into a document | |
 | 422 `unsupported` | render: the export cannot draw some of it yet | `unsupported: string[]`, for example `"texts.t1"` |
-| 429 `busy` | rate limits (header `retry-after: 300`), 200 edits kept, 5 renders waiting | |
+| 422 `too_spread` | render: the kept parts lie over 15 minutes apart in the source | |
+| 429 `busy` | rate limits (header `retry-after: 300`; renders asked for: 120 an hour), 200 edits kept, 5 renders waiting | |
 | 503 `not_yet` | render is not switched on (`EDIT_RENDERS`), which is so until the engine can | |
 | 503 `busy` / `service_down` | render: no new jobs right now | |
 

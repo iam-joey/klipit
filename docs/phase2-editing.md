@@ -6,8 +6,9 @@ only Export renders it on the server. One document per finished clip.
 ## Stored (D1, migration `0010_edits.sql`)
 
 - `edits (id, user_id, job_id, clip, rev, doc_json, mark, ...)`, one for each `(job_id, clip)`.
-- `edit_steps (edit_id, seq, by: person|ai, label, patch_json, inverse_json, undone)`: 200 steps and 4 MB of patches at
-  most, the oldest go first.
+- `edit_steps (edit_id, seq, by: person|ai, label, patch_json, inverse_json, undone)`: 200 steps and 1 MB of patches at
+  most, the oldest go first (the newest always stays).
+- One account: 200 edits, and 50 MB of documents and histories together, checked inside the statement that writes.
 - Both go with the job's files (30 days) and with the account, and are in the data export.
 
 ## API
@@ -17,11 +18,14 @@ patch with the rev it was made on, undo, redo, render (503 while `EDIT_RENDERS` 
 that leaves something out). The document is made from the clip file and from what was measured of the video
 (`video.json`), never from anything the browser says, and every change goes through `packages/editdoc`'s validator.
 
-- Limits: document 1 MB, patch 256 KB, 200 edits a person, 60 new edits and 1200 writes an hour, 30 renders an hour and 100
-  a day. A render also meets every limit of a job (pause, cost caps, owed credits, 5 waiting, 2 running, fair share).
-- Credits of a render: (0.02 USD + 0.02 USD a minute of finished video) × margin is held at once; what is charged is the
-  cost the engine reports × margin, when the clip is delivered, as for any job. The estimate is a placeholder until real
-  renders are measured.
+- Limits: document 1 MB, patch 256 KB, 60 new edits and 1200 writes an hour; asking for a render 120 an hour (refused
+  ones included), renders 30 an hour and 100 a day. A render also meets every limit of a job (pause, cost caps, owed
+  credits, 5 waiting, 2 running, fair share).
+- The engine fetches one stretch of the source, from the first kept moment to the last, so the API refuses to render an
+  edit whose stretch is over 15 minutes (422 `too_spread`).
+- Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
+  and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
+  the cost the engine reports × margin, when the clip is delivered, as for any job.
 
 ## Engine: render an edit (to build; `EDIT_RENDERS` stays `false` until it is deployed)
 
@@ -44,7 +48,8 @@ that leaves something out). The document is made from the clip file and from wha
     `title.mode`, `ending`, `size` and `cuts`, which are the edit's.
   - Set `planned_for` (this version, the look of the merged recipe) so the person's framing is not planned over; only parts
     whose layout is `auto` are the engine's to choose.
-  - Fetch only the needed stretch, as now. `kept` may not be in source order.
+  - Fetch only the needed stretch, as now, and report the proxy's bytes in `usage`. `kept` may not be in source order; the
+    stretch from its first moment to its last is at most 15 minutes (fail otherwise).
   - Output is clip 1: events `step_started`/`step_done` `render`, `clip_ready {n: 1, title, seconds}`, `done`, with `usage`.
     `failed` releases the hold.
 

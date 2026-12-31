@@ -14,7 +14,8 @@ CREATE TABLE edits (
   updated_at INTEGER NOT NULL,
   UNIQUE (job_id, clip)
 );
-CREATE INDEX edits_user ON edits(user_id);
+-- What one account keeps is summed on every write (edits.ts): in bytes, and read from these indexes alone.
+CREATE INDEX edits_size ON edits (user_id, length(CAST(doc_json AS BLOB)));
 
 CREATE TABLE edit_steps (
   edit_id TEXT NOT NULL REFERENCES edits(id),
@@ -28,4 +29,4 @@ CREATE TABLE edit_steps (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (edit_id, seq)
 );
-CREATE INDEX edit_steps_user ON edit_steps(user_id);
+CREATE INDEX edit_steps_size ON edit_steps (user_id, length(CAST(patch_json AS BLOB)) + length(CAST(inverse_json AS BLOB)));

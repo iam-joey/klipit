@@ -21,9 +21,13 @@ import { requireUser } from "./session";
 /** Far above a clip of ten minutes; a row of D1 holds 2 MB. */
 const MOST_DOC_BYTES = 1_000_000;
 const MOST_PATCH_BYTES = 256 * 1024;
-/** The most the steps of one edit's history may hold together; the oldest go first. */
-const MOST_HISTORY_BYTES = 4_000_000;
+/** The most the steps of one edit's history may hold together; the oldest go first, the newest always stays. */
+const MOST_HISTORY_BYTES = 1_000_000;
 const MOST_EDITS = 200;
+/** The most one account's documents and histories may hold together: the database is everybody's. */
+const MOST_ACCOUNT_BYTES = 50_000_000;
+/** The most of the source one render may need: the engine fetches one stretch, from the first kept moment to the last. */
+const MOST_WINDOW_SECONDS = 15 * 60;
 const MOST_FILE_BYTES = 4_000_000;
 /** A document may play a later moment first (the engine takes parts in any order, within the package's limits). */
 const OPTIONS = { reorder: true };
@@ -38,8 +42,13 @@ interface EditRow {
 
 const tooBig = () => new Problem(413, "bad_edit", "That edit has grown too big.", "Undo some changes.");
 const stale = (rev: number) => new Problem(409, "stale_edit", "This edit was changed somewhere else.", "Load it again.", { rev });
+const full = () => new Problem(413, "edits_full", "Your edits take up all the room there is for them.", "Delete some edits.");
 const badEdit = (errors: unknown) => new Problem(400, "bad_edit", "That change cannot be made.", null, { errors });
 const bytes = (value: string) => new TextEncoder().encode(value).length;
+const STEP_BYTES = "length(CAST(patch_json AS BLOB)) + length(CAST(inverse_json AS BLOB))";
+/** The bytes an account's edits hold, inside the statement that writes more; `user` is the parameter with its id. */
+const usedSql = (user: string) => `((SELECT COALESCE(SUM(length(CAST(doc_json AS BLOB))), 0) FROM edits WHERE user_id = ${user}) +
+  (SELECT COALESCE(SUM(${STEP_BYTES}), 0) FROM edit_steps WHERE user_id = ${user}))`;
 
 /** The signed-in person's own edit, of a job whose files are still there. */
 async function own(context: Context): Promise<{ userId: string; edit: EditRow }> {
@@ -110,23 +119,29 @@ export async function createEdit(context: Context): Promise<Response> {
   if (made) return view(env, made);
 
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
-  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM edits WHERE user_id = ?1").bind(user.id).first<{ n: number }>();
-  if (count!.n >= MOST_EDITS) throw new Problem(429, "busy", "You have edited very many clips.", "Delete some edits.");
   const { clip: file, measured } = await sources(env, user.id, jobId, n);
   const id = randomHex(16);
   const doc = fromClipFile(file, id, measured);
   const written = doc && JSON.stringify(doc);
   if (!written || bytes(written) > MOST_DOC_BYTES) throw new Problem(422, "cannot_edit", "This clip cannot be opened in the editor.");
-  // Two requests at once make one edit; and none for a job whose files were just thrown away.
+  // Two requests at once make one edit; none for a job whose files were just thrown away, and none over the account's
+  // limits, which are looked at here so that requests at once cannot pass them together.
   await env.DB.prepare(
     `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
-     SELECT ?1, ?2, ?3, ?4, 0, ?5, '', ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL ON CONFLICT(job_id, clip) DO NOTHING`,
+     SELECT ?1, ?2, ?3, ?4, 0, ?5, '', ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL
+       AND (SELECT COUNT(*) FROM edits WHERE user_id = ?2) < ${MOST_EDITS} AND ${usedSql("?2")} + ?7 <= ${MOST_ACCOUNT_BYTES}
+     ON CONFLICT(job_id, clip) DO NOTHING`,
   )
-    .bind(id, user.id, jobId, n, written, now())
+    .bind(id, user.id, jobId, n, written, now(), bytes(written))
     .run();
   const edit = await find();
-  if (!edit) throw notFound();
-  return view(env, edit);
+  if (edit) return view(env, edit);
+  const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
+    .bind(user.id)
+    .first<{ n: number; used: number }>();
+  if (held!.n >= MOST_EDITS) throw new Problem(429, "busy", "You have edited very many clips.", "Delete some edits.");
+  if (held!.used + bytes(written) > MOST_ACCOUNT_BYTES) throw full();
+  throw notFound();
 }
 
 /** `GET /api/edits/:id` */
@@ -168,25 +183,26 @@ async function change(context: Context) {
 }
 
 /**
- * Writes the next rev, and with it `history`, whose statements must look for the edit's new mark: all of it or, when
- * somebody else took the rev meanwhile, none of it.
+ * Writes the next rev, and with it `history`, whose statements must look for the edit's new mark: all of it or none of
+ * it, when somebody else took the rev meanwhile or the account has no room for what it would add. `added` is the bytes of
+ * new history.
  */
-async function write(env: Env, edit: EditRow, doc: EditDoc, history: (mark: string) => D1PreparedStatement[]): Promise<Response> {
+async function write(env: Env, userId: string, edit: EditRow, doc: EditDoc, added: number, history: (mark: string) => D1PreparedStatement[]): Promise<Response> {
   const written = JSON.stringify(doc);
   if (bytes(written) > MOST_DOC_BYTES) throw tooBig();
   const mark = randomHex(8);
   const [updated] = await env.DB.batch([
-    env.DB.prepare("UPDATE edits SET doc_json = ?3, rev = ?4, mark = ?5, updated_at = ?6 WHERE id = ?1 AND rev = ?2").bind(
-      edit.id,
-      edit.rev,
-      written,
-      doc.rev,
-      mark,
-      now(),
-    ),
+    env.DB.prepare(
+      `UPDATE edits SET doc_json = ?3, rev = ?4, mark = ?5, updated_at = ?6
+       WHERE id = ?1 AND rev = ?2 AND (?7 <= 0 OR ${usedSql("?8")} + ?7 <= ${MOST_ACCOUNT_BYTES})`,
+    ).bind(edit.id, edit.rev, written, doc.rev, mark, now(), bytes(written) - bytes(edit.doc_json) + added, userId),
     ...history(mark),
   ]);
-  if (!updated!.meta.changes) throw stale(edit.rev + 1);
+  if (!updated!.meta.changes) {
+    const newest = await env.DB.prepare("SELECT rev FROM edits WHERE id = ?1").bind(edit.id).first<{ rev: number }>();
+    if (!newest) throw notFound();
+    throw newest.rev === edit.rev ? full() : stale(newest.rev);
+  }
   return view(env, { ...edit, rev: doc.rev, doc_json: written });
 }
 
@@ -201,9 +217,9 @@ function addStep(env: Env, userId: string, editId: string, mark: string, step: {
     ).bind(editId, mark, userId, step.by, step.label, step.patch, step.inverse, now()),
     env.DB.prepare(
       `DELETE FROM edit_steps WHERE edit_id = ?1 AND seq <= (SELECT MAX(seq) FROM
-         (SELECT seq, SUM(length(patch_json) + length(inverse_json)) OVER (ORDER BY seq DESC) AS size, ROW_NUMBER() OVER (ORDER BY seq DESC) AS nth
+         (SELECT seq, SUM(${STEP_BYTES}) OVER (ORDER BY seq DESC) AS size, ROW_NUMBER() OVER (ORDER BY seq DESC) AS nth
             FROM edit_steps WHERE edit_id = ?1)
-         WHERE size > ${MOST_HISTORY_BYTES} OR nth > ${MOST_STEPS})`,
+         WHERE (size > ${MOST_HISTORY_BYTES} AND nth > 1) OR nth > ${MOST_STEPS})`,
     ).bind(editId),
   ];
 }
@@ -225,11 +241,11 @@ export async function patchEdit(context: Context): Promise<Response> {
   const label = [...text(body.label).replace(/[\p{Cc}\p{Cf}]+/gu, " ")].slice(0, 80).join("").trim();
   // Who made the change is ours to say: the AI's edits are written by the server's own path.
   const step = { by: "person" as const, label, patch: JSON.stringify(body.patch), inverse: JSON.stringify(applied.inverse) };
-  return write(env, edit, applied.doc, (mark) => addStep(env, userId, edit.id, mark, step));
+  return write(env, userId, edit, applied.doc, bytes(step.patch) + bytes(step.inverse), (mark) => addStep(env, userId, edit.id, mark, step));
 }
 
 async function move(context: Context, way: "undo" | "redo"): Promise<Response> {
-  const { edit, doc } = await change(context);
+  const { userId, edit, doc } = await change(context);
   const { env } = context;
   const back = way === "undo";
   const step = await env.DB.prepare(
@@ -242,7 +258,7 @@ async function move(context: Context, way: "undo" | "redo"): Promise<Response> {
   const made = merge(doc as unknown as Record<string, unknown>, JSON.parse(step.patch) as Patch).doc;
   const parsed = parseEditDoc({ ...made, rev: doc.rev + 1 }, OPTIONS);
   if (!parsed.ok) throw badEdit(parsed.errors);
-  return write(env, edit, parsed.doc, (mark) => [
+  return write(env, userId, edit, parsed.doc, 0, (mark) => [
     env.DB.prepare("UPDATE edit_steps SET undone = ?3 WHERE edit_id = ?1 AND seq = ?2 AND EXISTS (SELECT 1 FROM edits WHERE id = ?1 AND mark = ?4)").bind(
       edit.id,
       step.seq,
@@ -273,6 +289,8 @@ export async function renderEdit(context: Context): Promise<Response> {
   const marker = { ...original, edit: { id: edit.id, rev, from: edit.job_id, clip: edit.clip } };
   const already = await sameRender(env, userId, marker);
   if (already) return json({ jobId: already, credits: 0 });
+  // Asking is limited too: a refused render has still read the clip's files and checked the document.
+  await limit(env.DB, `renders:ask:${userId}`, 120, 60 * 60);
 
   await mayStartJob(env, userId);
   if (original.type === "upload") {
@@ -303,8 +321,14 @@ export async function renderEdit(context: Context): Promise<Response> {
   if (lowered.unsupported.length) {
     throw new Problem(422, "unsupported", "Some of this edit cannot be exported yet.", "Undo those changes.", { unsupported: lowered.unsupported.slice(0, 30) });
   }
+  // What has to be fetched goes with where the kept parts lie, not with how long the finished video is.
+  const { kept } = lowered.clip;
+  const window = Math.max(...kept.map((part) => part.end)) - Math.min(...kept.map((part) => part.start));
+  if (window > MOST_WINDOW_SECONDS) {
+    throw new Problem(422, "too_spread", "The parts of this edit lie too far apart in the video to export.", "Keep them within 15 minutes of each other.");
+  }
   const seconds = Math.ceil(layout(parsed.doc, { frames: false }).duration) + 1;
-  const { credits, runSeconds } = renderPrice(env, seconds);
+  const { credits, runSeconds } = renderPrice(env, window, seconds, original.type === "youtube");
   await limit(env.DB, `renders:hour:${userId}`, 30, 60 * 60);
   await limit(env.DB, `renders:day:${userId}`, 100, 24 * 60 * 60);
 

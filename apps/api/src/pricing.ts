@@ -40,27 +40,36 @@ export function proxyGb(seconds: number, maxClips: number): number {
  * video is a link, which alone goes through the proxy; an upload has none.
  */
 function expectedUsd(env: Env, seconds: number, linkClips?: number): number {
+  return usdFor(env, seconds, linkClips === undefined ? 0 : proxyGb(seconds, linkClips));
+}
+
+/** `seconds` of video worked on, and `gb` fetched through the proxy (paid for only where there is one). */
+function usdFor(env: Env, seconds: number, gb: number): number {
   const { youtubeProxy, proxyCostToUser, proxyUsdPerGb } = limits(env);
-  const proxy = youtubeProxy && proxyCostToUser && linkClips !== undefined ? proxyGb(seconds, linkClips) * proxyUsdPerGb : 0;
+  const proxy = youtubeProxy && proxyCostToUser ? gb * proxyUsdPerGb : 0;
   return (seconds / 3600) * USD_AN_HOUR + USD_A_JOB + proxy;
 }
+
+const creditsFor = (env: Env, usd: number) => Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9));
 
 /** What a job is expected to cost, times the margin, and how long it is expected to run. */
 export function price(env: Env, minutes: number, linkClips?: number): { credits: number; runSeconds: number } {
   const usd = expectedUsd(env, minutes * 60, linkClips);
-  return {
-    credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)),
-    runSeconds: Math.min(600, Math.round(60 + minutes * 2.5)),
-  };
+  return { credits: creditsFor(env, usd), runSeconds: Math.min(600, Math.round(60 + minutes * 2.5)) };
 }
 
+/** What the engine fetches either side of a clip's stretch (`SECTION_PADDING`). */
+const PADDING_SECONDS = 10;
+
 /**
- * A render of an edited clip: no speech and no AI, one machine for the clip's stretch of the source and, for a link, its
- * download through the proxy. `seconds` is how long the finished video is.
+ * A render of an edited clip, priced as a job is: the machines for the longer of what is fetched and what is made, and for
+ * a link the proxy. `window` is the stretch of the source from the first kept moment to the last, which the engine fetches
+ * in one piece; `seconds` is how long the finished video is.
  */
-export function renderPrice(env: Env, seconds: number): { credits: number; runSeconds: number } {
-  const usd = 0.02 + (seconds / 60) * 0.02;
-  return { credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)), runSeconds: Math.min(600, Math.round(60 + seconds)) };
+export function renderPrice(env: Env, window: number, seconds: number, link: boolean): { credits: number; runSeconds: number } {
+  const fetched = window + 2 * PADDING_SECONDS;
+  const gb = link ? Math.min(PROXY_GB_MOST, ((fetched * PICTURE_BYTES_A_SECOND + PAGE_BYTES) * PROXY_SAFETY) / 1e9) : 0;
+  return { credits: creditsFor(env, usdFor(env, Math.max(fetched, seconds), gb)), runSeconds: Math.min(600, Math.round(60 + seconds)) };
 }
 
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */

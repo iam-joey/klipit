@@ -225,6 +225,48 @@ describe("an edit", () => {
     expect((await opened(who)).rev).toBe(0);
   });
 
+  it("shares one budget of room with the account's other edits, also between requests at once", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    // Rows that fill the account's 50 MB to within `left` bytes.
+    const fill = async (left: number) => {
+      await env.DB.prepare("DELETE FROM edits WHERE user_id = ?1 AND id <> ?2").bind(who.id, id).run();
+      const used = await count(
+        "SELECT (SELECT SUM(length(CAST(doc_json AS BLOB))) FROM edits WHERE user_id = ?1) + (SELECT COALESCE(SUM(length(CAST(patch_json AS BLOB)) + length(CAST(inverse_json AS BLOB))), 0) FROM edit_steps WHERE user_id = ?1) AS n",
+        who.id,
+      );
+      let room = 50_000_000 - used - left;
+      for (let n = 2; room > 0; n++) {
+        const size = Math.min(room, 1_000_000);
+        room -= size;
+        await env.DB.prepare(
+          "INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 0, substr(hex(zeroblob(500000)), 1, ?5), '', 0, 0)",
+        )
+          .bind(`fill-${who.id}-${n}`, who.id, who.job, n, size)
+          .run();
+      }
+    };
+    expect((await patch(who, id, 0, title("Before"))).status).toBe(200);
+    await fill(100);
+    const refused = await patch(who, id, 1, title("x".repeat(100)));
+    expect(refused.status).toBe(413);
+    expect((await read(refused)).code).toBe("edits_full");
+    expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(1);
+    // What adds nothing still works, and so does making room.
+    expect((await step(who, id, "undo", 1)).status).toBe(200);
+
+    // No new edit either, and two at once cannot both take the last of the room.
+    const second = await made({ type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" }, who);
+    await fill(10);
+    expect((await read(await create(second))).code).toBe("edits_full");
+    const third = await made({ type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" }, who);
+    const size = await count("SELECT length(CAST(doc_json AS BLOB)) AS n FROM edits WHERE id = ?1", id);
+    await fill(Math.floor(size * 1.5));
+    const both = await Promise.all([create(second), create(third)]);
+    expect(both.map((response) => response.status).sort()).toEqual([200, 413]);
+    await env.DB.prepare("DELETE FROM edits WHERE user_id = ?1 AND id LIKE 'fill-%'").bind(who.id).run();
+  });
+
   it("goes with the job's files", async () => {
     const who = await made();
     const { id } = await opened(who);
@@ -313,6 +355,21 @@ describe("rendering an edit", () => {
     expect(poor.status).toBe(402);
     expect(await count("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND kind = 'edit'", who.id)).toBe(0);
     expect((await env.FILES.list({ prefix: `u/${who.id}/` })).objects.filter((object) => object.key.endsWith("edit.json"))).toEqual([]);
+  });
+
+  it("is priced by the stretch that is fetched, with the proxy for a link only", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const proxied = { YOUTUBE_PROXY: "true", PROXY_USD_PER_GB: "4" } as Partial<Env>;
+    const first = (await read(await render(who, id, 0, proxied))).credits;
+    // A second kept stretch 500 s further on: the same short video, but more to fetch.
+    expect((await patch(who, id, 0, { video: { order: ["s1", "s2", "far"], segments: { far: { asset: "main", in: 600, out: 602 } } } })).status).toBe(200);
+    const spread = (await read(await render(who, id, 1, proxied))).credits;
+    expect(spread).toBeGreaterThan(first * 5);
+    await patch(who, id, 1, { video: { segments: { far: { in: 1100, out: 1102 } } } });
+    const tooFar = await render(who, id, 2, proxied);
+    expect(tooFar.status).toBe(422);
+    expect((await read(tooFar)).code).toBe("too_spread");
   });
 
   it("needs the upload the clip came from", async () => {

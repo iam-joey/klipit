@@ -78,11 +78,14 @@ describe("edit API, what a person's edits may take of the database", () => {
         Array.from({ length: 10 }, (_, i) =>
           env.DB.prepare(
             `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 0, printf('%.*c', 1000000, 'a'), '', 0, 0)`,
+             VALUES (?1, ?2, ?3, ?4, 0, replace(hex(zeroblob(500000)), '0', 'a'), '', 0, 0)`,
           ).bind(`big-${who.id}-${n + i}`, who.id, job, n + i),
         ),
       );
     }
+    // (The first fixture used printf, which D1 cuts off at 100,000 characters: 15 MB where 150 were meant.)
+    const held = await env.DB.prepare("SELECT SUM(length(doc_json)) AS n FROM edits WHERE user_id = ?1").bind(who.id).first<{ n: number }>();
+    expect(held!.n).toBeGreaterThan(150_000_000);
     const response = await patch(who, id, 0, { title: { lines: ["One more"], highlight: [] } });
     expect([413, 429]).toContain(response.status);
   });
