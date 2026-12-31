@@ -31,6 +31,7 @@
 //! rewritten from what the viewer saw. Everything is fail-soft (a request that fails leaves the clip as it was) and cached, so that a
 //! second run pays nothing.
 
+use crate::model::untrusted;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -432,6 +433,8 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
         limits.longest,
         if job.hinglish { " The streamer speaks Hindi or Hinglish; the words are written in Roman letters." } else { "" }
     );
+    // What follows is the video's own words, marked off.
+    let said = text.len();
     for subject in subjects {
         let pick = subject.pick;
         let _ = std::fmt::Write::write_fmt(
@@ -485,6 +488,8 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
             let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  E{} = {:.1} s: {}{picture}\n", number + 1, cut.at, cut.say));
         }
     }
+    let clips = text.split_off(said);
+    text.push_str(&untrusted::block(&clips));
     text
 }
 

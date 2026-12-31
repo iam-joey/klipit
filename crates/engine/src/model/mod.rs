@@ -20,6 +20,7 @@ pub mod prices;
 pub mod schema;
 pub mod tiers;
 pub mod turn;
+pub mod untrusted;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -35,7 +35,7 @@ impl Answers {
 
     /// The saved answers of this Clipkit, unless they are switched off.
     pub fn standard() -> Option<Self> {
-        if crate::mode::is_cloud() && scope().is_empty() {
+        if crate::mode::on_a_server() && scope().is_empty() {
             return None;
         }
         match std::env::var(VARIABLE) {

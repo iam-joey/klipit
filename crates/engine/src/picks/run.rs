@@ -114,6 +114,9 @@ pub(super) struct Answers {
     pub(super) scouted: Vec<Scouted>,
     #[serde(default)]
     pub(super) finals: Vec<Final>,
+    /// The windows the strong model was asked about because the cheap one could not answer.
+    #[serde(default)]
+    pub(super) fallbacks: usize,
     ranking: Option<Ranking>,
     /// What the model said about whether the clips end where the thought is finished.
     #[serde(default)]
@@ -130,6 +133,7 @@ impl Answers {
                 windows: Vec::new(),
                 scouted: Vec::new(),
                 finals: Vec::new(),
+                fallbacks: 0,
                 ranking: None,
                 finish: None,
             },

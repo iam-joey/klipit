@@ -179,6 +179,8 @@ pub fn check_prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -
          For each clip, check its title against its lines and signals. If it is true and short, return it unchanged and answer supported true. If it names something the clip does not say or show (an event, a name, a cause, a feeling that is not there), answer supported false. If it is not supported, or it is over 8 words or over 48 characters, write a new title of the clip's main event from the clip's own words, inside that length and not longer than the title you were given, ending with one emoji from this list only: {EMOJI}. Prefer what is heard (quote or paraphrase the line) over what is guessed. No hashtags, no quotation marks around the title. Write it in the language the title you were given is in.{}\n\nFor each clip answer with its id, the title to use, and whether the title you were given was supported (true or false).\n",
         if hinglish { HINGLISH } else { "" }
     );
+    // What follows is the video's own words, marked off.
+    let said = text.len();
     for subject in subjects {
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\nid {}\ntitle: {}\n", subject.id, subject.title));
         if let Some(peak) = subject.peak {
@@ -193,6 +195,8 @@ pub fn check_prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -
         }
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!("signals: {}\n", if subject.seen.is_empty() { "none".to_string() } else { subject.seen.join("; ") }));
     }
+    let clips = text.split_off(said);
+    text.push_str(&crate::model::untrusted::block(&clips));
     text
 }
 

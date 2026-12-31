@@ -20,7 +20,7 @@ use super::run::{a_few_at_a_time, reply_clips, stopped, Answers, Job};
 use super::windows::Window;
 use super::{Basis, Candidate, Category, LengthKind, Progress};
 use crate::model::tiers::{Tier, Tiers};
-use crate::model::{self, AskOptions};
+use crate::model::{self, untrusted, AskOptions};
 use crate::moments;
 use crate::problem::{Code, Problem};
 use crate::speech::Sentence;
@@ -36,6 +36,9 @@ const FEWEST_PROPOSED: usize = 3;
 const PER_REQUEST: usize = 12;
 /// The share of the proposals of a request that may come back as clips.
 const KEPT_SHARE: f64 = 0.8;
+/// The most windows of a video that the strong model is asked about when the cheap one cannot answer: a video's words can be
+/// written to make it fail, and the strong one costs many times more.
+pub(super) const MOST_FALLBACKS: usize = 3;
 /// A window's best proposal is judged by the strong model even when others score higher, if it is at least this good.
 const COVERS: u8 = 5;
 /// The lines shown round a proposal: this many sentences before it...
@@ -112,8 +115,9 @@ fn scout_schema(job: &Job) -> Value {
 
 const FIRST_PASS: &str = "\nThis is a quick first pass: a second reader judges what you find and writes the titles and the rest. So give for each clip only the fields of the reply format: its sentences, category, kind, \"score\" (how good a clip it would make, 0 to 10, strictly), \"why\" (one short line), and whether it is a sponsor read or an intro. Use the other rules of your instructions to choose well.\n";
 
-/// The cheap model's look at one window. When it cannot answer in the shape asked, the strong one is asked instead.
-fn scout(job: &Job, basis: &Basis, plan: &[Window], index: usize, span: f64, tiers: &Tiers) -> Result<Vec<Find>> {
+/// The cheap model's look at one window. When it cannot answer in the shape asked, the strong one is asked instead, as long
+/// as `fallback` says it may be; `None` for a window left unread.
+fn scout(job: &Job, basis: &Basis, plan: &[Window], index: usize, span: f64, tiers: &Tiers, fallback: &dyn Fn() -> bool) -> Result<Option<Vec<Find>>> {
     let window = &plan[index];
     let wanted = prompts::asked_for(&job.settled, window.until - window.from, span);
     let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &wanted, job.chapters) + FIRST_PASS;
@@ -125,10 +129,15 @@ fn scout(job: &Job, basis: &Basis, plan: &[Window], index: usize, span: f64, tie
     };
     match ask(&tiers.cheap) {
         Err(error) if Problem::of(&error).code == Code::BadReply => {
-            tracing::warn!(window = index + 1, "the first-pass model could not answer; the strong one is asked: {error:#}");
-            ask(&tiers.strong)
+            if fallback() {
+                tracing::warn!(window = index + 1, "the first-pass model could not answer; the strong one is asked: {error:#}");
+                ask(&tiers.strong).map(Some)
+            } else {
+                tracing::warn!(window = index + 1, "the first-pass model could not answer, and this part is left out: {error:#}");
+                Ok(None)
+            }
         }
-        found => found,
+        found => found.map(Some),
     }
 }
 
@@ -225,7 +234,7 @@ fn final_prompt(job: &Job, excerpts: &[Excerpt], most: usize) -> String {
         ("must be the length of its kind".to_string(), format!("Say which kind each clip is in \"length_kind\": {}. ", each.join(", ")))
     };
     let mut text = format!(
-        "Video: \"{title}\"{who}.\n\
+        "{video}\
          A first reader went through the whole video quickly and proposed the stretches below as possible clips. You make the final choice. \
          Below are excerpts of the transcript: each has the lines round one or more proposals, after what the first reader said of them. \
          The first reader is often wrong about where a clip should start and end and how good it is, so judge each one yourself from the lines.\n\n\
@@ -236,31 +245,32 @@ fn final_prompt(job: &Job, excerpts: &[Excerpt], most: usize) -> String {
          Each clip runs from the start of its first sentence to the end of its last sentence and {length}. The time on a line is when its sentence starts. Clips outside the range are thrown away.\n\
          Name each clip by sentence numbers (the number at the start of every line). Never write a time. Start on a sentence that makes sense without the one before it. Clips of one kind must not overlap.\n\
          Lines marked >> fall in a stretch that a program found loud or lively. That is only a hint.\n\n{language}",
-        title = job.info.title,
+        video = untrusted::block(&format!("Video: \"{}\"{who}.", job.info.title)),
         wish = settled.instruction.as_ref().map_or(String::new(), |instruction| format!("The person who asked for these clips wants this: \"{instruction}\". Say in \"on_topic\" how well each fits, from 0 to 10; clips on that topic come first. ")),
         language = prompts::language_note(&job.transcript.language),
     );
     if !job.chapters.is_empty() {
         text.push_str("A line \"== Chapter N: ... ==\" marks where a chapter of the video's page begins: a new topic, so a clip stays inside one chapter unless one thought clearly runs across. Never copy a chapter name as a title.\n\n");
     }
-    text.push_str("Transcript:\n");
+    let mut shown = String::from("Transcript:\n");
     for (at, excerpt) in excerpts.iter().enumerate() {
-        text.push_str(&format!("\n== Excerpt {} ==\n", at + 1));
+        shown.push_str(&format!("\n== Excerpt {} ==\n", at + 1));
         for find in &excerpt.proposals {
             let kind = find.length_kind.map_or(String::new(), |kind| format!("{}, ", kind.name()));
             let why: String = find.why.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
-            text.push_str(&format!("Proposed: sentences {} to {} ({kind}{}, scored {}): {why}\n", find.first, find.last, find.category.label(), find.score));
+            shown.push_str(&format!("Proposed: sentences {} to {} ({kind}{}, scored {}): {why}\n", find.first, find.last, find.category.label(), find.score));
         }
         let mut in_chapter = None;
         for number in excerpt.numbers.clone() {
             let now = job.chapters.of_sentence(&job.transcript.sentences[number - 1]);
             if now != in_chapter {
-                text.extend(job.chapters.heading(now));
+                shown.extend(job.chapters.heading(now));
                 in_chapter = now;
             }
-            text.push_str(&moments::line_for_model(job.transcript, job.moments, number));
+            shown.push_str(&moments::line_for_model(job.transcript, job.moments, number));
         }
     }
+    text.push_str(&untrusted::block(&shown));
     text
 }
 
@@ -299,8 +309,16 @@ pub(super) fn drafts(
     a_few_at_a_time(
         &todo,
         SCOUTS_AT_ONCE,
-        |index| scout(job, basis, plan, index, span, tiers),
+        |index| {
+            scout(job, basis, plan, index, span, tiers, &|| {
+                let mut answers = answers.lock().unwrap();
+                let may = answers.fallbacks < MOST_FALLBACKS;
+                answers.fallbacks += usize::from(may);
+                may
+            })
+        },
         |index, finds| {
+            let Some(finds) = finds else { return Ok(()) };
             let mut answers = answers.lock().unwrap();
             answers.scouted.push(Scouted { index, finds });
             answers.save(job.folder)
@@ -314,6 +332,10 @@ pub(super) fn drafts(
 
     let mut scouted = answers.lock().unwrap().scouted.clone();
     scouted.sort_by_key(|found| found.index);
+    // A few parts left out are bearable; most of the video unread is not a find.
+    if (plan.len() - scouted.len()) * 2 > plan.len() {
+        return Err(stopped(job.provider, Problem::bad_reply(job.provider.label(), job.provider.id()).into(), scouted.len(), plan.len()));
+    }
     let proposals = shortlist(job, plan, &scouted);
     let groups = requests(&proposals);
     tracing::info!(found = scouted.iter().map(|found| found.finds.len()).sum::<usize>(), proposed = proposals.len(), requests = groups.len(), "first pass done");

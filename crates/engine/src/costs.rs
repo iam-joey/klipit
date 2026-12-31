@@ -367,6 +367,7 @@ mod tests {
             answered: true,
             model: Some("Sonnet".into()),
             usage,
+            job: None,
         }
     }
 

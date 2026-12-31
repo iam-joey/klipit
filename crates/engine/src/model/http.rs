@@ -125,7 +125,7 @@ fn said(body: &Value) -> Option<String> {
 
 /// What a refusal with `status` and `body` means, for the person (or in the cloud, for whoever is using the operator's key).
 pub fn problem_for(service: &Service, status: u16, body: &Value) -> Problem {
-    problem_in(service, status, body, crate::mode::is_cloud())
+    problem_in(service, status, body, crate::mode::on_a_server())
 }
 
 fn problem_in(service: &Service, status: u16, body: &Value, cloud: bool) -> Problem {

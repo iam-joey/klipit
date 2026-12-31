@@ -18,6 +18,7 @@ pub(crate) mod offline;
 mod prompts;
 mod replay;
 mod run;
+mod budget;
 mod scout;
 pub mod compare;
 #[cfg(test)]
@@ -777,7 +778,7 @@ pub fn pick_by(
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Finished> {
     let started = Instant::now();
-    let meter = usage::Meter::keeping(recipe.answers);
+    let meter = usage::Meter::for_job(folder, recipe.answers);
     let result = pick_with(
         folder,
         info,
