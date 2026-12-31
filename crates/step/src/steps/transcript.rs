@@ -5,22 +5,24 @@ use clipkit_engine::speech::{self, sources};
 use clipkit_engine::intake;
 use serde_json::{json, Value};
 
-use super::fetch::{cache_key, is_that_video};
 use crate::carry;
+use crate::checked;
 use crate::job::Job;
+use crate::media;
 use crate::store::Store;
 use crate::work::Work;
 
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let video = work.video(job, store)?;
     let folder = work.folder(&video, Vec::new())?;
-    // Already there: copied from the shared cache by `fetch`, or made by an earlier try of this step.
+    // Already there: taken from the shared cache, or made by an earlier try of this step.
     if work.bring(job, store, speech::TRANSCRIPT_FILE, &folder)? {
         let transcript = speech::saved(&folder)?;
         return Ok(json!({ "words": transcript.words.len(), "language": transcript.language, "reused": true }));
     }
     let audio = work.audio(job, store, &video, &folder)?;
-    work.time("prepare_audio", || intake::media::speech_copy(&audio, &folder.join(intake::SPEECH_FILE)))?;
+    // Cut at what the job paid for, whatever is in the file: no more than that is sent to the speech service.
+    work.time("prepare_audio", || media::speech_audio(&audio, checked::limit(job), &folder.join(intake::SPEECH_FILE)))?;
     let (_, transcript) = carry::around(job, store, work, &folder, || {
         work.time("speech", || {
             let model = speech::open(sources::default_source()?)?;
@@ -33,13 +35,6 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         store.put(&job.key(speech::TRANSCRIPT_FILE), &file)?;
         if voices.is_file() {
             store.put(&job.key(speech::speakers::SPEAKERS_FILE), &voices)?;
-        }
-        // Shared only when the language was found, not asked for: another user's choice must not become this video's words.
-        if let Some(id) = job.youtube_id().filter(|id| job.language().is_none() && is_that_video(&video.info, id)) {
-            store.put(&cache_key(&id, speech::TRANSCRIPT_FILE), &file)?;
-            if voices.is_file() {
-                store.put(&cache_key(&id, speech::speakers::SPEAKERS_FILE), &voices)?;
-            }
         }
         Ok(())
     })?;

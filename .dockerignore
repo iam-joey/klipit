@@ -9,3 +9,8 @@ site
 prototype
 docker/data
 apps/web/dist-web
+# No key or token file goes into a build.
+**/.env
+**/.env.local
+**/.env.*.local
+**/.dev.vars*

@@ -76,6 +76,12 @@ SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe")
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131
 USD_PER_GIB_SECOND = 0.00000222
+#: What a GB through the YouTube proxy costs (docs/integrations/youtube-fetch.md: $2 to $4 residential).
+USD_PER_PROXY_GB = float(os.environ.get("CLIPKIT_PROXY_USD_PER_GB") or 4.0)
+
+#: What `start_job` and `probe` take at once, and how fast that fills again. 100 people at once must get through.
+STARTS = (200, float(os.environ.get("CLIPKIT_STARTS_PER_MINUTE") or 120))
+PROBES = (200, float(os.environ.get("CLIPKIT_PROBES_PER_MINUTE") or 120))
 
 
 def total_containers() -> int:

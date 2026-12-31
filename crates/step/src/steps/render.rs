@@ -13,6 +13,7 @@ use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, make, picks, speech};
 use serde_json::{json, Value};
 
+use crate::checked;
 use crate::job::{Input, Job, Source};
 use crate::media;
 use crate::store::Store;
@@ -37,13 +38,14 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     }
     let fetched = work.scratch.join("clip.json");
     store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
+    trusted_clip(&fetched, &video)?;
     let clip = clips::load(&fetched)?;
     let file = folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id));
     std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER))?;
     std::fs::copy(&fetched, &file)?;
 
     let window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
-    work.time("download_part", || part(job, store, &video, &folder, window))?;
+    work.time("download_part", || part(job, store, work, &video, &folder, window))?;
 
     let out = work.scratch.join("out");
     let content_type = picks::saved_kind(&folder);
@@ -98,12 +100,28 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     }))
 }
 
+/// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and
+/// where the video came from is what the job says.
+fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
+    let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    let bad = || Problem::new(Code::BadFile, "A clip of this job is not what the picker writes.");
+    if !clip["id"].as_str().is_some_and(checked::plain_name) || clip["video"]["key"].as_str() != Some(video.info.key.as_str()) {
+        return Err(bad().into());
+    }
+    clip["video"]["origin"] = json!(video.info.origin);
+    checked::no_paths(&clip)?;
+    std::fs::write(file, clip.to_string())?;
+    Ok(())
+}
+
 /// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides.
-fn part(job: &Job, store: &Store, video: &Video, folder: &Path, window: (f64, f64)) -> Result<()> {
+fn part(job: &Job, store: &Store, work: &Work, video: &Video, folder: &Path, window: (f64, f64)) -> Result<()> {
     match &job.source {
         // yt-dlp takes only the stretch asked for, and the engine finds where it starts by its sound.
         Source::Youtube { .. } => {
-            intake::fetch_sections(folder, &[window], 1080, &AtomicBool::new(false), &mut |_| {})?;
+            let manifest = intake::fetch_sections(folder, &[window], 1080, &AtomicBool::new(false), &mut |_| {})?;
+            let bytes = manifest.sections.iter().filter_map(|section| std::fs::metadata(folder.join(&section.file)).ok()).map(|file| file.len());
+            super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
         }
         Source::Upload { key } => {
             let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;

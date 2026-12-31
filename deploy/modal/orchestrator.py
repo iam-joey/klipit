@@ -2,9 +2,12 @@
 memory, and an event for each thing that happens. Modal (`app.py`) and the local runner (`local.py`) both use this; all
 they give it is a way to run a step (a backend) and a way to send an event.
 
+What a step says is not believed: a step that reads a stranger's media may have been taken over by it.
+
 A backend has:
 
 * ``run(function, step, payload) -> result`` (see `runner.py`), on the machine `sizes.SIZES[function]`;
+* ``trusted(step, payload) -> result``, a step that opens no media (`cache`, `spent`), run here with the bucket's keys;
 * ``grant(step, payload) -> {key: {get?, put?}}``, the addresses that step of this job may use (`clipkit-step grant`),
   made here, where the bucket's keys are, since the steps have none;
 * ``fan_out(function, step, payloads) -> generator of (index, result)``, in the order they finish; closing it early
@@ -19,12 +22,13 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import math
 import re
 import time
 from typing import Callable, List, Optional
 
 from events import Cancelled, callback_allowed
-from sizes import compute_cost
+from sizes import USD_PER_PROXY_GB, compute_cost
 
 log = logging.getLogger("clipkit.job")
 
@@ -49,11 +53,47 @@ CLIP_SEQ = 1000
 FINAL = {
     "age_restricted", "bad_file", "bad_input", "geo_blocked", "key_refused", "no_credit", "no_picks", "no_speech",
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
-    "subscribers_only", "no_space", "too_long_for_credits",
+    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream",
 }
 
 #: A source with more pixels than this is rendered on the big machine.
 BIG_PICTURE = 1920 * 1080 * 1.5
+
+# A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
+MOST_CLIPS = 60
+#: The most one line of usage may cost: the API takes no more.
+MOST_USD = 20.0
+#: The steps that call speech and models, and so may say what they cost.
+MODEL_STEPS = ("transcript", "pick", "spent")
+#: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
+PROXY_GB = {"fetch": 1.0, "render": 0.5}
+PROXY_GB_PER_JOB = 4.0
+
+
+def number(value, least: float = 0.0, most: float = 1e12) -> Optional[float]:
+    """`value` when it is a number from `least` to `most`; otherwise None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) and least <= value <= most else None
+
+
+def text(value, most: int) -> str:
+    return value[:most] if isinstance(value, str) else ""
+
+
+def used_lines(result: dict) -> list:
+    usage = (result.get("output") or {}).get("usage")
+    return [line for line in usage[:20] if isinstance(line, dict)] if isinstance(usage, list) else []
+
+
+def model_usage(result: dict) -> List[dict]:
+    """The speech and AI lines of a step that calls them."""
+    lines = []
+    for line in used_lines(result):
+        units, cost = number(line.get("units")), number(line.get("costUsd"))
+        if line.get("kind") in ("speech", "ai") and units is not None and cost is not None:
+            lines.append({"kind": line["kind"], "provider": text(line.get("provider"), 100), "units": units, "costUsd": min(cost, MOST_USD)})
+    return lines
 
 
 class StepFailed(Exception):
@@ -65,7 +105,12 @@ class StepFailed(Exception):
 
 def public_error(error: dict) -> dict:
     """What the API is told: the engine's `Problem` shape."""
-    return {"code": error.get("code", "unexpected"), "message": error.get("message", "Something went wrong."), "fix": error.get("fix")}
+    code = error.get("code")
+    return {
+        "code": code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,50}", code) else "unexpected",
+        "message": text(error.get("message"), 500) or "Something went wrong.",
+        "fix": text(error.get("fix"), 500) or None,
+    }
 
 
 def summed(usage: List[dict]) -> List[dict]:
@@ -79,12 +124,8 @@ def summed(usage: List[dict]) -> List[dict]:
     return list(lines.values())
 
 
-def usage_of(function: str, result: dict) -> List[dict]:
-    """What a step used: what it says itself (speech, models) and the machine's time."""
-    own = list((result.get("output") or {}).get("usage") or [])
-    seconds = result.get("seconds") or 0.0
-    own.append({"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(compute_cost(function, seconds), 6)})
-    return own
+def machine_usage(function: str, seconds: float) -> dict:
+    return {"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(compute_cost(function, seconds), 6)}
 
 
 class Job:
@@ -92,6 +133,21 @@ class Job:
         self.job, self.backend, self.send = job, backend, send
         #: Each step's time and result, for the report printed at the end.
         self.timings: dict = {}
+        self.proxy_gb = 0.0
+
+    def usage_of(self, step: str, function: str, result: dict) -> List[dict]:
+        """What a step used: the machine's time, and what it says itself as far as a step of its kind may say it."""
+        own = model_usage(result) if step in MODEL_STEPS else []
+        if step in PROXY_GB:
+            for line in used_lines(result):
+                gb = number(line.get("units"))
+                if line.get("kind") == "proxy" and gb is not None:
+                    gb = min(gb, PROXY_GB[step], PROXY_GB_PER_JOB - self.proxy_gb)
+                    self.proxy_gb += gb
+                    # The price is ours, not the step's.
+                    own.append({"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)})
+        own.append(machine_usage(function, result.get("seconds") or 0.0))
+        return own
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
         # The API takes an event only with its job's id and the time it was made.
@@ -119,22 +175,56 @@ class Job:
         elif result["error"]["code"] in FINAL:
             return None
         log.info("running %s again on %s: %s", step, function, result["error"]["code"])
-        return function, self.backend.run(function, step, payload)
+        # Addresses of its own: the first try's may be running out.
+        return function, self.backend.run(function, step, {**payload, "grant": self.backend.grant(step, payload)})
+
+    def trusted(self, step: str, **more) -> Optional[dict]:
+        """A step that opens no media and is run here, where the bucket's keys are. None when it could not be run."""
+        try:
+            return self.backend.trusted(step, {"job": self.job, **more})
+        except Exception:
+            log.exception("%s could not be run", step)
+            return None
+
+    def taken(self) -> Optional[dict]:
+        """What `fetch` would answer, when what many people share already has this video."""
+        if (self.job.get("source") or {}).get("type") != "youtube":
+            return None
+        result = self.trusted("cache", mode="take")
+        if result and result["ok"]:
+            return result["output"] if result["output"].get("hit") is True else None
+        if result and result["error"]["code"] == "too_long_for_credits":
+            raise StepFailed("fetch", result["error"])
+        if result:
+            log.warning("the shared copy could not be used: %s", result["error"]["message"])
+        return None
+
+    def keep(self) -> None:
+        """Shares what was fetched and heard. A job does not fail for this."""
+        if (self.job.get("source") or {}).get("type") == "youtube":
+            result = self.trusted("cache", mode="keep")
+            if result and not result["ok"]:
+                log.warning("nothing was shared: %s", result["error"]["message"])
 
     def step(self, step: str, payload: dict, function: Optional[str] = None) -> tuple:
         """Runs one step, with its second try. Returns (result, usage of both tries)."""
         function = function or step
         result = self.backend.run(function, step, payload)
-        usage = usage_of(function, result)
+        usage = self.usage_of(step, function, result)
         seconds = result["seconds"]
         if not result["ok"]:
             second = self.again(function, step, payload, result)
             if second:
                 function, result = second
-                usage += usage_of(function, result)
+                usage += self.usage_of(step, function, result)
                 seconds += result["seconds"]
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
+            if step in ("transcript", "pick"):
+                # What the tries paid for before they failed or were killed.
+                told = self.trusted("spent")
+                if told and told["ok"]:
+                    usage += model_usage(told)
             raise StepFailed(step, result["error"], usage)
         return result, usage
 
@@ -144,42 +234,72 @@ class Job:
         self.emit("step_done", step, usage=usage)
         return result["output"]
 
-    def render(self, clips: List[dict], function: str) -> tuple:
+    def skip(self, step: str) -> None:
+        """A step that was done for an earlier job: told of, with nothing to pay."""
+        self.emit("step_started", step)
+        self.emit("step_done", step, usage=[])
+
+    def numbers(self, picked: dict) -> List[int]:
+        """The clips to render: the picker's numbers, no more of them than were asked for and each once."""
+        options = self.job.get("options") or {}
+        most = min(options.get("maxClips") or MOST_CLIPS, MOST_CLIPS)
+        clips = picked.get("clips")
+        if not clips:
+            raise StepFailed("pick", {"code": "no_picks", "message": "There was no clip to make."})
+        numbers = [clip.get("n") if isinstance(clip, dict) else None for clip in clips] if isinstance(clips, list) else [None]
+        if len(numbers) > most or not all(type(n) is int and 1 <= n <= most for n in numbers) or len(set(numbers)) != len(numbers):
+            raise StepFailed("pick", {"code": "unexpected", "message": "The picker answered with clips that were not asked for."})
+        return numbers
+
+    def clip(self, n: int, output: dict) -> dict:
+        """A rendered clip as the job has it: its number and its files are ours; the rest is only words and measures."""
+        prefix = f"u/{self.job['userId']}/j/{self.job['jobId']}/clips/{n}"
+        post = output.get("post")
+        return {
+            "n": n,
+            "title": text(output.get("title"), 200),
+            "seconds": number(output.get("seconds"), 0, 3600) or 0,
+            "score": number(output.get("score"), 0, 100),
+            "key": f"{prefix}.mp4",
+            "thumbKey": f"{prefix}.jpg" if output.get("thumbKey") else None,
+            "post": text(post, 4000) if isinstance(post, str) else None,
+        }
+
+    def render(self, numbers: List[int], function: str) -> tuple:
         """All the clips at once, best first. Each is told of as soon as it is ready; the ones that failed get their
-        second try after. Returns (outputs, numbers that failed, usage not told of yet)."""
-        payloads = [self.payload("render", clip=clip["n"]) for clip in clips]
+        second try after. Returns (clips, numbers that failed, usage not told of yet)."""
+        payloads = [self.payload("render", clip=n) for n in numbers]
         done, failed, unsaid, later = [], [], [], []
 
-        def ready(function, result):
-            output = result["output"]
-            done.append(output)
-            clip = {key: output.get(key) for key in ("n", "title", "seconds", "score", "key", "thumbKey", "post")}
-            self.emit("clip_ready", "render", clip=clip, usage=usage_of(function, result), seq=CLIP_SEQ + output["n"])
+        def ready(function, n, result):
+            clip = self.clip(n, result["output"])
+            done.append(clip)
+            self.emit("clip_ready", "render", clip=clip, usage=self.usage_of("render", function, result), seq=CLIP_SEQ + n)
 
         per_clip = {}
         stream = self.backend.fan_out(function, "render", payloads)
         try:
             for index, result in stream:
-                per_clip[clips[index]["n"]] = (result.get("output") or {}).get("timings")
+                per_clip[numbers[index]] = (result.get("output") or {}).get("timings")
                 if result["ok"]:
-                    ready(function, result)
+                    ready(function, numbers[index], result)
                 else:
                     later.append((index, result))
         finally:
             # A job that is cancelled here stops the renders still going and the ones still waiting.
             stream.close()
         for index, result in later:
-            unsaid += usage_of(function, result)
+            unsaid += self.usage_of("render", function, result)
             second = self.again(function, "render", payloads[index], result)
             if second and second[1]["ok"]:
-                per_clip[clips[index]["n"]] = second[1]["output"].get("timings")
-                ready(*second)
+                per_clip[numbers[index]] = second[1]["output"].get("timings")
+                ready(second[0], numbers[index], second[1])
                 continue
             if second:
-                unsaid += usage_of(*second)
+                unsaid += self.usage_of("render", *second)
                 result = second[1]
-            log.warning("clip %s could not be made: %s", clips[index]["n"], result["error"]["message"])
-            failed.append((clips[index]["n"], result["error"]))
+            log.warning("clip %s could not be made: %s", numbers[index], result["error"]["message"])
+            failed.append((numbers[index], result["error"]))
         self.timings["clips"] = per_clip
         return done, failed, unsaid
 
@@ -187,22 +307,26 @@ class Job:
         """Runs the job. Returns ``{"status": "done"|"failed"|"cancelled", ...}``; never raises for a job's own failure."""
         step = "fetch"
         try:
-            fetched = self.simple("fetch")
+            shared = self.taken()
+            if shared:
+                self.skip("fetch")
+                fetched = shared
+            else:
+                fetched = self.simple("fetch")
             step = "transcript"
             # A transcript shared from an earlier job needs no machine of its own.
-            if fetched.get("transcriptCached"):
-                self.emit("step_started", step)
-                self.emit("step_done", step, usage=[])
+            if shared and shared.get("transcriptCached") is True:
+                self.skip(step)
             else:
                 self.simple("transcript")
+                self.keep()
             step = "pick"
-            picked = self.simple("pick")
-            clips = picked["clips"]
+            numbers = self.numbers(self.simple("pick"))
             step = "render"
-            video = fetched.get("video") or {}
-            big = (video.get("width") or 0) * (video.get("height") or 0) > BIG_PICTURE
+            video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
+            big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
             self.emit("step_started", step)
-            done, failed, unsaid = self.render(clips, "render_big" if big else "render")
+            done, failed, unsaid = self.render(numbers, "render_big" if big else "render")
             if not done:
                 error = failed[0][1] if failed else {"code": "no_picks", "message": "There was no clip to make."}
                 raise StepFailed(step, error, unsaid)
@@ -247,45 +371,89 @@ JOB_FIELDS = ("jobId", "userId", "source", "options", "r2Prefix", "maxSeconds")
 MOST_BODY = 65536
 
 
+def authorized(authorization: str, token: str) -> bool:
+    """Looked at before anything else, the body included. An unset token lets nobody in."""
+    return bool(token) and hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode())
+
+
+UNAUTHORIZED = (401, {"code": "unauthorized", "message": "Bad token."})
+TOO_BUSY = (429, {"code": "busy", "message": "Too many requests: try again in a minute."})
+
+
+class Limit:
+    """So many calls at once, filled again by the minute: what a leaked token can start is bounded."""
+
+    def __init__(self, burst: int, per_minute: float, clock=time.monotonic):
+        self.burst, self.rate, self.clock = burst, per_minute / 60.0, clock
+        self.left, self.at = float(burst), clock()
+
+    def take(self) -> bool:
+        now = self.clock()
+        self.left, self.at = min(self.burst, self.left + (now - self.at) * self.rate), now
+        if self.left < 1:
+            return False
+        self.left -= 1
+        return True
+
+
 def refused(authorization: str, raw: bytes, token: str) -> Optional[tuple]:
-    """What both web endpoints answer before reading anything: the token is looked at first."""
-    if not token or not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
-        return 401, {"code": "unauthorized", "message": "Bad token."}
+    """What both web endpoints answer before reading anything of the body."""
+    if not authorized(authorization, token):
+        return UNAUTHORIZED
     if len(raw) > MOST_BODY:
         return 413, {"code": "bad_input", "message": "The request is too large."}
     return None
 
 
-#: Why a video cannot be had, as the API words it: a 422. Anything else that goes wrong is ours, a 503.
-CANNOT_BE_HAD = frozenset(
-    "blocked private subscribers_only age_restricted geo_blocked live_stream not_found not_a_video bad_file no_speech".split()
-)
-#: What `probe` answers with, of what the step says.
-PROBED = ("durationSeconds", "title", "width", "height")
+def parsed(raw: bytes):
+    try:
+        return json.loads(raw)
+    except RecursionError:
+        raise ValueError("the request is nested too deeply") from None
+
+
+def is_id(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value) is not None
+
+
+#: Why a video cannot be had, as the API words it: a 422. Anything else that goes wrong is ours, a 503. The API throws an
+#: upload away for any of its own, so only what says the file itself cannot be used is one.
+CANNOT_BE_HAD = {
+    "youtube": frozenset("blocked private subscribers_only age_restricted geo_blocked live_stream not_found not_a_video".split()),
+    "upload": frozenset("bad_file not_a_video no_speech".split()),
+}
 
 
 def check_probe(authorization: str, raw: bytes, token: str) -> tuple:
-    """(status, body) when the request is refused; (None, source) when the video is to be looked at. The engine checks
-    the link and the key again."""
+    """(status, body) when the request is refused; (None, {source, userId?}) when the video is to be looked at. The
+    engine checks the link and the key again."""
     early = refused(authorization, raw, token)
     if early:
         return early
     try:
-        source = json.loads(raw)["source"]
+        body = parsed(raw)
+        source = body["source"]
         field = {"youtube": "url", "upload": "key"}[source["type"]]
         if not isinstance(source[field], str) or not source[field]:
             raise ValueError
+        asked = {"source": {"type": source["type"], field: source[field]}}
+        # When the API says who asks, an upload must be theirs.
+        user = body.get("userId")
+        if user is not None:
+            if not is_id(user) or (field == "key" and not source[field].startswith(f"u/{user}/uploads/")):
+                raise ValueError
+            asked["userId"] = user
     except (ValueError, KeyError, TypeError):
-        return 400, {"code": "bad_input", "message": "source is a YouTube url or an upload key"}
-    return None, {"type": source["type"], field: source[field]}
+        return 400, {"code": "bad_input", "message": "source is a YouTube url or an upload key of the user's"}
+    return None, asked
 
 
-def probe_video(source: dict, backend) -> dict:
+def probe_video(asked: dict, backend) -> dict:
     """Looks at the video, on a machine with no key. Returns the step's result."""
-    payload = {"source": source}
+    payload = dict(asked)
     try:
         # A link is read from its site; only an upload is in the store.
-        if source["type"] == "upload":
+        if asked["source"]["type"] == "upload":
             payload["grant"] = backend.grant("probe", payload)
         return backend.run("probe_video", "probe", payload)
     except Exception:
@@ -293,15 +461,24 @@ def probe_video(source: dict, backend) -> dict:
         return {"ok": False, "error": {"code": "unexpected", "message": "The video could not be looked at."}}
 
 
-def probe_answer(result: dict) -> tuple:
+def probe_answer(asked: dict, result: dict) -> tuple:
     if result["ok"]:
         output = result["output"]
-        return 200, {name: output[name] for name in PROBED if output.get(name) is not None}
+        seconds = number(output.get("durationSeconds"), 0, 1e7)
+        if not seconds:
+            return 503, {"code": "service_down"}
+        answer = {"durationSeconds": seconds}
+        if isinstance(output.get("title"), str):
+            answer["title"] = output["title"][:300]
+        for side in ("width", "height"):
+            if number(output.get(side), 1, 16384) is not None:
+                answer[side] = int(output[side])
+        return 200, answer
     code = result["error"]["code"]
-    if code in CANNOT_BE_HAD:
+    if code in CANNOT_BE_HAD[asked["source"]["type"]]:
         return 422, {"code": code}
     if code == "bad_input":
-        return 400, {"code": code, "message": result["error"]["message"]}
+        return 400, {"code": code, "message": result["error"]["message"][:500]}
     log.warning("probe: %s: %s", code, result["error"]["message"])
     return 503, {"code": "service_down"}
 
@@ -309,12 +486,27 @@ def probe_answer(result: dict) -> tuple:
 def handle_probe(authorization: str, raw: bytes, token: str, backend) -> tuple:
     """What `probe` answers: (status, body)."""
     status, value = check_probe(authorization, raw, token)
-    return (status, value) if status else probe_answer(probe_video(value, backend))
+    return (status, value) if status else probe_answer(value, probe_video(value, backend))
 
 
-def check_start(body) -> tuple:
+def check_options(options) -> dict:
+    if options is None:
+        return {}
+    if not isinstance(options, dict) or set(options) - {"contentType", "language", "maxClips"}:
+        raise ValueError("options is contentType, language and maxClips")
+    for name in ("contentType", "language"):
+        if options.get(name) is not None and not isinstance(options[name], str):
+            raise ValueError(f"{name} is a word")
+    most = options.get("maxClips")
+    if most is not None and not (type(most) is int and 1 <= most <= MOST_CLIPS):
+        raise ValueError("maxClips is from 1 to 60")
+    return options
+
+
+def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
-    ids, the keys and the link again in every step."""
+    ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
+    leave it out, and then only the 4 hour limit holds."""
     if not isinstance(body, dict):
         raise ValueError("a JSON object is expected")
     for name in ("jobId", "userId", "r2Prefix", "callbackUrl"):
@@ -323,10 +515,9 @@ def check_start(body) -> tuple:
     source = body.get("source")
     if not isinstance(source, dict) or source.get("type") not in ("youtube", "upload"):
         raise ValueError("source is youtube or upload")
-    if body.get("options") is not None and not isinstance(body["options"], dict):
-        raise ValueError("options is an object")
+    options = check_options(body.get("options"))
     # Ids as the API makes them, and nothing of anyone else's. Every step checks this again.
-    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,100}", body[name]) for name in ("jobId", "userId")):
+    if not all(is_id(body[name]) for name in ("jobId", "userId")):
         raise ValueError("jobId and userId are letters, digits, - and _")
     if body["r2Prefix"].rstrip("/") != f"u/{body['userId']}/j/{body['jobId']}":
         raise ValueError("r2Prefix is not this user's job")
@@ -334,11 +525,14 @@ def check_start(body) -> tuple:
         key = source.get("key")
         if not isinstance(key, str) or not key.startswith(f"u/{body['userId']}/uploads/") or ".." in key.split("/"):
             raise ValueError("the upload is not this user's")
+    elif not isinstance(source.get("url"), str):
+        raise ValueError("a link is missing")
     most = body.get("maxSeconds")
-    if most is not None and (isinstance(most, bool) or not isinstance(most, (int, float)) or not most > 0):
+    if (need_max or most is not None) and not number(most, 1e-9, 1e9):
         raise ValueError("maxSeconds is a number of seconds")
     job = {name: body.get(name) for name in JOB_FIELDS}
-    job["options"] = job["options"] or {}
+    job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
+    job["options"] = options
     return job, body["callbackUrl"]
 
 
@@ -348,10 +542,15 @@ def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[di
     if early:
         return early
     try:
-        job, callback = check_start(json.loads(raw))
+        job, callback = check_start(parsed(raw))
         if not callback_allowed(callback, hosts, local):
             raise ValueError("callbackUrl is not an address events may be sent to")
     except ValueError as error:
         return 400, {"code": "bad_input", "message": str(error)}
     start(job, callback)
     return 202, {"jobId": job["jobId"]}
+
+
+#: What of `start_job`'s body the job is. `videoId` is accepted and left out: the cache goes by the id in `source.url`,
+#: the one that is downloaded (security I7).
+JOB_FIELDS = ("jobId", "userId", "source", "options", "r2Prefix", "maxSeconds")

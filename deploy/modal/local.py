@@ -14,6 +14,7 @@ import argparse
 import json
 import logging
 import os
+import secrets
 import shutil
 import sys
 import threading
@@ -57,6 +58,9 @@ class LocalBackend:
         if not result["ok"]:
             raise RuntimeError(f"no grant for {step}: {result['error']['message']}")
         return result["output"]["grant"]
+
+    def trusted(self, step: str, payload: dict) -> dict:
+        return runner.run_step(step, payload, timeout=600)
 
     def fan_out(self, function: str, step: str, payloads: list):
         stop = threading.Event()
@@ -102,7 +106,7 @@ def sender(callback: str, secret: str, show: bool):
 
 def run(body: dict, backend: LocalBackend, show: bool) -> dict:
     callback = body.get("callbackUrl") or ""
-    job, _ = orchestrator.check_start({**body, "callbackUrl": callback or "-"})
+    job, _ = orchestrator.check_start({**body, "callbackUrl": callback or "-"}, need_max=False)
     if callback and not events.callback_allowed(callback, os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""), local=True):
         raise ValueError("callbackUrl is https, or http on this computer")
     began = time.monotonic()
@@ -125,10 +129,15 @@ def report(outcome: dict) -> str:
 
 
 def serve(port: int, backend: LocalBackend, show: bool) -> None:
-    token = os.environ.get("MODAL_START_TOKEN", "local-token")
+    # No token of our own that anyone could guess: a page in a browser can reach this address too.
+    token = os.environ.get("MODAL_START_TOKEN") or secrets.token_urlsafe(24)
+    hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
     started, lock = set(), threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
+        #: A sender that stops part-way does not keep its thread.
+        timeout = 30
+
         def answer(self, status: int, body: dict):
             data = json.dumps(body).encode()
             self.send_response(status)
@@ -143,12 +152,15 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
             self.answer(405, {})
 
         def do_POST(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(min(length, orchestrator.MOST_BODY + 1))
             authorization = self.headers.get("Authorization", "")
+            if not orchestrator.authorized(authorization, token):
+                return self.answer(*orchestrator.UNAUTHORIZED)
+            length = self.headers.get("Content-Length") or "0"
+            if self.headers.get("Host") not in hosts or not length.isdigit():
+                return self.answer(400, {"code": "bad_input", "message": "That request cannot be read."})
+            raw = self.rfile.read(min(int(length), orchestrator.MOST_BODY + 1))
             if self.path.rstrip("/") == "/probe":
-                self.answer(*orchestrator.handle_probe(authorization, raw, token, backend))
-                return
+                return self.answer(*orchestrator.handle_probe(authorization, raw, token, backend))
 
             def start(job: dict, callback: str):
                 # Asked twice for one job, it is run once.
@@ -161,7 +173,7 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
 
             self.answer(*orchestrator.handle_start(authorization, raw, token, start, os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""), local=True))
 
-    log.info("start_job stand-in on http://127.0.0.1:%s, probe at /probe (Authorization: Bearer %s)", port, "MODAL_START_TOKEN" if "MODAL_START_TOKEN" in os.environ else token)
+    log.info("start_job stand-in on http://127.0.0.1:%s, probe at /probe (Authorization: Bearer %s)", port, "$MODAL_START_TOKEN" if os.environ.get("MODAL_START_TOKEN") else token)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 

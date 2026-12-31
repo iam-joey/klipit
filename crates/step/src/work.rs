@@ -10,6 +10,7 @@ use clipkit_engine::intake::{Manifest, Section, VideoInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::checked;
 use crate::job::Job;
 use crate::store::Store;
 
@@ -118,9 +119,9 @@ impl Work {
         output
     }
 
-    /// The job's `video.json`.
+    /// The job's `video.json`, checked: whoever wrote it is not trusted (`checked.rs`).
     pub fn video(&self, job: &Job, store: &Store) -> Result<Video> {
-        store.get_json(&job.key("video.json"), &self.scratch)
+        checked::video(store.get_json(&job.key("video.json"), &self.scratch)?, job)
     }
 
     /// The engine's work folder for `video`, with its record, holding the parts of the picture given.
@@ -139,12 +140,20 @@ impl Work {
         Ok(file)
     }
 
-    /// Brings `name` of the job into the work folder, when the job has it.
+    /// Brings `name` of the job into the work folder, when the job has it. A JSON file that names a path is refused.
     pub fn bring(&self, job: &Job, store: &Store, name: &str, folder: &Path) -> Result<bool> {
         let key = job.key(name);
         let there = store.exists(&key)?;
         if there {
-            store.get(&key, &folder.join(name))?;
+            let file = folder.join(name);
+            store.get(&key, &file)?;
+            if name.ends_with(".json") {
+                let checked = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|bytes| checked::no_paths(&serde_json::from_slice(&bytes)?));
+                if let Err(error) = checked {
+                    std::fs::remove_file(&file)?;
+                    return Err(error);
+                }
+            }
         }
         Ok(there)
     }

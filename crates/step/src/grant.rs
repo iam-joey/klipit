@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::fetch::cache_key;
 use crate::store::Store;
 use crate::Step;
 
@@ -21,22 +20,13 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     match step {
         Step::Fetch => {
             writes.extend([own("video.json"), own("audio")]);
-            match (&job.source, job.youtube_id()) {
-                (Source::Upload { key }, _) => reads.push(key.clone()),
-                (_, Some(id)) => {
-                    reads.extend(["video.json", "audio", speech::TRANSCRIPT_FILE, speech::speakers::SPEAKERS_FILE].map(|name| cache_key(&id, name)));
-                    writes.extend(["video.json", "audio"].map(|name| cache_key(&id, name)));
-                    writes.extend([own(speech::TRANSCRIPT_FILE), own(speech::speakers::SPEAKERS_FILE)]);
-                }
-                _ => {}
+            if let Source::Upload { key } = &job.source {
+                reads.push(key.clone());
             }
         }
         Step::Transcript => {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
             writes.extend([own(speech::TRANSCRIPT_FILE), own(speech::speakers::SPEAKERS_FILE)]);
-            if let Some(id) = job.youtube_id().filter(|_| job.language().is_none()) {
-                writes.extend([speech::TRANSCRIPT_FILE, speech::speakers::SPEAKERS_FILE].map(|name| cache_key(&id, name)));
-            }
         }
         Step::Pick => {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
@@ -56,11 +46,11 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend(input.clips.iter().filter_map(|clip| clip["n"].as_u64()).filter(|n| (1..=MOST_CLIPS as u64).contains(n)).map(|n| own(&format!("clips/{n}.mp4"))));
             writes.push(own("result.json"));
         }
-        Step::Probe | Step::Grant => return Err(anyhow!("a grant for that is not made from a job")),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
     if matches!(step, Step::Transcript | Step::Pick) {
-        for name in carry::FILES.iter().chain([&carry::ANSWERS]) {
+        for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
         }
@@ -130,16 +120,13 @@ mod tests {
         assert!(!files(Step::Finish, &upload).unwrap().0.iter().any(|key| key.contains("999999")));
     }
 
+    /// What many users share is written by `cache`, on the orchestrator's machine, and by no step that opens a video.
     #[test]
-    fn a_youtube_video_adds_only_its_own_shared_folder() {
+    fn no_step_is_given_anything_shared() {
         let link = input(json!({ "type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ" }));
         for step in STEPS {
             let (reads, writes) = files(step, &link).unwrap();
-            assert!(reads.iter().chain(&writes).all(|key| key.starts_with("u/u1/j/j1/") || key.starts_with("cache/yt/dQw4w9WgXcQ/")), "{step:?}");
-            // A render never touches what others will be given.
-            if matches!(step, Step::Render | Step::Pick | Step::Finish) {
-                assert!(!writes.iter().any(|key| key.starts_with("cache/")));
-            }
+            assert!(reads.iter().chain(&writes).all(|key| key.starts_with("u/u1/j/j1/")), "{step:?}");
         }
     }
 }

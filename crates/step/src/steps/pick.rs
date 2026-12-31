@@ -8,7 +8,9 @@ use clipkit_engine::{intake, model, picks, post, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
+use crate::checked;
 use crate::job::Job;
+use crate::media;
 use crate::store::Store;
 use crate::work::Work;
 
@@ -21,7 +23,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let transcript = speech::saved(&folder)?;
     // The loudness of the sound is one of the things moments are found by.
     let audio = work.audio(job, store, &video, &folder)?;
-    work.time("prepare_audio", || intake::media::speech_copy(&audio, &folder.join(intake::SPEECH_FILE)))?;
+    work.time("prepare_audio", || media::speech_audio(&audio, checked::limit(job), &folder.join(intake::SPEECH_FILE)))?;
     let options = picks::Options { content_type: job.content_type().map(str::to_string), count: job.options.max_clips, ..Default::default() };
     let (done, content_type, made) = carry::around(job, store, work, &folder, || {
         let done = work.time("model", || {

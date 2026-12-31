@@ -1,13 +1,19 @@
 //! What `transcript` and `pick` hand on to each other, each on a machine of its own: what speech and AI were used (the
 //! engine's files, kept under the job) and the answers a model has already given. The engine counts the job's spending
 //! limit (`CLIPKIT_JOB_MAX_USD`) from those files, so each step is given the whole of it.
+//!
+//! The files are saved as the step goes, so that a step that is killed loses none of them. `billed.json` says how much of
+//! what they hold the job has been told of: a later try, or `spent`, tells the rest.
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use anyhow::Result;
 use clipkit_engine::costs::{self, VideoCost};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::job::Job;
 use crate::store::Store;
@@ -17,6 +23,18 @@ use crate::work::Work;
 pub const FILES: [&str; 3] = ["speech-usage.json", "pick-usage.json", "cost.json"];
 /// The saved answers of the models, all in one file.
 pub const ANSWERS: &str = "answers.json";
+/// What the job has been told it used.
+pub const BILLED: &str = "billed.json";
+/// How often the files are saved while a step runs.
+const SAVE_EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+struct Billed {
+    speech_minutes: f64,
+    speech_usd: f64,
+    tokens: u64,
+    ai_usd: f64,
+}
 
 /// A saved answer's place in the engine's folder: `ab/<64 hex>.json`. Nothing else is written from the bundle.
 fn is_answer(name: &str) -> bool {
@@ -48,21 +66,51 @@ fn spread(folder: &Path, answers: &BTreeMap<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/// What the run added on top of `before`.
-fn note(work: &Work, before: &VideoCost, after: &VideoCost) {
-    let was = before.speech.as_ref().map_or((0.0, 0.0), |speech| (speech.minutes, speech.usd));
-    if let Some(speech) = after.speech.as_ref().filter(|speech| speech.minutes > was.0 || speech.usd > was.1) {
-        work.cost("speech", speech.service.clone(), speech.minutes - was.0, speech.usd - was.1);
+/// What `used` holds and `billed` does not, put in the step's usage; returns what has then been told.
+fn note(work: &Work, billed: &Billed, used: &VideoCost) -> Billed {
+    let mut told = billed.clone();
+    if let Some(speech) = &used.speech {
+        if speech.minutes > billed.speech_minutes || speech.usd > billed.speech_usd {
+            work.cost("speech", speech.service.clone(), (speech.minutes - billed.speech_minutes).max(0.0), (speech.usd - billed.speech_usd).max(0.0));
+            (told.speech_minutes, told.speech_usd) = (speech.minutes, speech.usd);
+        }
     }
-    let tokens = |cost: &VideoCost| cost.ai.as_ref().map_or(0, |ai| ai.input_tokens + ai.output_tokens);
-    let usd = |cost: &VideoCost| cost.ai.as_ref().and_then(|ai| ai.usd).unwrap_or(0.0);
-    if let Some(ai) = after.ai.as_ref().filter(|_| tokens(after) > tokens(before) || usd(after) > usd(before)) {
-        work.cost("ai", ai.models.join(", "), (tokens(after) - tokens(before)) as f64, usd(after) - usd(before));
+    if let Some(ai) = &used.ai {
+        let (tokens, usd) = (ai.input_tokens + ai.output_tokens, ai.usd.unwrap_or(0.0));
+        if tokens > billed.tokens || usd > billed.ai_usd {
+            work.cost("ai", ai.models.join(", "), tokens.saturating_sub(billed.tokens) as f64, (usd - billed.ai_usd).max(0.0));
+            (told.tokens, told.ai_usd) = (tokens, usd);
+        }
     }
+    told
+}
+
+fn billed(job: &Job, store: &Store, work: &Work) -> Result<Billed> {
+    Ok(if store.exists(&job.key(BILLED))? { store.get_json(&job.key(BILLED), &work.scratch)? } else { Billed::default() })
+}
+
+/// Saves what the folder holds now: each usage file that is whole, and the answers.
+fn save(job: &Job, store: &Store, scratch: &Path, folder: &Path, answers: &Path) -> Result<()> {
+    for name in FILES {
+        // Through a copy of our own: the engine may be writing the file while it is read.
+        let Ok(bytes) = std::fs::read(folder.join(name)) else { continue };
+        if serde_json::from_slice::<Value>(&bytes).is_ok() {
+            let copy = scratch.join(format!("save-{name}"));
+            std::fs::write(&copy, bytes)?;
+            store.put(&job.key(name), &copy)?;
+        }
+    }
+    let kept = gather(answers);
+    if !kept.is_empty() {
+        let copy = scratch.join("save-answers");
+        std::fs::write(&copy, serde_json::to_vec(&kept)?)?;
+        store.put(&job.key(ANSWERS), &copy)?;
+    }
+    Ok(())
 }
 
 /// Runs `run` (which may call speech and models) with what the job used so far in `folder` and its saved answers, and keeps
-/// both for the next step, also when `run` fails.
+/// both as it goes, also when `run` fails or the machine is stopped.
 pub fn around<T>(job: &Job, store: &Store, work: &Work, folder: &Path, run: impl FnOnce() -> Result<T>) -> Result<T> {
     for name in FILES {
         work.bring(job, store, name, folder)?;
@@ -71,25 +119,45 @@ pub fn around<T>(job: &Job, store: &Store, work: &Work, folder: &Path, run: impl
     if store.exists(&job.key(ANSWERS))? {
         spread(&answers, &store.get_json(&job.key(ANSWERS), &work.scratch)?)?;
     }
-    let before = costs::of_video(folder);
+    let told = billed(job, store, work)?;
     // Answers are shared only with the same person.
     std::env::set_var("CLIPKIT_ANSWER_CACHE", &answers);
     std::env::set_var("CLIPKIT_ANSWER_SCOPE", &job.user_id);
 
-    let done = run();
+    let done = std::thread::scope(|scope| {
+        let (stop, stopped) = mpsc::channel::<()>();
+        let (scratch, answers) = (&work.scratch, &answers);
+        scope.spawn(move || {
+            while stopped.recv_timeout(SAVE_EVERY) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if let Err(error) = save(job, store, scratch, folder, answers) {
+                    tracing::warn!("the usage could not be saved: {error:#}");
+                }
+            }
+        });
+        let done = run();
+        drop(stop);
+        done
+    });
 
-    note(work, &before, &costs::of_video(folder));
-    for name in FILES {
-        let file = folder.join(name);
-        if file.is_file() {
-            store.put(&job.key(name), &file)?;
-        }
-    }
-    let kept = gather(&answers);
-    if !kept.is_empty() {
-        store.put_json(&job.key(ANSWERS), &kept, &work.scratch)?;
+    save(job, store, &work.scratch, folder, &answers)?;
+    // A step that failed gives no output: what it used stays untold, for the next try or for `spent`.
+    if done.is_ok() {
+        let told = note(work, &told, &costs::of_video(folder));
+        store.put_json(&job.key(BILLED), &told, &work.scratch)?;
     }
     done
+}
+
+/// What was used and never told, by steps that failed or were killed.
+pub fn spent(job: &Job, store: &Store, work: &Work) -> Result<Value> {
+    let folder = work.scratch.join("spent");
+    std::fs::create_dir_all(&folder)?;
+    for name in FILES {
+        work.bring(job, store, name, &folder)?;
+    }
+    let told = note(work, &billed(job, store, work)?, &costs::of_video(&folder));
+    store.put_json(&job.key(BILLED), &told, &work.scratch)?;
+    Ok(json!({}))
 }
 
 #[cfg(test)]
