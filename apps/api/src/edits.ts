@@ -8,6 +8,7 @@
 //   and the clip charged when it is delivered.
 import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
 import { admit } from "./admission";
+import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
@@ -21,7 +22,7 @@ import { downloadUrl } from "./storage";
 
 /** Far above a clip of ten minutes; a row of D1 holds 2 MB. */
 const MOST_DOC_BYTES = 1_000_000;
-const MOST_PATCH_BYTES = 256 * 1024;
+export const MOST_PATCH_BYTES = 256 * 1024;
 /** The most the steps of one edit's history may hold together; the oldest go first, the newest always stays. */
 const MOST_HISTORY_BYTES = 1_000_000;
 const MOST_EDITS = 200;
@@ -35,14 +36,16 @@ const MOST_WORDS = 5000;
 const MOST_WORD_LENGTH = 100;
 const MOST_FILE_BYTES = 4_000_000;
 /** A document may play a later moment first (the engine takes parts in any order, within the package's limits). */
-const OPTIONS = { reorder: true };
+export const OPTIONS = { reorder: true };
 
-interface EditRow {
+export interface EditRow {
   id: string;
   job_id: string;
   clip: number;
   rev: number;
   doc_json: string;
+  /** What the AI suggests and nobody has applied (aiedit.ts). */
+  suggestion_json?: string | null;
 }
 
 /** Every edit route, while the website has no editor (`EDITOR_ENABLED`): after the sign-in check, so a stranger learns nothing. */
@@ -51,21 +54,21 @@ function editorOn(env: Env): void {
 }
 
 const tooBig = () => new Problem(413, "bad_edit", "That edit has grown too big.", "Undo some changes.");
-const stale = (rev: number) => new Problem(409, "stale_edit", "This edit was changed somewhere else.", "Load it again.", { rev });
+export const stale = (rev: number) => new Problem(409, "stale_edit", "This edit was changed somewhere else.", "Load it again.", { rev });
 const full = () => new Problem(413, "edits_full", "Your edits take up all the room there is for them.", "Delete some edits.");
 const badEdit = (errors: unknown) => new Problem(400, "bad_edit", "That change cannot be made.", null, { errors });
-const bytes = (value: string) => new TextEncoder().encode(value).length;
+export const bytes = (value: string) => new TextEncoder().encode(value).length;
 const STEP_BYTES = "length(CAST(patch_json AS BLOB)) + length(CAST(inverse_json AS BLOB))";
 /** The bytes an account's edits hold, inside the statement that writes more; `user` is the parameter with its id. */
 const usedSql = (user: string) => `((SELECT COALESCE(SUM(length(CAST(doc_json AS BLOB))), 0) FROM edits WHERE user_id = ${user}) +
   (SELECT COALESCE(SUM(${STEP_BYTES}), 0) FROM edit_steps WHERE user_id = ${user}))`;
 
 /** The signed-in person's own edit, of a job whose files are still there. */
-async function own(context: Context): Promise<{ userId: string; edit: EditRow }> {
+export async function own(context: Context): Promise<{ userId: string; edit: EditRow }> {
   const user = await requireUser(context);
   editorOn(context.env);
   const edit = await context.env.DB.prepare(
-    `SELECT e.id, e.job_id, e.clip, e.rev, e.doc_json FROM edits e JOIN jobs j ON j.id = e.job_id
+    `SELECT e.id, e.job_id, e.clip, e.rev, e.doc_json, e.suggestion_json FROM edits e JOIN jobs j ON j.id = e.job_id
      WHERE e.id = ?1 AND e.user_id = ?2 AND j.user_id = ?2 AND j.purged_at IS NULL`,
   )
     .bind(context.params.id!, user.id)
@@ -79,14 +82,24 @@ async function view(env: Env, edit: EditRow): Promise<Response> {
     .bind(edit.id)
     .first<{ done: number; undone: number }>();
   return json(
-    { id: edit.id, jobId: edit.job_id, clip: edit.clip, rev: edit.rev, doc: JSON.parse(edit.doc_json) as unknown, canUndo: can!.done > 0, canRedo: can!.undone > 0 },
+    {
+      id: edit.id,
+      jobId: edit.job_id,
+      clip: edit.clip,
+      rev: edit.rev,
+      doc: JSON.parse(edit.doc_json) as unknown,
+      canUndo: can!.done > 0,
+      canRedo: can!.undone > 0,
+      // Whether the page offers to ask the AI for a change.
+      ai: env.AI_EDIT_ENABLED === "true",
+    },
     200,
     { etag: `"${edit.rev}"` },
   );
 }
 
 /** A JSON file the engine wrote under one of this person's jobs; null when it is not there or not one. */
-async function stored(env: Env, key: string, most = MOST_FILE_BYTES): Promise<Record<string, unknown> | null> {
+export async function stored(env: Env, key: string, most = MOST_FILE_BYTES): Promise<Record<string, unknown> | null> {
   const object = await env.FILES.get(key);
   if (!object) return null;
   if (object.size > most) {
@@ -97,7 +110,7 @@ async function stored(env: Env, key: string, most = MOST_FILE_BYTES): Promise<Re
 }
 
 /** The clip's file and what was measured of its video, both as the engine wrote them; 410 when they are gone. */
-async function sources(env: Env, userId: string, jobId: string, n: number) {
+export async function sources(env: Env, userId: string, jobId: string, n: number) {
   const prefix = `u/${userId}/j/${jobId}/`;
   const [clip, video] = await Promise.all([stored(env, `${prefix}clips/${n}.json`), stored(env, `${prefix}video.json`)]);
   const info = (video?.info ?? {}) as Record<string, unknown>;
@@ -228,7 +241,7 @@ async function write(env: Env, userId: string, edit: EditRow, doc: EditDoc, adde
   const mark = randomHex(8);
   const [updated] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE edits SET doc_json = ?3, rev = ?4, mark = ?5, updated_at = ?6
+      `UPDATE edits SET doc_json = ?3, rev = ?4, mark = ?5, updated_at = ?6, suggestion_json = NULL
        WHERE id = ?1 AND rev = ?2 AND (?7 <= 0 OR ${usedSql("?8")} + ?7 <= ${MOST_ACCOUNT_BYTES})`,
     ).bind(edit.id, edit.rev, written, doc.rev, mark, now(), bytes(written) - bytes(edit.doc_json) + added, userId),
     ...history(mark),
@@ -260,7 +273,7 @@ function addStep(env: Env, userId: string, editId: string, mark: string, step: {
 }
 
 /** What a browser may not change: what was measured of the source, and the clock the export counts by. */
-function forbidden(patch: unknown): boolean {
+export function forbidden(patch: unknown): boolean {
   const asked = (typeof patch === "object" && patch !== null ? patch : {}) as Record<string, unknown>;
   const canvas = asked.canvas;
   return Object.hasOwn(asked, "assets") || canvas === null || (typeof canvas === "object" && Object.hasOwn(canvas, "fps"));
@@ -274,8 +287,11 @@ export async function patchEdit(context: Context): Promise<Response> {
   const applied = applyPatch(doc, body.patch, OPTIONS);
   if (!applied.ok) throw badEdit(applied.errors);
   const label = [...text(body.label).replace(/[\p{Cc}\p{Cf}]+/gu, " ")].slice(0, 80).join("").trim();
-  // Who made the change is ours to say: the AI's edits are written by the server's own path.
-  const step = { by: "person" as const, label, patch: JSON.stringify(body.patch), inverse: JSON.stringify(applied.inverse) };
+  const sent = JSON.stringify(body.patch);
+  // Who made the change is ours to say: the AI's when it is, to the letter, what the server keeps as its suggestion.
+  const suggestion = suggestionOf(edit);
+  const by = suggestion?.rev === edit.rev && JSON.stringify(suggestion.patch) === sent ? ("ai" as const) : ("person" as const);
+  const step = { by, label, patch: sent, inverse: JSON.stringify(applied.inverse) };
   return write(env, userId, edit, applied.doc, bytes(step.patch) + bytes(step.inverse), (mark) => addStep(env, userId, edit.id, mark, step));
 }
 

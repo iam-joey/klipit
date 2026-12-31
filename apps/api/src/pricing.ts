@@ -72,6 +72,14 @@ export function renderPrice(env: Env, window: number, seconds: number, link: boo
   return { credits: creditsFor(env, usdFor(env, Math.max(fetched, seconds), gb)), runSeconds: Math.min(600, Math.round(60 + seconds)) };
 }
 
+/** What one change asked of the AI is expected to cost (docs/phase2-editing.md, "AI edit": 0.01 to 0.02, at most 0.17). */
+const AI_EDIT_USD = 0.02;
+
+/** The hold of an AI edit; what is charged is what it cost, times the margin. */
+export function aiEditPrice(env: Env): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, AI_EDIT_USD), runSeconds: 60 };
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
   const usd = credits / (limits(env).margin * 100);

@@ -67,3 +67,51 @@ describe("the edit API's adapter", () => {
     await expect(edits.render("e1", 0)).rejects.toMatchObject({ status: 502 });
   });
 });
+
+describe("the adapter's AI edit", () => {
+  const patch = { title: { lines: ["New"], highlight: [] } };
+  const WITH_AI = { ...EDIT, ai: true };
+  /** The adapter with no waiting between looks, its edit already open. */
+  async function open(...answers: Response[]) {
+    const asked: string[] = [];
+    const send = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(`${init!.method} ${String(url)}`);
+      return (answers.length > 1 ? answers.shift()! : answers[0]!.clone());
+    });
+    const edits = createHttpEdits(createRequest({ fetch: send as typeof fetch, onSignedOut: vi.fn() }), async () => {});
+    await edits.get("e1");
+    asked.length = 0;
+    return { edits, asked };
+  }
+
+  it("is offered only where the server says it does it", async () => {
+    expect((await open(ok(EDIT))).edits.aiEdit).toBeUndefined();
+    expect((await open(ok(WITH_AI))).edits.aiEdit).toBeTypeOf("function");
+  });
+
+  it("waits for the job and gives its patch", async () => {
+    const { edits, asked } = await open(ok(WITH_AI), ok({ jobId: "j1", credits: 15, rev: 0 }), ok({ status: "working" }), ok({ status: "ready", patch, summary: "Wrote a new title." }));
+    expect(await edits.aiEdit!("e1", "a new title")).toEqual({ patch, summary: "Wrote a new title." });
+    expect(asked).toEqual(["POST /api/edits/e1/ai", "GET /api/edits/e1/ai/j1", "GET /api/edits/e1/ai/j1"]);
+  });
+
+  it("takes an answer at once when no model was needed", async () => {
+    const { edits, asked } = await open(ok(WITH_AI), ok({ patch, summary: "Removed 2 filler words.", credits: 0, rev: 0 }));
+    expect(await edits.aiEdit!("e1", "remove the ums")).toEqual({ patch, summary: "Removed 2 filler words." });
+    expect(asked).toEqual(["POST /api/edits/e1/ai"]);
+  });
+
+  it("says why there is no change", async () => {
+    const nothing = await open(ok(WITH_AI), ok({ patch: {}, summary: "There were no filler words or pauses to remove.", credits: 0 }));
+    await expect(nothing.edits.aiEdit!("e1", "remove the ums")).rejects.toMatchObject({ code: "ai_unsure", message: "There were no filler words or pauses to remove." });
+    const failed = await open(ok(WITH_AI), ok({ jobId: "j1" }), ok({ status: "failed", error: { code: "bad_reply", message: "The AI could not make that change.", fix: "Try again." } }));
+    await expect(failed.edits.aiEdit!("e1", "do it")).rejects.toMatchObject({ code: "bad_reply", fix: "Try again." });
+  });
+
+  it("gives up after a while and stops the job", async () => {
+    const answers = [ok(WITH_AI), ok({ jobId: "j1" }), ...Array.from({ length: 150 }, () => ok({ status: "working" })), ok({ ok: true })];
+    const { edits, asked } = await open(...answers);
+    await expect(edits.aiEdit!("e1", "do it")).rejects.toMatchObject({ code: "took_too_long" });
+    expect(asked.at(-1)).toBe("DELETE /api/edits/e1/ai/j1");
+  });
+});
