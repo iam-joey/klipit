@@ -1,6 +1,7 @@
 // How long a video is, asked of the engine (`probe`) before any credits are held; what the browser says is never used.
 // The answer for a YouTube video is kept for an hour, so that the price and then the job ask once, and so do two people
 // with the same video. The answer for an upload is kept with it.
+import { note } from "./checks";
 import { now, secretIsGood, type Env } from "./env";
 import { failureProblem, paused } from "./failures";
 import { jsonObject, notFound, Problem, readBody, text } from "./http";
@@ -35,7 +36,25 @@ type ProbeSource = { type: "youtube"; url: string } | { type: "upload"; key: str
 const unreachable = () =>
   new Problem(503, "service_down", "Clipkit could not check that video just now.", "Try again in a minute.", {}, { "retry-after": "60" });
 
+/** An answer, or none: a run of none is what the watchdog and the health check look at. */
 async function ask(env: Env, source: ProbeSource): Promise<Probed> {
+  try {
+    const found = await call(env, source);
+    await answered(env);
+    return found;
+  } catch (error) {
+    if (error instanceof Problem && error.code === "service_down" && error.status === 503) await note(env, "probe", false);
+    else await answered(env);
+    throw error;
+  }
+}
+
+/** Ends a run of failures, and writes nothing when there was none. */
+async function answered(env: Env): Promise<void> {
+  await env.DB.prepare("UPDATE checks SET fails = 0 WHERE name = 'probe' AND fails > 0").run();
+}
+
+async function call(env: Env, source: ProbeSource): Promise<Probed> {
   if (!env.MODAL_PROBE_URL || !secretIsGood(env.MODAL_START_TOKEN)) {
     console.error("MODAL_PROBE_URL or a MODAL_START_TOKEN of at least 32 characters is missing");
     throw unreachable();

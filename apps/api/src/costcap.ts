@@ -1,6 +1,6 @@
 // The daily cost cap: what the engine reports it spent in the last 24 hours, everybody together. At the cap no new job is
 // taken; before that the founder is told, so that the product does not stop without anybody knowing.
-import { sendMail } from "./email";
+import { raise } from "./alerts";
 import { costAlertEmail } from "./emails";
 import { limits, now, type Env } from "./env";
 import { MAX_JOB_MICRO_USD } from "./pricing";
@@ -19,25 +19,11 @@ export async function spentToday(env: Env): Promise<number> {
   return row!.micro / 1_000_000;
 }
 
-/** Raises `daily_cost` once a day for each level: a line in the log, and an email when `ALERT_EMAIL` is set. */
+/** Raises `daily_cost` once a day for each level. */
 export async function alertOnCost(env: Env): Promise<void> {
   const capUsd = limits(env).dailyCostCapUsd;
   const usd = await spentToday(env);
-  const level = ALERT_AT.find((percent) => usd >= (capUsd * percent) / 100);
-  if (level === undefined) return;
-  const at = now();
-  const raised = await env.DB.prepare(
-    `INSERT INTO alerts (name, at) VALUES (?1, ?2)
-     ON CONFLICT(name) DO UPDATE SET at = excluded.at WHERE alerts.at <= excluded.at - ${DAY}`,
-  )
-    .bind(`daily_cost_${level}`, at)
-    .run();
-  if (!raised.meta.changes) return;
-  console.error("alert", JSON.stringify({ alert: "daily_cost", percent: level, usd, capUsd }));
-  if (!env.ALERT_EMAIL) return;
-  await sendMail(env, {
-    to: env.ALERT_EMAIL,
-    key: `daily-cost-${level}-${Math.floor(at / DAY)}`,
-    ...costAlertEmail(env.APP_URL, level, usd, capUsd),
-  });
+  const percent = ALERT_AT.find((level) => usd >= (capUsd * level) / 100);
+  if (percent === undefined) return;
+  await raise(env, `daily_cost_${percent}`, now() - DAY, { percent, usd, capUsd }, () => costAlertEmail(env.APP_URL, percent, usd, capUsd));
 }

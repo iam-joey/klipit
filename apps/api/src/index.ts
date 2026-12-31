@@ -5,16 +5,18 @@ import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import { jobEvent } from "./events";
-import { json, notFound, Problem, Router } from "./http";
+import { health } from "./health";
+import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
 import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
 import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
+import { watch } from "./watch";
 
 export const router = new Router()
-  .on("GET", "/api/health", async () => json({ ok: true }))
+  .on("GET", "/api/health", health)
   .on("POST", "/api/auth/signup", signup)
   .on("POST", "/api/auth/verify", verify)
   .on("POST", "/api/auth/signin", signin)
@@ -143,6 +145,11 @@ export default {
     batch.ackAll();
   },
   async scheduled(_controller, env) {
-    await watched(env, "cron", () => maintain(env));
+    // The watchdog looks even when the tidying failed: that may be what it has to tell.
+    try {
+      await watched(env, "cron", () => maintain(env));
+    } finally {
+      await watched(env, "cron", () => watch(env));
+    }
   },
 } satisfies ExportedHandler<Env, AdmitMessage>;

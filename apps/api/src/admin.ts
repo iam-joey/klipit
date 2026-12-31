@@ -24,7 +24,11 @@ function mayAsk(list: string | undefined, ip: string): boolean {
   return addresses.length === 0 || addresses.includes(canonical(ip));
 }
 
-export async function metrics({ env, request }: Context): Promise<Response> {
+/**
+ * The one way in for whoever runs the service, for the metrics and the actions (adminActions.ts): without the right
+ * secret, from an allowed address, there is nothing here.
+ */
+export async function requireAdmin({ env, request }: Context): Promise<void> {
   const given = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!given || !secretIsGood(env.ADMIN_SECRET)) throw notFound();
   // Counted before it is looked at, so that guesses sent at once cannot all get through; a right one is taken back.
@@ -44,6 +48,11 @@ export async function metrics({ env, request }: Context): Promise<Response> {
     console.warn("admin: the right secret from an address that is not in ADMIN_ALLOWED_IPS");
     throw notFound();
   }
+}
+
+export async function metrics(context: Context): Promise<Response> {
+  await requireAdmin(context);
+  const { env } = context;
   const jobs = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM jobs WHERE created_at > ?1) AS jobsToday,
