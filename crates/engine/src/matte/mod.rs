@@ -26,7 +26,7 @@ use serde_json::json;
 
 use crate::clips::ClipFile;
 use crate::export::batch::reach;
-use crate::export::plan::{Reading, Standing};
+use crate::export::plan::{picture_input, readings, Reading, Standing};
 use crate::export::source::{frame_spans, probe, total_frames, FrameSpan, Picture};
 use crate::export::{encode, Cancel};
 use crate::intake::media::{guard_inputs, tool};
@@ -250,15 +250,24 @@ fn size_for(width: u32, height: u32) -> (usize, usize) {
     crate::layouts::frames::even_grid(WIDEST, width, height)
 }
 
-/// The filter that brings the frames of `spans` out of the picture, one after the other, at `width` x `height`, cut where the export cuts them (`reading`).
-fn frames_filter(spans: &[FrameSpan], reading: &Reading, picture: &Picture, (width, height): (usize, usize), format: &str) -> String {
+/// The filter that brings the frames of `spans` out of the picture, one after the other, at `width` x `height`, cut where the export cuts them. `of`
+/// says which of `inputs` (each a reading of the picture file) every span is cut from ([`readings`]).
+fn frames_filter(spans: &[FrameSpan], of: &[usize], inputs: &[Reading], picture: &Picture, (width, height): (usize, usize), format: &str) -> String {
     let fps = picture.fps_value();
     let mut graph = Vec::new();
-    if spans.len() > 1 {
-        graph.push(format!("[0:v]split={}{}", spans.len(), (0..spans.len()).map(|n| format!("[v{n}]")).collect::<String>()));
+    // What each span's frames are taken from: its input, or a branch of it when others are cut from that input too.
+    let mut from: Vec<String> = of.iter().map(|input| format!("[{input}:v]")).collect();
+    for input in 0..inputs.len() {
+        let these: Vec<usize> = (0..spans.len()).filter(|&n| of[n] == input).collect();
+        if these.len() > 1 {
+            graph.push(format!("[{input}:v]split={}{}", these.len(), these.iter().map(|n| format!("[v{n}]")).collect::<String>()));
+            for n in these {
+                from[n] = format!("[v{n}]");
+            }
+        }
     }
     for (n, span) in spans.iter().enumerate() {
-        let from = if spans.len() > 1 { format!("[v{n}]") } else { "[0:v]".to_string() };
+        let (from, reading) = (&from[n], &inputs[of[n]]);
         graph.push(format!("{from}trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS[t{n}]", reading.edge(span.first, fps), reading.edge(span.first + span.count, fps)));
     }
     let joined: String = (0..spans.len()).map(|n| format!("[t{n}]")).collect();
@@ -351,22 +360,24 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     let picture = probe(&part.file, part.source_start)?;
     let spans = frame_spans(clip, &picture);
     let frames = total_frames(&spans);
-    if frames <= 0 || spans[0].first < 0 {
+    if frames <= 0 || spans.iter().any(|span| span.first < 0) {
         return Err(anyhow!("the picture file does not hold the clip"));
     }
     let fps = picture.fps_value();
     let (width, height) = size_for(picture.width, picture.height);
     // The cut-out first: when it cannot start, nothing has been started that would have to be stopped.
     let segmenter = segmenter(backend::backend(), width, height)?;
-    let (first, last) = (spans[0].first, spans.iter().map(|span| span.first + span.count).max().unwrap_or(0));
-    let reading = Reading::new(first, fps);
+    let of = readings(spans.iter().map(|span| span.first));
+    let mut inputs = Vec::new();
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
-    if let Some(seek) = reading.seek {
-        args.extend(["-ss".into(), format!("{seek:.6}")]);
+    for input in 0..=of.iter().copied().max().unwrap_or(0) {
+        let these = || spans.iter().zip(&of).filter(move |(_, n)| **n == input).map(|(span, _)| span);
+        let reading = Reading::new(these().next().map_or(0, |span| span.first), fps);
+        args.extend(picture_input(&reading, these().map(|span| span.first + span.count).max().unwrap_or(0), &picture, fps));
+        inputs.push(reading);
     }
-    args.extend(["-t".into(), format!("{:.6}", (last - first + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
     let mut args = guard_inputs(&args);
-    args.extend(["-filter_complex".into(), frames_filter(&spans, &reading, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
+    args.extend(["-filter_complex".into(), frames_filter(&spans, &of, &inputs, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
     let mut reader = Command::new(tool("ffmpeg")?);
     reader.args(&args);
 

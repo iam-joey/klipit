@@ -156,12 +156,22 @@ fn closing_fade(clip: &ClipFile) -> f64 {
     clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012)
 }
 
-/// The voice of the clip, as `voice` in a filter graph that reads the source sound from its start at the first kept part:
+/// Where the source sound is read for `clip`'s voice (where from and for how long, seconds of the video): from the first moment of the video the clip
+/// uses to the last, whatever order its parts play in.
+fn voice_window(clip: &ClipFile) -> (f64, f64) {
+    let (from, to) = clip.extent();
+    // The part that is first in the video reaches back into what was cut away for its crossfade, unless the clip starts with it.
+    let reach = if clip.kept.first().is_some_and(|span| span.start > from) { JOIN / 2.0 } else { 0.0 };
+    let from = (from - reach).max(0.0);
+    (from, to - from + 0.5)
+}
+
+/// The voice of the clip, as `voice` in a filter graph that reads the source sound from the start of [`voice_window`]:
 /// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter. With a `lead` (see [`lead_place`])
 /// the voice of the video has a copy of that stretch of the levelled voice in front, faded in and out a little; the level is the clip's, so the lead is
 /// as loud as the same words are in the clip.
 fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f64, f64)>) -> String {
-    let origin = clip.kept[0].start;
+    let origin = voice_window(clip).0;
     let parts = clip.kept.len();
     let leading = lead.is_some();
     let mut graph = Vec::new();
@@ -525,10 +535,7 @@ fn mix_inner(
     quick: Option<Quick>,
 ) -> Result<(Mixed, String)> {
     let encoder = encoder(out)?;
-    let (voice_start, span) = (
-        clip.kept[0].start,
-        clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5,
-    );
+    let (voice_start, span) = voice_window(clip);
     let (mut track, sounds) = sound_track(clip, library)?;
     let covered = censor.covered(clip);
     let lead = lead_place(clip);
@@ -701,10 +708,7 @@ pub fn mix_voice(
     level: Option<&str>,
 ) -> Result<String> {
     let encoder = encoder(out)?;
-    let (voice_start, span) = (
-        clip.kept[0].start,
-        clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5,
-    );
+    let (voice_start, span) = voice_window(clip);
     let covered = censor.covered(clip);
     let level = match level {
         Some(known) => known.to_string(),

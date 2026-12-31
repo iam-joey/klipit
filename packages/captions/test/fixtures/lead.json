@@ -35,6 +35,8 @@
     {"name": "a moment of five seconds that begins five seconds in", "clip": {"kept": [[100, 130]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 105, "end": 110, "by": "rules"}}, "lead": [105, 110], "why": null},
     {"name": "a moment five and a half seconds in, after a cut", "clip": {"kept": [[100, 103], [110, 140]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 112.5, "end": 118.5, "by": "rules"}}, "lead": null, "why": "at_start"},
     {"name": "a moment six seconds in, after a cut", "clip": {"kept": [[100, 103], [110, 140]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 113, "end": 119, "by": "rules"}}, "lead": [113, 119], "why": null},
-    {"name": "a moment in the third kept part", "clip": {"kept": [[10, 12.5], [20, 22.5], [30, 50]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 44, "end": 50, "by": "rules"}}, "lead": [44, 50], "why": null}
+    {"name": "a moment in the third kept part", "clip": {"kept": [[10, 12.5], [20, 22.5], [30, 50]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 44, "end": 50, "by": "rules"}}, "lead": [44, 50], "why": null},
+    {"name": "parts played out of the video's order: the moment is far enough in as it plays", "clip": {"kept": [[200, 220], [100, 130]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 110, "end": 116, "by": "rules"}}, "lead": [110, 116], "why": null},
+    {"name": "parts played out of the video's order: the moment is in the part that plays first, at its start", "clip": {"kept": [[200, 220], [100, 130]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 202, "end": 208, "by": "rules"}}, "lead": null, "why": "at_start"}
   ]
 }

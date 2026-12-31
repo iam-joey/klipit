@@ -66,6 +66,36 @@ jobs:
       - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs tools/admin/admin.test.mjs
       - run: node deploy/cloudflare/backup/drill.mjs
 
+  packages:
+    name: Captions and edit document
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            packages/captions/package-lock.json
+            packages/editdoc/package-lock.json
+      # The edit document's tests draw captions with the captions library, so both are installed before either is checked.
+      - run: npm ci
+        working-directory: packages/captions
+      - run: npm ci
+        working-directory: packages/editdoc
+      - run: npm run check
+        working-directory: packages/captions
+      - run: npm test
+        working-directory: packages/captions
+      - run: npm run check
+        working-directory: packages/editdoc
+      - run: npm test
+        working-directory: packages/editdoc
+
   web:
     name: Website
     if: github.event_name != 'schedule'
@@ -161,7 +191,7 @@ jobs:
       - name: npm, what ships
         run: |
           failed=0
-          for folder in apps/api apps/web packages/captions deploy/cloudflare/backup; do
+          for folder in apps/api apps/web packages/captions packages/editdoc deploy/cloudflare/backup; do
             echo "== $folder"
             (cd "$folder" && npm audit --package-lock-only --omit=dev --audit-level=high) || failed=1
           done
@@ -169,7 +199,7 @@ jobs:
       - name: npm, the build and test tools too (shown, not failing)
         continue-on-error: true
         run: |
-          for folder in apps/api apps/web packages/captions deploy/cloudflare/backup; do
+          for folder in apps/api apps/web packages/captions packages/editdoc deploy/cloudflare/backup; do
             echo "== $folder"
             (cd "$folder" && npm audit --package-lock-only --audit-level=high) || true
           done

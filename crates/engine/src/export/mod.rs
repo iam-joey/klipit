@@ -608,6 +608,52 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_whose_last_part_was_moved_to_the_front_is_rendered_with_every_frame_where_it_now_plays() {
+        let folder = scratch("export-moved");
+        let Some((mut clip, video, sound, _)) = set_up(&folder) else {
+            return;
+        };
+        let picture = probe(&video, 9.0).unwrap();
+        clip.zooms.clear();
+        let render_to = |clip: &ClipFile, name: &str| {
+            let out = folder.join(name);
+            let made = render(
+                &folder.join("home"),
+                &Inputs { clip, picture: &picture, captions: None, matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(made.report.passed(), "{:?}", made.report.problems);
+            assert_eq!(made.report.frames, 88);
+            out
+        };
+        let straight = render_to(&clip, "straight.mp4");
+        // The straight clip has 14, 43 and 31 frames (of 88); moved, the 31 of 14.88-16.12 come first, then 14 and 43.
+        clip.kept.rotate_right(1);
+        clip.cuts.rotate_right(1);
+        (clip.cuts[0].earliest, clip.cuts[0].latest) = (clip.kept[0].end, clip.kept[1].start);
+        (clip.cuts[1].earliest, clip.cuts[1].latest) = (clip.kept[1].end, clip.kept[2].start);
+        let moved = render_to(&clip, "moved.mp4");
+        let frame = |file: &Path, number: u32| {
+            std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
+                .args(["-v", "error", "-i"])
+                .arg(file)
+                .args(["-vf", &format!("select=eq(n\\,{number}),scale=90:160,format=gray"), "-frames:v", "1", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64;
+        for (now, before) in [(0, 57), (20, 77), (31, 0), (50, 19), (87, 56)] {
+            let (got, wanted) = (frame(&moved, now), frame(&straight, before));
+            assert!(got.len() == 90 * 160 && wanted.len() == got.len());
+            assert!(apart(&got, &wanted) < 2.0, "frame {now} is not frame {before} of the straight clip: {}", apart(&got, &wanted));
+        }
+        assert!(apart(&frame(&moved, 0), &frame(&straight, 0)) > 2.0, "the pictures differ from frame to frame, so the check means something");
+    }
+
+    #[test]
     fn every_effect_is_drawn_in_the_one_pass_and_the_render_still_passes_its_checks() {
         use crate::clips::{Effect, EffectKind::*};
         let folder = scratch("export-effects");

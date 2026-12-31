@@ -13,7 +13,7 @@ import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, d
 import { Problem } from './problem.ts';
 import { cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
-import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
+import { captionWords, partAt, partRuns, timeline, type PartRun, type Timeline } from './timeline.ts';
 
 export interface SceneOptions {
   /** Frames per second of the picture the text goes over: text appears and changes on these. */
@@ -280,7 +280,6 @@ function stands(clip: ClipFile, start: number, end: number): boolean {
 }
 
 type Snap = (seconds: number) => number;
-type Bounds = { start: number; end: number }[];
 
 /** A stretch of the clip (its own clock) in which the words said pop, and how. */
 interface Mark {
@@ -323,7 +322,11 @@ function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle,
   if (style.box || group.words.length === 0) return look;
   const middle = zone.y + zone.height / 2;
   // On a card the captions are on its page, a plain colour; over the picture they are read against the picture's colours.
-  const behind = flat ? parseColour(flat.colour) : backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
+  // The backdrop is told in seconds of the source and the words in the clip's: the kept part a word is in says where that is in the source.
+  const spans = timeline(clip.kept).spans;
+  const inSource = (word: Group['words'][number], time: number) => clip.kept[word.span]!.start + time - spans[word.span]!.start;
+  const [first, last] = [group.words[0]!, group.words[group.words.length - 1]!];
+  const behind = flat ? parseColour(flat.colour) : backdropBehind(clip, group.part, inSource(first, first.start), inSource(last, last.end), middle - LINE / 2, middle + LINE / 2);
   const outline = guard([...new Set(runs.map((run) => run.colour))], style.size, behind);
   if (!outline) return look;
   return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
@@ -524,7 +527,7 @@ function titleAt(clip: ClipFile, part: number, where: TitlePlace): Rect {
   return zones.title;
 }
 
-function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
+function titleItems(clip: ClipFile, own: TitleStyle, parts: PartRun[], duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
   const setting = clip.recipe?.title;
   if (setting?.mode === 'off') return [];
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
@@ -550,9 +553,10 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
   // (A title that is not a bar stays up as long as it would have on the clip: the lead comes before.)
   const end = bar ? duration : Math.min(duration, snap(style.until) + (clip.lead ?? 0));
   const items: Item[] = [];
-  for (const [part, bounds] of parts.entries()) {
-    const from = Math.max(start, bounds.start);
-    const to = Math.min(end, bounds.end);
+  for (const run of parts) {
+    const part = run.part;
+    const from = Math.max(start, run.start);
+    const to = Math.min(end, run.end);
     if (to - from <= EPS) continue;
     const zone = titleZone(clip, part);
     // The style may have another size for the title in this part's layout.
@@ -632,7 +636,7 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const start = snap(kept.start);
     const end = snap(kept.end);
     if (end - start <= EPS) return [];
-    const part = partAt(clip, effect.start);
+    const part = partAt(clip, time.run(effect.start, effect.end)!.from);
     const zone = captionZone(clip, part, where);
     const canvas = canvasOf(clip);
     const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width;
@@ -681,7 +685,7 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
 }
 
 /** The light leaks over the cuts of the clip, when its style says so: drawn under the captions, a flare from one side and then the other. */
-function leakItems(clip: ClipFile, time: Timeline, parts: Bounds, snap: Snap): Item[] {
+function leakItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap): Item[] {
   if (clip.recipe?.cuts !== 'leak') return [];
   const { width, height } = canvasOf(clip);
   return leakStarts(clip, time).flatMap((at, index): Item[] => {
@@ -691,7 +695,7 @@ function leakItems(clip: ClipFile, time: Timeline, parts: Bounds, snap: Snap): I
     const side = index % 2 === 0 ? 0 : 1;
     return [
       {
-        shown: { kind: 'leak', start, end, text: '', words: [], zone: { x: 0, y: 0, width, height }, part: Math.max(0, parts.findLastIndex((part) => part.start <= start + EPS)) },
+        shown: { kind: 'leak', start, end, text: '', words: [], zone: { x: 0, y: 0, width, height }, part: parts.findLast((run) => run.start <= start + EPS)?.part ?? 0 },
         state: (t) => ({ key: `k${index}|${(t - start).toFixed(3)}`, view: { scale: 1, steps: [], at: t - start } }),
         paint: (ctx, view) => drawLeak(ctx, width, height, view.at ?? 0, side),
       },
@@ -700,9 +704,10 @@ function leakItems(clip: ClipFile, time: Timeline, parts: Bounds, snap: Snap): I
 }
 
 /** The moves of the clip's ending that are drawn over the picture: the follow badge over its last seconds, and the logo for all of it. */
-function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[], onCard: boolean): Item[] {
+function moveItems(clip: ClipFile, style: Style, parts: PartRun[], duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[], onCard: boolean): Item[] {
   const items: Item[] = [];
-  const last = clip.parts.length - 1;
+  // The part that is on screen at the end of the clip.
+  const last = parts[parts.length - 1]?.part ?? 0;
   const badge = clip.recipe?.ending?.follow;
   if (badge) {
     const text = badge.text ?? FOLLOW_TEXT;
@@ -797,14 +802,14 @@ function onPage(own: CaptionStyle, page: Page, news: boolean): CaptionStyle {
 }
 
 /** The template items: the card or sticker of each part of the clip, in the title zone of its layout, the same for the whole of it. */
-function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: number): { items: Item[]; ticker?: Ticker } {
+function templateItems(clip: ClipFile, parts: PartRun[], duration: number, fps: number): { items: Item[]; ticker?: Ticker } {
   const template = clip.recipe?.template;
   if (!template) return { items: [] };
   const words = clip.hook.lines.join(' ').split(/\s+/).filter(Boolean);
   const items: Item[] = [];
   let ticker: Ticker | undefined;
-  for (const [part, bounds] of parts.entries()) {
-    const [from, to] = [Math.max(0, bounds.start), Math.min(duration, bounds.end)];
+  for (const { part, start, end } of parts) {
+    const [from, to] = [Math.max(0, start), Math.min(duration, end)];
     if (to - from <= EPS) continue;
     const zones = zonesOf(clip, part);
     const zone = titleRoom(clip, part);
@@ -827,10 +832,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   const fps = options.fps ?? 30;
   const snap: Snap = (seconds) => Math.round(seconds * fps) / fps;
   const time = timeline(clip.kept);
-  const parts: Bounds = clip.parts.map((part, index) => ({
-    start: time.outTime(part.start),
-    end: index + 1 < clip.parts.length ? time.outTime(clip.parts[index + 1]!.start) : time.duration,
-  }));
+  const parts = partRuns(clip, time);
   const template = clip.recipe?.template;
   // A card has a page of its own colour, so the captions read against that; they sit in the room the card's layout left below it.
   const flat = pageOf(template);
@@ -838,7 +840,10 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   const [caption, moves] = [flat ? onPage(own.caption, flat, template?.kind === 'news') : own.caption, own.moves];
   const where = flat ? 'below' : placeOf(clip.recipe?.captions?.place);
   // A card's captions are on its page, where a big moment has no line of its own.
-  const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour), line: effect.params?.line === true && !flat }));
+  const marks: Mark[] = effectsOf(clip, 'emphasis').flatMap((effect): Mark[] => {
+    const run = time.run(effect.start, effect.end);
+    return run ? [{ from: run.start, to: run.end, peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour), line: effect.params?.line === true && !flat }] : [];
+  });
   // The words of a big moment that is written as a line are grouped apart from the captions round them, and drawn as that line.
   const lines = marks.filter((mark) => mark.line);
   const lineOf = (word: { start: number; end: number }) => lines.findIndex((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS);
@@ -881,7 +886,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
-  const items = [...made, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, made, flat !== null)];
+  const items = [...made, ...moveItems(clip, style, parts, time.duration, snap, where, frame, options.logo, made, flat !== null)];
   const of = (layer: Layer) => (item: Item) => layer === 'all' || (layer === 'behind') === (item.shown.behind === true);
   const visible = (t: number, layer: Layer = 'all') => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS).filter(of(layer));
 

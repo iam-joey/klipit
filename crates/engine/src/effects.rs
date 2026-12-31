@@ -104,13 +104,32 @@ fn parse_param(text: &str) -> Result<(String, Value)> {
 /// The stretch `from` to `to` of the clip's clock as seconds of the source video.
 pub(crate) fn to_source(clip: &ClipFile, from: f64, to: f64) -> (f64, f64) {
     let timeline = Timeline::new(clip);
-    // The end is looked up just inside the stretch, so that one that ends where a part ends does not run on into the next.
     // Kept to the millisecond, so that the clip file does not fill up with the noise of the sums.
     let millis = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
+    if !clip.in_source_order() {
+        if let Some((start, end)) = source_stretch(&timeline, from, to) {
+            return (millis(start), millis(end));
+        }
+    }
+    // The end is looked up just inside the stretch, so that one that ends where a part ends does not run on into the next.
     (
         millis(timeline.source_time(from)),
         millis(timeline.source_time(to - 1e-6) + 1e-6),
     )
+}
+
+/// [`to_source`] for a clip that plays its parts in another order than the video has them, where one stretch of the video cannot always say a stretch of
+/// the clip: the stretch from the first to the last moment of the video in it, when that plays as the same stretch of the clip (as the whole clip does);
+/// else as far from `from` as the clip goes on forward in the video.
+fn source_stretch(timeline: &Timeline, from: f64, to: f64) -> Option<(f64, f64)> {
+    let pieces = timeline.source_pieces(from, to);
+    let (start, end) = clips::extent(&pieces);
+    let first = *pieces.first()?;
+    if timeline.clip_span(start, end).is_some_and(|(a, b)| (a - from).abs() < 0.05 && (b - to).abs() < 0.05) {
+        return Some((start, end));
+    }
+    let forward = pieces.windows(2).take_while(|pair| pair[1].start >= pair[0].end).count();
+    Some((first.start, pieces[forward].end))
 }
 
 pub(crate) fn listing(clip: &ClipFile) -> Vec<Listed> {
@@ -133,7 +152,7 @@ pub(crate) fn listing(clip: &ClipFile) -> Vec<Listed> {
 pub(crate) fn effect_from(clip: &ClipFile, add: &Add, source_clock: bool) -> Result<Effect> {
     let kind = EffectKind::parse(add.kind)?;
     let (clip_start, clip_end) = if source_clock {
-        (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end)
+        clip.extent()
     } else {
         (0.0, clip.seconds())
     };
@@ -649,5 +668,22 @@ mod tests {
         assert_eq!(at(EffectKind::Flash), (None, None));
         // A short one that no cut touched stays.
         assert!(at(EffectKind::Shake).0.is_some());
+    }
+
+    #[test]
+    fn in_a_clip_put_in_another_order_a_stretch_of_the_clip_still_becomes_one_of_the_video_and_cuts_still_work() {
+        // Kept, as they play: 14.88-16.12 (1.24 s), then 9.88-10.42 and 10.88-12.62.
+        let mut clip = made();
+        clip.kept.rotate_right(1);
+        clip.cuts.rotate_right(1);
+        // Inside one part it is that part's; the whole clip is the whole of what it uses; over the move back it stops where the video goes back.
+        assert_eq!(to_source(&clip, 0.2, 1.0), (15.08, 15.88));
+        assert_eq!(to_source(&clip, 0.0, clip.seconds()), (9.88, 16.12));
+        assert_eq!(to_source(&clip, 0.5, 2.0), (15.38, 16.12));
+        // A cut before the earliest part of the video (the join back) has room to move in, and nothing panics.
+        clip.cut_range(9.88, 10.1, CutReason::Hand).unwrap();
+        clip.cut_range(11.4, 11.8, CutReason::Hand).unwrap();
+        assert_eq!(clip.kept.len(), 4);
+        assert_eq!(clips::check(&clip).err().map(|problem| problem.to_string()), None);
     }
 }

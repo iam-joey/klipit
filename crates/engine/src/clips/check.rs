@@ -6,7 +6,16 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::{ClipFile, Fix, VERSION};
+use crate::export::plan::readings;
 use crate::problem::{Code, Problem};
+
+/// How far the kept parts may be moved about: each step back in the video is a join the export cannot read straight through, and each reading of the
+/// picture file it must have open at once is a decoder of its own (about 28 MB at 1080p). The editor's document is held to the same two numbers
+/// (`packages/editdoc`).
+const MOST_STEPS_BACK: usize = 20;
+const MOST_READINGS: usize = 8;
+/// The most effects a clip file has: every pair of them is compared, and each is drawn.
+const MOST_EFFECTS: usize = 2000;
 
 /// Refuses a clip file that is broken, saying why.
 pub fn check(clip: &ClipFile) -> Result<()> {
@@ -72,7 +81,6 @@ fn kept_fault(clip: &ClipFile) -> Option<String> {
     if clip.kept.is_empty() {
         return Some("it keeps nothing of the video".into());
     }
-    let mut before = 0.0;
     for (index, span) in clip.kept.iter().enumerate() {
         let number = index + 1;
         if span.end <= span.start {
@@ -81,12 +89,17 @@ fn kept_fault(clip: &ClipFile) -> Option<String> {
         if span.start < 0.0 || span.end > clip.video.duration {
             return Some(format!("kept part {number} reaches outside the video"));
         }
-        if span.start < before {
-            return Some(format!(
-                "kept part {number} starts before the part before it ends"
-            ));
-        }
-        before = span.end;
+    }
+    // The parts may play in any order (a moment may have been moved), but each moment of the video only once.
+    let mut by_start: Vec<usize> = (0..clip.kept.len()).collect();
+    by_start.sort_by(|&a, &b| clip.kept[a].start.total_cmp(&clip.kept[b].start));
+    if let Some(pair) = by_start.windows(2).find(|pair| clip.kept[pair[1]].start < clip.kept[pair[0]].end) {
+        return Some(format!("kept parts {} and {} show the same moment of the video", pair[0].min(pair[1]) + 1, pair[0].max(pair[1]) + 1));
+    }
+    let back = clip.kept.windows(2).filter(|pair| pair[1].start < pair[0].start).count();
+    let open = readings(clip.kept.iter().map(|span| (span.start * 1000.0).round() as i64)).into_iter().max().map_or(0, |last| last + 1);
+    if back > MOST_STEPS_BACK || open > MOST_READINGS {
+        return Some(format!("its kept parts are moved about too much (more than {MOST_STEPS_BACK} steps back, or {MOST_READINGS} readings of the video at once)"));
     }
     if clip.cuts.len() != clip.kept.len() - 1 {
         return Some(format!(
@@ -178,7 +191,7 @@ fn parts_fault(clip: &ClipFile) -> Option<String> {
     let Some(first) = clip.parts.first() else {
         return Some("it has no parts to say how the picture is laid out".into());
     };
-    if first.start > clip.kept[0].start {
+    if first.start > clip.extent().0 {
         return Some("the first layout part starts after the clip does".into());
     }
     let mut before = f64::MIN;
@@ -225,6 +238,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     }
     if clip.mature.iter().any(|range| !(range.start.is_finite() && range.end.is_finite() && range.start < range.end && inside(range.start) && inside(range.end))) {
         return Some("an 18+ stretch is empty, or is outside the video".into());
+    }
+    if clip.effects.len() > MOST_EFFECTS {
+        return Some(format!("it has more than {MOST_EFFECTS} effects"));
     }
     if let Some(reason) = clip
         .effects
@@ -309,6 +325,16 @@ mod tests {
         assert_eq!(broken(&made()), None);
     }
 
+    /// What the editor's one lowering writes (`packages/editdoc`, whose own tests keep this file up to date) is a clip file this engine reads and takes.
+    #[test]
+    fn what_the_editor_lowers_a_document_to_is_read_and_taken() {
+        let clips: Vec<ClipFile> = serde_json::from_str(include_str!("../../../../packages/editdoc/test/fixtures/lowered.json")).unwrap();
+        assert!(clips.len() > 3);
+        for clip in &clips {
+            assert_eq!(broken(clip), None, "{}", clip.id);
+        }
+    }
+
     #[test]
     fn says_in_plain_words_what_is_wrong() {
         assert!(reason(|clip| clip.version = 7).contains("version 7"));
@@ -336,7 +362,19 @@ mod tests {
             start: 9.9,
             end: 12.0
         })
-        .contains("kept part 2 starts before"));
+        .contains("kept parts 1 and 2 show the same moment"));
+        // A part moved in front of the ones before it in the video is no fault.
+        assert_eq!(
+            broken(&{
+                let mut clip = made();
+                clip.kept.rotate_right(1);
+                clip.cuts.rotate_right(1);
+                (clip.cuts[0].earliest, clip.cuts[0].latest) = (clip.kept[0].end, clip.kept[1].start);
+                (clip.cuts[1].earliest, clip.cuts[1].latest) = (clip.kept[1].end, clip.kept[2].start);
+                clip
+            }),
+            None
+        );
         assert!(reason(|clip| {
             clip.cuts.pop();
         })
