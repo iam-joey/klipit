@@ -165,15 +165,14 @@ fn ready(name: &str) -> std::path::PathBuf {
 fn clips_told_early_are_the_first_of_the_picks_and_nothing_repeats_them() {
     with_home("stream-home", || {
         let folder = ready("stream");
-        // Sentence 130 lies where the first two windows overlap; 140 runs past the end of the first.
+        // Sentence 130 lies where the first two windows overlap; 141 runs past the end of the first.
         let provider = Timed { standouts: vec![130, 141], ..Timed::new(false) };
         let _job = crate::credits::enter(7);
         let (finished, told) = streamed(&folder, &provider, true);
         assert!(!told.is_empty() && told.len() <= early::MOST, "{}", told.len());
         assert_eq!(&finished.picks.best()[..told.len()], &told[..], "a clip told keeps its place, ends, title and scores");
-        for start in [130, 141] {
-            assert_eq!(finished.picks.picks.iter().filter(|pick| pick.first == start).count(), 1, "sentence {start}, found by two windows");
-        }
+        // Sentence 141 is one window's only, and whether it has a place among the proposals goes by which window answered first.
+        assert_eq!(finished.picks.picks.iter().filter(|pick| pick.first == 130).count(), 1, "sentence 130, found by two windows");
         let picks = &finished.picks.picks;
         for (at, pick) in picks.iter().enumerate() {
             let twice = picks[at + 1..].iter().any(|other| other.length_kind == pick.length_kind && other.end.min(pick.end) - other.start.max(pick.start) > 0.5 * pick.seconds().min(other.seconds()));

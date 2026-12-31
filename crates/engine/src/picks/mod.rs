@@ -55,6 +55,7 @@ use settings::{Lean, Opening, Weights};
 pub use tags::{norm, BestWords, Joke, JokeKind, LineKeywords, Punchline, Story, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
+pub use run::ANSWERS_FILE;
 const KIND_FILE: &str = "pick-type.json";
 /// Raised whenever the way clips are picked changes, so that files made the old way are made again.
 const METHOD: u32 = 7;

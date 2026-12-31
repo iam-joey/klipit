@@ -32,7 +32,8 @@ use crate::parallel;
 use crate::problem::{Code, Problem};
 use crate::speech::{Sentence, Transcript};
 
-const ANSWERS_FILE: &str = "pick-answers.json";
+/// Where [`Answers`] is kept, in the video's folder.
+pub const ANSWERS_FILE: &str = "pick-answers.json";
 /// How many windows are read at the same time. A few at once is much faster
 /// than one at a time, and not so many that a plan's usage limit is hit sooner.
 const AT_ONCE: usize = 3;

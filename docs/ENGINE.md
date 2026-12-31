@@ -217,15 +217,28 @@ Measured with a fake that waits like the real models (2 h 06 min, `picks/stream_
 Sonnet 5 s + 100 tok/s, so read the figures as estimates): first clip 119 s before, 42 s now; whole pick 119 s before,
 102 s now (the ending check is also asked in parts of 12 side by side); model cost $0.24 before, $0.31 now.
 
-**Not wired up yet.** To use it in the cloud:
+**In the cloud.** `clipkit-step pick` uses it. As each clip is told it uploads `pick-answers.json` and `clips/{n}.json` (post
+caption included: one small request a clip, which the figures above do not count) and prints one line on stdout, `{"told":{n,title,seconds,score,reason,post}}`; the
+last line is the result as before and lists every clip, the told ones too. A second try brings `pick-answers.json` back (only
+`pick` is granted it; entries that do not fit the transcript are dropped) and tells the same clips under the same numbers.
+`render` works from the clip file alone, `picks.json` need not be there yet.
 
-- `crates/step`, `pick`: call `pick_streaming`; on each `Progress::Clip` make that clip (`clips::make_ranked` with
-  `first_rank` n), upload `clips/{n}.json` and `pick-answers.json`, and print one marked line naming n. At the end go on as
-  now (`best()` starts with the clips told).
-- `crates/step`, `pick` on a second try: bring `pick-answers.json` back first, or other clips may get the same numbers.
-- `crates/step`, `render`: do not require `picks.json` (not written yet; an early clip is a podcast clip).
-- `deploy/modal`: read the pick's lines as they come, start a render for each named clip at once, and at the end render only
-  the rest. A pick that fails after that leaves clips already made and charged: decide whether the job keeps them.
+**What Modal must change (`deploy/modal`, not done: until then the told lines are ignored and clips render after `pick`).**
+
+1. `runner.py`, `run_step`: hand each whole stdout line to a callback as it arrives (today it is all read at the end). A line
+   that parses as `{"told": {...}}` is a told clip; the last line stays the result, and `MOST_OUTPUT` still holds for the sum.
+2. `app.py` / `local.py`: `pick` and `pick_big` have to stream those lines back while they run (Modal: a generator function
+   read with `remote_gen`, yielding each told clip and then the result).
+3. `orchestrator.py`: take only `n` from a told line (the step reads a stranger's sound): an integer from 1 to the job's most
+   clips, each once, as `numbers()` checks. Start its `render` at once with a grant of its own (`payload("render", clip=n)`,
+   `render_big` by the video's size as now). Emit `step_started render` (seq 40) with the first of them and each `clip_ready`
+   (seq 1000 + n) as it comes. When `pick` ends, render only the numbers not started, then `step_done render` as now.
+4. A second try of `pick` says the same numbers again: do not start them again.
+5. A cancelled job must stop the pick's generator and the renders already started.
+6. When `pick` fails for good after clips were told (to decide): recommended, let the renders started finish, send their
+   `clip_ready`, then `failed` as now; `docs/security/phase1-requirements.md` X3 already charges and keeps delivered clips.
+
+The API shows `pick` as done once a render has started (`apps/api/src/jobs.ts`, `stepStates`): cosmetic, the API lane's.
 
 ## The web app
 

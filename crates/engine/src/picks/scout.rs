@@ -22,7 +22,7 @@ use super::run::{a_few_at_a_time, ask_ends, reply_clips, stopped, Answers, Job};
 use super::windows::Window;
 use super::{cold_open, early, Basis, Candidate, Category, LengthKind, Pick, Progress};
 use crate::model::tiers::{Tier, Tiers};
-use crate::model::{self, untrusted, AskOptions};
+use crate::model::{self, untrusted};
 use crate::moments;
 use crate::problem::{Code, Problem};
 use crate::speech::Sentence;
