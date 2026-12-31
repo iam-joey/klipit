@@ -24,6 +24,7 @@ Turnstile token, `X-Test-Client-IP`). The suite stands in for Modal on port 8799
 TEST_HOOKS=1
 APP_URL=http://127.0.0.1:8787
 MODAL_START_URL=http://127.0.0.1:8799/start_job
+MODAL_PROBE_URL=http://127.0.0.1:8799/probe
 MODAL_START_TOKEN=local-made-up-modal-token-000000000000
 ENGINE_EVENTS_SECRET=local-made-up-events-secret-0123456789
 SIGNUP_HASH_SECRET=local-made-up-signup-hash-secret-000000
