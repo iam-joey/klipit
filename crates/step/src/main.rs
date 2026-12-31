@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use clipkit_engine::intake::OverLimit;
 use clipkit_engine::problem::{Code, Problem};
 use serde_json::{json, Value};
 
@@ -62,6 +63,15 @@ fn run(args: &Args) -> Result<Value> {
     result.map(|output| work.report(output))
 }
 
+/// An error as the API knows it: the engine's `Problem`, and the one code of the API's own.
+fn describe(error: &anyhow::Error) -> Value {
+    if let Some(over) = error.downcast_ref::<OverLimit>() {
+        return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Use a shorter video, or add credits." });
+    }
+    let problem = Problem::of(error);
+    json!({ "code": problem.code, "message": problem.message, "fix": problem.fix })
+}
+
 fn main() {
     let args = Args::parse();
     tracing_subscriber::fmt()
@@ -72,9 +82,20 @@ fn main() {
     match run(&args) {
         Ok(output) => println!("{output}"),
         Err(error) => {
-            let problem = Problem::of(&error);
-            println!("{}", json!({ "error": { "code": problem.code, "message": problem.message, "fix": problem.fix } }));
+            println!("{}", json!({ "error": describe(&error) }));
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_over_the_paid_length_has_the_apis_code() {
+        let error = anyhow::Error::from(OverLimit { seconds: 3725.0 });
+        assert_eq!(describe(&error)["code"], "too_long_for_credits");
+        assert!(describe(&error)["message"].as_str().unwrap().contains("63 minutes"));
     }
 }

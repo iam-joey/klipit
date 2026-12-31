@@ -28,6 +28,9 @@ pub struct Job {
     pub source: Source,
     #[serde(default)]
     pub options: Options,
+    /// The longest video the person can pay for.
+    #[serde(default)]
+    pub max_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -147,7 +150,7 @@ mod tests {
     use super::*;
 
     fn job(source: Source) -> Job {
-        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default() }
+        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None }
     }
 
     #[test]

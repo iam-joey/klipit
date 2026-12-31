@@ -26,6 +26,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         Source::Youtube { .. } => youtube(job, store, work)?,
         Source::Upload { key } => (upload(job, key, store, work)?, false),
     };
+    within(job, video.info.duration)?;
     if video.info.duration > MOST_SECONDS {
         return Err(Problem::new(Code::NotAVideo, "That video is more than 8 hours long, which is more than Clipkit takes.").into());
     }
@@ -50,12 +51,13 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<(Video, bool)> {
     let (record, sound) = (cache_key(&id, "video.json"), cache_key(&id, "audio"));
     if store.exists(&record)? && store.exists(&sound)? {
         let video: Video = store.get_json(&record, &work.scratch)?;
+        within(job, video.info.duration)?;
         work.time("copy_cached", || store.copy_if_there(&sound, &job.key("audio"), &work.scratch))?;
         return Ok((video, true));
     }
     // The link is rebuilt from the id, so that yt-dlp is never handed anything else a person typed.
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let (folder, manifest) = work.time("download", || intake::fetch(&url, &mut |_| {}))?;
+    let (folder, manifest) = work.time("download", || intake::fetch_within(&url, job.max_seconds, &mut |_| {}))?;
     let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
     let file = folder.join(&audio);
     let video = Video { info: manifest.info, audio, format: None };
@@ -65,6 +67,14 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<(Video, bool)> {
         store.put_json(&record, &video, &work.scratch)
     })?;
     Ok((video, false))
+}
+
+/// Refuses a video longer than the person can pay for.
+fn within(job: &Job, seconds: f64) -> Result<()> {
+    if job.max_seconds.is_some_and(|most| seconds > most) {
+        return Err(intake::OverLimit { seconds }.into());
+    }
+    Ok(())
 }
 
 /// The file's name without its ending, for the title.
@@ -87,6 +97,7 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
     if !probe.has_video || probe.width == 0 || probe.height == 0 {
         return Err(Problem::new(Code::BadFile, "This file has no picture.").fix("Upload a video file.").into());
     }
+    within(job, probe.duration)?;
     let audio = "audio.m4a".to_string();
     let sound = work.scratch.join(&audio);
     work.time("audio", || ffmpeg::extract_audio(&file, &sound))?;

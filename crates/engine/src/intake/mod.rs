@@ -411,6 +411,25 @@ pub fn speech_file(folder: &Path) -> Result<PathBuf> {
 
 /// Brings a video in: its details and its sound. Returns the work folder.
 pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
+    fetch_within(input, None, on_progress)
+}
+
+/// A link longer than its caller takes; nothing of it was downloaded.
+#[derive(Debug)]
+pub struct OverLimit {
+    pub seconds: f64,
+}
+
+impl std::fmt::Display for OverLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "This video is {} minutes long, which is longer than can be made.", (self.seconds / 60.0).ceil())
+    }
+}
+
+impl std::error::Error for OverLimit {}
+
+/// `fetch`, refusing a link longer than `most_seconds` as soon as the site says how long it is. A file is not looked at.
+pub fn fetch_within(input: &str, most_seconds: Option<f64>, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     match parse_source(input)? {
         Source::File(path) => {
             tracing::info!("fetching a video file from this Mac");
@@ -421,7 +440,7 @@ pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(Path
                 host = crate::logging::host_of(&url),
                 "fetching a video link"
             );
-            fetch_link(&url, on_progress)
+            fetch_link(&url, most_seconds, on_progress)
         }
     }
 }
@@ -518,7 +537,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
     Ok((folder, manifest))
 }
 
-fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
+fn fetch_link(url: &str, most_seconds: Option<f64>, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     // A link seen before goes straight to its folder, with no request to the site.
     if let Some(folder) = links()
         .get(url)
@@ -535,6 +554,9 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
     let info = downloader.info(url)?;
     if info.duration > MOST_HOURS * 3600.0 {
         return Err(too_long(info.duration / 3600.0).into());
+    }
+    if most_seconds.is_some_and(|most| info.duration > most) {
+        return Err(OverLimit { seconds: info.duration }.into());
     }
     let folder = paths::videos_dir().join(&info.key);
     std::fs::create_dir_all(&folder)?;
