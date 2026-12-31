@@ -442,7 +442,7 @@ impl ClipFile {
             .cloned()
             .collect();
         if let Some(name) = name {
-            let (start, end) = (self.kept[0].start, self.kept[self.kept.len() - 1].end);
+            let (start, end) = self.extent();
             effects.push(Effect::new(EffectKind::Look, start, end).with("name", json!(name)));
         }
         self.set_effects(effects)
@@ -527,7 +527,7 @@ impl ClipFile {
             .fold(f64::MAX, f64::min);
         Cut {
             reason,
-            earliest: earliest.clamp(self.kept[0].start, from),
+            earliest: earliest.clamp(self.extent().0, from),
             latest: latest.clamp(to, self.video.duration),
             hide: Hide::Zoom,
         }

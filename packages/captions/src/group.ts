@@ -1,6 +1,6 @@
 // Which words are on screen together, and for how long.
 
-import type { CaptionWord } from './timeline.ts';
+import type { CaptionWord, PartRun } from './timeline.ts';
 import type { CaptionStyle } from './styles.ts';
 
 export interface Group {
@@ -34,7 +34,7 @@ interface Draft {
  * Cuts the words into groups. A group ends when it holds as many words or characters as the style
  * allows, after punctuation, at a pause, when the speaker changes, and where the picture changes:
  * at a new part of the clip (a camera cut or a new crop) or a jump cut.
- * `bounds` gives where each part of the clip and each kept part begin and end on the clip's clock,
+ * `bounds` gives where the parts of the clip play (`partRuns`) and where each kept part begins and ends on the clip's clock,
  * so a group never stays on screen past one.
  *
  * With the style's `mode` set to `word` a sentence is not cut into groups: each word has a group of its own, of that word and the ones
@@ -44,7 +44,7 @@ interface Draft {
 export function groupWords(
   words: CaptionWord[],
   style: Pick<CaptionStyle, 'words' | 'chars' | 'pause' | 'mode'>,
-  bounds: { parts: { start: number; end: number }[]; spans: { start: number; end: number }[] },
+  bounds: { parts: PartRun[]; spans: { start: number; end: number }[] },
   snap: (seconds: number) => number,
 ): Group[] {
   const byWord = style.mode === 'word';
@@ -71,8 +71,9 @@ export function groupWords(
 
   return drafts.map((draft, index) => {
     const { from, to } = draft;
-    const part = bounds.parts[from.part]!;
     const span = bounds.spans[from.span]!;
+    // The run of the word's part that is on when the word is said (a part whose moments were moved apart has several).
+    const part = bounds.parts.find((run) => run.part === from.part && run.end > from.start) ?? span;
     const start = Math.max(0, from.start - LEAD, part.start, span.start);
     let end = to.end + LINGER;
     const next = drafts[index + 1];

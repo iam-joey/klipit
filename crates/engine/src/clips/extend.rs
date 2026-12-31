@@ -52,7 +52,7 @@ pub struct Around {
 
 /// The numbers (from 1) of the sentences the clip starts and ends on, judged by its first kept moment and its last.
 fn edges(clip: &ClipFile, transcript: &Transcript) -> Result<(usize, usize)> {
-    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    let (from, to) = clip.extent();
     let sentences = &transcript.sentences;
     let first = sentences
         .iter()
@@ -76,7 +76,7 @@ pub fn around(
     after: usize,
 ) -> Result<Around> {
     let (first, last) = edges(clip, transcript)?;
-    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    let (from, to) = clip.extent();
     Ok(around_sentences(&transcript.sentences, (first, last), (from, to), before, after))
 }
 
@@ -160,9 +160,13 @@ impl ClipFile {
                 "Extend by at most {MOST_PER_EDGE:.0} seconds at an edge."
             )));
         }
+        // What would be added goes before the clip's first part and after its last: in a clip that was put in another order those are not its edges.
+        if !self.in_source_order() {
+            return Err(bad("This clip plays its parts in another order than the video has them, so it cannot be made longer."));
+        }
         let sentences = &transcript.sentences;
         let (first, last) = edges(self, transcript)?;
-        let (from, to) = (self.kept[0].start, self.kept[self.kept.len() - 1].end);
+        let (from, to) = self.extent();
         let duration = self.video.duration;
 
         // The new stretch at the end, cleaned like a clip of its own.

@@ -768,6 +768,35 @@ impl Reading {
     }
 }
 
+/// Which reading of the picture file each stretch is cut from. A file is read forward, and a stretch that lies before one already taken from a reading
+/// would make ffmpeg hold every frame in between (at 1080, gigabytes): a clip whose parts were put in another order than the video has them is read more
+/// than once. `starts` are the stretches' first frames, in the order they are shown; the answer is each one's reading, numbered from 0 as they are first
+/// needed. A clip in the video's order is one reading.
+pub(crate) fn readings(starts: impl IntoIterator<Item = i64>) -> Vec<usize> {
+    // Where each reading has got to: the first frame of the last stretch taken from it.
+    let mut at: Vec<i64> = Vec::new();
+    starts
+        .into_iter()
+        .map(|start| {
+            // The one that has the least to pass over.
+            let near = (0..at.len()).filter(|&n| at[n] <= start).max_by_key(|&n| at[n]);
+            let n = near.unwrap_or(at.len());
+            match at.get_mut(n) {
+                Some(last) => *last = start,
+                None => at.push(start),
+            }
+            n
+        })
+        .collect()
+}
+
+/// The arguments that open the picture file for `reading`, which is read up to `last_frame`.
+pub(crate) fn picture_input(reading: &Reading, last_frame: i64, picture: &Picture, fps: f64) -> Vec<String> {
+    let seek = reading.seek.map(|seek| ["-ss".to_string(), format!("{seek:.6}")]);
+    let rest = ["-t".to_string(), format!("{:.6}", (last_frame - reading.base + 2) as f64 / fps), "-i".to_string(), picture.file.display().to_string()];
+    seek.into_iter().flatten().chain(rest).collect()
+}
+
 /// Whether the final video is made as H.265 (`hvc1`): 4K at more frames a second than H.264 holds a level phones play (5.1), when the Mac can.
 fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
     four_k(wanted) && wanted.encoders.hevc_videotoolbox && wanted.picture.fps_value() > settings.fourk.h264_most_fps
@@ -957,7 +986,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let fps = picture.fps_value();
     let spans = frame_spans(clip, picture);
-    if spans.is_empty() || spans[0].first < 0 {
+    if spans.is_empty() || spans.iter().any(|span| span.first < 0) {
         return Err(Problem::new(
             Code::BadFile,
             format!(
@@ -1044,9 +1073,17 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // clip from the first input and the lead from one of its own, put last so that no other input moves. (Read from one place, ffmpeg would hold every
     // frame between the clip's start and the moment, which at 1080 is gigabytes.)
     let two_readings = lead_shown > 0 && lead_shown < shown.len() && stage != Stage::Finish;
-    let main = if two_readings { &shown[lead_shown..] } else { &shown[..] };
-    let reading = Reading::new(main[0].first, fps);
-    let last_frame = main.iter().map(|stretch| stretch.first + stretch.frames).max().unwrap_or(0);
+    let clip_from = if two_readings { lead_shown } else { 0 };
+    let main = &shown[clip_from..];
+    // The clip itself may be read more than once too, when its parts play in another order than the video has them.
+    let of = readings(main.iter().map(|stretch| stretch.first));
+    let parted: Vec<(Reading, i64)> = (0..=of.iter().copied().max().unwrap_or(0))
+        .map(|n| {
+            let these = || main.iter().zip(&of).filter(move |(_, reading)| **reading == n).map(|(stretch, _)| stretch);
+            let first = these().next().map_or(0, |stretch| stretch.first);
+            (Reading::new(first, fps), these().map(|stretch| stretch.first + stretch.frames).max().unwrap_or(0))
+        })
+        .collect();
     let lead_reading = two_readings.then(|| Reading::new(shown[0].first, fps));
     let lead_last_frame = shown[..lead_shown].iter().map(|stretch| stretch.first + stretch.frames).max().unwrap_or(0);
     let frames: i64 = match window {
@@ -1099,17 +1136,20 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let behind_input = card_input + usize::from(card_image.is_some() && tail.is_some());
     let lead_input = behind_input + usize::from(captions.is_some_and(|(_, list)| !list.behind.is_empty()));
     let mut graph: Vec<String> = Vec::new();
-    // One reading of the picture file as many branches as stretches: the lead's from its own reading when there are two.
-    let mut branches = |input: String, from: usize, to: usize| match to - from {
-        0 => {}
-        1 => graph.push(format!("[{input}]null[v{from}]")),
-        many => graph.push(format!("[{input}]split={many}{}", (from..to).map(|n| format!("[v{n}]")).collect::<String>())),
+    // The inputs that read the clip again, after all the others (so that none of those moves).
+    let again_input = lead_input + usize::from(two_readings);
+    // One reading of the picture file as many branches as it has stretches: the lead's from its own reading when there are two.
+    let mut branches = |input: String, stretches: Vec<usize>| match stretches[..] {
+        [] => {}
+        [one] => graph.push(format!("[{input}]null[v{one}]")),
+        ref many => graph.push(format!("[{input}]split={}{}", many.len(), many.iter().map(|n| format!("[v{n}]")).collect::<String>())),
     };
+    for reading in 0..parted.len() {
+        let input = if reading == 0 { "0:v".to_string() } else { format!("{}:v", again_input + reading - 1) };
+        branches(input, (clip_from..count).filter(|n| of[n - clip_from] == reading).collect());
+    }
     if two_readings {
-        branches("0:v".into(), lead_shown, count);
-        branches(format!("{lead_input}:v"), 0, lead_shown);
-    } else {
-        branches("0:v".into(), 0, count);
+        branches(format!("{lead_input}:v"), (0..lead_shown).collect());
     }
     // The frames of the finished clip before the stretch being drawn, and where the stand-ins for one-frame stretches fall.
     let mut before = 0;
@@ -1117,7 +1157,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     for (n, stretch) in drawn.iter().enumerate() {
         let reading = match &lead_reading {
             Some(lead_reading) if n < lead_shown => lead_reading,
-            _ => &reading,
+            _ => &parted[of[n - clip_from]].0,
         };
         let from = reading.edge(stretch.first, fps);
         // `concat` takes how long a stretch is from the spacing of its frames, so a stretch of one frame would have no length and the
@@ -1340,15 +1380,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let (Stage::Finish, Some(base)) = (stage, wanted.base) {
         args.extend(["-i".into(), base.display().to_string()]);
     } else {
-        if let Some(seek) = reading.seek {
-            args.extend(["-ss".into(), format!("{seek:.6}")]);
-        }
-        args.extend([
-            "-t".into(),
-            format!("{:.6}", (last_frame - reading.base + 2) as f64 / fps),
-            "-i".into(),
-            picture.file.display().to_string(),
-        ]);
+        args.extend(picture_input(&parted[0].0, parted[0].1, picture, fps));
     }
     if listing.is_some() {
         args.extend([
@@ -1376,10 +1408,12 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     }
     if let Some(lead_reading) = &lead_reading {
         // The lead's own reading of the picture file.
-        if let Some(seek) = lead_reading.seek {
-            args.extend(["-ss".into(), format!("{seek:.6}")]);
+        args.extend(picture_input(lead_reading, lead_last_frame, picture, fps));
+    }
+    if stage != Stage::Finish {
+        for (reading, last_frame) in &parted[1..] {
+            args.extend(picture_input(reading, *last_frame, picture, fps));
         }
-        args.extend(["-t".into(), format!("{:.6}", (lead_last_frame - lead_reading.base + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
     }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
@@ -1747,7 +1781,7 @@ fn slide_area(clip: &ClipFile, size: Size) -> reveal::Area {
 /// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.
 fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
     let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
-    let Some(part) = clip.parts.get(part_at(&clip.parts, clip.kept[0].start)) else {
+    let Some(part) = clip.parts.get(part_at(&clip.parts, clip.kept.first().map_or(0.0, |span| span.start))) else {
         return whole;
     };
     match part.layout.as_str() {
@@ -1893,6 +1927,14 @@ mod tests {
             .position(|arg| arg == "-filter_complex")
             .unwrap();
         &plan.args[at + 1]
+    }
+
+    #[test]
+    fn the_picture_is_read_again_only_for_a_stretch_that_lies_before_one_already_taken() {
+        assert_eq!(readings([0, 10, 10, 20]), [0, 0, 0, 0]);
+        assert_eq!(readings([100, 0, 50]), [0, 1, 1]);
+        assert_eq!(readings([0, 100, 50, 150, 60]), [0, 0, 1, 0, 1]);
+        assert_eq!(readings([]), [0usize; 0]);
     }
 
     #[test]

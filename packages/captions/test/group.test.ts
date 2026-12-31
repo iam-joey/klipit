@@ -5,7 +5,7 @@ import type { CaptionWord } from '../src/timeline.ts';
 
 const style = { words: 3, chars: 18, pause: 0.5 };
 const snap = (seconds: number) => Math.round(seconds * 100) / 100;
-const bounds = { parts: [{ start: 0, end: 10 }, { start: 10, end: 20 }], spans: [{ start: 0, end: 20 }] };
+const bounds = { parts: [{ part: 0, start: 0, end: 10 }, { part: 1, start: 10, end: 20 }], spans: [{ start: 0, end: 20 }] };
 let clock = 0;
 const word = (text: string, extra: Partial<CaptionWord> = {}): CaptionWord => {
   const start = (clock += 0.3);

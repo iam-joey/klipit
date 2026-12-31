@@ -65,3 +65,24 @@ test('a caption group drawn over a bright background has a heavier look than ove
   assert.ok(bright > none + 200, `bright ${bright} vs none ${none}`);
   assert.equal(dim, none);
 });
+
+test('the picture behind a caption is looked up at the moment of the source it plays, not at the clip\'s own seconds', () => {
+  // The clip starts at second 121 of its video. There the picture is dark for two seconds and then bright.
+  const clip = changed(withBackdrop(null), (copy) => {
+    const from = copy.kept[0]!.start;
+    const slice = (hex: string) => hex.repeat(16);
+    copy.parts = [{ ...copy.parts[0]!, backdrop: { from, step: 0.5, slices: Array.from({ length: 120 }, (_, i) => slice(i < 4 ? '141419' : '8fb23a')) } }];
+  });
+  const scene = createScene(clip, styles);
+  const captions = scene.shown.filter((shown) => shown.kind === 'caption');
+  const dark = (start: number) => {
+    const { ctx } = canvas();
+    scene.draw(ctx, start + 0.1);
+    const { data } = ctx.getImageData(0, 0, 1080, 1920);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3]! > 200 && data[i]! < 40 && data[i + 1]! < 40 && data[i + 2]! < 40) count++;
+    return count;
+  };
+  assert.equal(dark(captions.find((shown) => shown.end < 2)!.start), 0, 'over the dark seconds there is no outline');
+  assert.ok(dark(captions.find((shown) => shown.start > 4)!.start) > 200, 'over the bright ones there is');
+});

@@ -22,7 +22,7 @@ use super::plan::{part_at, placement};
 use super::settings::Effects;
 use super::size::Size;
 use super::source::FrameSpan;
-use crate::clips::{ClipFile, Effect, EffectKind, Shape, Timeline};
+use crate::clips::{first_run, ClipFile, Effect, EffectKind, Shape, Span, Timeline};
 
 /// The finished video's clock against the source video's: the kept parts as frames, laid end to end.
 pub struct Clock {
@@ -53,6 +53,16 @@ impl Clock {
             }
         }
         self.seconds
+    }
+
+    /// Where the stretch `start` to `end` of the source video is in the finished video. In a clip whose parts play in the video's order that is from
+    /// where its start plays to where its end does; in one that was put in another order, the first unbroken run of it (`clips::first_run`).
+    pub fn span(&self, start: f64, end: f64) -> (f64, f64) {
+        if self.parts.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            return (self.at(start), self.at(end));
+        }
+        let parts: Vec<Span> = self.parts.iter().map(|&(from, length, _)| Span { start: from, end: from + length }).collect();
+        first_run(&parts, start, end).map_or((self.seconds, self.seconds), |run| (run.from, run.to))
     }
 }
 
@@ -483,7 +493,7 @@ pub fn build(
         // One that a cut took too much of is gone, as the effects list says; the others are clamped to what is kept by the clock.
         .filter(|effect| timeline.clip_span(effect.start, effect.end).is_some())
         .map(|effect| {
-            let (start, end) = (clock.at(effect.start), clock.at(effect.end));
+            let (start, end) = clock.span(effect.start, effect.end);
             let whole_clip = start <= 0.05 && end >= clock.seconds - 0.05;
             let start = if lead > 0.0 && whole_clip && covers_lead(effect.kind) { -lead } else { start };
             Placed {
@@ -589,6 +599,13 @@ mod tests {
         assert!((clock.at(15.88) - (0.52 + 1.72 + 1.0)).abs() < 1e-9);
         assert!((clock.seconds - 3.48).abs() < 1e-9);
         assert_eq!(clock.at(99.0), clock.seconds);
+        assert_eq!(clock.span(10.88, 12.0), (clock.at(10.88), clock.at(12.0)));
+        // The same parts, the last first: each moment is found where it plays now.
+        let spans = [(14.88, 31), (9.88, 13), (10.88, 43)].map(|(from, count)| FrameSpan { first: 0, count, from });
+        let moved = Clock::new(&spans, 25.0);
+        assert!((moved.span(10.88, 12.0).0 - (31.0 + 13.0) / 25.0).abs() < 1e-9);
+        let (from, to) = moved.span(9.88, 16.12);
+        assert!(from == 0.0 && (to - moved.seconds).abs() < 1e-9);
     }
 
     #[test]

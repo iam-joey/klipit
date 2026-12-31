@@ -457,8 +457,8 @@ pub(crate) fn file_stamp(path: &Path) -> String {
 /// The stretch of the video a clip's picture has to hold, with a little slack.
 pub(crate) fn reach(clip: &ClipFile, duration: f64) -> (f64, f64) {
     (
-        (clip.kept[0].start - REACH).max(0.0),
-        (clip.kept[clip.kept.len() - 1].end + REACH).min(duration),
+        (clip.extent().0 - REACH).max(0.0),
+        (clip.extent().1 + REACH).min(duration),
     )
 }
 

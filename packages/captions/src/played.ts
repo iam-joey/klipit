@@ -76,7 +76,8 @@ export function played(clip: ClipFile): ClipFile {
   if (clip.lead !== undefined) return clip;
   const lead = leadOf(clip);
   if (!lead) return clip;
-  const first = clip.kept[0]!.start;
+  // The first moment of the source the clip uses (not where it starts playing: parts may have been moved), so that the made-up seconds lie before all of it.
+  const first = Math.min(...clip.kept.map((part) => part.start));
   const shift = first - GAP - lead.end;
   const moved = { start: lead.start + shift, end: lead.end + shift };
   const seconds = lead.end - lead.start;
@@ -85,7 +86,7 @@ export function played(clip: ClipFile): ClipFile {
 
   const words = clip.words.filter((word) => word.start >= lead.start - EARLY && word.start < lead.end).map((word) => ({ ...word, start: word.start + shift, end: word.end + shift }));
 
-  // The parts on screen during the moment; the lead's own first begins with it, and the clip's first begins at the clip's first moment so that it comes after.
+  // The parts on screen during the moment; the lead's own first begins with it, and the clip's first (in the source) begins at the clip's first moment there so that it comes after.
   const shown = clip.parts.flatMap((part, index): Part[] => {
     const next = clip.parts[index + 1]?.start ?? Infinity;
     if (part.start >= lead.end || next <= lead.start) return [];

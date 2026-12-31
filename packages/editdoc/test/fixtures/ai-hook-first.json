@@ -1,0 +1,477 @@
+{
+ "format": "clipkit.edit",
+ "version": 1,
+ "id": "sample-ai-hook-first",
+ "rev": 0,
+ "canvas": {
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+ },
+ "assets": {
+  "main": {
+   "kind": "video",
+   "width": 1920,
+   "height": 1080,
+   "duration": 30,
+   "fps": 30
+  },
+  "broll1": {
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 6,
+   "fps": 30
+  },
+  "song": {
+   "kind": "audio",
+   "duration": 30
+  }
+ },
+ "video": {
+  "order": [
+   "s0",
+   "s1",
+   "s2"
+  ],
+  "segments": {
+   "s0": {
+    "asset": "main",
+    "in": 15.0,
+    "out": 18.1
+   },
+   "s1": {
+    "asset": "main",
+    "in": 4.0,
+    "out": 12.2,
+    "transition": {
+     "kind": "dissolve"
+    }
+   },
+   "s2": {
+    "asset": "main",
+    "in": 18.2,
+    "out": 23.6,
+    "transition": {
+     "kind": "dip"
+    }
+   }
+  }
+ },
+ "framing": {
+  "f1": {
+   "asset": "main",
+   "at": 0,
+   "layout": "speaker_focus",
+   "crop": {
+    "picture": {
+     "x": 258,
+     "y": 0,
+     "width": 608,
+     "height": 1080
+    }
+   },
+   "speaker": "left"
+  },
+  "f2": {
+   "asset": "main",
+   "at": 9.8,
+   "layout": "speaker_focus",
+   "crop": {
+    "picture": {
+     "x": 1054,
+     "y": 0,
+     "width": 608,
+     "height": 1080
+    }
+   },
+   "speaker": "right"
+  },
+  "f3": {
+   "asset": "main",
+   "at": 15.0,
+   "layout": "speaker_focus",
+   "crop": {
+    "picture": {
+     "x": 258,
+     "y": 0,
+     "width": 608,
+     "height": 1080
+    }
+   },
+   "speaker": "left"
+  },
+  "f4": {
+   "asset": "main",
+   "at": 18.2,
+   "layout": "band_on_black",
+   "crop": {
+    "picture": {
+     "x": 0,
+     "y": 0,
+     "width": 1920,
+     "height": 1080
+    }
+   }
+  }
+ },
+ "layouts": {
+  "speaker_focus": {
+   "placement": {
+    "picture": {
+     "x": 0,
+     "y": 0,
+     "width": 1080,
+     "height": 1920
+    }
+   },
+   "safe_zones": {
+    "title": {
+     "x": 60,
+     "y": 1189,
+     "width": 960,
+     "height": 221
+    },
+    "captions": {
+     "x": 60,
+     "y": 1433,
+     "width": 960,
+     "height": 301
+    }
+   }
+  },
+  "band_on_black": {
+   "placement": {
+    "picture": {
+     "x": 0,
+     "y": 656,
+     "width": 1080,
+     "height": 608
+    }
+   },
+   "safe_zones": {
+    "title": {
+     "x": 60,
+     "y": 330,
+     "width": 960,
+     "height": 300
+    },
+    "captions": {
+     "x": 60,
+     "y": 1300,
+     "width": 960,
+     "height": 320
+    }
+   }
+  }
+ },
+ "captions": {
+  "style": "box",
+  "keywords": [
+   "editing",
+   "timeline",
+   "trick",
+   "follows"
+  ],
+  "words": {
+   "w1": {
+    "s": 4.1,
+    "e": 4.38,
+    "text": "Most"
+   },
+   "w2": {
+    "s": 4.43,
+    "e": 4.79,
+    "text": "people"
+   },
+   "w3": {
+    "s": 4.84,
+    "e": 5.16,
+    "text": "think"
+   },
+   "w4": {
+    "s": 5.21,
+    "e": 5.61,
+    "text": "editing"
+   },
+   "w5": {
+    "s": 5.66,
+    "e": 5.86,
+    "text": "is"
+   },
+   "w6": {
+    "s": 5.91,
+    "e": 6.19,
+    "text": "slow."
+   },
+   "w7": {
+    "s": 6.5,
+    "e": 6.78,
+    "text": "They"
+   },
+   "w8": {
+    "s": 6.83,
+    "e": 7.11,
+    "text": "drag"
+   },
+   "w9": {
+    "s": 7.16,
+    "e": 7.44,
+    "text": "tiny"
+   },
+   "w10": {
+    "s": 7.49,
+    "e": 7.85,
+    "text": "blocks"
+   },
+   "w11": {
+    "s": 7.9,
+    "e": 8.26,
+    "text": "around"
+   },
+   "w12": {
+    "s": 8.31,
+    "e": 8.55,
+    "text": "for"
+   },
+   "w13": {
+    "s": 8.6,
+    "e": 8.8,
+    "text": "an"
+   },
+   "w14": {
+    "s": 8.85,
+    "e": 9.13,
+    "text": "hour,"
+   },
+   "w15": {
+    "s": 9.9,
+    "e": 10.14,
+    "text": "and"
+   },
+   "w16": {
+    "s": 10.19,
+    "e": 10.51,
+    "text": "still"
+   },
+   "w17": {
+    "s": 10.56,
+    "e": 10.84,
+    "text": "miss"
+   },
+   "w18": {
+    "s": 10.89,
+    "e": 11.13,
+    "text": "the"
+   },
+   "w19": {
+    "s": 11.18,
+    "e": 11.46,
+    "text": "best"
+   },
+   "w20": {
+    "s": 11.51,
+    "e": 11.79,
+    "text": "line."
+   },
+   "w21": {
+    "s": 15.2,
+    "e": 15.48,
+    "text": "What"
+   },
+   "w22": {
+    "s": 15.53,
+    "e": 15.73,
+    "text": "if"
+   },
+   "w23": {
+    "s": 15.78,
+    "e": 16.02,
+    "text": "the"
+   },
+   "w24": {
+    "s": 16.07,
+    "e": 16.39,
+    "text": "words"
+   },
+   "w25": {
+    "s": 16.44,
+    "e": 16.72,
+    "text": "were"
+   },
+   "w26": {
+    "s": 16.77,
+    "e": 17.01,
+    "text": "the"
+   },
+   "w27": {
+    "s": 17.06,
+    "e": 17.5,
+    "text": "timeline?"
+   },
+   "w28": {
+    "s": 18.3,
+    "e": 18.66,
+    "text": "Delete"
+   },
+   "w29": {
+    "s": 18.71,
+    "e": 18.87,
+    "text": "a"
+   },
+   "w30": {
+    "s": 18.92,
+    "e": 19.36,
+    "text": "sentence"
+   },
+   "w31": {
+    "s": 19.41,
+    "e": 19.65,
+    "text": "and"
+   },
+   "w32": {
+    "s": 19.7,
+    "e": 19.94,
+    "text": "the"
+   },
+   "w33": {
+    "s": 19.99,
+    "e": 20.39,
+    "text": "picture"
+   },
+   "w34": {
+    "s": 20.44,
+    "e": 20.84,
+    "text": "follows."
+   },
+   "w35": {
+    "s": 21.3,
+    "e": 21.58,
+    "text": "That"
+   },
+   "w36": {
+    "s": 21.63,
+    "e": 21.83,
+    "text": "is"
+   },
+   "w37": {
+    "s": 21.88,
+    "e": 22.12,
+    "text": "the"
+   },
+   "w38": {
+    "s": 22.17,
+    "e": 22.49,
+    "text": "whole"
+   },
+   "w39": {
+    "s": 22.54,
+    "e": 22.86,
+    "text": "trick."
+   }
+  },
+  "anim": "highlight"
+ },
+ "title": {
+  "lines": [
+   "the words are",
+   "the timeline"
+  ],
+  "highlight": [
+   1
+  ]
+ },
+ "zooms": {
+  "z1": {
+   "from": {
+    "t": 0
+   },
+   "to": {
+    "t": 3.1
+   },
+   "keys": [
+    {
+     "at": 0,
+     "scale": 1
+    },
+    {
+     "at": 3.1,
+     "scale": 1.16,
+     "ease": "smooth"
+    }
+   ],
+   "focus": {
+    "x": 0.5,
+    "y": 0.35
+   }
+  }
+ },
+ "overlays": {
+  "b1": {
+   "asset": "broll1",
+   "from": {
+    "src": 7.0
+   },
+   "to": {
+    "src": 9.6
+   },
+   "fit": "cover"
+  }
+ },
+ "audio": {
+  "music": {
+   "asset": "song",
+   "offset": 0,
+   "level": -14,
+   "duck": 6,
+   "fadeInMs": 300,
+   "fadeOutMs": 1000
+  }
+ },
+ "texts": {
+  "t1": {
+   "kind": "text",
+   "from": {
+    "src": 21.3
+   },
+   "to": {
+    "end": 0
+   },
+   "x": 0.5,
+   "y": 0.2,
+   "text": "Try it on your own video"
+  }
+ },
+ "effects": {
+  "e1": {
+   "kind": "flash",
+   "from": {
+    "src": 4.0
+   },
+   "to": {
+    "src": 4.3
+   },
+   "strength": 0.4
+  },
+  "e2": {
+   "kind": "progress_bar",
+   "from": {
+    "t": 0
+   },
+   "to": {
+    "end": 0
+   }
+  }
+ },
+ "look": {
+  "name": "warm",
+  "strength": 1
+ },
+ "ending": {
+  "fade_out": 0.4,
+  "follow": {
+   "text": "Follow for more",
+   "seconds": 2
+  }
+ }
+}

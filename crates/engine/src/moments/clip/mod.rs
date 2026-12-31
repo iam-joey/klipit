@@ -185,7 +185,7 @@ pub fn find(folder: &Path, inputs: &Inputs) -> Result<(PathBuf, ClipMoments)> {
             .map(|word| plain(word))
             .collect(),
     };
-    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    let (from, to) = clip.extent();
     let mut found: Vec<Moment> = Vec::new();
 
     let heard = Instant::now();
@@ -550,15 +550,13 @@ fn trimmed(moments: Vec<Moment>, kept: &[Span]) -> Vec<Moment> {
     let mut inside: Vec<Moment> = moments
         .into_iter()
         .filter_map(|mut moment| {
-            let first = kept
-                .iter()
-                .find(|span| moment.start < span.end && moment.end > span.start)?;
-            let last = kept
-                .iter()
-                .rev()
-                .find(|span| moment.start < span.end && moment.end > span.start)?;
-            moment.start = moment.start.max(first.start);
-            moment.end = moment.end.min(last.end);
+            let reached: Vec<Span> = kept.iter().copied().filter(|span| moment.start < span.end && moment.end > span.start).collect();
+            if reached.is_empty() {
+                return None;
+            }
+            let (from, to) = crate::clips::extent(&reached);
+            moment.start = moment.start.max(from);
+            moment.end = moment.end.min(to);
             moment.start = (moment.start * 1000.0).round() / 1000.0;
             moment.end = (moment.end * 1000.0).round() / 1000.0;
             moment.strength = round(moment.strength.clamp(0.0, 1.0));

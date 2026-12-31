@@ -442,7 +442,7 @@ impl<'a> Replanner<'a> {
     fn blank(&self) -> ClipFile {
         let mut picked = self.clip.clone();
         picked.parts = vec![clips::Part {
-            start: self.clip.kept[0].start,
+            start: self.clip.extent().0,
             layout: String::new(),
             crop: std::collections::BTreeMap::new(),
             speaker: None,
@@ -490,7 +490,7 @@ fn scan_window(clip: &ClipFile, manifest: &intake::Manifest, settings: &Settings
 
 /// The first and the last second of the video the clip uses.
 pub fn window(clip: &ClipFile) -> (f64, f64) {
-    (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end)
+    clip.extent()
 }
 
 /// The layouts that show the streamer's camera and the game together.
