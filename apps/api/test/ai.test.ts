@@ -120,9 +120,9 @@ describe("asking the AI for a change", () => {
     const who = await made();
     const before = await balance(who);
     const response = await read(await ask(who, "make  a better\ntitle"));
-    expect(response).toMatchObject({ credits: 6, rev: 0 });
+    expect(response).toMatchObject({ credits: 8, rev: 0 });
     const job = response.jobId as string;
-    expect((await balance(who)).held).toBe(before.held + 6);
+    expect((await balance(who)).held).toBe(before.held + 8);
     const sent = outside.started.at(-1)!.body as Record<string, any>;
     const prefix = `u/${who.id}/j/${job}/`;
     expect(sent).toMatchObject({ jobId: job, kind: "ai_edit", r2Prefix: prefix, maxSeconds: 11, ai: { instruction: "make a better title" }, options: { language: "en" } });
@@ -134,7 +134,7 @@ describe("asking the AI for a change", () => {
     // The same again is the same job; anything else waits.
     expect(await read(await ask(who, "make a better title"))).toEqual({ jobId: job, credits: 0, rev: 0 });
     expect((await ask(who, "something else")).status).toBe(429);
-    expect((await balance(who)).held).toBe(before.held + 6);
+    expect((await balance(who)).held).toBe(before.held + 8);
   });
 
   it("starts one job when asked twice at once", async () => {

@@ -54,6 +54,12 @@ export interface Env {
   QUEUE_ALERT_MINUTES?: string;
   /** The most the D1 database may hold, for the size alert: 10 GB on the paid plan (500 MB on the free one). */
   DATABASE_LIMIT_BYTES?: string;
+  /** Alert when a day's jobs cost this many percent more than they were quoted (the difference is ours). */
+  OVERRUN_ALERT_PERCENT?: string;
+  /** Alert when the uploads of all accounts together pass this. */
+  STORAGE_ALERT_BYTES?: string;
+  /** What one account may cost and not pay for, ever, before it gets no new jobs (jobs.ts). */
+  UNPAID_BUDGET_USD?: string;
   /** How often the engine's address is called to see that it answers; "0": never. */
   ENGINE_CHECK_MINUTES?: string;
   /** The hour (UTC) after which the daily summary is sent. */
@@ -119,6 +125,7 @@ export function limits(env: Env) {
     dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 100),
     userDailyCostCapUsd: number(env.USER_DAILY_COST_CAP_USD, 10),
     newUserDailyCostCapUsd: number(env.NEW_USER_DAILY_COST_CAP_USD, 1),
+    unpaidBudgetUsd: number(env.UNPAID_BUDGET_USD, 1),
     mailDailyCap: number(env.MAIL_DAILY_CAP, 500),
     signupCreditsDailyCap: Math.floor(number(env.SIGNUP_CREDITS_DAILY_CAP, 5000)),
   };
@@ -131,6 +138,9 @@ export function watchLimits(env: Env) {
     stuckMinutes: Math.max(5, number(env.STUCK_JOB_MINUTES, 65)),
     queueMinutes: number(env.QUEUE_ALERT_MINUTES, 10),
     databaseLimitBytes: number(env.DATABASE_LIMIT_BYTES, 10_000_000_000),
+    // What a day's jobs may cost above their quotes, as a share of the quotes, before the founder is told.
+    overrunPercent: number(env.OVERRUN_ALERT_PERCENT, 10),
+    storageAlertBytes: number(env.STORAGE_ALERT_BYTES, 500_000_000_000),
     // Every 15 minutes keeps the calls to Modal within its free credits.
     engineCheckMinutes: number(env.ENGINE_CHECK_MINUTES, 15),
     // 08:30 in India.

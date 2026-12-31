@@ -120,9 +120,10 @@ roughly halve the picture but the vertical crop would look soft.
 ## In the quote
 
 With `YOUTUBE_PROXY=true` (and `PROXY_COST_TO_USER` not `off`) the API adds what a link is expected to download to its
-quote and hold (`apps/api/src/pricing.ts`, `proxyGb`); uploads are not changed. Set the flag when the engine is deployed
-with `CLIPKIT_PROXY_SECRET`, and `PROXY_USD_PER_GB` to the engine's `CLIPKIT_PROXY_USD_PER_GB` (in the `clipkit-api`
-secret when it is not 4).
+quote and hold (`apps/api/src/pricing.ts`, `proxyGb`); uploads are not changed. Set the flag together with
+`MODAL_PROXY_SECRET` (the settings check refuses one without the other). The API sends the switch and the price with every
+job (`proxy: {on, usdPerGb}` in `start_job`): an engine told `off` uses no proxy and bills none, and prices with what it
+is told. `PROXY_USD_PER_GB` is the one place to set the price.
 
 `GB = 1.3 x (seconds x 8,000 + clips x min(seconds, 80) x 450,000 + (1 + clips) x 1,500,000) / 1e9`, at most 4,
 with `clips = min(maxClips, ceil(seconds / 45))`.

@@ -73,7 +73,7 @@ export function renderPrice(env: Env, window: number, seconds: number, link: boo
 }
 
 /** What one change asked of the AI is expected to cost (docs/phase2-editing.md, "AI edit": 0.01 to 0.02, at most 0.17). */
-const AI_EDIT_USD = 0.02;
+const AI_EDIT_USD = 0.025;
 
 /** The hold of an AI edit; what is charged is what it cost, times the margin. */
 export function aiEditPrice(env: Env): { credits: number; runSeconds: number } {

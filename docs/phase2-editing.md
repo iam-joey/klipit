@@ -25,7 +25,7 @@ that leaves something out). The document is made from the clip file and from wha
   edit whose stretch is over 15 minutes (422 `too_spread`).
 - Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
-  the cost the engine reports × margin, when the clip is delivered, as for any job.
+  the cost the engine reports × margin, when the clip is delivered, and at most what was held, as for any job.
 
 ## Switches
 
@@ -119,7 +119,8 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
 
 1. `POST /api/edits/:id/ai {instruction, rev?}` (docs/design/edit-api.md). Removing filler words and pauses, asked in
    plain words, the API does itself, at once, for nothing and with no job (`src/tidy.ts`: the engine's `quick` and `cut`
-   rules and its `clips/fillers.json`). Anything else is a job of kind `ai_edit`: a hold of 0.02 dollars times the margin,
+   rules and its `clips/fillers.json`). Anything else is a job of kind `ai_edit`: a hold of 0.025 dollars times the margin (8 credits, the
+   most it can cost the person),
    the usual admission and caps, one at a time for a person, 30 an hour and 100 a day; after 10 in a day that failed or were
    cancelled and cost something, no more AI edits that day. They do not count against clips and renders.
 2. It writes the document to `<r2Prefix>edit.json` and sends the usual `start_job` body with `kind: "ai_edit"` and
@@ -130,7 +131,7 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
    at most one an account), not written as a step; a clip changed meanwhile keeps nothing. The job's files are removed.
 4. The page applies the suggestion with a normal `PATCH` on the same `rev`; the server sees that it is its own and records
    the step `by: "ai"`. Any other change, undo or redo drops it; so does `DELETE .../ai/:jobId`.
-5. Credits: real cost times the margin on `done` (also when the clip had changed). A `failed` job whose usage shows the
+5. Credits: real cost times the margin, at most the hold, on `done` (also when the clip had changed). A `failed` job whose usage shows the
    model was paid for is charged the same way, unless the fault was ours alone (`failures.ts`); the rest of the hold is
    released. All reported usage counts towards the cost caps.
 

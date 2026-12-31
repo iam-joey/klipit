@@ -64,6 +64,13 @@ class Runner(unittest.TestCase):
             self.assertNotIn("proxyBytes", ask("finish", "error"))
         self.assertFalse(step("error")["proxied"])
 
+    def test_a_job_the_api_switched_the_proxy_off_for_gets_none(self):
+        link = {"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+        job = common.job("proxied-error", source=link, proxy={"on": False, "usdPerGb": 4})
+        with mock.patch.dict(os.environ, {"CLIPKIT_YTDLP_PROXY": "http://proxy"}):
+            said = runner.run_step("fetch", {"job": job})
+        self.assertFalse(said["proxied"])
+
     def test_a_step_over_its_memory_is_stopped(self):
         result = step("hog", memory_limit_mb=200, timeout=20)
         self.assertEqual((result["oom"], result["error"]["code"]), (True, "out_of_memory"))
