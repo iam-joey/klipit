@@ -1,14 +1,14 @@
 // The founder's tools (tools/admin): invite codes, granting and refunding credits, looking a person up, disabling an
-// account. `POST /internal/admin/:action` with `Authorization: Bearer <ADMIN_SECRET>`. Off (404) while ADMIN_SECRET is
-// not set, and from an address outside ADMIN_ALLOWED_IPS when that is set. Every action leaves an audit row.
+// account. `POST /internal/admin/:action`, let in as the metrics are (admin.ts: 404 without the secret, from an address
+// outside ADMIN_ALLOWED_IPS, or after too many wrong secrets). Every action leaves an audit row.
+import { requireAdmin } from "./admin";
 import { admit } from "./admission";
 import { audit } from "./audit";
 import { balances } from "./credits";
-import { randomHex, sameSecret } from "./crypto";
-import { now, secretIsGood, type Env } from "./env";
-import { addressKey, badInput, clientIp, json, notFound, Problem, readJson, text, type Context } from "./http";
+import { randomHex } from "./crypto";
+import { now, type Env } from "./env";
+import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
-import { attempt, tooMany, unattempt } from "./ratelimit";
 
 /** The most one grant or correction moves: 1,000 USD. A larger number is a slip of the finger. */
 const MOST_CREDITS = 100_000;
@@ -16,28 +16,6 @@ const MOST_CREDITS = 100_000;
 type Body = Record<string, unknown>;
 
 const conflict = (message: string) => new Problem(409, "bad_input", message);
-
-/** One spelling for each address (an IPv6 one can be written several ways), as `GET /api/admin/metrics` reads the list. */
-function canonical(address: string): string {
-  const plain = address.trim().toLowerCase();
-  return plain.includes(":") && URL.canParse(`http://[${plain}]`) ? new URL(`http://[${plain}]`).hostname : plain;
-}
-
-async function requireAdmin({ request, env }: Context): Promise<void> {
-  const address = clientIp(request, env);
-  const allowed = (env.ADMIN_ALLOWED_IPS ?? "").split(",").map(canonical).filter(Boolean);
-  if (!secretIsGood(env.ADMIN_SECRET) || (allowed.length && !allowed.includes(canonical(address)))) throw notFound();
-  const ip = addressKey(address);
-  // Counted before it is checked, and taken back when right, as for a password.
-  const tried = await attempt(env.DB, `admin:ip:${ip}`, 5, 15 * 60);
-  if (!tried) throw tooMany();
-  const given = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
-  if (!(await sameSecret(given, env.ADMIN_SECRET))) {
-    await audit(env, "admin_denied", null);
-    throw new Problem(401, "not_signed_in", "That is not the admin secret.");
-  }
-  await unattempt(env.DB, tried.id);
-}
 
 interface Person {
   id: string;

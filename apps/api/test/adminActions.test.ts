@@ -46,16 +46,14 @@ describe("the admin routes", () => {
     expect((await admin("constructor")).status).toBe(404);
   });
 
-  it("refuse a wrong secret, record it, and stop listening after five", async () => {
+  it("answer a wrong secret as they answer no secret, and stop listening after ten", async () => {
     const ip = "192.0.2.50";
-    const before = await audited("admin_denied");
-    for (let i = 0; i < 5; i++) expect((await admin("invites", {}, { ip, secret: i ? "wrong" : null })).status).toBe(401);
-    expect((await admin("invites", {}, { ip, secret: "wrong" })).status).toBe(429);
-    expect((await admin("invites", {}, { ip })).status).toBe(429);
-    expect(await audited("admin_denied")).toBe(before + 5);
+    for (let i = 0; i < 10; i++) expect((await admin("invites", {}, { ip, secret: i ? "wrong" : null })).status).toBe(404);
+    expect((await admin("invites", {}, { ip, secret: "wrong" })).status).toBe(404);
+    expect((await admin("invites", {}, { ip })).status).toBe(404);
     // A session cookie gives no right here.
     const who = await account();
-    expect((await call("POST", "/internal/admin/invites", {}, { cookie: who.cookie, ip: "192.0.2.51", env: ON })).status).toBe(401);
+    expect((await call("POST", "/internal/admin/invites", {}, { cookie: who.cookie, ip: "192.0.2.51", env: ON })).status).toBe(404);
   });
 
   it("make invite codes that work", async () => {

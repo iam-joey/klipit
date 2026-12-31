@@ -129,7 +129,7 @@ export async function run(argv, { processEnv = process.env, log = console.log, f
   }
   const answer = await response.json().catch(() => null);
   if (!response.ok || !answer) {
-    const hint = response.status === 404 && !answer?.code?.includes('account') ? ' (is ADMIN_SECRET set on the Worker, and your address allowed?)' : '';
+    const hint = response.status === 404 && !answer?.code?.includes('account') ? ' (is ADMIN_SECRET set on the Worker and the same as yours, and your address allowed?)' : '';
     throw new Error(`${response.status}: ${answer?.message ?? 'no readable answer'}${hint}`);
   }
   log(values.json ? JSON.stringify(answer, null, 2) : show(action, answer));
