@@ -10,6 +10,40 @@ service; the pinned action commits and the gitleaks checksum were compared with 
 Tests, each failing until fixed: `deploy/cloudflare/test/review.test.mjs` (M1, L3, L5, L8; run with `node --test`, and add
 it to the CI's `ops` job) and `apps/api/test/review/ops.test.ts` (L1, L2).
 
+## Re-check, 2027-01-01 (head c7514db; fixes 3932946 and c63ae39, with p1-api2 merged)
+
+**Merge gate: passed for this branch's own work. B1 still stands:** the branch carries lane 1 without its fixes, so it
+merges only after lane 1 passes. M1 and L1-L8 are fixed. No new finding that blocks.
+
+Run here: API type check and 119 tests; deploy, review and admin tool 13; backup check and restore drill; the new CI guard
+step. All pass, and the review tests were not changed. `apps/` differs from p1-api2 only by the admin work, so the merge
+dropped nothing. In a scratch copy, packages installed with `npm ci --ignore-scripts`, then the website built and both
+Workers bundled (`wrangler deploy --dry-run`). gitleaks is not installed here, so that step was not run.
+
+- **M1, fixed.** A program starts with a short list of the shell's variables; the Cloudflare token is added for `wrangler`
+  only; `npm`, the build and the secret scan get no key; install scripts do not run; settings are not read from the shell.
+  What is left, and is written down in `cloudflare-deploy.md`: the build still runs as the person deploying, so a bad Vite
+  plugin written for this could read the env file, or change `wrangler` before it runs. Only building somewhere that has no
+  settings file closes that.
+- **L1, fixed.** No `Bearer`: 404, nothing counted. A web page cannot add that header from another site (the preflight
+  allows `content-type` only).
+- **L2, fixed.** Audited.
+- **L3, fixed.** The key goes to the home folder; `keygen` and `decrypt` refuse a git checkout, also a worktree, a relative
+  path or a link into one (tried); the files are ignored and CI fails on a committed one; the env file is set to 0600.
+- **L4, fixed.** Sessions and links are deleted, old passwords ended (`'none'` matches no password; "forgot" still works).
+  See R1.
+- **L5, fixed.** Tried with wrangler 4.177.0 against a local stand-in: codes 10007 and 10090 give "no secrets"; 403 and 500
+  stop.
+- **L6, fixed.** File only. **L7, fixed.** One `requireAdmin`, always 404, refusals audited. **L8, fixed.**
+
+Notes, not blocking:
+
+- **R1.** `RESTORE.md` signs everyone out before it ends the old passwords (part A, steps 3 and 4), so whoever holds an old
+  password and signs in between keeps a session. In part B the product is pointed at the new database before that step.
+  Add `DELETE FROM sessions WHERE user_id = '$ID'` to the loop of step 4, and in part B delete sessions after the passwords.
+- **R2.** `WEB_DIST` and `CLOUDFLARE_API_BASE` (there for the tests) are still read from the shell: a leftover one would
+  publish another folder or send the token to another host. Better to honour them only in the tests.
+
 ## Before merging
 
 - **B1. The branch contains lane 1 at 53e9412 (merge 1222d74).** `main` does not have lane 1, and its gate is not passed

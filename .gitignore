@@ -17,3 +17,8 @@ apps/web/playwright-report/
 # deploy/cloudflare: each environment's settings and secrets, and the rendered configs
 deploy/cloudflare/env/
 deploy/cloudflare/.generated/
+# backups of the database, their private keys and what a restore leaves (addresses, password hashes)
+*.key
+*.sql.gz.age
+restored.sql
+since-*.json

@@ -1,5 +1,6 @@
 // The settings of one environment: env/<environment>.env, what is missing from it, the names of its resources and the
-// files rendered from the templates. Values in the process environment win over the file.
+// files rendered from the templates. Settings come from the file only: a variable left in the shell (production's, or a
+// developer's own key) never reaches a deploy. tools/admin does the same.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -87,11 +88,13 @@ export function arguments_(argv) {
   return options;
 }
 
-export function load(envFile, processEnv = process.env) {
+export function load(envFile) {
+  // The file holds every secret: a copy of env.example is readable by others until this.
+  if (existsSync(envFile)) chmodSync(envFile, 0o600);
   const file = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
   const keys = new Set(Object.keys(parseEnv(readFileSync(join(HERE, 'env.example'), 'utf8'))).concat('ENGINE_EVENTS_SECRET_PREVIOUS', Object.keys(file)));
   const values = {};
-  for (const key of keys) values[key] = processEnv[key] || file[key] || DEFAULTS[key] || '';
+  for (const key of keys) values[key] = file[key] || DEFAULTS[key] || '';
   return values;
 }
 

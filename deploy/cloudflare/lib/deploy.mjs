@@ -26,14 +26,13 @@ const modalApp = () => process.env.MODAL_APP ?? 'deploy/modal/app.py';
 function deployEngine(tools, { environment, values, envFile }) {
   const n = names(environment, values);
   const modalEnv = environment === 'production' ? 'main' : environment;
-  const modal = process.env.MODAL_BIN ?? 'modal';
   const need = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'GROQ_API_KEY', 'DEEPGRAM_API_KEY', 'OPENROUTER_API_KEY'];
   const missing = need.filter((key) => !values[key]);
   if (missing.length) {
     if (tools.apply) throw new Stop(`the engine needs ${missing.join(', ')} in ${envFile} (or --skip-modal)`);
     tools.log(`  missing for the engine: ${missing.join(', ')}`);
   }
-  if (modalEnv !== 'main') tools.run(modal, ['environment', 'create', modalEnv], { quiet: true, allowFail: true });
+  if (modalEnv !== 'main') tools.modal(['environment', 'create', modalEnv], { quiet: true, allowFail: true });
   const secrets = {
     'clipkit-store': {
       CLIPKIT_STORAGE: 's3',
@@ -55,12 +54,12 @@ function deployEngine(tools, { environment, values, envFile }) {
   };
   for (const [name, content] of Object.entries(secrets)) {
     withSecretFile(content, (file) =>
-      tools.run(modal, ['secret', 'create', name, '--from-json', file, '--force', '--env', modalEnv], {
+      tools.modal(['secret', 'create', name, '--from-json', file, '--force', '--env', modalEnv], {
         show: `modal secret create ${name} (${Object.keys(content).join(', ')}) --env ${modalEnv}`,
       }),
     );
   }
-  const done = tools.run(modal, ['deploy', '--env', modalEnv, modalApp()], {
+  const done = tools.modal(['deploy', '--env', modalEnv, modalApp()], {
     quiet: true,
     env: {
       ...(values.MODAL_MAX_CONTAINERS && { CLIPKIT_MAX_CONTAINERS: values.MODAL_MAX_CONTAINERS }),
@@ -88,7 +87,7 @@ async function smoke(tools, domain) {
     ['the API answers on the site’s host', '/api/health', 'GET', (r, body) => r.status === 200 && body.includes('"ok":true')],
     ['nobody is signed in without a session', '/api/me', 'GET', (r) => r.status === 401],
     ['the website answers, with its headers', '/', 'GET', (r, body) => r.status === 200 && body.includes('<div id="root">') && r.headers.has('content-security-policy')],
-    ['the admin routes are shut without the secret', '/internal/admin/user', 'POST', (r) => r.status === 401 || r.status === 404],
+    ['the admin routes are shut without the secret', '/internal/admin/user', 'POST', (r) => r.status === 404],
   ];
   if (!tools.apply) {
     for (const [what, path, method] of checks) tools.log(`  would check: ${what} (${method} ${base}${path})`);
@@ -136,6 +135,29 @@ export async function deploy(argv, log = console.log) {
     throw new Stop('production is deployed from a clean checkout (commit first, or --allow-dirty)');
   }
 
+  // Every package is installed and the website built before anything on the account is touched, and by programs that are
+  // given no key.
+  log('\nInstall and build');
+  tools.install('deploy/cloudflare/backup');
+  tools.install('apps/web');
+  const web = join(ROOT, 'apps/web');
+  tools.npm(['run', 'build:cloud'], {
+    cwd: web,
+    // Every setting the build reads, so that nothing of this shell's or of a local .env file gets into the bundle.
+    env: {
+      VITE_TURNSTILE_SITEKEY: values.TURNSTILE_SITEKEY,
+      VITE_FILES_ORIGIN: `https://${values.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      VITE_API_BASE: '',
+      VITE_POSTHOG_KEY: values.POSTHOG_KEY ?? '',
+      VITE_POSTHOG_HOST: values.POSTHOG_HOST ?? '',
+      VITE_SENTRY_DSN: values.SENTRY_DSN ?? '',
+      CLIPKIT_TEST_BUILD: '',
+    },
+  });
+  // WEB_DIST: the tests, whose stand-in for npm builds nothing.
+  const dist = process.env.WEB_DIST ?? join(web, 'dist-cloud');
+  tools.run(process.execPath, [join(ROOT, 'tools/security-tests/scan-secrets.mjs'), dist], { show: 'scan-secrets.mjs apps/web/dist-cloud' });
+
   log('\nThe engine (Modal)');
   if (engine) deployEngine(tools, { environment, values, envFile });
   else log(skipModal ? '  skipped' : '  deploy/modal is not in this checkout: deploy the engine where it is, and set MODAL_START_URL and MODAL_PROBE_URL');
@@ -161,28 +183,9 @@ export async function deploy(argv, log = console.log) {
   );
 
   log('\nDaily backup (Worker)');
-  tools.install('deploy/cloudflare/backup');
   tools.wrangler(['deploy', '-c', join(folder, 'wrangler.backup.toml')], { cwd: folder });
 
   log('\nWebsite (Pages)');
-  tools.install('apps/web');
-  const web = join(ROOT, 'apps/web');
-  tools.npm(['run', 'build:cloud'], {
-    cwd: web,
-    // Every setting the build reads, so that nothing of this shell's or of a local .env file gets into the bundle.
-    env: {
-      VITE_TURNSTILE_SITEKEY: values.TURNSTILE_SITEKEY,
-      VITE_FILES_ORIGIN: `https://${values.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-      VITE_API_BASE: '',
-      VITE_POSTHOG_KEY: values.POSTHOG_KEY ?? '',
-      VITE_POSTHOG_HOST: values.POSTHOG_HOST ?? '',
-      VITE_SENTRY_DSN: values.SENTRY_DSN ?? '',
-      CLIPKIT_TEST_BUILD: '',
-    },
-  });
-  // WEB_DIST: the tests, whose stand-in for npm builds nothing.
-  const dist = process.env.WEB_DIST ?? join(web, 'dist-cloud');
-  tools.run(process.execPath, [join(ROOT, 'tools/security-tests/scan-secrets.mjs'), dist], { show: 'scan-secrets.mjs apps/web/dist-cloud' });
   tools.wrangler(['pages', 'deploy', dist, '--project-name', n.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], { cwd: folder });
 
   log('\nFrom outside');

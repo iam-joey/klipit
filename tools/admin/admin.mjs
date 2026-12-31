@@ -4,7 +4,7 @@
 //   node tools/admin/admin.mjs production <command> ...     address and secret from deploy/cloudflare/env/production.env
 //   CLIPKIT_ADMIN_URL=... CLIPKIT_ADMIN_SECRET=... node tools/admin/admin.mjs - <command> ...
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -31,6 +31,7 @@ function settings(environment, processEnv) {
   if (environment !== '-') {
     if (!['staging', 'production'].includes(environment)) throw new Usage(HELP);
     const file = join(dirname(fileURLToPath(import.meta.url)), '../../deploy/cloudflare/env', `${environment}.env`);
+    if (existsSync(file)) chmodSync(file, 0o600);
     const read = existsSync(file) ? readFileSync(file, 'utf8') : '';
     const value = (key) => new RegExp(`^${key}=(.*)$`, 'm').exec(read)?.[1].trim();
     // The environment's own file, never a leftover variable: a command for staging must not reach production.
@@ -91,7 +92,7 @@ export function show(action, answer) {
       '\njobs, newest first:',
       rows(jobs, [['id', (j) => j.id], ['at', (j) => when(j.created_at)], ['status', (j) => j.status], ['error', (j) => j.error], ['clips', (j) => j.clips], ['charged', (j) => j.charged], ['refunded', (j) => j.refunded], ['cost_usd', (j) => j.cost_usd], ['video', (j) => j.title]]),
       '\nlast credit rows:',
-      rows(ledger, [['at', (l) => when(l.created_at)], ['credits', (l) => l.delta], ['kind', (l) => l.kind], ['job', (l) => l.job_id], ['why', (l) => JSON.parse(l.detail_json).reason]]),
+      rows(ledger, [['at', (l) => when(l.created_at)], ['credits', (l) => l.delta], ['kind', (l) => l.kind], ['job', (l) => l.job_id], ['why', (l) => JSON.parse(l.detail_json ?? '{}').reason]]),
     ].join('\n');
   }
   if (action === 'invites') {
@@ -129,7 +130,8 @@ export async function run(argv, { processEnv = process.env, log = console.log, f
   }
   const answer = await response.json().catch(() => null);
   if (!response.ok || !answer) {
-    const hint = response.status === 404 && !answer?.code?.includes('account') ? ' (is ADMIN_SECRET set on the Worker and the same as yours, and your address allowed?)' : '';
+    // Everything the door refuses looks the same, so that it shows nothing to a stranger.
+    const hint = answer?.message === 'There is nothing here.' ? ' (is ADMIN_SECRET the one on the Worker, and your address allowed? After ten wrong tries, wait 15 minutes.)' : '';
     throw new Error(`${response.status}: ${answer?.message ?? 'no readable answer'}${hint}`);
   }
   log(values.json ? JSON.stringify(answer, null, 2) : show(action, answer));

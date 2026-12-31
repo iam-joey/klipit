@@ -1,6 +1,6 @@
 // The founder's tools (tools/admin): invite codes, granting and refunding credits, looking a person up, disabling an
-// account. `POST /internal/admin/:action`, let in as the metrics are (admin.ts: 404 without the secret, from an address
-// outside ADMIN_ALLOWED_IPS, or after too many wrong secrets). Every action leaves an audit row.
+// account. `POST /internal/admin/:action` with `Authorization: Bearer <ADMIN_SECRET>`, behind the same door as the
+// metrics (`requireAdmin`, admin.ts). Every action leaves an audit row.
 import { requireAdmin } from "./admin";
 import { admit } from "./admission";
 import { audit } from "./audit";
@@ -66,6 +66,8 @@ async function invite(env: Env, body: Body) {
 
 async function invites(env: Env) {
   const { results } = await env.DB.prepare("SELECT code, uses, max_uses, expires_at, created_at, note FROM invites ORDER BY created_at DESC, rowid DESC LIMIT 100").all();
+  // These codes open sign-up: who read them is kept too.
+  await audit(env, "admin_invites", null);
   return { invites: results };
 }
 

@@ -6,3 +6,5 @@
 12d0af260525226ce9612199ee6eee5e1004fc94:crates/engine/src/aicover/tests.rs:generic-api-key:121
 # crates/engine/src/report.rs: a made-up secret the report must not contain
 7bcf086b6ad6d96d6b32b22bdd77c4dc4d3d3650:crates/engine/src/report.rs:generic-api-key:239
+# SECURITY-REVIEW-ops.md: the name of the cipher after the words "file key"
+d9691b16ffd40dec549169c6bb934637f9bc322c:SECURITY-REVIEW-ops.md:generic-api-key:68
