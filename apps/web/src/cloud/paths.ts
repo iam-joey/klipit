@@ -1,0 +1,12 @@
+// The addresses of the Cloud website's pages. The API's emails link to `verify` and `reset` with `?token=…`.
+export const paths = {
+  home: "/",
+  job: (id: string) => `/jobs/${encodeURIComponent(id)}`,
+  account: "/account",
+  signin: "/signin",
+  signup: "/signup",
+  checkEmail: "/check-email",
+  verify: "/verify",
+  forgot: "/forgot",
+  reset: "/reset",
+} as const;

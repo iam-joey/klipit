@@ -1,0 +1,135 @@
+/* What the Cloud website needs on top of ../ui/styles.css. That sheet is made for a desktop window; this is a web page, on phones too. */
+
+body {
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+.auth-page {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  align-content: safe center;
+}
+
+.auth-card a,
+.cloud-app .main a:not(.btn, .video-row) {
+  color: var(--accent);
+}
+
+/* A link that is a button looks like one. */
+a.btn {
+  color: inherit;
+  text-decoration: none;
+}
+
+.notice.good {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 35%, transparent);
+}
+
+.cloud-centre {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.cloud-email {
+  padding: 8px 10px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-credits {
+  font-size: 24px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .app.cloud-app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .cloud-app .sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cloud-app .sidebar .brand {
+    padding: 0 8px 0 0;
+  }
+
+  .cloud-app .credits-badge {
+    margin: 0 0 0 auto;
+  }
+
+  .cloud-app .cloud-email {
+    display: none;
+  }
+
+  .cloud-app .main {
+    padding: 20px 16px 32px;
+  }
+}
+
+/* ---- A new video ---- */
+
+.price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.upload-name,
+.job-title {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Clips ---- */
+
+.clip-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.clip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.clip-card video {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-s);
+  background: #000;
+}
+
+@media (max-width: 640px) {
+  .cloud-app .drop {
+    flex-direction: column;
+  }
+}

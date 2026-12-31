@@ -7,13 +7,18 @@
   "scripts": {
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build --mode web",
+    "dev:cloud": "vite --mode cloud --port 5173",
+    "build:cloud": "tsc --noEmit && vite build --mode cloud",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:cloud": "playwright test -c playwright.cloud.config.ts",
+    "test:e2e:phase1": "playwright test -c playwright.phase1.config.ts",
     "test:e2e:full": "playwright test && playwright test -c playwright.full.config.ts"
   },
   "dependencies": {
+    "@sentry/react": "^11.30.0",
+    "posthog-js": "^1.468.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.18.8"

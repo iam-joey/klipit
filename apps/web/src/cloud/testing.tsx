@@ -1,0 +1,25 @@
+// For the Cloud website's component tests: the whole app over the mock API, at an address.
+
+import { render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { createMockCloud, MOCK_USER, type MockCloud, type MockOptions } from "../bridge/cloudMock";
+import { mockTransport } from "../bridge/cloudMockTransport";
+import { CloudApp } from "./CloudApp";
+import { createServices, ServicesProvider } from "./services";
+import { SessionProvider } from "./session";
+
+export async function renderCloud(path = "/", options: MockOptions & { signedIn?: boolean; /** A mock that already has something in it. */ mock?: MockCloud } = {}) {
+  const mock = options.mock ?? createMockCloud(options);
+  const services = createServices({ fetch: mock.fetch, transport: mockTransport(mock), pollMs: 20 });
+  if (options.signedIn) await services.api.signin(MOCK_USER.email, MOCK_USER.password);
+  const view = render(
+    <ServicesProvider services={services}>
+      <MemoryRouter initialEntries={[path]}>
+        <SessionProvider>
+          <CloudApp />
+        </SessionProvider>
+      </MemoryRouter>
+    </ServicesProvider>,
+  );
+  return { mock, services, ...view };
+}
