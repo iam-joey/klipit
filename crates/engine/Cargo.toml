@@ -11,6 +11,11 @@ name = "clipkit_engine"
 name = "clipkit"
 path = "src/main.rs"
 
+# Kept with its list of links in tools/.
+[[example]]
+name = "ytfetch_probe"
+path = "../../tools/ytfetch-probe/probe.rs"
+
 [features]
 default = []
 # The founder's own music features: songs from a music folder, mood music, the song card, the CLI `music` command and the chat editor's music
