@@ -10,6 +10,7 @@ use super::{AskOptions, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 
 pub const VARIABLE: &str = "CLIPKIT_FAKE_PICKER";
+pub const ID: &str = "fake";
 
 /// Whether the test model is switched on.
 pub fn enabled() -> bool {
@@ -20,7 +21,7 @@ pub struct FakePicker;
 
 impl ModelProvider for FakePicker {
     fn id(&self) -> &str {
-        "fake"
+        ID
     }
 
     fn label(&self) -> &str {

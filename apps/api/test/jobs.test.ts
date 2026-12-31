@@ -15,8 +15,8 @@ beforeEach(async () => {
 
 const URL_ONLY = { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" };
 const LINK = { source: { ...URL_ONLY, durationSeconds: 1800 }, options: { contentType: "auto", language: "auto", maxClips: 5 } };
-/** Half an hour at the usual rate: ceil((0.5 * 0.45 + 0.02) * 3 * 100). */
-const HELD = 74;
+/** Half an hour at the usual rate: ceil((0.5 * 0.50 + 0.04) * 3 * 100). */
+const HELD = 87;
 
 async function create(who: Account, over: Partial<Env> = {}): Promise<string> {
   const response = await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: over });
@@ -72,8 +72,8 @@ describe("jobs", () => {
       source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
       videoId: "dQw4w9WgXcQ",
       options: { contentType: "auto", language: "auto", maxClips: 5 },
-      // What the 74 credits held pay for: (74 / 300 - 0.02) / 0.45 hours, and a tenth.
-      maxSeconds: 1995,
+      // What the 87 credits held pay for: (87 / 300 - 0.04) / 0.5 hours, and a tenth.
+      maxSeconds: 1980,
       r2Prefix: `u/${who.id}/j/${id}/`,
       callbackUrl: `https://api.test/internal/jobs/${id}/events`,
     });
@@ -119,7 +119,7 @@ describe("jobs", () => {
       { kind: "charge", delta: -4 },
       { kind: "release", delta: 30 },
       { kind: "charge", delta: -30 },
-      { kind: "release", delta: 40 },
+      { kind: "release", delta: 53 },
     ]);
   });
 
@@ -398,18 +398,31 @@ describe("the length of a link", () => {
     const who = await account();
     outside.probeAnswer = { durationSeconds: 120 };
     for (let at = 0; at < 2; at++) expect((await make(who)).status).toBe(200);
-    // (2 / 60 x 0.45 + 0.02) x 300 = 10.5 cents, so 11.
-    expect(await credits(who)).toMatchObject({ balance: 100, held: 22 });
+    // (2 / 60 x 0.50 + 0.04) x 300 = 17 cents.
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 34 });
+  });
+
+  it("quotes enough for the machines too, so that a job as estimated is charged no more than was held", async () => {
+    const who = await account();
+    await env.DB.prepare("INSERT INTO credit_ledger (user_id, delta, kind, key, created_at) VALUES (?1, 1000, 'grant', 'more', 1)").bind(who.id).run();
+    outside.probeAnswer = { durationSeconds: 3600 };
+    const id = await create(who);
+    // Speech and AI at their usual 0.45, and the dearest compute of an hour (deploy/modal/README.md): 0.07.
+    await send(id, { seq: 1, type: "step_done", step: "pick", usage: cost(0.45) });
+    await send(id, { seq: 2, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 40 } });
+    await send(id, { seq: 3, type: "done", usage: [{ kind: "compute", provider: "modal", units: 900, costUsd: 0.07 }] });
+    // (0.45 + 0.07) x 300 = 156 of the 162 held.
+    expect(await credits(who)).toMatchObject({ balance: 1100 - 156, held: 0 });
   });
 
   it("says how many credits are needed before anything is started", async () => {
     const who = await account();
     outside.probeAnswer = { durationSeconds: 3600 };
-    // (0.45 + 0.02) x 300 = 141. The price is shown all the same.
-    expect(await read(await estimate(who))).toMatchObject({ credits: 141 });
+    // (0.50 + 0.04) x 300 = 162. The price is shown all the same.
+    expect(await read(await estimate(who))).toMatchObject({ credits: 162 });
     const refused = await make(who);
     expect(refused.status).toBe(402);
-    expect(await read(refused)).toMatchObject({ code: "out_of_credits", needed: 141, balance: 100, fix: "This video needs about 141 credits; you have 100." });
+    expect(await read(refused)).toMatchObject({ code: "out_of_credits", needed: 162, balance: 100, fix: "This video needs about 162 credits; you have 100." });
     expect(outside.started).toEqual([]);
     expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
   });
@@ -502,5 +515,19 @@ describe("the length of a link", () => {
     // What is kept costs nothing to ask again.
     expect((await estimate(who, link(0))).status).toBe(200);
     expect(outside.probed).toHaveLength(30);
+  });
+});
+
+// SECURITY-REVIEW-errors.md, E1. `.fails`: the finding is open; make it a plain `it` with the fix.
+describe("unpaid jobs a video can bring about", () => {
+  it.fails("counts a costly job that failed as `unexpected`, which a crafted upload brings about in `render`", async () => {
+    const who = await account();
+    for (let n = 0; n < 5; n++) {
+      const id = await create(who);
+      await send(id, { seq: 31, type: "step_done", step: "pick", usage: cost(0.01) });
+      await send(id, { seq: 9999, type: "failed", step: "render", error: { code: "unexpected" } });
+      expect(await job(who, id)).toMatchObject({ status: "failed" });
+    }
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(429);
   });
 });

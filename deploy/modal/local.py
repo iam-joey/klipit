@@ -146,6 +146,11 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
             self.end_headers()
             self.wfile.write(data)
 
+        def do_GET(self):
+            # Only POST is served, as on Modal. The API's watchdog asks this way whether anything is there, and reads the
+            # 501 Python would answer by itself as the engine being down.
+            self.answer(405, {})
+
         def do_POST(self):
             authorization = self.headers.get("Authorization", "")
             if not orchestrator.authorized(authorization, token):

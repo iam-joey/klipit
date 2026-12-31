@@ -144,6 +144,20 @@ def kill_tree(process: subprocess.Popen, seen: set) -> None:
         pass
 
 
+def ended(process: subprocess.Popen, wait: float) -> Optional[float]:
+    """Waits up to `wait` seconds for the step to end. Returns the CPU-seconds it used, with those of what it started
+    and waited for (ffmpeg, Node, yt-dlp), or None while it runs."""
+    until = time.monotonic() + wait
+    while True:
+        pid, status, used = os.wait4(process.pid, os.WNOHANG)
+        if pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            return used.ru_utime + used.ru_stime
+        if time.monotonic() >= until:
+            return None
+        time.sleep(0.02)
+
+
 def failed(code: str, message: str, seconds: float = 0.0, oom: bool = False, fix: Optional[str] = None) -> dict:
     return {"ok": False, "output": None, "error": {"code": code, "message": message, "fix": fix}, "oom": oom, "seconds": seconds}
 
@@ -198,17 +212,17 @@ def run_step(
     reader, writer = threading.Thread(target=read, daemon=True), threading.Thread(target=write, daemon=True)
     reader.start()
     writer.start()
-    why, seen = None, set()
+    why, seen, peak = None, set(), 0.0
     while True:
-        try:
-            process.wait(timeout=0.5)
+        cpu = ended(process, 0.5)
+        if cpu is not None:
             break
-        except subprocess.TimeoutExpired:
-            pass
         rows = _processes()
         seen |= tree(process.pid, rows)
+        memory = tree_memory_mb(process.pid, rows)
+        peak = max(peak, memory)
         if why is None:
-            if memory_limit_mb and tree_memory_mb(process.pid, rows) > memory_limit_mb * STOP_AT:
+            if memory_limit_mb and memory > memory_limit_mb * STOP_AT:
                 why = "oom"
             elif timeout and time.monotonic() - began > timeout:
                 why = "timeout"
@@ -229,24 +243,29 @@ def run_step(
     if not reader.is_alive():
         process.stdout.close()
     seconds = time.monotonic() - began
-    if why == "stopped":
-        return failed("cancelled", "The job was cancelled.", seconds)
-    if why == "timeout":
-        return failed("took_too_long", f"The {step} step took too long.", seconds)
-    if flood.is_set():
-        return failed("crashed", f"The {step} step said more than a step says.", seconds)
-    # Killed by someone else (the kernel's out-of-memory killer): the same thing as our own stop.
-    if why == "oom" or process.returncode == -signal.SIGKILL:
-        return failed("out_of_memory", f"The {step} step ran out of memory.", seconds, oom=True)
-    lines = bytes(said).decode(errors="replace").strip().splitlines()
-    try:
-        output = json.loads(lines[-1])
-        if not isinstance(output, dict):
-            raise ValueError
-    except (IndexError, ValueError, RecursionError):
-        return failed("crashed", f"The {step} step stopped without an answer (exit {process.returncode}).", seconds)
-    if process.returncode != 0 or "error" in output:
-        error = output.get("error") if isinstance(output.get("error"), dict) else {}
-        code, message, fix = (error.get(name) if isinstance(error.get(name), str) else None for name in ("code", "message", "fix"))
-        return failed(code or "unexpected", message or f"The {step} step failed.", seconds, fix=fix)
-    return {"ok": True, "output": output, "error": None, "oom": False, "seconds": seconds}
+
+    def answer() -> dict:
+        if why == "stopped":
+            return failed("cancelled", "The job was cancelled.", seconds)
+        if why == "timeout":
+            return failed("took_too_long", f"The {step} step took too long.", seconds)
+        if flood.is_set():
+            return failed("crashed", f"The {step} step said more than a step says.", seconds)
+        # Killed by someone else (the kernel's out-of-memory killer): the same thing as our own stop.
+        if why == "oom" or process.returncode == -signal.SIGKILL:
+            return failed("out_of_memory", f"The {step} step ran out of memory.", seconds, oom=True)
+        lines = bytes(said).decode(errors="replace").strip().splitlines()
+        try:
+            output = json.loads(lines[-1])
+            if not isinstance(output, dict):
+                raise ValueError
+        except (IndexError, ValueError, RecursionError):
+            return failed("crashed", f"The {step} step stopped without an answer (exit {process.returncode}).", seconds)
+        if process.returncode != 0 or "error" in output:
+            error = output.get("error") if isinstance(output.get("error"), dict) else {}
+            code, message, fix = (error.get(name) if isinstance(error.get(name), str) else None for name in ("code", "message", "fix"))
+            return failed(code or "unexpected", message or f"The {step} step failed.", seconds, fix=fix)
+        return {"ok": True, "output": output, "error": None, "oom": False, "seconds": seconds}
+
+    # What the step used is the price of its machine (`sizes.compute_cost`), however it ended.
+    return {**answer(), "cpuSeconds": round(cpu, 2), "peakMemoryMb": round(peak)}

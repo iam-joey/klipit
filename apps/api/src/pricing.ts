@@ -1,9 +1,12 @@
 // What a video costs and, the other way round, how long a video an amount pays for.
 import { limits, type Env } from "./env";
 
-/** Speech and AI for an hour of video, and what any job costs, in dollars (docs/cloud-ai-and-credits.md). */
-const USD_AN_HOUR = 0.45;
-const USD_A_JOB = 0.02;
+// What the engine reports, and so what is charged: speech and AI (docs/cloud-ai-and-credits.md) and the machines on Modal
+// (deploy/modal/README.md, "Compute cost": taken at its dearest, a source above 1080p, so that a charge stays in its hold).
+/** Dollars for an hour of video: speech and AI, then machines. */
+const USD_AN_HOUR = 0.45 + 0.05;
+/** Dollars for any job: speech and AI, then machines (a short video still renders its clips). */
+const USD_A_JOB = 0.02 + 0.02;
 export const MAX_SECONDS = 4 * 3600;
 /** The most one job is taken to have cost, whatever its events add up to: far above any real one. */
 export const MAX_JOB_USD = 20;
