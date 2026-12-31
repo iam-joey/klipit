@@ -153,16 +153,10 @@ const sleep = (ms: number, signal: AbortSignal) =>
 export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStatus }: { signal: AbortSignal; onStatus: (status: UploadStatus) => void }): Promise<{ uploadId: string; key: string }> {
   const wrong = checkVideo(file);
   if (wrong) throw wrong;
-  const now = deps.now ?? Date.now;
   const base = deps.retryDelayMs ?? 1000;
 
   for (let attempt = 0; ; attempt++) {
     let saved = read(deps, file);
-    // Only a kept upload is judged by the clock: a wrong clock must not throw away a new one.
-    if (saved?.parts.some((part) => !saved!.done[part.n] && expired(part.url, now()))) {
-      await discardUpload(file, deps);
-      saved = null;
-    }
     const resumed = saved !== null;
     if (!saved) {
       onStatus({ phase: "preparing", sent: 0, total: file.size, secondsLeft: null });
@@ -176,6 +170,8 @@ export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStat
       return { uploadId: saved.uploadId, key: saved.key };
     } catch (thrown) {
       const gone = thrown instanceof Gone || (thrown instanceof CloudError && thrown.status === 404);
+      // What arrived was refused (not a video, not the size announced): the server has thrown it away.
+      if (thrown instanceof CloudError && thrown.status === 400) write(deps, file, null);
       if (!gone) throw thrown;
       await discardUpload(file, deps);
       if (attempt > 0 || !resumed) throw new CloudError(0, "upload_failed", "The upload was refused.", "Try again in a minute.");
@@ -236,19 +232,37 @@ async function send(file: File, saved: Saved, deps: UploadDeps, outer: AbortSign
     }
   }
 
-  const left = saved.parts.filter((part) => !saved.done[part.n]);
+  const urlOf = (n: number) => saved.parts.find((part) => part.n === n)!.url;
+  let renewing: Promise<void> | null = null;
+  /** Fresh links for the same upload, asked once however many parts want them; what is sent stays sent. */
+  const renew = () =>
+    (renewing ??= deps.api
+      .refreshUpload(saved.uploadId)
+      .then((plan) => {
+        saved.parts = plan.parts;
+        write(deps, file, saved);
+      })
+      .finally(() => (renewing = null)));
+
+  const left = saved.parts.filter((part) => !saved.done[part.n]).map((part) => part.n);
   report();
   const worker = async () => {
-    for (let part = left.shift(); part; part = left.shift()) {
-      const { n, url } = part;
+    for (let n = left.shift(); n !== undefined; n = left.shift()) {
       const blob = file.slice((n - 1) * saved.partSize, (n - 1) * saved.partSize + sizeOf(n));
       const etag = await patiently(async () => {
-        inFlight.set(n, 0);
-        try {
-          return await deps.transport({ url, blob, signal, onProgress: (sent) => (inFlight.set(n, sent), report()) });
-        } catch (thrown) {
-          inFlight.delete(n);
-          throw thrown;
+        for (let renewed = false; ; renewed = true) {
+          if (expired(urlOf(n), now())) await renew();
+          const url = urlOf(n);
+          inFlight.set(n, 0);
+          try {
+            return await deps.transport({ url, blob, signal, onProgress: (sent) => (inFlight.set(n, sent), report()) });
+          } catch (thrown) {
+            inFlight.delete(n);
+            // A link refused, or run out meanwhile (R2 then answers without CORS headers, which looks like no answer at all).
+            const refused = thrown instanceof PartError && (thrown.status === 403 || (thrown.status === 0 && expired(url, now())));
+            if (renewed || !refused) throw thrown;
+            await renew();
+          }
         }
       });
       inFlight.delete(n);

@@ -2,6 +2,9 @@
 
 Read on 2026-12-31. Code: `apps/web/src/cloud/Turnstile.tsx`. Checking the token is the API's job.
 
+The widget is on sign up, forgotten password, and sign in after three failed tries (or as soon as the API answers `turnstile_failed`); the token goes
+in the request body as `turnstile`.
+
 - Explicit rendering: load `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`, then `turnstile.render(element, { sitekey, callback, … })`;
   `reset` after a refused form (a token works once and lives 300 seconds); `remove` when the form goes away.
 - `VITE_TURNSTILE_SITEKEY` switches it on. Without it the form shows that the check is off and sends Cloudflare's dummy token `XXXX.DUMMY.TOKEN.XXXX`, which

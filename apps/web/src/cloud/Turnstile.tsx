@@ -1,4 +1,4 @@
-// Cloudflare Turnstile, the bot check on the sign-up form (docs/integrations/turnstile-widget.md). Without a site key the form says the check
+// Cloudflare Turnstile, the bot check on sign up, forgotten password, and sign in after three failures (docs/integrations/turnstile-widget.md). Without a site key the form says the check
 // is off and sends the dummy token, which only a test secret accepts.
 
 import { useEffect, useRef } from "react";

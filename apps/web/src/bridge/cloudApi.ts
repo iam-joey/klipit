@@ -5,11 +5,12 @@
 export interface Me {
   id: string;
   email: string;
-  /** False until the link in the sign-up email is used; until then nothing can be uploaded or made. */
-  emailVerified: boolean;
 }
 
-export type JobSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
+export type JobSource =
+  | { type: "youtube"; url: string }
+  /** `durationSeconds`, when the browser can read it, makes the price right; without it the API guesses from the file's size. */
+  | { type: "upload"; key: string; durationSeconds?: number };
 
 export interface JobOptions {
   contentType: "auto";
@@ -25,6 +26,8 @@ export interface JobRequest {
 export interface Estimate {
   credits: number;
   etaSeconds: number;
+  /** The video's length is a guess. */
+  approximate: boolean;
 }
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "canceled";
@@ -41,6 +44,7 @@ export interface Clip {
   seconds: number;
   previewUrl: string;
   downloadUrl: string;
+  thumbnailUrl: string | null;
 }
 
 export interface Job {
@@ -103,7 +107,8 @@ export class CloudError extends Error {
 export interface CloudApi {
   signup(input: { email: string; password: string; invite: string; turnstile: string }): Promise<void>;
   verify(token: string): Promise<void>;
-  signin(email: string, password: string): Promise<void>;
+  /** `turnstile` is asked for after three failed tries. */
+  signin(email: string, password: string, turnstile?: string): Promise<void>;
   signout(): Promise<void>;
   /** `turnstile` is sent with it (docs/security: the form is bot-checked). */
   forgot(email: string, turnstile: string): Promise<void>;
@@ -113,6 +118,8 @@ export interface CloudApi {
   /** The password again: a borrowed, signed-in browser must not be enough. */
   deleteAccount(password: string): Promise<void>;
   createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
+  /** The same upload with fresh part links, when the first ones have run out. */
+  refreshUpload(uploadId: string): Promise<UploadPlan>;
   completeUpload(uploadId: string, parts: DonePart[]): Promise<void>;
   abortUpload(uploadId: string): Promise<void>;
   estimate(request: JobRequest): Promise<Estimate>;
@@ -156,7 +163,7 @@ export function readJob(value: unknown): Job {
       .filter(isBody)
       // A link is only followed when it is a web address or a path: never `javascript:` or the like.
       .filter((clip) => webAddress(clip.previewUrl) && webAddress(clip.downloadUrl))
-      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl) }))
+      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null }))
       .sort((a, b) => a.n - b.n),
     error: error ? { code: text(error.code) ?? "job_failed", message: text(error.message) ?? "The job failed.", fix: text(error.fix) } : null,
     title: text(raw.title),
@@ -213,7 +220,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
   return {
     signup: (input) => nothing(request("POST", "/api/auth/signup", input, open)),
     verify: (token) => nothing(request("POST", "/api/auth/verify", { token }, open)),
-    signin: (email, password) => nothing(request("POST", "/api/auth/signin", { email, password }, open)),
+    signin: (email, password, turnstile) => nothing(request("POST", "/api/auth/signin", { email, password, ...(turnstile ? { turnstile } : {}) }, open)),
     signout: () => nothing(request("POST", "/api/auth/signout", undefined, open)),
     forgot: (email, turnstile) => nothing(request("POST", "/api/auth/forgot", { email, turnstile }, open)),
     reset: (token, password) => nothing(request("POST", "/api/auth/reset", { token, password }, open)),
@@ -224,7 +231,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, emailVerified: user.emailVerified !== false };
+        return { id: String(user.id ?? email), email };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;
@@ -234,11 +241,14 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     async createUpload(file) {
       return (await request("POST", "/api/uploads", file)) as unknown as UploadPlan;
     },
+    async refreshUpload(uploadId) {
+      return (await request("GET", `/api/uploads/${id(uploadId)}`)) as unknown as UploadPlan;
+    },
     completeUpload: (uploadId, parts) => nothing(request("POST", `/api/uploads/${id(uploadId)}/complete`, { parts })),
     abortUpload: (uploadId) => nothing(request("DELETE", `/api/uploads/${id(uploadId)}`)),
     async estimate(job) {
       const body = await request("POST", "/api/jobs/estimate", job);
-      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0 };
+      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0, approximate: body.approximate === true };
     },
     async createJob(job) {
       const body = await request("POST", "/api/jobs", job);

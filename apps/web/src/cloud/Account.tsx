@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { creditsText } from "../lib/credits";
 import { Button, Card, PageHeader, Setting } from "../ui";
 import { Dialog } from "../ui/Dialog";
+import { resetAnalytics } from "./analytics";
 import { useCreditBalance } from "./credits";
 import { Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -22,6 +23,7 @@ export function Account() {
   const remove = useSubmit(async () => {
     if (!typed) throw formProblem("Type your password.");
     await api.deleteAccount(typed);
+    resetAnalytics();
     end("Your account and your videos were deleted.");
     navigate(paths.signin, { replace: true });
   });

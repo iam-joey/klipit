@@ -3,7 +3,7 @@
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { Account } from "./Account";
-import { CheckEmail, ConfirmEmail } from "./CheckEmail";
+import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
@@ -52,7 +52,6 @@ function SignedInOnly() {
   if (state.kind === "loading") return <Waiting />;
   if (state.kind === "error") return <Unreachable />;
   if (state.kind === "out") return <Navigate to={paths.signin} replace state={state.returnTo ? { from: `${location.pathname}${location.search}` } : null} />;
-  if (!state.user.emailVerified) return <ConfirmEmail />;
   // Keyed by the account, so one person's screens are never kept for the next.
   return (
     <UploadProvider key={state.user.id}>

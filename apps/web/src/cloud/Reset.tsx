@@ -1,22 +1,20 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { MIN_PASSWORD } from "../lib/auth";
 import { Button } from "../ui";
 import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useSession } from "./session";
+import { useLinkToken } from "./useLinkToken";
 
 /** The page an email's "new password" link opens. */
 export function Reset() {
   const { api } = useServices();
   const { end } = useSession();
   const navigate = useNavigate();
-  const [search] = useSearchParams();
-  const [token] = useState(() => search.get("token"));
+  const token = useLinkToken(paths.reset);
   const [password, setPassword] = useState("");
-  // The token is kept by the page, not by the address or the history.
-  useEffect(() => void navigate(paths.reset, { replace: true }), [navigate]);
   const form = useSubmit(async () => {
     if (password.length < MIN_PASSWORD) throw formProblem(`Choose a password of at least ${MIN_PASSWORD} characters.`);
     await api.reset(token!, password);

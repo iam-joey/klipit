@@ -33,10 +33,10 @@ The API picks `partSize` and the URLs; the website only slices the file. With 10
 - Network drop: each part is retried with a growing wait; while the browser says it is offline the upload waits for the `online` event. Finished parts are kept.
 - Reload or a closed tab: `uploadId`, `key`, `partSize`, the URLs and the finished ETags are kept in `localStorage`, keyed by the file's name, size and date.
   Choosing the same file again continues where it stopped (the browser cannot reopen a file by itself).
-- URLs expired or the upload gone: the old upload is deleted and a new one started.
+- The upload gone (the API no longer knows it): the saved state is dropped and a new upload started.
 
-**Wanted from the API (not in the contract yet):** a way to get fresh part URLs for an upload that exists (and the parts R2 already has), so a very slow or
-old upload does not start over. Until then, part URLs should live at least 24 hours.
+**Fresh links:** part URLs last one hour. `GET /api/uploads/:id` (added by `apps/api`, not in the first contract) signs them again for the same upload, so
+a slow or old upload goes on where it stopped. The website asks for them when a link has run out or is refused.
 
 ## Downloads
 

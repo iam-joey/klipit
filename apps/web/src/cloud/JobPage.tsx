@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { Job } from "../bridge/cloudApi";
 import { ordinal } from "../lib/format";
 import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tick, type TickState } from "../ui";
 import { Dialog } from "../ui/Dialog";
+import { trackOnce } from "./analytics";
 import { ClipCard } from "./ClipCard";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
@@ -58,6 +59,11 @@ function JobView({ jobId }: { jobId: string }) {
     creditsChanged();
     refresh();
   });
+
+  const hasClips = (job?.clips.length ?? 0) > 0;
+  useEffect(() => {
+    if (hasClips) trackOnce(jobId, "first_clip_seen");
+  }, [hasClips, jobId]);
 
   if (!job) {
     return (

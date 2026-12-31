@@ -82,6 +82,8 @@ export function createMockCloud(options: MockOptions = {}) {
   const nextId = (prefix: string) => `${prefix}_${++serial}_${Math.random().toString(36).slice(2, 8)}`;
   const users = new Map<string, User>();
   const sessions = new Map<string, string>();
+  /** Failed sign-ins per address. */
+  const failures = new Map<string, number>();
   const tokens = new Map<string, { email: string; kind: MockMail["kind"] }>();
   const uploads = new Map<string, Upload>();
   const jobs = new Map<string, MockJob>();
@@ -141,23 +143,31 @@ export function createMockCloud(options: MockOptions = {}) {
         // Presigned links change with every answer, as these do.
         previewUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?sig=${now()}`,
         downloadUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?download=1&sig=${now()}`,
+        thumbnailUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.jpg?sig=${now()}`,
       })),
       ...(status === "failed" ? { error: { code: "no_speech", message: "No speech was found in this video.", fix: "Try a video where people talk. Your credits were not used." } } : {}),
     };
   }
 
+  /** An upload as the API answers it, with links signed now. */
+  function plan(upload: Upload) {
+    const signed = new Date(now()).toISOString().replace(/[-:]|\.\d{3}/g, "");
+    const parts = Array.from({ length: Math.max(1, Math.ceil(upload.size / upload.partSize)) }, (_, i) => ({ n: i + 1, url: `${settings.filesUrl}/parts/${upload.id}/${i + 1}?X-Amz-Date=${signed}&X-Amz-Expires=3600` }));
+    return { uploadId: upload.id, key: upload.key, partSize: upload.partSize, parts };
+  }
+
   /** What a source would cost: a link containing "long" is priced high, one containing "silent" fails later. */
-  function price(source: unknown, user: User): { credits: number; etaSeconds: number; title: string; fails: boolean } | MockResponse {
-    const from = source as { type?: string; url?: string; key?: string };
+  function price(source: unknown, user: User): { credits: number; etaSeconds: number; approximate: boolean; title: string; fails: boolean } | MockResponse {
+    const from = source as { type?: string; url?: string; key?: string; durationSeconds?: number };
     if (from?.type === "youtube" && from.url) {
       if (from.url.includes("private")) return fail(400, "video_unavailable", "That video is private or has been removed.", "Check the link, or upload the file instead.");
-      return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, title: from.url, fails: from.url.includes("silent") };
+      return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, approximate: true, title: from.url, fails: from.url.includes("silent") };
     }
     if (from?.type === "upload") {
       const upload = [...uploads.values()].find((u) => u.key === from.key && u.userId === user.id && u.completed);
       if (!upload) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
       const name = upload.key.split("/").pop() ?? "video";
-      return { credits: 8, etaSeconds: 150, title: name, fails: name.includes("silent") };
+      return { credits: 8, etaSeconds: 150, approximate: !from.durationSeconds, title: name, fails: name.includes("silent") };
     }
     return fail(400, "bad_source", "Nothing to make clips from.", "Paste a link or upload a video.");
   }
@@ -165,35 +175,46 @@ export function createMockCloud(options: MockOptions = {}) {
   function handle({ method, path, session, body }: MockRequest): MockResponse {
     const data = (body ?? {}) as Record<string, never>;
     const route = `${method} ${path}`;
+    // The test mailbox apps/api offers in local development (docs/security/phase1-requirements.md, section 13).
+    if (method === "GET" && path.startsWith("/__test/outbox?to=")) {
+      const to = decodeURIComponent(path.slice("/__test/outbox?to=".length));
+      return ok({ messages: mail.filter((m) => m.to === to).map(({ kind, token }) => ({ kind, token })) });
+    }
     const who = (u: User) => ({ id: u.id, email: u.email, emailVerified: u.verified });
-    const signedIn = (u: User) => {
-      const id = nextId("s");
-      sessions.set(id, u.email);
-      return ok(who(u), id);
-    };
     if (route === "POST /api/auth/signup") {
       const { email, password, invite, turnstile } = data as Record<string, string>;
       if (String(password ?? "").length < 10) return fail(400, "bad_input", "Use a password of at least 10 characters.", "");
       if (invite !== MOCK_INVITE) return fail(403, "invite_required", "That invite code is not right.", "");
-      if (!turnstile) return fail(400, "bad_input", "The check that you are a person did not pass.", "Try it again.");
-      if (users.has(email)) return fail(409, "bad_input", "There is an account with that email already.", "Sign in, or use “Forgot password”.");
-      const made = addUser(email, password, false);
-      sendMail(email, "verify");
-      return signedIn(made);
+      if (!turnstile) return fail(400, "turnstile_failed", "The check that you are a person did not pass.", "Try it again.");
+      // The same answer for an address that has an account, and no session yet.
+      if (!users.has(email)) {
+        addUser(email, password, false);
+        sendMail(email, "verify");
+      }
+      return ok({ ok: true });
     }
     if (route === "POST /api/auth/verify") {
       const known = tokens.get(String(data.token));
       const user = known?.kind === "verify" ? users.get(known.email) : undefined;
-      if (!user) return fail(400, "bad_token", "That link does not work any more.", "Sign in to get a new one, or sign up again.");
+      if (!user) return fail(400, "bad_token", "That link is old or already used.", "Ask for a new one.");
       tokens.delete(String(data.token));
       user.verified = true;
       return ok();
     }
     if (route === "POST /api/auth/signin") {
-      const { email, password } = data as Record<string, string>;
+      const { email, password, turnstile } = data as Record<string, string>;
+      const failed = failures.get(email) ?? 0;
+      if (failed >= 3 && !turnstile) return fail(400, "turnstile_failed", "The check that you are a person did not pass.", "Try it again.");
       const user = users.get(email);
-      if (!user || user.password !== password) return fail(401, "not_signed_in", "The email or the password is not right.", "");
-      return signedIn(user);
+      if (!user || user.password !== password) {
+        failures.set(email, failed + 1);
+        return fail(401, "not_signed_in", "The email or the password is not right.", "");
+      }
+      failures.delete(email);
+      if (!user.verified) return fail(403, "not_verified", "Your email address is not confirmed yet.", "Open the link we emailed you.");
+      const id = nextId("s");
+      sessions.set(id, email);
+      return ok(who(user), id);
     }
     if (route === "POST /api/auth/signout") {
       if (session) sessions.delete(session);
@@ -207,7 +228,7 @@ export function createMockCloud(options: MockOptions = {}) {
       const { token, password } = data as Record<string, string>;
       const known = tokens.get(token);
       const user = known?.kind === "reset" ? users.get(known.email) : undefined;
-      if (!user) return fail(400, "bad_token", "That link does not work any more.", "Ask for a new one.");
+      if (!user) return fail(400, "bad_token", "That link is old or already used.", "Ask for a new one.");
       if (String(password ?? "").length < 10) return fail(400, "weak_password", "That password is too short.", "Use at least 10 characters.");
       tokens.delete(token);
       user.password = password;
@@ -231,21 +252,19 @@ export function createMockCloud(options: MockOptions = {}) {
       // `balance` includes what is held, as the API answers.
       return ok({ balance: user.balance + held, held });
     }
-    if (!user.verified && (path.startsWith("/api/uploads") || (method === "POST" && path === "/api/jobs"))) return fail(403, "email_unverified", "Confirm your email address first.", "Open the link we emailed you.");
     if (route === "POST /api/uploads") {
       const { name, size, type } = data as unknown as { name: string; size: number; type: string };
       if (!String(type).startsWith("video/")) return fail(415, "bad_type", "That is not a video file.", "Choose an MP4, MOV, WebM or MKV file.");
       const id = nextId("up");
       const key = `u/${user.id}/uploads/${id}/${name}`;
       uploads.set(id, { id, userId: user.id, key, size, partSize: settings.partSize, parts: new Map(), completed: false });
-      const signed = new Date(now()).toISOString().replace(/[-:]|\.\d{3}/g, "");
-      const parts = Array.from({ length: Math.max(1, Math.ceil(size / settings.partSize)) }, (_, i) => ({ n: i + 1, url: `${settings.filesUrl}/parts/${id}/${i + 1}?X-Amz-Date=${signed}&X-Amz-Expires=86400` }));
-      return ok({ uploadId: id, key, partSize: settings.partSize, parts });
+      return ok(plan(uploads.get(id)!));
     }
     const uploadRoute = /^\/api\/uploads\/([^/]+)(\/complete)?$/.exec(path);
     if (uploadRoute) {
       const upload = uploads.get(decodeURIComponent(uploadRoute[1]));
       if (!upload || upload.userId !== user.id) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
+      if (method === "GET" && !uploadRoute[2]) return ok(plan(upload));
       if (method === "DELETE" && !uploadRoute[2]) {
         uploads.delete(upload.id);
         return ok();
@@ -261,7 +280,7 @@ export function createMockCloud(options: MockOptions = {}) {
     if (route === "POST /api/jobs/estimate" || route === "POST /api/jobs") {
       const priced = price(data.source, user);
       if ("status" in priced) return priced;
-      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds });
+      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds, approximate: priced.approximate });
       if (priced.credits > user.balance) return fail(402, "out_of_credits", "You do not have enough credits for this video.", "Try a shorter video.");
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");

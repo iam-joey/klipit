@@ -2,17 +2,16 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { MIN_PASSWORD, validate } from "../lib/auth";
 import { Button } from "../ui";
+import { track } from "./analytics";
 import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
-import { useSession } from "./session";
 import { Turnstile } from "./Turnstile";
 
 export function SignUp() {
   const { api, turnstileSiteKey } = useServices();
   const navigate = useNavigate();
   const [search] = useSearchParams();
-  const { refresh } = useSession();
   const [invite, setInvite] = useState(search.get("invite") ?? "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -29,8 +28,8 @@ export function SignUp() {
       setAttempt((n) => n + 1);
       throw thrown;
     }
-    // The API may sign the new account in at once; the signed-in pages then ask for the email to be confirmed.
-    if (!(await refresh())) navigate(paths.checkEmail, { state: { email: email.trim() } });
+    track("signed_up");
+    navigate(paths.checkEmail, { state: { email: email.trim() } });
   });
 
   return (

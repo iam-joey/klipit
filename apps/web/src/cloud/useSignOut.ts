@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { resetAnalytics } from "./analytics";
 import { useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -11,6 +12,7 @@ export function useSignOut() {
   const navigate = useNavigate();
   return useSubmit(async () => {
     await api.signout();
+    resetAnalytics();
     end();
     navigate(paths.signin, { replace: true });
   });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createCloudApi } from "./cloudApi";
 import { createMockCloud, MOCK_USER, type MockCloud } from "./cloudMock";
 import { mockTransport } from "./cloudMockTransport";
@@ -85,11 +85,23 @@ describe("uploading a video", () => {
     expect(new Set(sent).size).toBe(10);
   });
 
-  it("starts over when the kept links have run out", async () => {
-    const { run, deps, mock, sent } = await setup();
+  it("asks for fresh links when the kept ones have run out, and keeps what was sent", async () => {
+    const { run, deps, mock, sent, api } = await setup();
     await expect(run(deps({ transport: transportTo(mock, sent, (n) => (n === 5 ? 500 : null)) }))).rejects.toThrow();
-    sent.length = 0;
+    const first = sent.length;
+    const fresh = vi.spyOn(api, "refreshUpload");
     await run(deps({ now: () => Date.now() + 2 * 86_400_000 }));
+    expect(fresh).toHaveBeenCalled();
+    expect(sent).toHaveLength(10);
+    expect(first).toBeGreaterThan(0);
+  });
+
+  it("asks for fresh links when a part is refused", async () => {
+    const { run, deps, mock, sent, api } = await setup();
+    const fresh = vi.spyOn(api, "refreshUpload");
+    let refusals = 1;
+    await run(deps({ transport: transportTo(mock, sent, (n) => (n === 2 && refusals-- > 0 ? 403 : null)) }));
+    expect(fresh).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(10);
   });
 

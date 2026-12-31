@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { DUMMY_TOKEN } from "./Turnstile";
 import { createMockCloud, MOCK_INVITE, MOCK_USER } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
 
@@ -13,7 +14,7 @@ async function fill(label: string, value: string) {
 }
 
 describe("accounts on the Cloud website", () => {
-  it("signs up with an invite, then waits for the email to be confirmed", async () => {
+  it("signs up with an invite, then asks to check the email", async () => {
     const { mock } = await renderCloud("/signup");
     await heading("Create your account");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
@@ -27,11 +28,12 @@ describe("accounts on the Cloud website", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
     await heading("Check your email");
     expect(mock.mail[0]).toMatchObject({ to: "new@example.com", kind: "verify" });
-    expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
-    // The link is pressed elsewhere; coming back and asking again opens the app.
-    mock.handle({ method: "POST", path: "/api/auth/verify", session: null, body: { token: mock.mail[0].token } });
-    await userEvent.click(screen.getByRole("button", { name: "I pressed the link" }));
-    await heading("Home");
+    // Nobody is signed in until the link is used.
+    await userEvent.click(screen.getByRole("link", { name: "Back to sign in" }));
+    await fill("Email", "new@example.com");
+    await fill("Password", "a long enough one");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("not confirmed yet");
   });
 
   it("verifies the email link", async () => {
@@ -47,7 +49,25 @@ describe("accounts on the Cloud website", () => {
   it("says when a verification link does not work", async () => {
     await renderCloud("/verify?token=nothing");
     await heading("That did not work");
-    expect(screen.getByRole("alert").textContent).toContain("does not work any more");
+    expect(screen.getByRole("alert").textContent).toContain("old or already used");
+  });
+
+  it("adds the bot check to sign in after three failures", async () => {
+    const { services } = await renderCloud("/signin");
+    const signin = vi.spyOn(services.api, "signin");
+    await heading("Sign in");
+    await fill("Email", MOCK_USER.email);
+    for (let i = 0; i < 3; i++) {
+      expect(screen.queryByText("The bot check is off in this build.")).toBeNull();
+      await fill("Password", "not it at all");
+      await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await waitFor(() => expect(signin).toHaveBeenCalledTimes(i + 1));
+    }
+    await screen.findByText("The bot check is off in this build.");
+    await fill("Password", MOCK_USER.password);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await heading("Home");
+    expect(signin.mock.calls.map((call) => call[2])).toEqual([undefined, undefined, undefined, DUMMY_TOKEN]);
   });
 
   it("signs in, shows credits, and signs out", async () => {

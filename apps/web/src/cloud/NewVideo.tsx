@@ -8,6 +8,7 @@ import type { Problem } from "../bridge/types";
 import { creditsText } from "../lib/credits";
 import { toProblem } from "../lib/problem";
 import { Button, Card, Spinner } from "../ui";
+import { track } from "./analytics";
 import { creditsChanged, useCreditBalance } from "./credits";
 import { FormError } from "./form";
 import { paths } from "./paths";
@@ -57,7 +58,8 @@ export function NewVideo() {
 
   const url = youtubeLink(link);
   // A chosen file is what gets made, until it is removed.
-  const source: JobSource | null = upload ? (upload.key ? { type: "upload", key: upload.key } : null) : url ? { type: "youtube", url } : null;
+  const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key, ...(upload.seconds ? { durationSeconds: upload.seconds } : {}) } : null;
+  const source: JobSource | null = upload ? uploaded : url ? { type: "youtube", url } : null;
   const request: JobRequest | null = source ? { source, options: { contentType: "auto", language: "auto", maxClips } } : null;
   const { estimate, problem } = useEstimate(request);
   const free = balance ? balance.balance - balance.held : null;
@@ -89,6 +91,7 @@ export function NewVideo() {
     setRefused(null);
     try {
       const { jobId } = await api.createJob(request);
+      track("job_started", { source: request.source.type, maxClips: request.options.maxClips, credits: estimate.credits });
       creditsChanged();
       used();
       navigate(paths.job(jobId));
@@ -143,7 +146,10 @@ export function NewVideo() {
           <div className="price" role="status">
             {estimate ? (
               <>
-                <strong>{creditsText(estimate.credits)}</strong>
+                <strong>
+                  {estimate.approximate ? "about " : ""}
+                  {creditsText(estimate.credits)}
+                </strong>
                 <span className="muted">
                   ready in {takes(estimate.etaSeconds)}
                   {free !== null ? ` · you have ${creditsText(free)}` : ""}

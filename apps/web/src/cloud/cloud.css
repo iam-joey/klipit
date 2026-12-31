@@ -13,8 +13,14 @@ body {
 }
 
 .auth-card a,
-.cloud-app .main a:not(.btn) {
+.cloud-app .main a:not(.btn, .video-row) {
   color: var(--accent);
+}
+
+/* A link that is a button looks like one. */
+a.btn {
+  color: inherit;
+  text-decoration: none;
 }
 
 .notice.good {

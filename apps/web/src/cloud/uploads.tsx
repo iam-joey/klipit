@@ -12,7 +12,29 @@ export interface Upload {
   status: UploadStatus | null;
   /** Set once it is all there: what a job is made from. */
   key: string | null;
+  /** How long the video runs, when the browser can read it. */
+  seconds: number | null;
   problem: Problem | null;
+}
+
+/** MP4, MOV and WebM can be read by the browser, which makes the price right; others give null. */
+function videoSeconds(file: File): Promise<number | null> {
+  if (!URL.createObjectURL) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const done = (seconds: number | null) => {
+      clearTimeout(timer);
+      video.onloadedmetadata = video.onerror = null;
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    const timer = setTimeout(() => done(null), 10_000);
+    video.preload = "metadata";
+    video.onloadedmetadata = () => done(Number.isFinite(video.duration) && video.duration > 0 ? Math.ceil(video.duration) : null);
+    video.onerror = () => done(null);
+    video.src = url;
+  });
 }
 
 interface Uploads {
@@ -43,10 +65,11 @@ export function UploadProvider({ children }: { children: ReactNode }) {
       running.current = controller;
       current.current = file;
       const wrong = checkVideo(file);
-      setUpload({ file, status: null, key: null, problem: wrong ? toProblem(wrong) : null });
+      setUpload({ file, status: null, key: null, seconds: null, problem: wrong ? toProblem(wrong) : null });
       if (wrong) return;
       // A stopped upload has nothing more to say.
       const change = (next: Partial<Upload>) => !controller.signal.aborted && setUpload((now) => now && { ...now, ...next });
+      void videoSeconds(file).then((seconds) => change({ seconds }));
       uploadVideo(file, deps, { signal: controller.signal, onStatus: (status) => change({ status }) }).then(
         ({ key }) => change({ key }),
         (thrown) => change({ problem: toProblem(thrown) }),
