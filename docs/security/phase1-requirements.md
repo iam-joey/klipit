@@ -41,7 +41,8 @@ The plan is followed everywhere else. These five points leave a hole if built ex
   forgot 3 per email and 10 per IP per hour; verify/reset 10 per IP per 10 min. Over the limit: `429` with `Retry-After`.
   Count in D1 or a Durable Object; the Workers Rate Limiting binding is per location and approximate (periods of 10 or
   60 s only), good only as an extra first layer. The client address is `CF-Connecting-IP`; never `X-Forwarded-For`.
-  *Test:* Suite (`90-ratelimit`), also with a changing `X-Forwarded-For`.
+  While an account is limited the right password is refused too (else guessing just goes on); the lock is 15 minutes and
+  "forgot password" still works. *Test:* Suite (`90-ratelimit`), also with a changing `X-Forwarded-For`.
 - **A7 (P0, 3) No account enumeration.** Sign-in gives the same status and message for a wrong password and an unknown
   email, and hashes a dummy password for the unknown one. Sign-up and forgot answer the same whether the email exists
   (mail the owner "you already have an account" instead). *Test:* Suite (`10-auth`).
@@ -280,7 +281,7 @@ All only when `TEST_HOOKS=1` in `.dev.vars` **and** the request is to localhost;
 | Turnstile | accept the token `XXXX.DUMMY.TOKEN.XXXX` without calling Cloudflare; still refuse a missing token. |
 | Fake engine | `MODAL_START_URL` and `MODAL_START_TOKEN` come from the environment, so the security suite can stand in for Modal and drive the events itself; the load test uses the real local runner or fake Modal. |
 | Events secret | `ENGINE_EVENTS_SECRET` from `.dev.vars`; the suite reads the same value from `SEC_EVENTS_SECRET`. |
-| Load runs | `TEST_HOOKS=1` lifts the per-IP sign-up and sign-in limits for addresses in `198.18.0.0/15` (a range reserved for benchmarking) sent in `X-Test-Client-IP`, which the load test uses. Without the hook the header means nothing. |
+| Load runs | `TEST_HOOKS=1` lifts the per-IP (not the per-email) sign-up and sign-in limits for addresses in `198.18.0.0/15` (a range reserved for benchmarking) sent in `X-Test-Client-IP`, which the load test uses. Without the hook the header means nothing. |
 
 ## Sources (read 2026-12-31)
 

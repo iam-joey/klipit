@@ -1,0 +1,49 @@
+// Guessing and flooding are slowed down (A6). Runs late: the per-address limits stay used up for a while afterwards.
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { Client, DUMMY_TURNSTILE, newEmail, newPassword, newUser } from '../lib/client.mjs';
+
+const spoofed = (n) => ({ headers: { 'x-forwarded-for': `203.0.113.${n % 250}`, 'x-real-ip': `203.0.113.${n % 250}` } });
+
+async function untilLimited(tries, attempt) {
+  for (let n = 1; n <= tries; n++) {
+    const response = await attempt(n);
+    assert.ok(response.status < 500, `attempt ${n} answered ${response.status}`);
+    if (response.status === 429) return { n, response };
+  }
+  return null;
+}
+
+const guess = (client, email, options) => client.post('/api/auth/signin', { email, password: newPassword(), turnstile: DUMMY_TURNSTILE }, options);
+
+describe('rate limits (A6)', () => {
+  it('stops password guessing on one account, from any address', async () => {
+    const user = await newUser('brute');
+    // Each guess from another address, so that only the per-account limit can stop it.
+    const limited = await untilLimited(25, (n) => guess(new Client(), user.email, spoofed(n)));
+    assert.ok(limited, '25 wrong passwords and never a 429');
+    assert.ok(limited.n <= 16, `limited only at attempt ${limited.n}`);
+    assert.ok(limited.response.headers.get('retry-after'), 'no Retry-After');
+    const right = await new Client().signin(user.email, user.password);
+    assert.equal(right.status, 429, 'the right password gets in while guessing is blocked: guessing can go on');
+  });
+
+  it('stops one address trying many accounts, whatever X-Forwarded-For says', async () => {
+    const limited = await untilLimited(60, (n) => guess(new Client(), newEmail('spray'), { ip: null, ...spoofed(n) }));
+    assert.ok(limited, '60 sign-ins from one address and never a 429 (or X-Forwarded-For is believed)');
+  });
+
+  it('limits reset mails to one person', async () => {
+    const user = await newUser('mailbomb');
+    for (let n = 0; n < 10; n++) await new Client().post('/api/auth/forgot', { email: user.email, turnstile: DUMMY_TURNSTILE });
+    const sent = (await user.mails(user.email, 'reset')).length;
+    assert.ok(sent <= 5, `${sent} reset mails sent for 10 requests`);
+  });
+
+  it('limits sign-ups from one address', async () => {
+    // A wrong invite code, so that nothing is made; the attempts count all the same.
+    const signup = (n) => new Client({ ip: null }).post('/api/auth/signup', { email: newEmail('flood'), password: newPassword(), invite: 'x', turnstile: DUMMY_TURNSTILE }, spoofed(n));
+    const limited = await untilLimited(15, signup);
+    assert.ok(limited, '15 sign-ups from one address and never a 429');
+  });
+});

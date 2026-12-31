@@ -1,0 +1,14 @@
+{
+  "name": "@clipkit/security-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolation and abuse tests for the Clipkit Cloud API. No dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "mock": "node run.mjs --mock",
+    "self-test": "node run.mjs --self-test",
+    "secrets": "node scan-secrets.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

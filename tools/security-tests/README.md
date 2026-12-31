@@ -1,0 +1,70 @@
+# Security tests
+
+Isolation and abuse tests against the Cloud API (`docs/phase1-plan.md`), checking
+`docs/security/phase1-requirements.md`. Node 22 or newer, no packages to install.
+
+```
+node tools/security-tests/run.mjs              # against API_BASE_URL (default http://127.0.0.1:8787)
+node tools/security-tests/run.mjs 20 50        # only the files whose names contain 20 or 50
+node tools/security-tests/run.mjs --mock       # against the built-in mock
+node tools/security-tests/run.mjs --self-test  # proves the suite: a good mock passes, each planted hole is caught
+node tools/security-tests/scan-secrets.mjs     # keys in tracked files; pass a folder to scan a build
+```
+
+Exit code 0 means everything passed. A missing setting **fails** a test instead of skipping it (`SEC_ALLOW_SKIPS=1` to
+skip). Never point it at production: it makes accounts, floods sign-in and deletes things.
+
+## Running it against `wrangler dev` (lane 3)
+
+The API needs the local-only hooks of section 13 of the requirements: `TEST_HOOKS=1` (mail outbox, set-credits, the dummy
+Turnstile token, `X-Test-Client-IP`), and in `.dev.vars`:
+
+```
+TEST_HOOKS=1
+MODAL_START_URL=http://127.0.0.1:8799/start_job    # the suite's own stand-in for Modal
+MODAL_START_TOKEN=local-start-token
+ENGINE_EVENTS_SECRET=local-events-secret-0123456789abcdef
+INVITE_CODES=test-invite
+```
+
+```
+(cd apps/api && npx wrangler dev > /tmp/api.log 2>&1) &
+SEC_EVENTS_SECRET=local-events-secret-0123456789abcdef SEC_MODAL_TOKEN=local-start-token \
+SEC_LOG_FILE=/tmp/api.log node tools/security-tests/run.mjs
+```
+
+Local R2 has no S3 endpoint, so presigned links do not work in `wrangler dev` alone: lane 3 needs either a local stand-in
+(its own route that checks an HMAC and an expiry, which the suite accepts) or a preview with a real bucket.
+
+| Setting | Default | What |
+|---|---|---|
+| `API_BASE_URL` | `http://127.0.0.1:8787` | the API |
+| `SEC_ORIGIN` | the API's origin | the site's origin, sent as `Origin` |
+| `SEC_INVITE` | `test-invite` | invite code for sign-up |
+| `SEC_EVENTS_SECRET` | none | the API's events secret (needed for event tests) |
+| `SEC_MODAL_TOKEN` | none | checked against the start call's bearer token |
+| `SEC_FAKE_MODAL_PORT` | 8799 | the stand-in Modal; `SEC_FAKE_MODAL=off` to use your own engine |
+| `SEC_START_CREDITS` | 1000 | balance given to test accounts |
+| `SEC_MAX_EXPIRY_WAIT` | 10 | wait for a link to expire when it lasts at most this many seconds (start the API with a short TTL to check it) |
+| `SEC_LOG_FILE` | none | the API's log, searched for passwords, emails, tokens, signatures |
+| `SEC_EXPECT_NO_HOOKS` | off | on a preview: `/__test/*` must be 404 (run `95-logs` only) |
+
+## What each file checks
+
+| File | Checks |
+|---|---|
+| `10-auth` | no access without a session; password length; Turnstile; no credits before verify; verify and reset tokens work once; cookie flags; sign-out and reset end sessions; no account enumeration |
+| `20-isolation` | another person cannot read, list, cancel, finish, delete or make clips from your things; random ids; keys under `u/<userId>/`; presigned links short, unchangeable, expiring |
+| `30-uploads` | wrong types and sizes; path tricks in names; scripts and playlists posing as video; bigger than declared; unfinished uploads; YouTube links only, rebuilt |
+| `40-credits` | no job without credits; parallel starts cannot overspend; cancel releases once; per-person job cap |
+| `50-events` | unsigned, wrong, moved to another job, old, repeated, late and nonsense events; never negative; clips delivered are paid for |
+| `60-web` | cross-site requests, form posts, CORS, safety headers, errors that show nothing |
+| `80-delete` | account deletion |
+| `90-ratelimit` | password guessing, spraying, spoofed addresses, mail bombing, sign-up floods |
+| `95-logs` | nothing secret in the log; no test hooks outside development |
+
+Not covered here (lanes test them themselves): ffprobe checks and the engine sandbox (U4, E1-E6), prompt injection
+(AI1-AI3), the website's headers and rendering (W4-W8), Cloudflare settings.
+
+`mock/server.mjs` is a stand-in for the API used to prove the tests and the load test. It is not the product.
+`MOCK_BUGS=idor,replay node mock/server.mjs` runs it alone with holes.
