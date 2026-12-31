@@ -1,0 +1,96 @@
+# Edit API: exact requests and responses
+
+For the editor UI (and its mock adapter). Code: `apps/api/src/edits.ts`; the document: `packages/editdoc/src/types.ts`
+(examples: `packages/editdoc/test/fixtures/podcast-clip.json`, `ai-hook-first.json`). Why and the engine's part:
+`docs/phase2-editing.md`.
+
+All requests: session cookie (`credentials: "include"`), from the website's origin. A body is JSON with
+`content-type: application/json`. Another person's edit is 404.
+
+## Types
+
+```ts
+import type { EditDoc } from "packages/editdoc";
+
+interface Edit {            // the answer of create, get, patch, undo, redo
+  id: string;               // 32 hex; `doc.id` is the same
+  jobId: string;
+  clip: number;             // 1..
+  rev: number;              // 0 when new; the same as `doc.rev`
+  doc: EditDoc;
+  canUndo: boolean;
+  canRedo: boolean;
+}                           // header `etag: "<rev>"` (not readable across origins: use `rev`)
+
+interface ApiError {        // every answer that is not 2xx
+  code: string;
+  message: string;          // words for the person
+  fix: string | null;
+  subject: null;
+  detail: null;
+  // plus, per code: rev, errors, unsupported, balance, needed
+}
+```
+
+## Routes
+
+| Request | Body | 200 |
+|---|---|---|
+| `POST /api/edits` | `{ jobId: string, clip: number }` | `Edit` (made the first time, the same one afterwards) |
+| `GET /api/edits/:id` | | `Edit` |
+| `DELETE /api/edits/:id` | | `{ ok: true }` (creating again starts the clip over, `rev` 0) |
+| `PATCH /api/edits/:id` | `{ rev: number, patch: object, label?: string }` | `Edit` with `rev + 1` |
+| `POST /api/edits/:id/undo` | `{ rev: number }` | `Edit` with `rev + 1` |
+| `POST /api/edits/:id/redo` | `{ rev: number }` | `Edit` with `rev + 1` |
+| `POST /api/edits/:id/render` | `{ rev: number }` | `{ jobId: string, credits: number }` |
+
+- `patch` is an RFC 7386 merge patch of the `EditDoc` (`null` takes a key away), at most 256 KB. It may not name `assets`,
+  `canvas.fps`, `id` or `rev`, or be `canvas: null`. `label` is cut to 80 characters.
+- `rev` is the rev the change was made on. `If-Match: "<rev>"` may be sent too, and then wins over the body.
+- After a `409 stale_edit`, `GET` the edit again and make the change on what comes back.
+- Send one change at a time: wait for the answer before the next (each needs the newest `rev`).
+- Something new done after an undo forgets what could be redone. History keeps the newest 200 steps (less when they are big).
+
+## Errors
+
+| Status, code | When | Extra |
+|---|---|---|
+| 400 `bad_input` | ids, `clip` or `rev` missing or wrong; body is not a JSON object | |
+| 400 `bad_edit` | the changed document does not pass the validator, or the patch names what may not change | `errors: { path: string, message: string }[]` |
+| 401 `not_signed_in` | | `invite_required?: true` |
+| 402 `out_of_credits` | render | `balance`, `needed` |
+| 402 `daily_cap` | render | |
+| 402 `payment_reversed` | render | `owed` |
+| 404 `not_found` | no such edit, job or clip, or its files are removed (30 days) | |
+| 409 `stale_edit` | `rev` is not the newest | `rev` (the newest; only a hint) |
+| 409 `bad_edit` | nothing to undo, or to redo | |
+| 410 `clip_gone` | create, render: the clip's files are not there | |
+| 410 `source_gone` | render: the upload was removed (7 days) | |
+| 413 `bad_edit` / `bad_input` | the document would pass 1 MB / the body is too big | |
+| 422 `cannot_edit` | create: this clip cannot be made into a document | |
+| 422 `unsupported` | render: the export cannot draw some of it yet | `unsupported: string[]`, for example `"texts.t1"` |
+| 429 `busy` | rate limits (header `retry-after: 300`), 200 edits kept, 5 renders waiting | |
+| 503 `not_yet` | render is not switched on (`EDIT_RENDERS`), which is so until the engine can | |
+| 503 `busy` / `service_down` | render: no new jobs right now | |
+
+## After render
+
+`GET /api/jobs/:jobId`, polled as for any job:
+
+```ts
+{ jobId: string; status: "queued" | "running" | "done" | "failed" | "cancelled"; title: string; createdAt: number;
+  queuePosition: number | null; etaSeconds: number | null;
+  steps: { name: "fetch" | "transcript" | "pick" | "render" | "finish"; state: "waiting" | "running" | "done" | "failed" }[];
+  clips: { n: 1; title: string; seconds: number; previewUrl: string; downloadUrl: string; thumbnailUrl: string }[];
+  error: { code: string; message: string; fix: string } | null }
+```
+
+A render has one clip. Its `fetch`, `transcript` and `pick` show `done` as soon as `render` starts. `DELETE /api/jobs/:jobId`
+cancels it. It is not in `GET /api/jobs`, so keep the `jobId`; asking to render the same `rev` again answers it with
+`credits: 0` (a failed or cancelled one is made anew).
+
+## For the mock
+
+Render may answer 503 `not_yet`: show it as "export is coming". There is no preview video or waveform from the API yet
+(`docs/phase2-editing.md`); use the clip's own `previewUrl` from `GET /api/jobs/:jobId` of the edit's `jobId` meanwhile,
+knowing its captions and title are already drawn into it.
