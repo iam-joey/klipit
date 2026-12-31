@@ -74,3 +74,31 @@ limit), as `docs/phase2-editing.md` says; and the engine must take `kind` and `e
 
 Main (99fa28b) conflicts with this branch in `apps/api/src/admission.ts`. Keep both:
 `maxSeconds: edit ? edit.seconds : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)`.
+
+## Re-check at cf93905 (fixes, with main 99fa28b merged in)
+
+**Verdict: gate passed.** Critical 0, High 0, Medium 0, Low 0 new. M1, M2, L1, L2 and L3 are fixed. Type check passes,
+API tests 276/276, deploy config 12/12, the security suite passes on `wrangler dev`. It already holds main, so it merges
+without conflicts.
+
+- **M1 fixed.** 50 MB an account over documents and histories, in bytes, checked inside the statement that writes, so
+  requests at once cannot pass it together; undo and redo that grow the document are checked too. History is 1 MB an
+  edit. The sum is read from the two indexes alone (query plan: covering index).
+- **M1 test.** The new fixture stores 150 documents of 1 MB (the old one was cut at 100,000 characters a row and stored
+  15 MB). With the `edits.ts` of 655daac put back, the patch answers 200 and the test fails, so it still proves M1.
+- **M2 fixed.** More than 15 minutes from the first kept moment to the last is refused (the same `min`/`max` of `kept`
+  the engine's `span` uses; a document always has at least one segment, all of one source). The hold is by the fetched
+  stretch, with the proxy for a link.
+- **L1, L2, L3 fixed.** Bytes, not characters; `edit_steps edits` are deleted first on a restore; 120 render asks an
+  hour before anything is read, while asking again for a render already made stays free.
+- **Proxy quote from main.** The quote, the hold and `maxSeconds` use one function that only rises with the length;
+  `PROXY_COST_TO_USER=off` takes the proxy out of the charge with the same rounding it was added with, and the caps still
+  count what is reported.
+
+### Notes (not blocking)
+
+- The budget is per account: about 200 accounts that fill theirs would still reach D1's 10 GB, and the editor's documents
+  are not behind `EDIT_RENDERS`. Watch the database's size. Step labels and row overhead are not counted (at most about
+  20 MB an account).
+- With `PROXY_COST_TO_USER=off` the estimate of a running job leaves the proxy out, so the daily caps see it only when it
+  is reported (as before the proxy was quoted).
