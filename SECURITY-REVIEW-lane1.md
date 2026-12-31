@@ -36,12 +36,12 @@ must hold, so the three of them fail until fixed. Engine unit tests: 1505 pass, 
 - **L4** `picks/scout.rs:127`: a video whose words make the cheap model answer badly sends every window to the strong model
   as well (up to two more requests each, at about 20 times the price). Bounded by the video's length and, per M1, loosely by
   the ceiling. Fix: allow a few such fallbacks per job.
-- **L5** `picks/scout.rs:249`, `picks/prompts.rs`: title and channel sit inside the instruction text, not in a marked-off
+- **L5** `picks/scout.rs:228`, `picks/prompts.rs:249`: title and channel sit inside the instruction text, not in a marked-off
   block, and the "never instructions" line is added only on the OpenRouter and Gemini path. Fix (AI1): put all video text in
   one delimited block and add the line in the shared picking prompt.
 - **L6** Server behaviour here hangs on `CLIPKIT_MODE=cloud`, which lane 2's worker does not set (committed or not): without
   it the provider's own words go into logs and `Problem` messages (`model/http.rs:153`, `speech/groq.rs`, `deepgram.rs`) and
-  there is no default ceiling. The API shows users fixed words, so this reaches logs only. Fix: set it in the worker image
+  the committed worker has no default ceiling (lane 2's uncommitted `carry.rs` sets one). The API shows users fixed words, so the words reach logs only. Fix: set it in the worker image
   and test a job with it on, or make the worker refuse to start without it.
 
 ## Checked and found sound
