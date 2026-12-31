@@ -1,0 +1,52 @@
+import type { AdmitMessage, Env } from "./env";
+import { json, notFound, Problem, Router } from "./http";
+
+export const router = new Router().on("GET", "/api/health", async () => json({ ok: true }));
+
+/** The website's own origin, when it is not the API's. */
+function appOrigin(env: Env): string {
+  return new URL(env.APP_URL).origin;
+}
+
+function withCors(response: Response, request: Request, env: Env, url: URL): Response {
+  const origin = request.headers.get("origin");
+  if (!origin || origin === url.origin || origin !== appOrigin(env)) return response;
+  const out = new Response(response.body, response);
+  out.headers.set("access-control-allow-origin", origin);
+  out.headers.set("access-control-allow-credentials", "true");
+  out.headers.append("vary", "origin");
+  return out;
+}
+
+export async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  try {
+    if (request.method === "OPTIONS") {
+      const preflight = new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-methods": "GET, POST, DELETE",
+          "access-control-allow-headers": "content-type",
+          "access-control-max-age": "86400",
+        },
+      });
+      return withCors(preflight, request, env, url);
+    }
+    // The cookie is SameSite=Lax; refusing other sites' pages here is the second lock. /internal is signed instead.
+    const origin = request.headers.get("origin");
+    if (url.pathname.startsWith("/api/") && !["GET", "HEAD"].includes(request.method) && origin) {
+      if (origin !== url.origin && origin !== appOrigin(env)) throw new Problem(403, "bad_input", "Another site may not ask this.");
+    }
+    const found = router.match(request.method, url.pathname);
+    if (!found) throw notFound();
+    return withCors(await found.handler({ request, env, ctx, url, params: found.params }), request, env, url);
+  } catch (error) {
+    if (error instanceof Problem) return withCors(error.response(), request, env, url);
+    console.error("unexpected", request.method, url.pathname, error);
+    return withCors(new Problem(500, "unexpected", "Something went wrong on our side.", "Try again.").response(), request, env, url);
+  }
+}
+
+export default {
+  fetch: handle,
+} satisfies ExportedHandler<Env, AdmitMessage>;

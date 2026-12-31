@@ -1,0 +1,26 @@
+import { now } from "./env";
+import { Problem } from "./http";
+
+/**
+ * Counts attempts per key in a sliding window. The attempt is written first and counted in the same transaction, so many
+ * requests at the same moment cannot all slip through. A refused attempt is not kept.
+ * Gives the row's id (to forget a successful attempt), or null when over the limit.
+ */
+export async function attempt(db: D1Database, key: string, max: number, windowSeconds: number): Promise<number | null> {
+  const at = now();
+  const [added, counted] = await db.batch<{ n: number }>([
+    db.prepare("INSERT INTO rate_events (key, at) VALUES (?1, ?2)").bind(key, at),
+    db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE key = ?1 AND at > ?2").bind(key, at - windowSeconds),
+  ]);
+  const id = added!.meta.last_row_id;
+  if (counted!.results[0]!.n <= max) return id;
+  await db.prepare("DELETE FROM rate_events WHERE id = ?1").bind(id).run();
+  return null;
+}
+
+export const tooMany = () =>
+  new Problem(429, "busy", "Too many attempts.", "Wait a few minutes and try again.", {}, { "retry-after": "300" });
+
+export async function limit(db: D1Database, key: string, max: number, windowSeconds: number): Promise<void> {
+  if ((await attempt(db, key, max, windowSeconds)) === null) throw tooMany();
+}
