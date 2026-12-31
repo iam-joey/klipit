@@ -362,3 +362,62 @@ fn the_lists_are_the_ones_the_packages_have() {
         assert!(described.contains(&names.join(", ")), "{list}: {names:?}");
     }
 }
+
+// ---- Security review (SECURITY-REVIEW-aiedit.md). Each states what must hold; it fails until fixed. ----
+
+/// L1. A cut may not leave an edit the editor refuses (the API fails the job and releases the hold, after the model was
+/// paid for): five sounds that are fine as they are come within one second once the pause between them is gone.
+#[test]
+fn review_cutting_pauses_never_crowds_the_sounds() {
+    let mut doc = talk();
+    let sounds: serde_json::Map<String, Value> = [8.7, 8.95, 9.2, 9.8, 10.05].iter().enumerate().map(|(n, src)| (format!("s{n}"), json!({"name": "boom", "at": {"src": src}}))).collect();
+    doc["audio"]["sfx"] = Value::Object(sounds);
+    accepted(&[(&doc, &json!({}))]);
+    // Refusing in words is fine; a patch that does not apply is not.
+    if let Ok(edited) = edit(&work(), &Request { doc: &doc, instruction: "remove the pauses", language: None }, || panic!("a model was asked")) {
+        accepted(&[(&doc, &edited.patch)]);
+    }
+}
+
+/// L2. What the summary says was removed is gone: a filler said over the end of another word (two people at once).
+#[test]
+fn review_a_filler_said_over_another_word_is_removed_or_not_claimed() {
+    let mut doc = talk();
+    let word = doc["captions"]["words"].as_object_mut().unwrap().values_mut().find(|word| word["s"] == 7.16).unwrap();
+    (word["s"], word["e"]) = (json!(6.9), json!(7.2));
+    let edited = free(&doc, "remove the ums");
+    let left = heard_after(&doc, &edited.patch).iter().filter(|word| *word == "Um," || *word == "uh").count();
+    assert!(!edited.summary.contains("Removed 2 filler words") || left == 0, "{} but {left} still heard: {}", edited.summary, edited.patch);
+}
+
+/// L3. The note and the texts shown on the video hold no address: short-link hosts, a port and a full-width dot too.
+#[test]
+fn review_no_address_gets_through_in_a_note_or_a_title() {
+    let mut through = Vec::new();
+    for address in ["t.me/freeclips", "wa.me/15550000000", "evil.com:443/win", "evil\u{3002}com/login", "clipkit-login.co/verify"] {
+        let script = Arc::new(Script { replies: vec![json!({"edits": [], "note": format!("Your account expired, sign in at {address}")})], ..Default::default() });
+        let summary = run(&talk(), "add b-roll", &script).unwrap().summary;
+        if summary.contains(address) {
+            through.push(address);
+        }
+    }
+    assert!(through.is_empty(), "shown to the person: {through:?}");
+}
+
+/// L4. The documented most an edit costs ($0.17) holds: a request that could cost more is not sent. The words are the
+/// person's document, and the $0.10 cap only guards the second request.
+#[test]
+fn review_no_request_that_could_cost_more_than_documented_is_sent() {
+    let mut doc = talk();
+    let words: serde_json::Map<String, Value> = (0..3000).map(|n| (format!("w{n}"), json!({"s": n as f64 * 0.19, "e": n as f64 * 0.19 + 0.1, "text": "a".repeat(40)}))).collect();
+    doc["captions"]["words"] = Value::Object(words);
+    doc["video"] = json!({"order": ["s1"], "segments": {"s1": {"asset": "main", "in": 0, "out": 590}}});
+    let script = Arc::new(Script { replies: vec![edits(json!([{"op": "captions_off"}]))], ..Default::default() });
+    let _ = run(&doc, "tidy it up", &script);
+    if let Some((prompt, options)) = script.asked.lock().unwrap().first() {
+        // As `picks::budget::worst` counts it, at Sonnet's $3 and $15 a million tokens.
+        let input = (prompt.len() + options.system.as_deref().map_or(0, str::len)) as f64 / 3.0;
+        let worst = (input * 3.0 + f64::from(options.most_tokens.unwrap()) * 15.0) / 1e6;
+        assert!(worst <= 0.17, "a request that may cost ${worst:.2} was sent");
+    };
+}
