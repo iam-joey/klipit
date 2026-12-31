@@ -13,7 +13,7 @@ import { SessionProvider } from "./session";
 export async function renderCloud(path = "/", options: MockOptions & { signedIn?: boolean; /** A mock that already has something in it. */ mock?: MockCloud; /** The build has the editor, over its stand-in. */ editor?: MockEditsOptions; /** Changes the stand-in before the screen has it. */ edits?: (edits: EditsApi) => void } = {}) {
   const mock = options.mock ?? createMockCloud(options);
   const services = createServices({ fetch: mock.fetch, transport: mockTransport(mock), pollMs: 20 });
-  if (options.editor) services.edits = createMockEdits(services.api, options.editor);
+  services.edits = options.editor ? createMockEdits(services.api, options.editor) : null;
   if (services.edits) options.edits?.(services.edits);
   if (options.signedIn) await services.api.signin(MOCK_USER.email, MOCK_USER.password);
   const view = render(

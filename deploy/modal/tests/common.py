@@ -106,6 +106,14 @@ if job["jobId"] == "hog":
     time.sleep(30)
 if job["jobId"] == "slow" or (step == "render" and job["jobId"] == "slow-renders" and payload["clip"] > 1):
     time.sleep(30)
+if step == "pick" and job["jobId"].startswith("early"):
+    for n in (1, 2):
+        print(json.dumps({"told": {"n": n}}), flush=True)
+        time.sleep(0.3)
+    # Goes on picking: the renders are not to wait for it.
+    time.sleep(30 if job["jobId"] == "early-cancel" else 3)
+    if job["jobId"] == "early-dies":
+        sys.exit(3)
 if step == "fetch":
     say({"video": {"duration": 60, "width": 1920, "height": 1080}, "transcriptCached": False, "usage": usage})
 elif step == "pick":
@@ -125,6 +133,30 @@ def fake_step() -> str:
         file.write(f"#!{sys.executable}\n{FAKE_STEP}")
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
     return path
+
+
+class InTurn:
+    """`running()` for a fake backend, all in this thread: a step runs when it is waited for. What the backend's
+    `tells(step, payload)` lists is heard as soon as the step is started, and the renders end before the picking does."""
+
+    def __init__(self, backend):
+        self.backend, self.waiting, self.heard = backend, [], []
+
+    def start(self, key, function, step, payload):
+        tells = getattr(self.backend, "tells", lambda step, payload: [])
+        self.heard += [(key, clip, None) for clip in tells(step, payload)]
+        self.waiting.append((key, function, step, payload))
+
+    def next(self):
+        if self.heard:
+            return self.heard.pop(0)
+        at = next((at for at, (_, _, step, _) in enumerate(self.waiting) if step != "pick"), 0)
+        key, function, step, payload = self.waiting.pop(at)
+        return key, None, self.backend.run(function, step, payload)
+
+    def close(self):
+        self.backend.closed = True
+        return {}
 
 
 def job(job_id="j1", **more) -> dict:

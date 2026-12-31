@@ -17,6 +17,8 @@ export interface MockOptions {
   selling?: boolean;
   /** Credits owed after a refunded payment. */
   owed?: number;
+  /** Offer editing of finished clips, as the API does with EDITOR_ENABLED. On unless said otherwise. */
+  editable?: boolean;
 }
 
 export interface MockRequest {
@@ -149,6 +151,7 @@ export function createMockCloud(options: MockOptions = {}) {
     }
     return {
       status,
+      editable: options.editable ?? true,
       title: job.title,
       queuePosition: status === "queued" ? (elapsed < queueMs / 2 ? 2 : 1) : null,
       etaSeconds: status === "queued" || status === "running" ? Math.ceil((total - elapsed) / 1000) : null,

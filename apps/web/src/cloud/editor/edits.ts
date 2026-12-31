@@ -1,5 +1,5 @@
 // What the editor asks of whoever keeps its documents: the edit endpoints of the API (docs/phase2-editing.md), one method each. A change names the rev it
-// was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. Today only the stand-in (mockEdits.ts) answers.
+// was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. httpEdits.ts asks the API; mockEdits.ts stands in for it.
 
 import type { EditDoc, Patch } from "@editdoc/index.ts";
 
@@ -33,7 +33,7 @@ export interface EditsApi {
   undo(id: string, rev: number): Promise<Edit>;
   /** `POST /api/edits/:id/redo {rev}` */
   redo(id: string, rev: number): Promise<Edit>;
-  /** `DELETE /api/edits/:id`: the clip starts over. */
+  /** `DELETE /api/edits/:id {rev}`: the clip starts over. The rev sent is the newest this window has been answered with: `stale_edit` when there is a newer one. */
   reset(id: string): Promise<void>;
   /** `POST /api/edits/:id/render {rev}`; the job is read like any other. */
   render(id: string, rev: number): Promise<{ jobId: string; credits: number }>;
