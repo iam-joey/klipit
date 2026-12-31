@@ -28,6 +28,9 @@ pub struct Input {
     /// `grant`: the step the addresses are for.
     #[serde(default, rename = "for")]
     pub grant_for: Option<String>,
+    /// `aiedit`: what the person wants changed, in their words.
+    #[serde(default)]
+    pub instruction: Option<String>,
     /// `cache`: "take" before `fetch`, "keep" after `transcript`.
     #[serde(default)]
     pub mode: Option<String>,

@@ -38,6 +38,9 @@ pub enum Step {
     Render,
     /// The job's result.
     Finish,
+    /// One change of a clip's edit document, from the person's instruction. Opens no media.
+    #[value(name = "aiedit")]
+    AiEdit,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
     /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
@@ -76,7 +79,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
     // An edit is one render of what an earlier job made: nothing is fetched whole, listened to or picked for it.
-    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache) {
+    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit) {
         return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
     }
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
@@ -106,6 +109,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
+        Step::AiEdit => steps::aiedit::run(&input, &store, &work),
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
     };
     if result.is_err() {

@@ -265,7 +265,7 @@ impl ModelProvider for Metered<'_> {
         let mut held = None;
         let mut note = None;
         if let Some(ceiling) = budget::ceiling() {
-            let worst = budget::worst(asked.as_deref(), input);
+            let worst = budget::worst(asked.as_deref(), input, options.most_tokens);
             let stopped = || options.stop.as_ref().is_some_and(|stop| stop.flag().load(Ordering::SeqCst));
             let hold = self.meter.account().hold(worst.cost_usd.unwrap_or_default(), ceiling, budget::PATIENCE, &stopped).map_err(|refusal| match refusal {
                 budget::Refusal::Stopped => Problem::cancelled(),

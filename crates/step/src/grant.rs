@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
+use crate::steps::aiedit;
 use crate::store::Store;
 use crate::Step;
 
@@ -67,10 +68,14 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend(input.clips.iter().filter_map(|clip| clip["n"].as_u64()).filter(|n| (1..=MOST_CLIPS as u64).contains(n)).map(|n| own(&format!("clips/{n}.mp4"))));
             writes.push(own("result.json"));
         }
+        Step::AiEdit => {
+            reads.push(own(aiedit::DOC_FILE));
+            writes.push(own(aiedit::PATCH_FILE));
+        }
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -143,12 +148,12 @@ mod tests {
         assert_eq!(writes, ["u/u1/j/j1/clips/1.json", "u/u1/j/j1/clips/1.mp4", "u/u1/j/j1/clips/1.jpg"]);
         let (reads, writes) = files(Step::Finish, &edit).unwrap();
         assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
-        for step in [Step::Fetch, Step::Transcript, Step::Pick] {
+        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit] {
             assert!(files(step, &edit).is_err(), "{step:?}");
         }
     }
 
-    const STEPS: [Step; 5] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish];
+    const STEPS: [Step; 6] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit];
 
     #[test]
     fn no_step_is_given_anything_of_another_job_or_user() {
