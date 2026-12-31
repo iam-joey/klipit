@@ -1,5 +1,6 @@
 import { audit } from "./audit";
 import { now, type Env } from "./env";
+import { scrub } from "./scrub";
 
 /** Deletes every object under a folder of the bucket. */
 export async function deletePrefix(env: Env, prefix: string): Promise<void> {
@@ -36,6 +37,6 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     for (const upload of pending) await env.FILES.resumeMultipartUpload(upload.key, upload.r2_upload_id).abort();
     await deletePrefix(env, prefix);
   } catch (error) {
-    console.error("files of a deleted account are left for the next sweep", userId, (error as Error).message);
+    console.error("files of a deleted account are left for the next sweep", userId, scrub(error, env));
   }
 }

@@ -2,11 +2,14 @@ import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from 
 import { metrics } from "./admin";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
+import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import { jobEvent } from "./events";
 import { json, notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
+import { errorInfo } from "./scrub";
+import { report, type About } from "./sentry";
 import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
 import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
 
@@ -46,6 +49,8 @@ function withCors(response: Response, request: Request, env: Env, url: URL): Res
   const out = new Response(response.body, response);
   out.headers.set("access-control-allow-origin", origin);
   out.headers.set("access-control-allow-credentials", "true");
+  // So that the website can show which request failed.
+  out.headers.set("access-control-expose-headers", "x-request-id");
   out.headers.append("vary", "origin");
   return out;
 }
@@ -63,18 +68,31 @@ function sameSite(request: Request, env: Env, url: URL): void {
   if (body && !request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) throw new Problem(415, "bad_input", "Send JSON.");
 }
 
+/** An error nobody expected: a line in the log and a report to Sentry, both without personal data. */
+async function unexpected(env: Env, error: unknown, about: About): Promise<void> {
+  console.error(JSON.stringify({ msg: "unexpected", ...about, ...errorInfo(error, env) }));
+  await report(env, error, about);
+}
+
 export async function handle(request: Request, bindings: Env, ctx: ExecutionContext): Promise<Response> {
+  const began = Date.now();
+  const requestId = randomHex(8);
   const url = new URL(request.url);
   // The test hooks exist only for requests to this machine.
   const env = hooksAllowed(bindings, url) ? bindings : { ...bindings, TEST_HOOKS: undefined };
-  try {
+  const found = router.match(request.method, url.pathname);
+  // What the log calls this request: a route we have, never the address as asked.
+  const route = found?.route ?? "unmatched";
+  let code: string | undefined;
+
+  async function answer(): Promise<Response> {
     const unsafe = isLocal(url) ? [] : localOnlySettings(env);
     if (unsafe.length) {
       console.error("refusing to serve:", unsafe.join("; "));
       throw new Problem(503, "service_down", "Clipkit is not set up properly.", "Try again later.");
     }
     if (request.method === "OPTIONS") {
-      const preflight = new Response(null, {
+      return new Response(null, {
         status: 204,
         headers: {
           "access-control-allow-methods": "GET, POST, DELETE",
@@ -82,16 +100,38 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
           "access-control-max-age": "86400",
         },
       });
-      return withCors(preflight, request, env, url);
     }
     sameSite(request, env, url);
-    const found = router.match(request.method, url.pathname);
     if (!found) throw notFound();
-    return withCors(await found.handler({ request, env, ctx, url, params: found.params }), request, env, url);
+    return found.handler({ request, env, ctx, url, params: found.params });
+  }
+
+  let response: Response;
+  try {
+    response = await answer();
   } catch (error) {
-    if (error instanceof Problem) return withCors(error.response(), request, env, url);
-    console.error("unexpected", request.method, url.pathname, (error as Error).stack ?? error);
-    return withCors(new Problem(500, "unexpected", "Something went wrong on our side.", "Try again.").response(), request, env, url);
+    let problem: Problem;
+    if (error instanceof Problem) problem = error;
+    else {
+      ctx.waitUntil(unexpected(env, error, { where: "request", requestId, route, method: request.method }));
+      problem = new Problem(500, "unexpected", "Something went wrong on our side.", "Try again.");
+    }
+    code = problem.code;
+    response = problem.response();
+  }
+  const out = new Response(response.body, withCors(response, request, env, url));
+  out.headers.set("x-request-id", requestId);
+  console.log(JSON.stringify({ msg: "request", requestId, method: request.method, route, status: out.status, ms: Date.now() - began, code }));
+  return out;
+}
+
+/** Cron and queue work: what goes wrong is reported, and still counts as a failed run. */
+async function watched(env: Env, where: "cron" | "queue", work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    await unexpected(env, error, { where });
+    throw error;
   }
 }
 
@@ -99,10 +139,10 @@ export default {
   fetch: handle,
   // Retries of start_job; see admission.ts.
   async queue(batch, env) {
-    await admit(env);
+    await watched(env, "queue", () => admit(env));
     batch.ackAll();
   },
   async scheduled(_controller, env) {
-    await maintain(env);
+    await watched(env, "cron", () => maintain(env));
   },
 } satisfies ExportedHandler<Env, AdmitMessage>;

@@ -29,6 +29,9 @@ export const outside = {
   probed: [] as { authorization: string | null; body: unknown }[],
   probeStatus: 200,
   probeAnswer: { ...VIDEO } as object,
+  /** Every envelope sent to Sentry. */
+  sentry: [] as { url: string; auth: string | null; body: string }[],
+  sentryStatus: 200,
   reset() {
     this.mails.length = 0;
     this.started.length = 0;
@@ -37,6 +40,8 @@ export const outside = {
     this.probed.length = 0;
     this.probeStatus = 200;
     this.probeAnswer = { ...VIDEO };
+    this.sentry.length = 0;
+    this.sentryStatus = 200;
   },
 };
 
@@ -44,6 +49,10 @@ export function fakeOutside(): void {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.host === "sentry.test") {
+      outside.sentry.push({ url: request.url, auth: request.headers.get("x-sentry-auth"), body: new TextDecoder().decode(await request.arrayBuffer()) });
+      return new Response("{}", { status: outside.sentryStatus });
+    }
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
     if (url.host === "resend.test") {
       const mail = (await request.json()) as { to: string[] } & Omit<Mail, "to">;

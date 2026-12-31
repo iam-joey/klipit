@@ -32,8 +32,10 @@ export interface Env {
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
-  /** Who is emailed when the daily cost cap is nearly or fully used. */
+  /** Who gets the alerts and the daily summary (docs/monitoring.md). */
   ALERT_EMAIL?: string;
+  /** Errors are sent to this Sentry project; without it nothing is sent. */
+  SENTRY_DSN?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
