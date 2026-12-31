@@ -28,8 +28,8 @@ a.btn {
   border-color: color-mix(in srgb, var(--good) 35%, transparent);
 }
 
-/* Over the page's foot, so that nothing moves when it comes and goes. */
-.status-banner {
+/* The banners: over the page's foot, so that nothing moves when they come and go. */
+.dock {
   position: fixed;
   left: 16px;
   right: 16px;
@@ -37,7 +37,122 @@ a.btn {
   max-width: 560px;
   margin: 0 auto;
   z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dock > * {
   box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+}
+
+.consent {
+  background: var(--surface);
+}
+
+.consent .row {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.legal-links {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px 0 0;
+  font-size: 12px;
+}
+
+.auth-page .legal-links {
+  padding-top: 12px;
+}
+
+.legal-links a,
+.cloud-app .main .legal-links a {
+  color: var(--text-2);
+}
+
+/* ---- Privacy and Terms ---- */
+
+.legal-page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 16px 48px;
+}
+
+.legal {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.legal h1 {
+  font-size: 26px;
+  margin: 8px 0 0;
+}
+
+.legal h2 {
+  font-size: 18px;
+  margin: 14px 0 0;
+}
+
+.legal p,
+.legal ul {
+  margin: 0;
+}
+
+.legal li {
+  margin-top: 6px;
+}
+
+.legal a {
+  color: var(--accent);
+}
+
+.legal-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.legal a.legal-brand {
+  color: inherit;
+}
+
+.legal-draft {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+}
+
+.to-confirm {
+  background: var(--warn-soft);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.legal-table {
+  overflow-x: auto;
+}
+
+.legal table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+
+.legal th,
+.legal td {
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
 }
 
 .cloud-centre {

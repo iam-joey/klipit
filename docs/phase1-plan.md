@@ -52,7 +52,7 @@ Steps (each one Modal function call; JSON in, JSON out; files only through R2):
 4. `render` × N — fetch only that clip's part of the video, framing (fewer frames), cut, captions, export. One small machine per clip, all at once.
 5. `finish` — write the job result, previews.
 
-R2 keys: `u/<userId>/uploads/<uploadId>/<name>`, `u/<userId>/j/<jobId>/{audio,transcript.json,picks.json,clips/<n>.mp4,clips/<n>.jpg}`.
+R2 keys: `u/<userId>/uploads/<uploadId>/video.<ext>` (never the file's name: it would reach the AI services as the title), `u/<userId>/j/<jobId>/{audio,transcript.json,picks.json,clips/<n>.mp4,clips/<n>.jpg}`.
 Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,video.json,transcript.json,speakers.json}`.
 - Only what is the same for everyone: the sound, the video's public facts, and the transcript and speakers when the
   language was left to be found (`auto`). Never picks, clips, titles or anything made with one person's options or
@@ -67,7 +67,7 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
 - How long a video is comes from Modal `probe`, never from the browser: `POST <MODAL_PROBE_URL>` `{ source }` with
   `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is one of
   - `{ type: "youtube", url }`: asked before a link is priced. `url` is always `https://www.youtube.com/watch?v=<id>`.
-  - `{ type: "upload", key }`: asked when an upload is completed. `key` is `u/<userId>/uploads/<uploadId>/<name>`; the
+  - `{ type: "upload", key }`: asked when an upload is completed. `key` is `u/<userId>/uploads/<uploadId>/video.<ext>`; the
     engine refuses any other shape, and reads the file as it does in `fetch` (security E1, U4). The request names no
     user, so the Worker only ever sends the key of the signed-in person's own finished upload.
   - `200` `{ durationSeconds, title, width, height }`. `durationSeconds` is above 0; the rest may be left out (the title
@@ -111,6 +111,7 @@ Accounts:
   `POST /api/auth/signout`
 - `GET /api/me` → `{id,email,emailVerified}` · `DELETE /api/me {password?}`: the password is needed unless the session is
   younger than 10 minutes. An email says the account is deleted.
+- `POST /api/me/export` → the person's account data and the list of their files, as a JSON attachment; 5 an hour.
 - The emailed links are `/verify#token=` and `/reset#token=`.
 
 Uploads:

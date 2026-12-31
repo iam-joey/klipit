@@ -39,6 +39,11 @@ test("with keys: the five events and error reports go out, with nothing personal
   });
 
   const all = () => events.join("\n");
+  // Nothing before the person says yes.
+  await page.goto(`${SITE}/signup`);
+  await expect(page.getByRole("region", { name: "Analytics" })).toBeVisible();
+  expect(events).toEqual([]);
+  await page.getByRole("button", { name: "Allow analytics" }).click();
   // Events are sent in batches; what is queued when a page is left goes out as a beacon, which a test cannot read.
   const email = await newAccount(page, SITE, () => expect.poll(all).toContain('"signed_up"'));
   await page.getByLabel("YouTube link").fill("https://youtu.be/dQw4w9WgXcQ");

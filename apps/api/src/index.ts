@@ -5,6 +5,7 @@ import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import { jobEvent } from "./events";
+import { exportMe } from "./export";
 import { health } from "./health";
 import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
@@ -27,6 +28,7 @@ export const router = new Router()
   .on("POST", "/api/auth/reset", reset)
   .on("GET", "/api/me", getMe)
   .on("DELETE", "/api/me", deleteMe)
+  .on("POST", "/api/me/export", exportMe)
   .on("GET", "/api/credits", getCredits)
   .on("POST", "/api/uploads", createUpload)
   .on("GET", "/api/uploads/:id", getUpload)

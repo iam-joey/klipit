@@ -8,6 +8,7 @@ import { resetAnalytics } from "./analytics";
 import { useCreditBalance } from "./credits";
 import { Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
+import { saveJson } from "./saveJson";
 import { useServices } from "./services";
 import { useSession, useUser } from "./session";
 import { useSignOut } from "./useSignOut";
@@ -29,6 +30,8 @@ export function Account() {
     end("Your account and your videos were deleted.");
     navigate(paths.signin, { replace: true });
   });
+
+  const download = useSubmit(async () => saveJson("clipkit-data.json", await api.exportData()));
 
   // Nothing typed stays behind for the next person at the screen.
   const close = () => {
@@ -56,12 +59,17 @@ export function Account() {
             Sign out
           </Button>
         </Setting>
+        <Setting title="Your data" help="A JSON file with your account details, videos, credits and the list of your files.">
+          <Button busy={download.busy} onClick={() => void download.submit()}>
+            Download my data
+          </Button>
+        </Setting>
         <Setting title="Delete account" help="Your videos, clips and remaining credits go with it.">
           <Button variant="danger" onClick={() => setAsking(true)}>
             Delete account…
           </Button>
         </Setting>
-        <FormError problem={signOut.problem} />
+        <FormError problem={signOut.problem ?? download.problem} />
       </Card>
       {asking ? (
         <Dialog title="Delete your account?" onClose={close}>

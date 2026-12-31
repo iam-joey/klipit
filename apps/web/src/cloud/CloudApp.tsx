@@ -3,15 +3,18 @@
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { Account } from "./Account";
+import { AnalyticsBanner } from "./AnalyticsBanner";
 import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
 import { paths } from "./paths";
+import { Privacy } from "./Privacy";
 import { Reset } from "./Reset";
 import { useSession } from "./session";
 import { Shell } from "./Shell";
 import { StatusBanner } from "./StatusBanner";
+import { Terms } from "./Terms";
 import { SignIn } from "./SignIn";
 import { SignUp } from "./SignUp";
 import { UploadProvider } from "./uploads";
@@ -65,8 +68,14 @@ function SignedInOnly() {
 export function CloudApp() {
   return (
     <>
-      <StatusBanner />
+      <div className="dock">
+        <AnalyticsBanner />
+        <StatusBanner />
+      </div>
       <Routes>
+        {/* Open to everyone, signed in or not. */}
+        <Route path={paths.privacy} element={<Privacy />} />
+        <Route path={paths.terms} element={<Terms />} />
         <Route path={paths.verify} element={<Verify />} />
         <Route path={paths.reset} element={<Reset />} />
         <Route path={paths.forgot} element={<Forgot />} />
