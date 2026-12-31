@@ -1,0 +1,255 @@
+// The client of Clipkit Cloud's API (apps/api), one method per endpoint of docs/phase1-plan.md ("Website ↔ API"). JSON over HTTPS with the
+// `clipkit_session` cookie. Every failure is thrown as a `CloudError`, which has the contract's `{ code, message, fix }` and so shows in
+// `ErrorNotice` like any other Problem. Not the self-hosted server's API: that is `http.ts`.
+
+export interface Me {
+  id: string;
+  email: string;
+}
+
+export type JobSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
+
+export interface JobOptions {
+  contentType: "auto";
+  language: "auto";
+  maxClips: number;
+}
+
+export interface JobRequest {
+  source: JobSource;
+  options: JobOptions;
+}
+
+export interface Estimate {
+  credits: number;
+  etaSeconds: number;
+}
+
+export type JobStatus = "queued" | "running" | "done" | "failed" | "canceled";
+
+export interface JobStep {
+  /** `fetch`, `transcript`, `pick`, `render` or `finish`. */
+  name: string;
+  state: "waiting" | "running" | "done" | "failed";
+}
+
+export interface Clip {
+  n: number;
+  title: string;
+  seconds: number;
+  previewUrl: string;
+  downloadUrl: string;
+}
+
+export interface Job {
+  status: JobStatus;
+  /** Place in line, 1 first; null once it is running. */
+  queuePosition: number | null;
+  etaSeconds: number | null;
+  steps: JobStep[];
+  clips: Clip[];
+  /** Why a failed job failed, when the API says. */
+  error: { code: string; message: string; fix: string | null } | null;
+  title: string | null;
+}
+
+export interface JobSummary {
+  jobId: string;
+  status: JobStatus;
+  title: string | null;
+  /** Unix seconds. */
+  createdAt: number | null;
+}
+
+export interface Credits {
+  balance: number;
+  /** Set aside for jobs that are running. */
+  held: number;
+}
+
+export interface UploadPlan {
+  uploadId: string;
+  key: string;
+  partSize: number;
+  parts: { n: number; url: string }[];
+}
+
+export interface DonePart {
+  n: number;
+  etag: string;
+}
+
+export class CloudError extends Error {
+  readonly fix: string | null;
+  readonly subject = null;
+  readonly detail: string | null;
+  constructor(
+    /** The HTTP status, or 0 when the API could not be reached. */
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    fix: string | null = null,
+  ) {
+    super(message);
+    this.name = "CloudError";
+    this.fix = fix;
+    this.detail = status ? `HTTP ${status}` : null;
+  }
+}
+
+export interface CloudApi {
+  signup(input: { email: string; password: string; invite: string; turnstile: string }): Promise<void>;
+  verify(token: string): Promise<void>;
+  signin(email: string, password: string): Promise<void>;
+  signout(): Promise<void>;
+  forgot(email: string): Promise<void>;
+  reset(token: string, password: string): Promise<void>;
+  /** Who is signed in; null when nobody is. */
+  me(): Promise<Me | null>;
+  deleteAccount(): Promise<void>;
+  createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
+  completeUpload(uploadId: string, parts: DonePart[]): Promise<void>;
+  abortUpload(uploadId: string): Promise<void>;
+  estimate(request: JobRequest): Promise<Estimate>;
+  createJob(request: JobRequest): Promise<{ jobId: string }>;
+  jobs(): Promise<JobSummary[]>;
+  job(jobId: string): Promise<Job>;
+  cancelJob(jobId: string): Promise<void>;
+  credits(): Promise<Credits>;
+}
+
+type Body = Record<string, unknown>;
+const isBody = (value: unknown): value is Body => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+// The contract names the fields of a job but not the words for its states, so the obvious synonyms are read too.
+const STATUS: Record<string, JobStatus> = { queued: "queued", pending: "queued", running: "running", done: "done", completed: "done", succeeded: "done", failed: "failed", canceled: "canceled", cancelled: "canceled" };
+const status = (value: unknown): JobStatus => STATUS[String(value)] ?? "running";
+
+function step(value: unknown): JobStep {
+  const raw = isBody(value) ? value : {};
+  const state = String(raw.state ?? raw.status ?? "waiting");
+  return {
+    name: text(raw.name) ?? text(raw.step) ?? text(raw.id) ?? "",
+    state: state === "done" || state === "running" || state === "failed" ? state : "waiting",
+  };
+}
+
+export function readJob(value: unknown): Job {
+  const raw = isBody(value) ? value : {};
+  const error = isBody(raw.error) ? raw.error : null;
+  return {
+    status: status(raw.status),
+    queuePosition: num(raw.queuePosition),
+    etaSeconds: num(raw.etaSeconds),
+    steps: list(raw.steps).map(step),
+    clips: list(raw.clips)
+      .filter(isBody)
+      .filter((clip) => text(clip.previewUrl) && text(clip.downloadUrl))
+      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl) }))
+      .sort((a, b) => a.n - b.n),
+    error: error ? { code: text(error.code) ?? "job_failed", message: text(error.message) ?? "The job failed.", fix: text(error.fix) } : null,
+    title: text(raw.title),
+  };
+}
+
+/** What to say when a refusal does not carry the contract's error shape (a proxy's page, say). */
+function fallback(statusCode: number): CloudError {
+  if (statusCode === 429) return new CloudError(429, "rate_limited", "Too many tries.", "Wait a few minutes, then try again.");
+  if (statusCode >= 500) return new CloudError(statusCode, "server_error", "Clipkit had a problem on its side.", "Try again in a minute.");
+  return new CloudError(statusCode, "request_failed", "That did not work.", "Reload the page and try again.");
+}
+
+export interface CloudApiConfig {
+  /** Where the API is; empty when it is on the website's own address. */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** A signed-in request was answered 401: the session has ended. */
+  onSignedOut?: () => void;
+  timeoutMs?: number;
+}
+
+export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeoutMs = 30_000 }: CloudApiConfig = {}): CloudApi {
+  async function request(method: string, path: string, body?: unknown, options: { session?: boolean } = {}): Promise<Body> {
+    const session = options.session ?? true;
+    let response: Response;
+    try {
+      response = await (send ?? fetch)(`${baseUrl}${path}`, {
+        method,
+        credentials: "include",
+        headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new CloudError(0, "offline", "Cannot reach Clipkit.", "Check your internet connection, then try again.");
+    }
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(await response.text());
+    } catch {
+      /* no body, or not JSON */
+    }
+    if (response.ok) return (Array.isArray(parsed) ? { items: parsed } : isBody(parsed) ? parsed : {}) as Body;
+    if (response.status === 401 && session) onSignedOut?.();
+    if (isBody(parsed) && text(parsed.code) && text(parsed.message)) throw new CloudError(response.status, String(parsed.code), String(parsed.message), text(parsed.fix));
+    throw fallback(response.status);
+  }
+
+  const id = encodeURIComponent;
+  const nothing = async (promise: Promise<Body>): Promise<void> => void (await promise);
+  const open = { session: false };
+
+  return {
+    signup: (input) => nothing(request("POST", "/api/auth/signup", input, open)),
+    verify: (token) => nothing(request("POST", "/api/auth/verify", { token }, open)),
+    signin: (email, password) => nothing(request("POST", "/api/auth/signin", { email, password }, open)),
+    signout: () => nothing(request("POST", "/api/auth/signout", undefined, open)),
+    forgot: (email) => nothing(request("POST", "/api/auth/forgot", { email }, open)),
+    reset: (token, password) => nothing(request("POST", "/api/auth/reset", { token, password }, open)),
+    async me() {
+      try {
+        const body = await request("GET", "/api/me", undefined, open);
+        const user = isBody(body.user) ? body.user : body;
+        const email = text(user.email);
+        // Anything else answering here (a static host's page for an unknown path) is not an account.
+        if (!email) throw fallback(502);
+        return { id: String(user.id ?? email), email };
+      } catch (thrown) {
+        if (thrown instanceof CloudError && thrown.status === 401) return null;
+        throw thrown;
+      }
+    },
+    deleteAccount: () => nothing(request("DELETE", "/api/me")),
+    async createUpload(file) {
+      return (await request("POST", "/api/uploads", file)) as unknown as UploadPlan;
+    },
+    completeUpload: (uploadId, parts) => nothing(request("POST", `/api/uploads/${id(uploadId)}/complete`, { parts })),
+    abortUpload: (uploadId) => nothing(request("DELETE", `/api/uploads/${id(uploadId)}`)),
+    async estimate(job) {
+      const body = await request("POST", "/api/jobs/estimate", job);
+      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0 };
+    },
+    async createJob(job) {
+      const body = await request("POST", "/api/jobs", job);
+      const jobId = text(body.jobId);
+      if (!jobId) throw fallback(502);
+      return { jobId };
+    },
+    async jobs() {
+      const body = await request("GET", "/api/jobs");
+      return list(body.jobs ?? body.items)
+        .filter(isBody)
+        .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt) }))
+        .filter((job) => job.jobId);
+    },
+    job: async (jobId) => readJob(await request("GET", `/api/jobs/${id(jobId)}`)),
+    cancelJob: (jobId) => nothing(request("DELETE", `/api/jobs/${id(jobId)}`)),
+    async credits() {
+      const body = await request("GET", "/api/credits");
+      return { balance: num(body.balance) ?? 0, held: num(body.held) ?? 0 };
+    },
+  };
+}
