@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 
 use super::preview::{self, Preview, Previewer};
 use crate::clips::{
-    self, ClipFile, CutReason, EffectKind, Session, Step, SwearMode, Timeline, LOOKS,
+    self, ClipFile, CutReason, EffectKind, Session, Span, Step, SwearMode, Timeline, LOOKS,
 };
 use crate::effects::{self, Add};
 use crate::intake::{self, Manifest};
@@ -444,25 +444,17 @@ impl ClipChat {
             )));
         }
         let timeline = Timeline::new(clip);
-        let (first, last) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
-        let (from, to) = (
-            timeline.source_time(start),
-            if end >= seconds - 1e-6 {
-                last
-            } else {
-                timeline.source_time(end)
-            },
-        );
-        let warnings = edge_warnings(clip, &[from, to]);
-        self.edited(format!("trimmed to {start:.1}-{end:.1}s"), |clip| {
-            if from > first + 1e-6 {
-                clip.cut_range(first, from, CutReason::Hand)?;
-            }
-            if to < last - 1e-6 {
-                clip.cut_range(to, last, CutReason::Hand)?;
-            }
-            Ok(())
-        })?;
+        let to = if end >= seconds - 1e-6 {
+            clip.kept.last().map_or(0.0, |span| span.end)
+        } else {
+            timeline.source_time(end)
+        };
+        let warnings = edge_warnings(clip, &[timeline.source_time(start), to]);
+        let mut gone = timeline.source_pieces(0.0, start);
+        if end < seconds - 1e-6 {
+            gone.extend(timeline.source_pieces(end, seconds));
+        }
+        self.edited(format!("trimmed to {start:.1}-{end:.1}s"), |clip| cut_pieces(clip, &gone))?;
         Ok(self.done(format!("Trimmed to {start:.1}-{end:.1}s."), &warnings))
     }
 
@@ -472,8 +464,12 @@ impl ClipChat {
         let end = end.min(clip.seconds());
         let (from, to) = effects::to_source(clip, start, end);
         let warnings = edge_warnings(clip, &[from, to]);
-        self.edited(format!("cut {start:.1}-{end:.1}s"), |clip| {
-            clip.cut_range(from, to, CutReason::Hand)
+        // In another order than the video's, a stretch of the clip can be stretches of the video that lie far apart.
+        // In another order than the video's, a stretch of the clip can be stretches of the video that lie far apart.
+        let apart = (!clip.in_source_order()).then(|| Timeline::new(clip).source_pieces(start, end)).filter(|pieces| !pieces.is_empty());
+        self.edited(format!("cut {start:.1}-{end:.1}s"), |clip| match &apart {
+            Some(pieces) => cut_pieces(clip, pieces),
+            None => clip.cut_range(from, to, CutReason::Hand),
         })?;
         Ok(self.done(format!("Cut {start:.1}-{end:.1}s out."), &warnings))
     }
@@ -865,8 +861,8 @@ pub fn state_text(
     let mut out = format!(
         "rev {rev}. clip \"{}\", {seconds:.1}s, from the source video at {:.0}s-{:.0}s ({}x{}).\n",
         clip.id,
-        clip.kept[0].start,
-        clip.kept[clip.kept.len() - 1].end,
+        clip.extent().0,
+        clip.extent().1,
         clip.video.width,
         clip.video.height,
     );
@@ -1033,6 +1029,17 @@ fn kind_name(kind: moments::clip::Kind) -> &'static str {
         Kind::Emphasis => "emphasis",
         Kind::DeadAir => "dead_air",
     }
+}
+
+/// Takes the `gone` stretches of the source video out of the clip, each of them inside one of its kept parts.
+fn cut_pieces(clip: &mut ClipFile, gone: &[Span]) -> Result<()> {
+    for piece in gone {
+        // (One that lies where an earlier cut already took the short rest of a part has nothing left to take.)
+        if clip.kept.iter().any(|span| span.start < piece.end - 1e-3 && piece.start < span.end - 1e-3) {
+            clip.cut_range(piece.start, piece.end, CutReason::Hand)?;
+        }
+    }
+    Ok(())
 }
 
 /// Warns of a cut edge that lands in the middle of a word (source seconds).

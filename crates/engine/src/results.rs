@@ -441,7 +441,7 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
         return Ok(None);
     }
     let manifest = intake::open(folder)?;
-    let (from, to) = (first.kept[0].start, first.kept[first.kept.len() - 1].end);
+    let (from, to) = first.extent();
     let frame = folder.join(FRAME_FILE);
     if !frame.is_file() {
         let part = part_for(folder, &manifest, from, to, 1080)?;

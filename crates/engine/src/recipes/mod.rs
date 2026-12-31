@@ -527,7 +527,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
 fn effects_of(clip: &ClipFile, preset: &Preset) -> Result<Vec<Effect>> {
     let mut made = Vec::new();
     if let Some(look) = &preset.look {
-        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        let (start, end) = clip.extent();
         made.push(Effect::new(EffectKind::Look, start, end).with("name", json!(look)));
     }
     for template in &preset.effects {

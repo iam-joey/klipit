@@ -51,7 +51,7 @@ pub(crate) use recipe::is_zero;
 pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitlePlace, TitleLook, MarkPlace, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
-pub use timeline::Timeline;
+pub use timeline::{extent, first_run, in_source_order, Timeline};
 pub use upgrade::{upgrade, Upgrade};
 
 /// The version of the format that is written today. A file with a lower
@@ -482,6 +482,16 @@ pub struct ClipFile {
 }
 
 impl ClipFile {
+    /// The first and the last second of the source video the clip uses, whatever order its kept parts play in.
+    pub fn extent(&self) -> (f64, f64) {
+        timeline::extent(&self.kept)
+    }
+
+    /// Whether the kept parts play in the order they come in the video.
+    pub fn in_source_order(&self) -> bool {
+        timeline::in_source_order(&self.kept)
+    }
+
     /// How long the clip runs once everything cut is taken out.
     pub fn seconds(&self) -> f64 {
         self.kept.iter().map(Span::seconds).sum()

@@ -291,7 +291,7 @@ fn forget_layout(clip: &mut ClipFile) {
     let start = clip
         .parts
         .first()
-        .map_or(clip.kept[0].start, |part| part.start);
+        .map_or(clip.extent().0, |part| part.start);
     clip.parts = vec![Part {
         start,
         layout: "auto".into(),

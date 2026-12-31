@@ -474,7 +474,10 @@ fn picked_part(clip: &ClipFile, time: f64) -> Option<&Part> {
 /// The kept stretches of the clip, cut at each camera cut.
 fn atoms(clip: &ClipFile, scan: &Scan) -> Vec<Atom> {
     let mut atoms = Vec::new();
-    for span in &clip.kept {
+    // In the order of the video, not of the clip: the parts of the layout hold from one moment of the video to the next.
+    let mut kept = clip.kept.clone();
+    kept.sort_by(|a, b| a.start.total_cmp(&b.start));
+    for span in &kept {
         let mut from = span.start;
         for &cut in scan
             .cuts
@@ -1321,13 +1324,13 @@ fn parts_of(
         }
     }
     if let Some(first) = parts.first_mut() {
-        first.start = clip.kept[0].start;
+        first.start = clip.extent().0;
     }
     let ends: Vec<f64> = parts
         .iter()
         .skip(1)
         .map(|part| part.start)
-        .chain(clip.kept.last().map(|span| span.end))
+        .chain((!clip.kept.is_empty()).then(|| clip.extent().1))
         .collect();
     for ((part, shown), end) in parts.iter_mut().zip(shown).zip(ends) {
         if let Some((crop, placed)) = shown.filter(|_| !lean) {

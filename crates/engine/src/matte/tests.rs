@@ -76,9 +76,13 @@ fn picture(fps: (u32, u32)) -> Picture {
 #[test]
 fn the_frames_of_the_kept_parts_are_read_one_after_the_other_as_the_export_cuts_them() {
     let spans = [FrameSpan { first: 50, count: 25, from: 2.0 }, FrameSpan { first: 100, count: 10, from: 4.0 }];
-    let filter = frames_filter(&spans, &Reading::new(50, 25.0), &picture((25, 1)), (960, 540), "bgra");
+    let filter = frames_filter(&spans, &[0, 0], &[Reading::new(50, 25.0)], &picture((25, 1)), (960, 540), "bgra");
     assert!(filter.contains("[v0]trim=start=0.000000:end=1.000000") && filter.contains("[v1]trim=start=2.000000:end=2.400000"), "{filter}");
     assert!(filter.ends_with("[t0][t1]concat=n=2:v=1:a=0,fps=25/1,scale=960:540:flags=bicubic,format=bgra[out]"), "{filter}");
+    // A span that lies before the one already read is cut from a reading of its own.
+    let moved = [spans[1], spans[0]];
+    let filter = frames_filter(&moved, &[0, 1], &[Reading::new(100, 25.0), Reading::new(50, 25.0)], &picture((25, 1)), (960, 540), "bgra");
+    assert!(filter.starts_with("[0:v]trim=start=0.000000:end=0.400000") && filter.contains(";[1:v]trim=start=0.000000:end=1.000000"), "{filter}");
 }
 
 #[test]

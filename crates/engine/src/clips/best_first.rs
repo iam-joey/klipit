@@ -209,7 +209,8 @@ impl ClipFile {
         };
         // A little under the limit: the picture's frames move each end by up to half a frame.
         let excess = self.seconds() + lead.seconds() - (numbers.longest_total - ROOM);
-        if excess <= 0.0 {
+        // (A clip whose parts were put in another order has no "beginning of the video" to give up: it plays without the lead.)
+        if excess <= 0.0 || !self.in_source_order() {
             return Vec::new();
         }
         let first = with.kept[0].start;

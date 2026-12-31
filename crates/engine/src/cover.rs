@@ -112,7 +112,7 @@ pub fn ensure(home: &Path, folder: &Path, manifest: &Manifest, clip: &ClipFile) 
 
 /// The biggest downloaded part of the video that holds the clip.
 fn source_part(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Part> {
-    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    let (from, to) = clip.extent();
     part_for(folder, manifest, from, to, BIGGEST)
 }
 

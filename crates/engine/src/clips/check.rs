@@ -72,7 +72,6 @@ fn kept_fault(clip: &ClipFile) -> Option<String> {
     if clip.kept.is_empty() {
         return Some("it keeps nothing of the video".into());
     }
-    let mut before = 0.0;
     for (index, span) in clip.kept.iter().enumerate() {
         let number = index + 1;
         if span.end <= span.start {
@@ -81,12 +80,12 @@ fn kept_fault(clip: &ClipFile) -> Option<String> {
         if span.start < 0.0 || span.end > clip.video.duration {
             return Some(format!("kept part {number} reaches outside the video"));
         }
-        if span.start < before {
-            return Some(format!(
-                "kept part {number} starts before the part before it ends"
-            ));
-        }
-        before = span.end;
+    }
+    // The parts may play in any order (a moment may have been moved), but each moment of the video only once.
+    let mut by_start: Vec<usize> = (0..clip.kept.len()).collect();
+    by_start.sort_by(|&a, &b| clip.kept[a].start.total_cmp(&clip.kept[b].start));
+    if let Some(pair) = by_start.windows(2).find(|pair| clip.kept[pair[1]].start < clip.kept[pair[0]].end) {
+        return Some(format!("kept parts {} and {} show the same moment of the video", pair[0].min(pair[1]) + 1, pair[0].max(pair[1]) + 1));
     }
     if clip.cuts.len() != clip.kept.len() - 1 {
         return Some(format!(
@@ -178,7 +177,7 @@ fn parts_fault(clip: &ClipFile) -> Option<String> {
     let Some(first) = clip.parts.first() else {
         return Some("it has no parts to say how the picture is laid out".into());
     };
-    if first.start > clip.kept[0].start {
+    if first.start > clip.extent().0 {
         return Some("the first layout part starts after the clip does".into());
     }
     let mut before = f64::MIN;
@@ -336,7 +335,19 @@ mod tests {
             start: 9.9,
             end: 12.0
         })
-        .contains("kept part 2 starts before"));
+        .contains("kept parts 1 and 2 show the same moment"));
+        // A part moved in front of the ones before it in the video is no fault.
+        assert_eq!(
+            broken(&{
+                let mut clip = made();
+                clip.kept.rotate_right(1);
+                clip.cuts.rotate_right(1);
+                (clip.cuts[0].earliest, clip.cuts[0].latest) = (clip.kept[0].end, clip.kept[1].start);
+                (clip.cuts[1].earliest, clip.cuts[1].latest) = (clip.kept[1].end, clip.kept[2].start);
+                clip
+            }),
+            None
+        );
         assert!(reason(|clip| {
             clip.cuts.pop();
         })

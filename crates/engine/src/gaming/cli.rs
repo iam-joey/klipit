@@ -13,7 +13,7 @@ use crate::speech::{self, sources};
 
 /// Where a clip starts and ends in the stream; `None` for a clip file with no kept part.
 fn span_of(clip: &crate::clips::ClipFile) -> Option<(f64, f64)> {
-    Some((clip.kept.first()?.start, clip.kept.last()?.end))
+    (!clip.kept.is_empty()).then(|| clip.extent())
 }
 
 /// Measures the sound and reads the chat replay, and says which windows they find.
