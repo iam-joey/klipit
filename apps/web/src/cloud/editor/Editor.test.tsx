@@ -54,6 +54,27 @@ describe("the editor", () => {
     await waitFor(async () => expect((await stored()).doc.video.segments.s1!.out).toBe(19.4));
   });
 
+  it("deletes the second half when Delete is pressed before the cut is saved", async () => {
+    const { stored, services } = await open();
+    const user = userEvent.setup();
+    // A slow server: nothing is saved until the test lets it be.
+    const edits = services.edits!;
+    const patch = edits.patch;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    edits.patch = async (...sent) => {
+      await held;
+      return patch(...sent);
+    };
+    await user.keyboard("{ArrowRight}{ArrowRight}s{Delete}");
+    expect(partButtons()).toHaveLength(2);
+    answer();
+    await waitFor(async () => expect((await stored()).rev).toBe(2));
+    const { doc } = await stored();
+    expect(doc.video.order).toEqual(["s1", "s2"]);
+    expect(doc.video.segments.s1).toMatchObject({ in: 10, out: 14 });
+  });
+
   it("trims the part the player is in, with the buttons and with its ends", async () => {
     const { stored } = await open();
     const user = userEvent.setup();

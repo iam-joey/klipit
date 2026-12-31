@@ -8,7 +8,7 @@ test('L2: stickers are counted in the pictures the export draws them on, which a
   // A 120 fps upload: the canvas is held to 60 (apps/api seed.ts), the engine renders at the source's rate.
   const doc = changed(example('podcast-clip'), (d) => {
     d.canvas.fps = 60;
-    d.assets.main.fps = 120;
+    d.assets.main!.fps = 120;
     d.effects = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`k${i}`, { kind: 'sticker', from: { t: 0 }, to: { t: 7 }, params: { emoji: 'fire' } }]));
     delete d.look;
   });

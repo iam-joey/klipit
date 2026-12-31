@@ -7,11 +7,29 @@ import type { PreviewClip } from "../../lib/studio";
 export const LEAST = 0.2;
 
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
+/** Down to the millisecond: a cut must never land after the moment it was made at. */
+const down = (seconds: number) => Math.floor(seconds * 1000 + 1e-6) / 1000;
+/** A player this close before a cut counts as after it (a video does not say its time to the last digit). */
+const HAIR = 0.02;
 
 /** The parts of the clip as they play: each with where it is in the finished video. */
 export const parts = (doc: EditDoc): Placed[] => layout(doc, { frames: false }).segments;
 
-export const partAt = (doc: EditDoc, t: number): Placed => segmentAt(layout(doc, { frames: false }), t)!;
+/** The part the player is in at `t` seconds of the clip. */
+export const partAt = (doc: EditDoc, t: number): Placed => segmentAt(layout(doc, { frames: false }), t + HAIR)!;
+
+/** The moment of the source the player shows at `t`: it stays the same moment whatever is changed before the change is made. */
+export function momentAt(doc: EditDoc, t: number): number {
+  const part = partAt(doc, t);
+  return part.in + Math.max(0, t - part.start);
+}
+
+/** The part a moment of the source is in now, and where the player is in the clip when it shows it; null when it was taken out. */
+export function partOf(doc: EditDoc, moment: number): { part: Placed; t: number } | null {
+  const all = parts(doc);
+  const part = all.find((one) => one.in - HAIR <= moment && moment < one.out - HAIR) ?? all.find((one) => one.in <= moment && moment <= one.out);
+  return part ? { part, t: part.start + Math.max(0, moment - part.in) } : null;
+}
 
 /** The clip the preview draws: the document through the same lowering the export uses. */
 export function previewClip(doc: EditDoc): PreviewClip {
@@ -29,7 +47,7 @@ function freeId(taken: Record<string, unknown>, prefix: string): string {
 /** Cuts the part at `t` in two. Nothing changes in the video until one of the two is deleted or trimmed. */
 export function split(doc: EditDoc, t: number): Patch | null {
   const part = partAt(doc, t);
-  const at = round(part.in + (t - part.start));
+  const at = down(part.in + (t - part.start));
   if (at - part.in < LEAST || part.out - at < LEAST) return null;
   const id = freeId(doc.video.segments, "s");
   const { volume } = doc.video.segments[part.id]!;

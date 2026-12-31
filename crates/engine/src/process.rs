@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
@@ -601,29 +601,53 @@ const GRAPH_MOST: usize = 64 * 1024;
 /// until ffmpeg has finished.
 pub(crate) struct Fitted {
     pub(crate) args: Vec<String>,
-    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
 }
 
 impl Drop for Fitted {
     fn drop(&mut self) {
-        for file in &self.files {
-            let _ = std::fs::remove_file(file);
+        for folder in &self.folders {
+            let _ = std::fs::remove_dir_all(folder);
         }
     }
+}
+
+/// A folder in the temporary folder that is this user's alone and has a name nobody can guess. ffmpeg does what a graph file says (it can read files), so
+/// no other user of the machine may put one in its way or change it.
+fn private_folder() -> Result<PathBuf> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|error| anyhow::anyhow!("no random bytes: {error}"))?;
+    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let folder = std::env::temp_dir().join(format!("clipkit-graph-{name}"));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut make = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(&folder).with_context(|| format!("making {}", folder.display()))?;
+    Ok(folder)
+}
+
+/// Writes a file that was not there before, for this user alone.
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    how.open(file)?.write_all(text.as_bytes())
 }
 
 /// `args` for ffmpeg, with a filter graph too long for a command line (a clip of very many cuts) written to a file and read from it (`-/filter_complex`,
 /// ffmpeg 7.0 and later).
 pub(crate) fn fit_graph<S: AsRef<str>>(args: &[S]) -> Result<Fitted> {
-    static MADE: AtomicUsize = AtomicUsize::new(0);
-    let mut fitted = Fitted { args: args.iter().map(|arg| arg.as_ref().to_string()).collect(), files: Vec::new() };
+    let mut fitted = Fitted { args: args.iter().map(|arg| arg.as_ref().to_string()).collect(), folders: Vec::new() };
     for at in 1..fitted.args.len() {
         if fitted.args[at - 1] != "-filter_complex" || fitted.args[at].len() <= GRAPH_MOST {
             continue;
         }
-        let file = std::env::temp_dir().join(format!("clipkit-graph-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
-        fitted.files.push(file.clone());
-        std::fs::write(&file, &fitted.args[at]).with_context(|| format!("writing {}", file.display()))?;
+        let folder = private_folder()?;
+        fitted.folders.push(folder.clone());
+        let file = folder.join("graph");
+        write_private(&file, &fitted.args[at]).with_context(|| format!("writing {}", file.display()))?;
         fitted.args[at - 1] = "-/filter_complex".into();
         fitted.args[at] = file.display().to_string();
     }
@@ -1092,7 +1116,7 @@ mod tests {
             assert!(done.success, "{}", done.stderr);
         }
         drop(fitted);
-        assert!(!file.exists());
+        assert!(!file.exists() && !file.parent().unwrap().exists());
     }
 
     /// SECURITY-REVIEW-editor.md L3: ffmpeg obeys what is in this file, so it is ours alone.
@@ -1104,5 +1128,9 @@ mod tests {
         let fitted = fit_graph(&["-filter_complex", &graph]).unwrap();
         let mode = std::fs::metadata(&fitted.args[1]).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}");
+        // Its folder too, and another graph has another name.
+        let folder = Path::new(&fitted.args[1]).parent().unwrap();
+        assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o077, 0);
+        assert_ne!(fit_graph(&["-filter_complex", &graph]).unwrap().args[1], fitted.args[1]);
     }
 }

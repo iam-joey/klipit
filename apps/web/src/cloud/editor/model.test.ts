@@ -1,6 +1,6 @@
 import { applyPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { describe, expect, it } from "vitest";
-import { bounds, clock, parts, previewClip, remove, setTitle, setWord, split, trim, wordsOf } from "./model";
+import { bounds, clock, momentAt, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordsOf } from "./model";
 import { sampleDoc } from "./sample";
 
 const doc = () => sampleDoc("a-clip");
@@ -18,6 +18,24 @@ describe("the editor's changes to a document", () => {
     const made = after(doc(), split(doc(), 4));
     expect(spans(made)).toEqual([[10, 14], [14, 19.4], [20.2, 29.8]]);
     expect(previewClip(made).kept).toEqual(previewClip(doc()).kept);
+  });
+
+  it("leaves the player in the second half, so that deleting right after cutting takes that one", () => {
+    // Rounded to the nearest millisecond this cut would land after the player.
+    const t = 4.0006;
+    const made = after(doc(), split(doc(), t));
+    expect(partAt(made, t).id).toBe("s3");
+    expect(partOf(made, momentAt(doc(), t))!.part.id).toBe("s3");
+    expect(spans(after(made, remove(made, partAt(made, t).id)))).toEqual([[10, 14], [20.2, 29.8]]);
+    // A player that says it is a hair before the cut is still after it.
+    expect(partAt(made, 3.999).id).toBe("s3");
+    expect(partAt(made, 3.9).id).toBe("s1");
+  });
+
+  it("finds the part a moment of the source is in, after other changes", () => {
+    const made = after(doc(), remove(doc(), "s1"));
+    expect(partOf(made, momentAt(doc(), 12))).toMatchObject({ part: { id: "s2" } });
+    expect(partOf(made, momentAt(doc(), 4))).toBeNull();
   });
 
   it("does not cut off a sliver", () => {
