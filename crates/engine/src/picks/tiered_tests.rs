@@ -230,7 +230,7 @@ fn a_later_step_counts_what_the_log_says_was_spent_and_a_request_that_timed_out(
         let log = usage::saved(&folder);
         let spent: f64 = log.calls.iter().filter_map(|call| call.usage.as_ref()?.cost_usd).sum();
         // $0.08 each (8,000 tokens written at Sonnet's price): seven fit before the eighth is refused.
-        assert_eq!((log.calls.len(), codes[6], codes[7]), (7, Code::TookTooLong, Code::Refused), "{codes:?}");
+        assert_eq!((log.calls.len(), codes[6], codes[7]), (7, Code::TookTooLong, Code::SpendLimit), "{codes:?}");
         assert!(spent > 0.5 && spent < 0.6, "{spent}");
     });
 }

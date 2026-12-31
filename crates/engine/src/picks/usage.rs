@@ -269,8 +269,8 @@ impl ModelProvider for Metered<'_> {
             let stopped = || options.stop.as_ref().is_some_and(|stop| stop.flag().load(Ordering::SeqCst));
             let hold = self.meter.account().hold(worst.cost_usd.unwrap_or_default(), ceiling, budget::PATIENCE, &stopped).map_err(|refusal| match refusal {
                 budget::Refusal::Stopped => Problem::cancelled(),
-                budget::Refusal::Spent => Problem::new(Code::Refused, "This video reached the most that may be spent on it, so no more was asked of the AI."),
-                budget::Refusal::NoRoom => Problem::new(Code::TookTooLong, "This video is close to the most that may be spent on it, and the requests on the way did not finish in time."),
+                budget::Refusal::Spent => Problem::new(Code::SpendLimit, "This video reached the most that may be spent on it, so no more was asked of the AI."),
+                budget::Refusal::NoRoom => Problem::new(Code::SpendLimit, "This video is close to the most that may be spent on it, and the requests on the way did not finish in time."),
             })?;
             if let (Some(folder), true) = (&self.meter.folder, paid(self.inner.id())) {
                 let name = note_name();
