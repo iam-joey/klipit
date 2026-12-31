@@ -39,6 +39,8 @@ const REQUIRED = [
   'MAIL_FROM',
   'BACKUP_AGE_RECIPIENT',
 ];
+/** What setup.sh cannot do without. The rest is needed by deploy.sh (the R2 keys can only be made once the bucket is there). */
+export const SETUP_NEEDS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'DOMAIN', 'ZONE_NAME'];
 export const GENERATED = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'];
 /** The API Worker's secrets. */
 export const API_SECRETS = [

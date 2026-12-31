@@ -1,7 +1,7 @@
 // setup.sh: the database, the buckets with their rules, the queue, the website's project with its domain and DNS record, and
 // the secrets. Safe to run again: what is there is left as it is. A dry run unless --apply.
 import { join } from 'node:path';
-import { API_SECRETS, arguments_, check, GENERATED, isMain, load, names, newSecret, renderAll, save } from './config.mjs';
+import { API_SECRETS, arguments_, check, GENERATED, isMain, load, names, newSecret, renderAll, save, SETUP_NEEDS } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
 export async function setup(argv, log = console.log) {
@@ -14,10 +14,12 @@ export async function setup(argv, log = console.log) {
   // What the Worker already holds need not be in the file, and must not be made anew.
   if (apply) tools.install('apps/api');
   const have = values.CLOUDFLARE_API_TOKEN ? tools.secretsOn(n.API_WORKER) : [];
-  const complete = report(log, envFile, check(values, have));
+  const state = check(values, have);
+  const complete = report(log, envFile, state);
+  const ready = !state.problems.length && !state.missing.some((key) => SETUP_NEEDS.includes(key));
   const made = GENERATED.filter((key) => !values[key] && !have.includes(key));
-  if (made.length) log(`\n${apply && complete ? 'Making' : 'Will make'} and keep in the env file: ${made.join(', ')}`);
-  if (apply && !complete) return 1;
+  if (made.length) log(`\n${apply && ready ? 'Making' : 'Will make'} and keep in the env file: ${made.join(', ')}`);
+  if (apply && !ready) return 1;
   if (apply && made.length) {
     for (const key of made) values[key] = newSecret();
     save(envFile, Object.fromEntries(made.map((key) => [key, values[key]])));
@@ -85,7 +87,8 @@ export async function setup(argv, log = console.log) {
     log('  they go up with the first deploy.sh (--secrets-file)');
   }
 
-  log(complete ? `\nDone${apply ? '' : ' (dry run)'}. Next: ./deploy.sh ${environment}${apply ? ' --apply' : ''}` : '\nDry run done; fill in what is missing above.');
+  if (complete) log(`\nDone${apply ? '' : ' (dry run)'}. Next: ./deploy.sh ${environment}${apply ? ' --apply' : ''}`);
+  else log(apply ? '\nSet up. deploy.sh still needs what is listed as missing above.' : '\nDry run done; fill in what is missing above.');
   return 0;
 }
 

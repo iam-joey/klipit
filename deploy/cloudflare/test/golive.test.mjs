@@ -132,6 +132,21 @@ test('--apply refuses while something is missing, before anything is made', asyn
   forget();
 });
 
+test('setup runs before the R2 keys can exist; deploy then asks for them', async () => {
+  const envFile = join(dir, 'early.env');
+  save(envFile, { ...filled(), R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '' });
+  const made_ = await script('setup.mjs', ['staging', '--apply', '--settings', envFile]);
+  assert.equal(made_.code, 0, made_.out);
+  assert.equal(asked('r2', 'bucket', 'create', 'clipkit-files-staging').length, 1);
+  const stopped = await script('deploy.mjs', ['staging', '--apply', '--settings', envFile]);
+  assert.equal(stopped.code, 1, stopped.out);
+  assert.match(stopped.out, /- R2_ACCESS_KEY_ID/);
+  assert.ok(!calls().some((call) => call.args[0] === 'deploy' || call.args[1] === 'migrations'));
+  forget();
+  rmSync(join(dir, 'state.json'));
+  Object.assign(made, { projects: {}, domains: [], records: [] });
+});
+
 test('setup and deploy make everything once, in order, and print no secret', async () => {
   const envFile = join(dir, 'staging.env');
   save(envFile, filled());

@@ -9,7 +9,7 @@ allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloud
 
 1. Cloudflare: the domain added as a zone (nameservers pointed there), **Workers Paid** ($5 a month), R2 switched on, 2FA.
 2. An API token (below), and an R2 S3 token for each environment's files bucket (Object Read & Write). The bucket is made by
-   `setup.sh`; an R2 token can be limited to it only after that, so run `setup.sh` once, make the token, run it again.
+   `setup.sh`, which needs only the four Cloudflare settings; make the token after its first `--apply`, then go on.
 3. A Turnstile widget for the site's host. Resend with the sending domain verified (tracking off). Modal (`pip install
    modal`, `modal token new`). Groq, Deepgram and OpenRouter keys, each with a spend limit.
 4. The backup key: `cd deploy/cloudflare/backup && npm ci && node keygen.mjs ~/clipkit-backup.key`. Keep the file in the
