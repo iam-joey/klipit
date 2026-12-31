@@ -57,6 +57,16 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,tra
 
 ## API ↔ engine
 
+- Before a link is priced, the Worker asks Modal `probe`: `POST <MODAL_PROBE_URL>` `{ source: { type: "youtube", url } }`
+  with `Authorization: Bearer <MODAL_START_TOKEN>`. `url` is always `https://www.youtube.com/watch?v=<id>`.
+  - `200` `{ durationSeconds, title, width, height }`. `durationSeconds` is above 0; the rest may be left out.
+  - `422` `{ code }` when the video cannot be had: `blocked`, `private`, `subscribers_only`, `age_restricted`,
+    `geo_blocked`, `live_stream` (never a length of 0), `not_found`, `not_a_video`.
+  - Anything else, or no answer in 25 s, is `service_down` to the person: nothing is held and no job is made.
+  - It reads what is known of the video and downloads nothing. The rules for `yt-dlp` (no cookies, the URL after `--`)
+    and for the token are those of `fetch` and `start_job`. `fetch` still enforces `maxSeconds`.
+  - The Worker keeps each answer for an hour by video id (D1), and one person gets 30 new ones an hour, 100 a day.
+    Uploads are not probed.
 - Worker admits a job (fair share: max running jobs per user; global cap) and calls Modal `start_job`
   `{ jobId, userId, source, options, r2Prefix, callbackUrl }` with `Authorization: Bearer <MODAL_START_TOKEN>`.
 - Modal orchestrates the steps (fan-out with `.map` for renders), sizes each machine per step, retries a step on a
@@ -64,8 +74,8 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,tra
   `POST /internal/jobs/:id/events`, header `X-Clipkit-Signature: hex(HMAC-SHA256(secret, body))`, body
   `{ seq, type: "step_started"|"step_done"|"clip_ready"|"failed"|"done", step?, clip?, usage?: [{ kind, provider, units, costUsd }], error? }`.
   Events are idempotent by `(jobId, seq)`.
-- Credits: when the job is created, hold the most it may cost (the estimate; for a video of unknown length up to the
-  longest video's price, as far as the free balance goes), and tell the engine the longest video that hold pays for
+- Credits: when the job is created, hold the most it may cost (the estimate, from the probed length of a link; for an
+  upload of unknown length up to the longest video's price, as far as the free balance goes), and tell the engine the longest video that hold pays for
   (`maxSeconds`). Each clip is charged when it becomes ready and downloadable: the real cost so far × margin (3) not yet
   charged, out of the hold. On `done` charge what is left of the real cost and release the rest; on `failed` or cancel
   release only what no delivered clip was charged (no clip delivered: everything). Ledger can never go negative or charge

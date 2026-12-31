@@ -15,6 +15,8 @@ export const DEV = {
 };
 
 export const USAGE_USD = 0.05;
+/** What the fake `probe` says of every link. */
+export const VIDEO = { durationSeconds: 600, title: "A video from the fake engine", width: 1920, height: 1080 };
 const used = (costUsd) => [{ kind: "llm", provider: "fake", units: 1, costUsd }];
 
 export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
@@ -74,6 +76,10 @@ export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
       seen.mails.push({ to: body.to[0], text: body.text });
       log(`mail to ${body.to[0]}:\n${body.text}`);
       return answer(200, { id: "mail" });
+    }
+    if (request.url === "/probe") {
+      if (request.headers.authorization !== `Bearer ${DEV.token}`) return answer(401, {});
+      return answer(200, VIDEO);
     }
     if (request.url === "/start_job") {
       if (request.headers.authorization !== `Bearer ${DEV.token}`) return answer(401, {});

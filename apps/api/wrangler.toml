@@ -13,6 +13,7 @@ API_URL = "http://127.0.0.1:8787"          # this Worker's own public address: M
 SIGNUPS = "invite"                         # open | invite | closed
 MAIL_FROM = "Clipkit <no-reply@example.com>"
 MODAL_START_URL = "http://127.0.0.1:8799/start_job"
+MODAL_PROBE_URL = "http://127.0.0.1:8799/probe"   # how long a YouTube video is; same token as start_job
 R2_BUCKET_NAME = "clipkit-files"
 R2_S3_ENDPOINT = "http://127.0.0.1:8787/cdn-cgi/local/r2/s3"   # production: https://<account id>.r2.cloudflarestorage.com
 SIGNUP_CREDITS = "100"
