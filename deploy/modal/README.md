@@ -108,6 +108,20 @@ registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
   that; the Team plan allows it.
 - How long a container takes to start, and the sizes in `sizes.py` against what the steps really use.
 
+## Timings (measured on one 8-core Mac, not on Modal)
+
+A synthetic 75-minute 1080p30 upload, 7 clips of about 38 s, fake speech and picker, other work running on the machine:
+
+| | full settings, one render at a time | fast settings, renders side by side |
+|---|---|---|
+| whole job, first run | 240 s | 160 s (2 at once) |
+| whole job, second run (busier machine) | 316 s | 180 s (4 at once) |
+
+`fetch` took 30 s when it encoded stereo sound and takes 6 to 10 s now (mono 16 kHz). One render with the fast settings is
+about 20 s here when nothing else runs, and 70 to 90 CPU-seconds. The test video has no faces, so framing costs more on a
+real one. On Modal each render has a machine of its own, so the renders' share of a job is about the slowest clip's time; that
+is still to be measured there.
+
 ## Tests
 
 ```
