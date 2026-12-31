@@ -20,6 +20,7 @@ export default defineConfig({
           R2_SECRET_ACCESS_KEY: "test-secret",
           MODAL_START_TOKEN: "test-modal-token-0123456789abcdef",
           ENGINE_EVENTS_SECRET: "test-events-secret-0123456789abcdef",
+          SIGNUP_HASH_SECRET: "test-signup-secret-0123456789abcdef",
           TURNSTILE_SECRET_KEY: "test-turnstile",
           RESEND_API_KEY: "test-resend",
         },

@@ -4,11 +4,10 @@ import { hmacMatches } from "./crypto";
 import { now, type Env } from "./env";
 import { badInput, json, notFound, Problem, type Context } from "./http";
 import { ACTIVE, finishStatements, noteShortfall } from "./lifecycle";
+import { MAX_JOB_USD } from "./pricing";
 
 const MAX_BYTES = 64 * 1024;
 const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done"] as const;
-/** The most one usage line may cost, in dollars: far above any real job. */
-const MAX_LINE_USD = 100;
 const MAX_TIME_SKEW = 300;
 
 interface Event {
@@ -52,10 +51,9 @@ function readEvent(body: Record<string, unknown>): Event {
   if (!Array.isArray(usage) || usage.length > 100) throw bad("usage");
   let costMicroUsd = 0;
   for (const line of usage) {
-    if (!isObject(line) || !amount(line.costUsd, MAX_LINE_USD) || !amount(line.units ?? 0, Number.MAX_SAFE_INTEGER)) throw bad("usage");
+    if (!isObject(line) || !amount(line.costUsd, MAX_JOB_USD) || !amount(line.units ?? 0, Number.MAX_SAFE_INTEGER)) throw bad("usage");
     costMicroUsd += Math.round(line.costUsd * 1_000_000);
   }
-  if (costMicroUsd > MAX_LINE_USD * 1_000_000) throw bad("usage");
 
   const error = body.error;
   const errorCode = isObject(error) && typeof error.code === "string" ? error.code.slice(0, 50) : "";
@@ -87,9 +85,9 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     body = null;
   }
   if (!isObject(body)) throw badInput("Send a JSON object.");
-  // When they are there, the job and the time are part of what was signed: one job's event cannot be played on another.
-  if (body.jobId !== undefined && body.jobId !== params.id) throw badInput("The event is for another job.");
-  if (body.ts !== undefined && !(typeof body.ts === "number" && Math.abs(now() - body.ts) <= MAX_TIME_SKEW)) throw badInput("The event is too old.");
+  // The job and the time are part of what is signed: one job's event cannot be played on another, or much later.
+  if (body.jobId !== params.id) throw badInput("The event's jobId is not this job's.");
+  if (!(typeof body.ts === "number" && Math.abs(now() - body.ts) <= MAX_TIME_SKEW)) throw badInput("The event's ts is not the time now.");
   const event = readEvent(body);
 
   const job = await env.DB.prepare("SELECT id, user_id, status FROM jobs WHERE id = ?1").bind(params.id!).first<{ id: string; user_id: string; status: string }>();

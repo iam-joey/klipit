@@ -1,5 +1,6 @@
 // The money. 1 credit = 1 US cent of what the person is charged. The ledger is the only record: what can be spent is
 // SUM(delta), a job's hold is a negative row that its release cancels out, and a trigger keeps the sum from going below zero.
+import { hmacHex, sha256Hex } from "./crypto";
 import { limits, now, type Env } from "./env";
 import { json, Problem, type Context } from "./http";
 import { requireUser } from "./session";
@@ -35,14 +36,14 @@ export const outOfCredits = (balance: number, needed: number) =>
   new Problem(402, "out_of_credits", "Out of credits.", `This video needs about ${needed} credits; you have ${balance}.`, { balance, needed });
 
 /**
- * The welcome credits of a confirmed account, once ever. `whose` is SQL that gives the user's id, with `?1` bound to
- * `value`, so it can sit in the same batch as the statement that confirms the address.
+ * The welcome credits of a confirmed account, once ever for an address: the ledger row outlives a deleted account, and
+ * its key is a hash of the address. To be put in the same batch as the statement that confirms the address.
  */
-export function signupGrant(env: Env, whose: string, value: string): D1PreparedStatement {
+export async function signupGrant(env: Env, user: { id: string; email: string }): Promise<D1PreparedStatement> {
+  const address = env.SIGNUP_HASH_SECRET ? await hmacHex(env.SIGNUP_HASH_SECRET, user.email) : await sha256Hex(user.email);
   return env.DB.prepare(
     `INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
-     SELECT u.id, ?2, 'signup', 'signup:' || u.id, ?3 FROM users u
-     WHERE u.id = ${whose} AND CAST(?2 AS INTEGER) > 0
+     SELECT id, ?2, 'signup', ?3, ?4 FROM users WHERE id = ?1 AND verified_at IS NOT NULL AND CAST(?2 AS INTEGER) > 0
      ON CONFLICT(key) DO NOTHING`,
-  ).bind(value, limits(env).signupCredits, now());
+  ).bind(user.id, limits(env).signupCredits, `signup:${address}`, now());
 }

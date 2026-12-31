@@ -116,6 +116,8 @@ CREATE TABLE jobs (
   estimate_seconds INTEGER NOT NULL,
   -- A random mark written by the one statement that ends the job; the money statements of the same batch look for it.
   finished_by TEXT,
+  -- When the files of an ended job were thrown away (they are kept 30 days).
+  purged_at INTEGER,
   error_json TEXT
 );
 CREATE INDEX jobs_queue ON jobs(status, lane, created_at);

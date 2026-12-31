@@ -4,11 +4,11 @@ import { balances, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { MAX_JOB_MICRO_USD, MAX_SECONDS, price } from "./pricing";
 import { requireUser, requireVerified } from "./session";
 import { downloadUrl } from "./storage";
 
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"] as const;
-const MAX_HOURS = 4;
 
 interface Source {
   type: "youtube" | "upload";
@@ -70,18 +70,9 @@ async function readRequest(env: Env, userId: string, request: Request) {
   // How long the video is: the website may say (it can read an uploaded file); else a guess from the file's size, taken
   // on the long side, or half an hour for a link.
   const seconds = Number(given.durationSeconds);
-  const known = Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_HOURS * 3600;
-  const minutes = known ? seconds / 60 : uploadBytes === null ? 30 : Math.min(MAX_HOURS * 60, uploadBytes / (15 * 1000 * 1000));
+  const known = Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_SECONDS;
+  const minutes = known ? seconds / 60 : uploadBytes === null ? 30 : Math.min(MAX_SECONDS / 60, uploadBytes / (15 * 1000 * 1000));
   return { source, options, minutes, approximate: !known };
-}
-
-/** What a job is expected to cost: AI, speech and machines, times the margin. */
-export function price(env: Env, minutes: number): { credits: number; runSeconds: number } {
-  const usd = (minutes / 60) * 0.45 + 0.02;
-  return {
-    credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)),
-    runSeconds: Math.min(600, Math.round(60 + minutes * 2.5)),
-  };
 }
 
 /** How long a finished job has been taking lately. */
@@ -134,7 +125,10 @@ export async function createJob(context: Context): Promise<Response> {
     console.error("MODAL_START_TOKEN or ENGINE_EVENTS_SECRET is missing or shorter than 32 characters");
     throw new Problem(503, "service_down", "Clipkit cannot make clips right now.", "Try again later.");
   }
-  const spent = await env.DB.prepare("SELECT COALESCE(SUM(cost_microusd), 0) AS micro FROM job_events WHERE created_at > ?1")
+  const spent = await env.DB.prepare(
+    `SELECT COALESCE(SUM(micro), 0) AS micro FROM
+     (SELECT MIN(SUM(cost_microusd), ${MAX_JOB_MICRO_USD}) AS micro FROM job_events WHERE created_at > ?1 GROUP BY job_id)`,
+  )
     .bind(now() - 24 * 3600)
     .first<{ micro: number }>();
   if (spent!.micro >= dailyCostCapUsd * 1_000_000) {
@@ -257,6 +251,7 @@ const FAILURES: Record<string, [string, string]> = {
   no_speech: ["No speech was found in this video.", "Try a video where people talk."],
   no_transcript: ["The speech could not be written down.", "Try again, or try another video."],
   no_picks: ["No clips worth posting were found.", "Try a longer video."],
+  too_long_for_credits: ["This video is longer than your credits pay for.", "Use a shorter video, or add credits."],
   took_too_long: ["This video took too long to process.", "Try a shorter one."],
   service_down: ["A service we rely on did not answer.", "Try again in a few minutes."],
 };

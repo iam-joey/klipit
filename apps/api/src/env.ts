@@ -33,7 +33,6 @@ export interface Env {
   /** "1": a job that is cancelled or fails after a clip was delivered pays for what it used (see README). */
   CHARGE_DELIVERED_ON_FAILURE?: string;
   /** "1": `forgot` also needs a Turnstile token (the website must send one). */
-  TURNSTILE_ON_FORGOT?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -45,6 +44,8 @@ export interface Env {
   ENGINE_EVENTS_SECRET: string;
   /** The one before, accepted while a new one is being rolled out. */
   ENGINE_EVENTS_SECRET_PREVIOUS?: string;
+  /** Keys the hash under which an address's welcome credits are remembered. Set it once and never change it. */
+  SIGNUP_HASH_SECRET?: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
 }

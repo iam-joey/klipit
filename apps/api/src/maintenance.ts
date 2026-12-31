@@ -2,7 +2,7 @@
 import { admit } from "./admission";
 import { deletePrefix } from "./deletion";
 import { now, type Env } from "./env";
-import { finishJob } from "./lifecycle";
+import { ACTIVE, finishJob } from "./lifecycle";
 import { removeUpload } from "./uploads";
 
 /** A job that has said nothing for this long is lost. */
@@ -10,6 +10,9 @@ const SILENT_SECONDS = 30 * 60;
 /** `start_job` answers in seconds; after this the Worker that called it is gone. */
 const STARTING_SECONDS = 2 * 60;
 const DAY = 24 * 60 * 60;
+/** How long files are kept: an upload, and what was made from it. */
+const UPLOAD_DAYS = 7;
+const RESULT_DAYS = 30;
 
 export async function maintain(env: Env): Promise<void> {
   const at = now();
@@ -30,10 +33,28 @@ export async function maintain(env: Env): Promise<void> {
     if (purge.until < at) await env.DB.prepare("DELETE FROM purges WHERE prefix = ?1").bind(purge.prefix).run();
   }
 
-  const { results: stale } = await env.DB.prepare("SELECT id, key, r2_upload_id, status FROM uploads WHERE status = 'pending' AND created_at < ?1 LIMIT 100")
-    .bind(at - DAY)
-    .all<{ id: string; key: string; r2_upload_id: string; status: "pending" }>();
+  // Unfinished uploads after a day; finished ones after a week, unless a job still needs them.
+  const { results: stale } = await env.DB.prepare(
+    `SELECT id, key, r2_upload_id, status FROM uploads u
+     WHERE (status = 'pending' AND created_at < ?1)
+       OR (status = 'complete' AND created_at < ?2 AND NOT EXISTS (
+         SELECT 1 FROM jobs j WHERE j.user_id = u.user_id AND j.status IN ${ACTIVE} AND json_extract(j.source_json, '$.key') = u.key))
+     LIMIT 100`,
+  )
+    .bind(at - DAY, at - UPLOAD_DAYS * DAY)
+    .all<{ id: string; key: string; r2_upload_id: string; status: "pending" | "complete" }>();
   for (const upload of stale) await removeUpload(env, upload);
+
+  const { results: old } = await env.DB.prepare("SELECT id, user_id FROM jobs WHERE finished_at < ?1 AND purged_at IS NULL LIMIT 20")
+    .bind(at - RESULT_DAYS * DAY)
+    .all<{ id: string; user_id: string }>();
+  for (const job of old) {
+    await deletePrefix(env, `u/${job.user_id}/j/${job.id}/`);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM clips WHERE job_id = ?1").bind(job.id),
+      env.DB.prepare("UPDATE jobs SET purged_at = ?2 WHERE id = ?1").bind(job.id, at),
+    ]);
+  }
 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(at),

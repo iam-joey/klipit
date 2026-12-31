@@ -2,6 +2,7 @@
 import { randomHex } from "./crypto";
 import { FREE_SQL } from "./credits";
 import { limits, now, type Env } from "./env";
+import { MAX_JOB_MICRO_USD } from "./pricing";
 
 export const ACTIVE = "('queued', 'starting', 'running')";
 
@@ -34,7 +35,7 @@ export function finishStatements(env: Env, jobId: string, ending: Ending, error:
   if (!deliveredOnly || env.CHARGE_DELIVERED_ON_FAILURE === "1") {
     const margin = Math.round(limits(env).margin * 100);
     // Whole numbers only: cost in millionths of a dollar x margin in hundredths / 1,000,000 = credits, rounded up.
-    const price = `(SELECT (COALESCE(SUM(cost_microusd), 0) * CAST(?3 AS INTEGER) + 999999) / 1000000 FROM job_events WHERE job_id = ?1)`;
+    const price = `(SELECT (MIN(COALESCE(SUM(cost_microusd), 0), ${MAX_JOB_MICRO_USD}) * CAST(?3 AS INTEGER) + 999999) / 1000000 FROM job_events WHERE job_id = ?1)`;
     const free = FREE_SQL.replaceAll("?1", "j.user_id");
     const cap = deliveredOnly ? "j.estimate_credits" : price;
     const amount = `MIN(${price}, ${free}, ${cap})`;

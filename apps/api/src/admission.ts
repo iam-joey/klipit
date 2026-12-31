@@ -1,8 +1,10 @@
 // Fair share. Jobs are taken lane by lane, oldest first. A new job's lane is the one being served now, or one behind the
 // same person's last job: so everybody's first job goes before anybody's second, and no job is passed for ever.
 // It is admitted while there is room, for the person and in all.
+import { balances } from "./credits";
 import { limits, now, type Env } from "./env";
 import { finishJob } from "./lifecycle";
+import { paidSeconds } from "./pricing";
 
 const START_TRIES = 5;
 
@@ -12,6 +14,7 @@ export interface StartingJob {
   source_json: string;
   options_json: string;
   start_attempts: number;
+  estimate_credits: number;
 }
 
 /** Secrets that are missing or too short stop the work instead of running unprotected. */
@@ -28,7 +31,7 @@ async function claim(env: Env): Promise<StartingJob | null> {
          AND (SELECT COUNT(*) FROM jobs r WHERE r.status IN ('starting', 'running')) < ?2
          AND (SELECT COUNT(*) FROM jobs r WHERE r.user_id = j.user_id AND r.status IN ('starting', 'running')) < ?3
        ORDER BY j.lane, j.created_at, j.rowid LIMIT 1)
-     RETURNING id, user_id, source_json, options_json, start_attempts`,
+     RETURNING id, user_id, source_json, options_json, start_attempts, estimate_credits`,
   )
     .bind(now(), maxRunningGlobal, maxRunningPerUser)
     .first<StartingJob>();
@@ -38,11 +41,14 @@ async function claim(env: Env): Promise<StartingJob | null> {
 async function start(env: Env, job: StartingJob): Promise<void> {
   const source = JSON.parse(job.source_json) as { type: string; url?: string; key?: string };
   const api = env.API_URL.replace(/\/$/, "");
+  // How long a video the person can pay for: what is held for this job and what is still free.
+  const { free } = await balances(env, job.user_id);
   const body = {
     jobId: job.id,
     userId: job.user_id,
     source: source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
     options: JSON.parse(job.options_json) as unknown,
+    maxSeconds: paidSeconds(env, job.estimate_credits + free),
     r2Prefix: `u/${job.user_id}/j/${job.id}/`,
     callbackUrl: `${api}/internal/jobs/${job.id}/events`,
   };

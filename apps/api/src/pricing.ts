@@ -1,0 +1,25 @@
+// What a video costs and, the other way round, how long a video an amount pays for.
+import { limits, type Env } from "./env";
+
+/** Speech and AI for an hour of video, and what any job costs, in dollars (docs/cloud-ai-and-credits.md). */
+const USD_AN_HOUR = 0.45;
+const USD_A_JOB = 0.02;
+export const MAX_SECONDS = 4 * 3600;
+/** The most one job is taken to have cost, whatever its events add up to: far above any real one. */
+export const MAX_JOB_USD = 20;
+export const MAX_JOB_MICRO_USD = MAX_JOB_USD * 1_000_000;
+
+/** What a job is expected to cost, times the margin, and how long it is expected to run. */
+export function price(env: Env, minutes: number): { credits: number; runSeconds: number } {
+  const usd = (minutes / 60) * USD_AN_HOUR + USD_A_JOB;
+  return {
+    credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)),
+    runSeconds: Math.min(600, Math.round(60 + minutes * 2.5)),
+  };
+}
+
+/** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
+export function paidSeconds(env: Env, credits: number): number {
+  const hours = (credits / (limits(env).margin * 100) - USD_A_JOB) / USD_AN_HOUR;
+  return Math.min(MAX_SECONDS, Math.max(60, Math.ceil(hours * 3600 * 1.1)));
+}

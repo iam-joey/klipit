@@ -171,7 +171,7 @@ describe("sign-in", () => {
 });
 
 describe("forgotten password", () => {
-  const forgot = (email: string) => call("POST", "/api/auth/forgot", { email }, { ip: freshIp() });
+  const forgot = (email: string) => call("POST", "/api/auth/forgot", { email, turnstile: "token" }, { ip: freshIp() });
   const reset = (token: string, password: string) => call("POST", "/api/auth/reset", { token, password }, { ip: freshIp() });
 
   it("sends a link only to real accounts, not too many, and always answers the same", async () => {
@@ -226,6 +226,23 @@ describe("deleting the account", () => {
     for (const table of ["sessions", "email_tokens"]) expect(await count(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?1`), table).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM credit_ledger WHERE user_id = ?1")).toBe(1);
     expect((await call("GET", "/api/me", undefined, { cookie: other.cookie })).status).toBe(200);
+  });
+});
+
+describe("welcome credits", () => {
+  it("are given once to an address, also after the account is deleted and made again", async () => {
+    const email = "again@example.com";
+    for (const expected of [100, 0]) {
+      await unconfirmed(email);
+      await verify(mailToken(email, "verify"));
+      const signedIn = await signin(email, PASSWORD);
+      const cookie = cookieOf(signedIn);
+      expect(await credits(cookie)).toMatchObject({ balance: expected });
+      expect((await call("DELETE", "/api/me", { password: PASSWORD }, { cookie })).status).toBe(200);
+      await env.DB.prepare("DELETE FROM rate_events").run();
+    }
+    const kept = await env.DB.prepare("SELECT key FROM credit_ledger WHERE kind = 'signup'").all<{ key: string }>();
+    expect(JSON.stringify(kept.results)).not.toContain("example.com");
   });
 });
 

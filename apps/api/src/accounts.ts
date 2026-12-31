@@ -136,20 +136,19 @@ export async function verify({ request, env }: Context): Promise<Response> {
   const hash = await sha256Hex(token);
   const at = now();
   const whose = "(SELECT user_id FROM email_tokens WHERE token_hash = ?1 AND kind = 'verify' AND expires_at > unixepoch())";
-  const results = await env.DB.batch<{ id: string; email: string }>([
+  const owner = await env.DB.prepare(`SELECT id, email FROM users WHERE id = ${whose}`).bind(hash).first<{ id: string; email: string }>();
+  if (!owner) throw badLink();
+  const [confirmed] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE users SET verified_at = ?2, password_hash = COALESCE((SELECT password_hash FROM email_tokens WHERE token_hash = ?1), password_hash)
        WHERE id = ${whose} AND verified_at IS NULL`,
     ).bind(hash, at),
-    signupGrant(env, whose, hash),
+    await signupGrant(env, owner),
     env.DB.prepare("UPDATE email_tokens SET used_at = COALESCE(used_at, ?2) WHERE token_hash = ?1").bind(hash, at),
-    env.DB.prepare(`SELECT id, email FROM users WHERE id = ${whose}`).bind(hash),
   ]);
-  const found = results[3]!.results[0];
   // Asking twice with the same good link is fine: nothing happens the second time.
-  if (!found) throw badLink();
-  if (results[0]!.meta.changes) await audit(env, "verify", found.id);
-  return json({ ok: true, email: found.email });
+  if (confirmed!.meta.changes) await audit(env, "verify", owner.id);
+  return json({ ok: true, email: owner.email });
 }
 
 // A password nobody has, so that an unknown email costs the same time as a wrong password.
@@ -201,7 +200,7 @@ export async function forgot({ request, env, ctx }: Context): Promise<Response> 
   const form = await readJson(request);
   const email = cleanEmail(text(form.email));
   if (!email) throw badInput("That does not look like an email address.");
-  if (env.TURNSTILE_ON_FORGOT === "1") await checkTurnstile(env, text(form.turnstile), ip);
+  await checkTurnstile(env, text(form.turnstile), ip);
   ctx.waitUntil(
     (async () => {
       if ((await attempt(env.DB, `forgot:email:${email}`, 3, 60 * 60)) === null) return;
@@ -221,13 +220,13 @@ export async function reset({ request, env }: Context): Promise<Response> {
   const token = text(form.token);
   const hash = await sha256Hex(token);
   const whose = "(SELECT user_id FROM email_tokens WHERE token_hash = ?1 AND kind = 'reset' AND used_at IS NULL AND expires_at > unixepoch())";
-  const owner = token ? await env.DB.prepare(`SELECT ${whose} AS id`).bind(hash).first<{ id: string | null }>() : null;
-  if (!owner?.id) throw badLink();
+  const owner = token ? await env.DB.prepare(`SELECT id, email FROM users WHERE id = ${whose}`).bind(hash).first<{ id: string; email: string }>() : null;
+  if (!owner) throw badLink();
   const stored = await hashPassword(password);
   const at = now();
   const [changed] = await env.DB.batch([
     env.DB.prepare(`UPDATE users SET password_hash = ?2, verified_at = COALESCE(verified_at, ?3) WHERE id = ${whose}`).bind(hash, stored, at),
-    signupGrant(env, whose, hash),
+    await signupGrant(env, owner),
     env.DB.prepare(`DELETE FROM sessions WHERE user_id = ${whose}`).bind(hash),
     // Last, because the statements above find the account through the unused link.
     env.DB.prepare("UPDATE email_tokens SET used_at = ?2 WHERE token_hash = ?1 AND used_at IS NULL").bind(hash, at),

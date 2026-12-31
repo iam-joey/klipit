@@ -25,8 +25,9 @@ async function create(who: Account, over: Partial<Env> = {}): Promise<string> {
 const job = async (who: Account, id: string) => read(await call("GET", `/api/jobs/${id}`, undefined, { cookie: who.cookie }));
 const credits = async (who: Account) => read(await call("GET", "/api/credits", undefined, { cookie: who.cookie }));
 
+/** A signed event. `jobId` and `ts` are filled in unless the event says otherwise. */
 async function send(jobId: string, event: object, secret = env.ENGINE_EVENTS_SECRET, over: Partial<Env> = {}): Promise<Response> {
-  const body = JSON.stringify(event);
+  const body = JSON.stringify({ jobId, ts: Math.floor(Date.now() / 1000), ...event });
   const headers = { "x-clipkit-signature": await hmacHex(secret, body) };
   return call("POST", `/internal/jobs/${jobId}/events`, body, { headers, env: over });
 }
@@ -62,6 +63,8 @@ describe("jobs", () => {
       userId: who.id,
       source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
       options: { contentType: "auto", language: "auto", maxClips: 5 },
+      // (100 credits / 300 - 0.02) / 0.45 hours, and a tenth.
+      maxSeconds: 2758,
       r2Prefix: `u/${who.id}/j/${id}/`,
       callbackUrl: `https://api.test/internal/jobs/${id}/events`,
     });
@@ -124,6 +127,17 @@ describe("jobs", () => {
     expect(await credits(who)).toMatchObject({ balance: 0, held: 0 });
   });
 
+  it("takes no job to have cost more than any job can", async () => {
+    const who = await account();
+    await grant(who.id, 10_000);
+    const id = await create(who);
+    await Promise.all([1, 2, 3].map((seq) => send(id, { seq, type: "step_done", usage: cost(20) })));
+    await send(id, { seq: 4, type: "done" });
+    expect(await credits(who)).toMatchObject({ balance: 10_100 - 20 * 300, held: 0 });
+    // And the daily cap counts it the same way.
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(200);
+  });
+
   it("releases everything on failure and says why in fixed words", async () => {
     const who = await account();
     const id = await create(who);
@@ -168,7 +182,9 @@ describe("jobs", () => {
       { ...event, usage: cost(-1) },
       { ...event, usage: cost(1e9) },
       { ...event, jobId: "another" },
+      { ...event, jobId: undefined },
       { ...event, ts: 1 },
+      { ...event, ts: undefined },
       { seq: 2, type: "clip_ready" },
     ])
       expect((await send(id, bad)).status).toBe(400);
@@ -255,6 +271,27 @@ describe("jobs", () => {
     await maintain(env);
     expect(await job(who, id)).toMatchObject({ status: "failed", error: { code: "took_too_long" } });
     expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+  });
+
+  it("throws away uploads after a week and clips after a month", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 } });
+    await send(id, { seq: 2, type: "done" });
+    const clip = `u/${who.id}/j/${id}/clips/1.mp4`;
+    const source = `u/${who.id}/uploads/x/a.mp4`;
+    await env.FILES.put(clip, "clip");
+    await env.FILES.put(source, "video");
+    await env.DB.prepare("INSERT INTO uploads VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
+      .bind(who.id, source)
+      .run();
+    await maintain(env);
+    expect(await env.FILES.head(source)).toBeNull();
+    expect(await env.FILES.head(clip)).not.toBeNull();
+    await env.DB.prepare("UPDATE jobs SET finished_at = finished_at - 31 * 86400").run();
+    await maintain(env);
+    expect(await env.FILES.head(clip)).toBeNull();
+    expect((await job(who, id)).clips).toEqual([]);
   });
 
   it("removes a person's jobs and files with their account, and keeps the ledger", async () => {
