@@ -10,7 +10,7 @@ describe("the Cloud API client", () => {
     const api = createCloudApi({ baseUrl: "https://api.test", fetch: send as never });
     const job = { source: { type: "youtube" as const, url: "https://youtu.be/x" }, options: { contentType: "auto" as const, language: "auto" as const, maxClips: 10 } };
     await api.signup({ email: "a@b.co", password: "p", invite: "i", turnstile: "t" });
-    await api.verify("tok");
+    await api.verify("tok", "the password");
     await api.signin("a@b.co", "p");
     await api.signout();
     await api.forgot("a@b.co", "t");
@@ -73,8 +73,9 @@ describe("the mock API", () => {
     await api.signup({ email: "new@example.com", password: "a long enough one", invite: MOCK_INVITE, turnstile: "t" });
     // Signing up signs nobody in, and signing in waits for the email to be confirmed.
     expect(await api.me()).toBeNull();
-    await expect(api.signin("new@example.com", "a long enough one")).rejects.toMatchObject({ code: "not_verified" });
-    await api.verify(mock.mail[0].token);
+    await expect(api.signin("new@example.com", "a long enough one")).rejects.toMatchObject({ status: 401, code: "not_signed_in" });
+    await expect(api.verify(mock.mail[0].token, "someone else's guess")).rejects.toMatchObject({ code: "bad_input" });
+    await api.verify(mock.mail[0].token, "a long enough one");
     await api.signin("new@example.com", "a long enough one");
     expect((await api.me())?.email).toBe("new@example.com");
     const request = { source: { type: "youtube" as const, url: "https://youtu.be/abc" }, options: { contentType: "auto" as const, language: "auto" as const, maxClips: 10 } };

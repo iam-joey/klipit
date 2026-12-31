@@ -31,8 +31,9 @@ The API picks `partSize` and the URLs; the website only slices the file. With 10
 ## Resume
 
 - Network drop: each part is retried with a growing wait; while the browser says it is offline the upload waits for the `online` event. Finished parts are kept.
-- Reload or a closed tab: `uploadId`, `key`, `partSize`, the URLs and the finished ETags are kept in `localStorage`, keyed by the file's name, size and date.
-  Choosing the same file again continues where it stopped (the browser cannot reopen a file by itself).
+- Reload or a closed tab: `uploadId`, `partSize` and the finished ETags are kept in `localStorage`, under a SHA-256 of the account and the file's name,
+  size and date. No file name and no link is kept; signing out or deleting the account removes it all. Choosing the same file again continues where it
+  stopped (the browser cannot reopen a file by itself), with links asked from `GET /api/uploads/:id`.
 - The upload gone (the API no longer knows it): the saved state is dropped and a new upload started.
 
 **Fresh links:** part URLs last one hour. `GET /api/uploads/:id` (added by `apps/api`, not in the first contract) signs them again for the same upload, so

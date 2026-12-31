@@ -95,6 +95,8 @@ npm run test:e2e:phase1  # needs ffmpeg and the Playwright headless shell, as ab
 
 Build settings (all public values; a feature is off when its setting is empty): `VITE_TURNSTILE_SITEKEY`, `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST`,
 `VITE_SENTRY_DSN`, `VITE_API_BASE` (only if the API is not on the site's own address), `VITE_FILES_ORIGIN` (R2's address, for the security headers).
+`build:cloud` fails without `VITE_TURNSTILE_SITEKEY` and `VITE_FILES_ORIGIN` (`https://<account id>.r2.cloudflarestorage.com`); the browser tests build
+without the key, with `CLIPKIT_TEST_BUILD=1`.
 
 `e2e-phase1/server.ts` builds the site twice (without and with analytics keys), serves it with its `_headers`, answers `/api` with the mock of the
 contract (`src/bridge/cloudMock.ts`, also used by vitest) and stands in for R2 on a second origin, so presigned part uploads cross origins as they will.

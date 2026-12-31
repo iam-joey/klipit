@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { forgetUploads } from "../bridge/cloudUpload";
 import { creditsText } from "../lib/credits";
 import { Button, Card, PageHeader, Setting } from "../ui";
 import { Dialog } from "../ui/Dialog";
@@ -23,10 +24,18 @@ export function Account() {
   const remove = useSubmit(async () => {
     if (!typed) throw formProblem("Type your password.");
     await api.deleteAccount(typed);
+    forgetUploads();
     resetAnalytics();
     end("Your account and your videos were deleted.");
     navigate(paths.signin, { replace: true });
   });
+
+  // Nothing typed stays behind for the next person at the screen.
+  const close = () => {
+    setTyped("");
+    remove.setProblem(null);
+    setAsking(false);
+  };
 
   return (
     <div className="page">
@@ -55,19 +64,13 @@ export function Account() {
         <FormError problem={signOut.problem} />
       </Card>
       {asking ? (
-        <Dialog
-          title="Delete your account?"
-          onClose={() => {
-            remove.setProblem(null);
-            setAsking(false);
-          }}
-        >
+        <Dialog title="Delete your account?" onClose={close}>
           <p>This deletes {user.email}, every video and clip in it, and any credits left. It cannot be undone.</p>
           <form className="stack" onSubmit={remove.submit} noValidate>
             <FormError problem={remove.problem} />
             <Field label="Your password" type="password" autoComplete="current-password" value={typed} onChange={(e) => setTyped(e.target.value)} />
             <div className="dialog-actions">
-              <Button onClick={() => setAsking(false)}>Keep my account</Button>
+              <Button onClick={close}>Keep my account</Button>
               <Button variant="danger" type="submit" busy={remove.busy}>
                 Delete my account
               </Button>

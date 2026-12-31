@@ -16,8 +16,8 @@ const originOf = (url: string | undefined): string[] => (url && URL.canParse(url
  * other hosts the page may reach depends on the build's settings.
  */
 export function pagesHeaders(env: Record<string, string>): string {
-  // R2's S3 address: uploads go there, previews and downloads come from there. Name the account's own host when it is known.
-  const files = env.VITE_FILES_ORIGIN || "https://*.r2.cloudflarestorage.com";
+  // R2's S3 address for the account: uploads go there, previews and downloads come from there.
+  const files = originOf(env.VITE_FILES_ORIGIN)[0] ?? "";
   const bot = "https://challenges.cloudflare.com";
   const connect = ["'self'", files, ...originOf(env.VITE_API_BASE), ...originOf(env.VITE_POSTHOG_KEY ? env.VITE_POSTHOG_HOST || "https://us.i.posthog.com" : undefined), ...originOf(env.VITE_SENTRY_DSN)];
   const csp = [
@@ -50,6 +50,16 @@ export function pagesHeaders(env: Record<string, string>): string {
 `;
 }
 
+/**
+ * A Cloud website for real visitors needs the bot check's key (without it the forms send the test token) and the one storage host of its
+ * account (without it the policy would have to allow anybody's). The browser tests build without them, with CLIPKIT_TEST_BUILD=1.
+ */
+function requireCloudSettings(env: Record<string, string>): void {
+  if (process.env.CLIPKIT_TEST_BUILD === "1") return;
+  const missing = [!env.VITE_TURNSTILE_SITEKEY && "VITE_TURNSTILE_SITEKEY", (originOf(env.VITE_FILES_ORIGIN).length === 0 || env.VITE_FILES_ORIGIN.includes("*")) && "VITE_FILES_ORIGIN"].filter(Boolean);
+  if (missing.length) throw new Error(`build:cloud needs ${missing.join(" and ")} (docs/testing-web.md, "The Cloud website")`);
+}
+
 // `vite build --mode web` (npm run build:web) makes the web app: dist-web, served by clipkit-server and clipkit-cloud.
 // `--mode cloud` (npm run build:cloud) makes the Cloud website instead: dist-cloud, for Cloudflare Pages, talking to apps/api.
 export default defineConfig(({ mode }) => ({
@@ -61,7 +71,9 @@ export default defineConfig(({ mode }) => ({
     mode === "cloud" && {
       name: "cloud-headers",
       generateBundle() {
-        this.emitFile({ type: "asset" as const, fileName: "_headers", source: pagesHeaders(loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_")) });
+        const env = loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_");
+        requireCloudSettings(env);
+        this.emitFile({ type: "asset" as const, fileName: "_headers", source: pagesHeaders(env) });
       },
     },
   ],

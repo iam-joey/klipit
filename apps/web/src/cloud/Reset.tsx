@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { forgetUploads } from "../bridge/cloudUpload";
 import { MIN_PASSWORD } from "../lib/auth";
 import { Button } from "../ui";
+import { resetAnalytics } from "./analytics";
 import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -11,14 +13,23 @@ import { useLinkToken } from "./useLinkToken";
 /** The page an email's "new password" link opens. */
 export function Reset() {
   const { api } = useServices();
-  const { end } = useSession();
+  const { end, refresh } = useSession();
   const navigate = useNavigate();
   const token = useLinkToken(paths.reset);
   const [password, setPassword] = useState("");
   const form = useSubmit(async () => {
     if (password.length < MIN_PASSWORD) throw formProblem(`Choose a password of at least ${MIN_PASSWORD} characters.`);
     await api.reset(token!, password);
-    end("Your password is changed. Sign in with the new one.");
+    // This browser may be signed in to another account, whose cookie the reset leaves alone.
+    const out = await api.signout().then(
+      () => true,
+      () => false,
+    );
+    if (out) {
+      forgetUploads();
+      resetAnalytics();
+      end("Your password is changed. Sign in with the new one.");
+    } else await refresh();
     navigate(paths.signin, { replace: true });
   });
 

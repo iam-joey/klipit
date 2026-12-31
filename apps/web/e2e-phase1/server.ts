@@ -24,6 +24,7 @@ function build(outDir: string, keys: Record<string, string> = {}) {
       stdio: "inherit",
       env: {
         ...process.env,
+        CLIPKIT_TEST_BUILD: "1",
         VITE_API_BASE: "",
         VITE_TURNSTILE_SITEKEY: "",
         VITE_POSTHOG_KEY: "",

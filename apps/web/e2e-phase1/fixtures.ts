@@ -48,7 +48,13 @@ export async function emailLink(page: Page, email: string, kind: "verify" | "res
       return token;
     })
     .not.toBe("");
-  return `/${kind}?token=${token}`;
+  return `/${kind}#token=${token}`;
+}
+
+/** On the page of the emailed link. */
+export async function confirm(page: Page, password = PASSWORD): Promise<void> {
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Confirm" }).click();
 }
 
 export async function signIn(page: Page, email: string, password = PASSWORD): Promise<void> {
@@ -68,6 +74,7 @@ export async function newAccount(page: Page, web = WEB, signedUp: () => Promise<
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   await signedUp();
   await page.goto(`${web}${await emailLink(page, email, "verify")}`);
+  await confirm(page);
   await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();

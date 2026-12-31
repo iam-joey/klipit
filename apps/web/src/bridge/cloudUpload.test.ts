@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createCloudApi } from "./cloudApi";
+import { CloudError, createCloudApi } from "./cloudApi";
 import { createMockCloud, MOCK_USER, type MockCloud } from "./cloudMock";
 import { mockTransport } from "./cloudMockTransport";
-import { checkVideo, expired, MAX_UPLOAD_BYTES, PartError, uploadVideo, videoType, type PartTransport, type UploadDeps, type UploadStatus } from "./cloudUpload";
+import { checkVideo, expired, forgetUploads, MAX_UPLOAD_BYTES, PartError, uploadVideo, videoType, type PartTransport, type UploadDeps, type UploadStatus } from "./cloudUpload";
 
 /** Node's own `localStorage` hides jsdom's, so the tests bring their own. */
 const kept = new Map<string, string>();
@@ -103,6 +103,26 @@ describe("uploading a video", () => {
     await run(deps({ transport: transportTo(mock, sent, (n) => (n === 2 && refusals-- > 0 ? 403 : null)) }));
     expect(fresh).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(10);
+  });
+
+  it("keeps no file name, account or link, and forgets it all on sign out", async () => {
+    const { run, deps, mock, sent } = await setup();
+    await expect(run(deps({ userId: "user-77", transport: transportTo(mock, sent, (n) => (n === 5 ? 500 : null)) }))).rejects.toThrow();
+    const written = [...kept].flat().join();
+    for (const secret of ["talk.mp4", "user-77", "X-Amz", "/parts/"]) expect(written).not.toContain(secret);
+    kept.set("something.else", "stays");
+    forgetUploads({ ...storage, key: (i) => [...kept.keys()][i] ?? null, get length() { return kept.size; } });
+    expect([...kept.keys()]).toEqual(["something.else"]);
+  });
+
+  it("an upload that was already put together is taken up, not sent again", async () => {
+    const { run, deps, sent, api } = await setup();
+    // The answer to `complete` is lost on the way back.
+    const lost = { ...api, completeUpload: async (...args: Parameters<typeof api.completeUpload>) => (await api.completeUpload(...args), Promise.reject(new CloudError(418, "lost", "lost", ""))) };
+    await expect(run(deps({ api: lost }))).rejects.toMatchObject({ code: "lost" });
+    sent.length = 0;
+    await expect(run()).resolves.toMatchObject({ key: expect.stringContaining("talk.mp4") });
+    expect(sent).toEqual([]);
   });
 
   it("reads when a presigned link stops working", () => {

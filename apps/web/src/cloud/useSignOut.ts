@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { forgetUploads } from "../bridge/cloudUpload";
 import { resetAnalytics } from "./analytics";
 import { useSubmit } from "./form";
 import { paths } from "./paths";
@@ -12,6 +13,7 @@ export function useSignOut() {
   const navigate = useNavigate();
   return useSubmit(async () => {
     await api.signout();
+    forgetUploads();
     resetAnalytics();
     end();
     navigate(paths.signin, { replace: true });

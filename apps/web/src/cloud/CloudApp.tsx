@@ -43,7 +43,8 @@ function SignedOutOnly() {
   const from = (useLocation().state as { from?: string } | null)?.from;
   if (state.kind === "loading") return <Waiting />;
   if (state.kind === "error") return <Unreachable />;
-  return state.kind === "in" ? <Navigate to={from ?? paths.home} replace /> : <Outlet />;
+  // A path on this site only: `//host` or `/\host` is another one.
+  return state.kind === "in" ? <Navigate to={from && /^\/(?![/\\])/.test(from) ? from : paths.home} replace /> : <Outlet />;
 }
 
 function SignedInOnly() {

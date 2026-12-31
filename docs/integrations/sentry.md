@@ -15,8 +15,9 @@ Developer plan: 1 user, 5,000 errors, 5 million spans, 50 replays, 30 days of hi
 ## What we send
 
 Errors only: no tracing (`tracesSampleRate: 0`), no replay, no feedback widget. `dataCollection` (the v11 replacement for `sendDefaultPii`) has user info,
-cookies, headers, request bodies and query strings switched off, and `beforeSend` / `beforeBreadcrumb` cut the query and fragment from every URL, because the
-verify and reset addresses hold one-time tokens and presigned R2 links hold signatures. The user is identified by our user id only.
+cookies, headers, request bodies and query strings switched off, and `beforeSend` / `beforeBreadcrumb` clean every URL (`src/cloud/scrub.ts`): the
+site's own lose the query, fragment and video and upload ids; another host's is cut to the host, because storage paths name the account and the file.
+No user is set.
 
 ## Source maps (not set up yet)
 

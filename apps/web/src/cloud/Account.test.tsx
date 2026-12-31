@@ -33,13 +33,22 @@ describe("accounts on the Cloud website", () => {
     await fill("Email", "new@example.com");
     await fill("Password", "a long enough one");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("not confirmed yet");
+    expect((await screen.findByRole("alert")).textContent).toContain("open the link we emailed you");
+    // A new link, by way of "forgot password".
+    await userEvent.click(screen.getByRole("link", { name: "Get a new link" }));
+    expect((await screen.findByLabelText("Email")) as HTMLInputElement).toHaveProperty("value", "new@example.com");
   });
 
-  it("verifies the email link", async () => {
+  it("verifies the email link with the password chosen at sign-up", async () => {
     const mock = createMockCloud();
     mock.handle({ method: "POST", path: "/api/auth/signup", session: null, body: { email: "new@example.com", password: "a long enough one", invite: MOCK_INVITE, turnstile: "t" } });
     const { services } = await renderCloud(mock.mail[0].path, { mock });
+    await heading("Confirm your email");
+    await fill("Password", "not the one chosen");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("not the password chosen at sign-up");
+    await fill("Password", "a long enough one");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await heading("Email verified");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await heading("Sign in");
@@ -47,7 +56,9 @@ describe("accounts on the Cloud website", () => {
   });
 
   it("says when a verification link does not work", async () => {
-    await renderCloud("/verify?token=nothing");
+    await renderCloud("/verify#token=nothing");
+    await fill("Password", "a long enough one");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await heading("That did not work");
     expect(screen.getByRole("alert").textContent).toContain("old or already used");
   });

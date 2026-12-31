@@ -106,7 +106,8 @@ export class CloudError extends Error {
 
 export interface CloudApi {
   signup(input: { email: string; password: string; invite: string; turnstile: string }): Promise<void>;
-  verify(token: string): Promise<void>;
+  /** The link proves the address; the password, that whoever signed up is the one reading it. */
+  verify(token: string, password: string): Promise<void>;
   /** `turnstile` is asked for after three failed tries. */
   signin(email: string, password: string, turnstile?: string): Promise<void>;
   signout(): Promise<void>;
@@ -120,7 +121,8 @@ export interface CloudApi {
   createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
   /** The same upload with fresh part links, when the first ones have run out. */
   refreshUpload(uploadId: string): Promise<UploadPlan>;
-  completeUpload(uploadId: string, parts: DonePart[]): Promise<void>;
+  /** Asking again about a finished upload gives the same answer. */
+  completeUpload(uploadId: string, parts: DonePart[]): Promise<{ key: string }>;
   abortUpload(uploadId: string): Promise<void>;
   estimate(request: JobRequest): Promise<Estimate>;
   createJob(request: JobRequest): Promise<{ jobId: string }>;
@@ -136,7 +138,14 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-const webAddress = (value: unknown): boolean => typeof value === "string" && /^(https?:\/\/|\/(?!\/))/.test(value);
+/** A path on this site, https, or plain http on this machine (development). Read as a browser reads it, so `/\\host` is another host. */
+function webAddress(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  if (value.startsWith("/")) return new URL(value, "https://this.invalid").host === "this.invalid";
+  if (!URL.canParse(value)) return false;
+  const { protocol, hostname } = new URL(value);
+  return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname));
+}
 
 // The contract names the fields of a job but not the words for its states, so the obvious synonyms are read too.
 const STATUS: Record<string, JobStatus> = { queued: "queued", pending: "queued", running: "running", done: "done", completed: "done", succeeded: "done", failed: "failed", canceled: "canceled", cancelled: "canceled" };
@@ -219,7 +228,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
 
   return {
     signup: (input) => nothing(request("POST", "/api/auth/signup", input, open)),
-    verify: (token) => nothing(request("POST", "/api/auth/verify", { token }, open)),
+    verify: (token, password) => nothing(request("POST", "/api/auth/verify", { token, password }, open)),
     signin: (email, password, turnstile) => nothing(request("POST", "/api/auth/signin", { email, password, ...(turnstile ? { turnstile } : {}) }, open)),
     signout: () => nothing(request("POST", "/api/auth/signout", undefined, open)),
     forgot: (email, turnstile) => nothing(request("POST", "/api/auth/forgot", { email, turnstile }, open)),
@@ -244,7 +253,10 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     async refreshUpload(uploadId) {
       return (await request("GET", `/api/uploads/${id(uploadId)}`)) as unknown as UploadPlan;
     },
-    completeUpload: (uploadId, parts) => nothing(request("POST", `/api/uploads/${id(uploadId)}/complete`, { parts })),
+    async completeUpload(uploadId, parts) {
+      const body = await request("POST", `/api/uploads/${id(uploadId)}/complete`, { parts });
+      return { key: String(body.key ?? "") };
+    },
     abortUpload: (uploadId) => nothing(request("DELETE", `/api/uploads/${id(uploadId)}`)),
     async estimate(job) {
       const body = await request("POST", "/api/jobs/estimate", job);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button } from "../ui";
 import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -16,7 +16,8 @@ export function Forgot() {
   // Signed in, this is "Change password" from the account page.
   const { state } = useSession();
   const back = state.kind === "in" ? <Link to={paths.account}>Back to your account</Link> : <Link to={paths.signin}>Back to sign in</Link>;
-  const email = typed ?? (state.kind === "in" ? state.user.email : "");
+  const passed = (useLocation().state as { email?: string } | null)?.email;
+  const email = typed ?? passed ?? (state.kind === "in" ? state.user.email : "");
   const form = useSubmit(async () => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw formProblem("Enter your email address, like name@example.com.");
     if (!turnstile) throw formProblem("Wait for the bot check to finish, then try again.");

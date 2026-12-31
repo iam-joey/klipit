@@ -1,6 +1,7 @@
 // A video goes from the browser straight to R2 in parts (docs/integrations/r2-browser-upload.md): the API gives a presigned link for each part,
 // the page sends them a few at a time, and `complete` joins them. It survives a lost connection (parts are retried, offline is waited out) and a
-// reload (what is done is kept in localStorage and picked up when the same file is chosen again).
+// reload (what is done is kept in localStorage and picked up when the same file is chosen again). What is kept names no file, no account and no
+// link: the upload's id and the parts' ETags, under a hash.
 
 import { addSample, type Sample } from "../lib/format";
 import { CloudError, type CloudApi, type UploadPlan } from "./cloudApi";
@@ -83,6 +84,7 @@ export interface UploadDeps {
   retryDelayMs?: number;
 }
 
+/** An upload under way. A resumed one has no `key` and no links until the API is asked for them. */
 interface Saved extends UploadPlan {
   done: Record<string, string>;
 }
@@ -92,22 +94,47 @@ class Gone extends Error {}
 
 const AT_ONCE = 3;
 const TRIES = 7;
+const PREFIX = "clipkit.upload.";
 
-const storageKey = (userId: string, file: File) => `clipkit.upload.${userId}.${file.size}.${file.lastModified}.${file.name}`;
+/** Counts sign-outs: an upload begun before one keeps nothing more. */
+let forgotten = 0;
 
-function read(deps: UploadDeps, file: File): Saved | null {
+/** Removes what was kept of every upload, when the person signs out or deletes the account. */
+export function forgetUploads(storage?: Pick<Storage, "length" | "key" | "removeItem">): void {
+  forgotten++;
   try {
-    const saved = JSON.parse((deps.storage ?? localStorage).getItem(storageKey(deps.userId, file)) ?? "null") as Saved | null;
-    return saved?.uploadId && saved.parts?.length ? saved : null;
+    const kept = storage ?? localStorage;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const key = kept.key(i);
+      if (key?.startsWith(PREFIX)) kept.removeItem(key);
+    }
+  } catch {
+    /* a browser that keeps nothing has nothing to forget */
+  }
+}
+
+/** Where one account's upload of one file is kept: a hash, so that neither can be read from it. */
+async function storageKey(userId: string, file: File): Promise<string> {
+  const name = new TextEncoder().encode([userId, file.size, file.lastModified, file.name].join("\n"));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", name));
+  return PREFIX + Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+type Kept = Pick<Saved, "uploadId" | "partSize" | "done">;
+
+function read(deps: UploadDeps, key: string): Saved | null {
+  try {
+    const kept = JSON.parse((deps.storage ?? localStorage).getItem(key) ?? "null") as Kept | null;
+    return kept?.uploadId && kept.partSize > 0 && kept.done ? { uploadId: kept.uploadId, partSize: kept.partSize, done: kept.done, key: "", parts: [] } : null;
   } catch {
     return null;
   }
 }
-function write(deps: UploadDeps, file: File, saved: Saved | null) {
+function write(deps: UploadDeps, key: string, saved: Saved | null, since = forgotten) {
   try {
     const storage = deps.storage ?? localStorage;
-    if (saved) storage.setItem(storageKey(deps.userId, file), JSON.stringify(saved));
-    else storage.removeItem(storageKey(deps.userId, file));
+    if (!saved) storage.removeItem(key);
+    else if (since === forgotten) storage.setItem(key, JSON.stringify({ uploadId: saved.uploadId, partSize: saved.partSize, done: saved.done } satisfies Kept));
   } catch {
     /* a browser that keeps nothing only loses resume after a reload */
   }
@@ -125,8 +152,9 @@ export function expired(url: string, now: number): boolean {
 
 /** Forgets a file's half-done upload, here and on the server (Cancel). */
 export async function discardUpload(file: File, deps: UploadDeps): Promise<void> {
-  const saved = read(deps, file);
-  write(deps, file, null);
+  const key = await storageKey(deps.userId, file);
+  const saved = read(deps, key);
+  write(deps, key, null);
   if (saved) await deps.api.abortUpload(saved.uploadId).catch(() => {});
 }
 
@@ -155,23 +183,29 @@ export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStat
   if (wrong) throw wrong;
   const base = deps.retryDelayMs ?? 1000;
 
+  const since = forgotten;
+  const kept = await storageKey(deps.userId, file);
+
   for (let attempt = 0; ; attempt++) {
-    let saved = read(deps, file);
+    let saved = read(deps, kept);
     const resumed = saved !== null;
     if (!saved) {
       onStatus({ phase: "preparing", sent: 0, total: file.size, secondsLeft: null });
       saved = { ...(await deps.api.createUpload({ name: file.name, size: file.size, type: videoType(file)! })), done: {} };
+      // Cancel was pressed while the answer was on its way: nothing is kept of it, so the server is told now.
+      if (signal.aborted) await deps.api.abortUpload(saved.uploadId).catch(() => {});
       signal.throwIfAborted();
-      write(deps, file, saved);
+      write(deps, kept, saved, since);
     }
+    const upload = saved;
     try {
-      await send(file, saved, deps, signal, onStatus, base);
-      write(deps, file, null);
-      return { uploadId: saved.uploadId, key: saved.key };
+      await send(file, upload, deps, signal, onStatus, base, () => write(deps, kept, upload, since));
+      write(deps, kept, null);
+      return { uploadId: upload.uploadId, key: upload.key };
     } catch (thrown) {
       const gone = thrown instanceof Gone || (thrown instanceof CloudError && thrown.status === 404);
       // What arrived was refused (not a video, not the size announced): the server has thrown it away.
-      if (thrown instanceof CloudError && thrown.status === 400) write(deps, file, null);
+      if (thrown instanceof CloudError && thrown.status === 400) write(deps, kept, null);
       if (!gone) throw thrown;
       await discardUpload(file, deps);
       if (attempt > 0 || !resumed) throw new CloudError(0, "upload_failed", "The upload was refused.", "Try again in a minute.");
@@ -180,10 +214,10 @@ export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStat
 }
 
 /** Every part that is left, a few at a time, then `complete`. */
-async function send(file: File, saved: Saved, deps: UploadDeps, outer: AbortSignal, onStatus: (status: UploadStatus) => void, base: number) {
+async function send(file: File, saved: Saved, deps: UploadDeps, outer: AbortSignal, onStatus: (status: UploadStatus) => void, base: number, keep: () => void) {
   const now = deps.now ?? Date.now;
   const sizeOf = (n: number) => Math.min(saved.partSize, file.size - (n - 1) * saved.partSize);
-  let done = saved.parts.reduce((sum, part) => sum + (saved.done[part.n] ? sizeOf(part.n) : 0), 0);
+  let done = Object.keys(saved.done).reduce((sum, n) => sum + sizeOf(Number(n)), 0);
   const inFlight = new Map<number, number>();
   let samples: Sample[] = [];
   let waiting = 0;
@@ -239,10 +273,22 @@ async function send(file: File, saved: Saved, deps: UploadDeps, outer: AbortSign
     (renewing ??= deps.api
       .refreshUpload(saved.uploadId)
       .then((plan) => {
+        saved.key = plan.key;
         saved.parts = plan.parts;
-        write(deps, file, saved);
       })
       .finally(() => (renewing = null)));
+
+  // A resumed upload: its links are asked for, never kept.
+  if (saved.parts.length === 0) {
+    try {
+      await patiently(renew);
+    } catch (thrown) {
+      // Already put together, and the answer never arrived: asking again gives the same one.
+      if (!(thrown instanceof CloudError && thrown.status === 409)) throw thrown;
+      saved.key = (await patiently(() => deps.api.completeUpload(saved.uploadId, []))).key;
+      return;
+    }
+  }
 
   const left = saved.parts.filter((part) => !saved.done[part.n]).map((part) => part.n);
   report();
@@ -268,7 +314,7 @@ async function send(file: File, saved: Saved, deps: UploadDeps, outer: AbortSign
       inFlight.delete(n);
       done += sizeOf(n);
       saved.done[n] = etag;
-      write(deps, file, saved);
+      keep();
       report();
     }
   };

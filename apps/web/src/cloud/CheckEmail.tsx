@@ -8,10 +8,14 @@ export function CheckEmail() {
   return (
     <AuthCard title="Check your email" foot={<Link to={paths.signin}>Back to sign in</Link>}>
       <p>
-        We sent a link to {email ? <strong>{email}</strong> : "your email address"}. Press it, then sign in.
+        We sent a link to {email ? <strong>{email}</strong> : "your email address"}. Press it and type your password to confirm the address.
       </p>
       <p className="muted small">
-        Nothing after a few minutes? Look in the spam folder. Signing in before the address is confirmed sends a new link.
+        Nothing after a few minutes? Look in the spam folder, or{" "}
+        <Link to={paths.forgot} state={{ email }}>
+          get a new link
+        </Link>
+        : choosing a password with it confirms your address too.
       </p>
     </AuthCard>
   );

@@ -98,7 +98,7 @@ export function createMockCloud(options: MockOptions = {}) {
   const sendMail = (to: string, kind: MockMail["kind"]) => {
     const token = nextId("t");
     tokens.set(token, { email: to, kind });
-    mail.push({ to, kind, token, path: `/${kind}?token=${token}` });
+    mail.push({ to, kind, token, path: `/${kind}#token=${token}` });
   };
 
   const userOf = (session: string | null) => {
@@ -186,18 +186,17 @@ export function createMockCloud(options: MockOptions = {}) {
       if (String(password ?? "").length < 10) return fail(400, "bad_input", "Use a password of at least 10 characters.", "");
       if (invite !== MOCK_INVITE) return fail(403, "invite_required", "That invite code is not right.", "");
       if (!turnstile) return fail(400, "turnstile_failed", "The check that you are a person did not pass.", "Try it again.");
-      // The same answer for an address that has an account, and no session yet.
-      if (!users.has(email)) {
-        addUser(email, password, false);
-        sendMail(email, "verify");
-      }
+      // The same answer for an address that has an account, and no session yet. An unconfirmed one gets one more link.
+      const known = users.get(email) ?? addUser(email, password, false);
+      if (!known.verified) sendMail(email, "verify");
       return ok({ ok: true });
     }
     if (route === "POST /api/auth/verify") {
       const known = tokens.get(String(data.token));
       const user = known?.kind === "verify" ? users.get(known.email) : undefined;
       if (!user) return fail(400, "bad_token", "That link is old or already used.", "Ask for a new one.");
-      tokens.delete(String(data.token));
+      if (!data.password) return fail(400, "password_needed", "Type the password you chose when you signed up.", "");
+      if (data.password !== user.password) return fail(403, "bad_input", "That is not the password chosen at sign-up.", 'Try again, or set a new one with "Forgot your password".');
       user.verified = true;
       return ok();
     }
@@ -206,12 +205,12 @@ export function createMockCloud(options: MockOptions = {}) {
       const failed = failures.get(email) ?? 0;
       if (failed >= 3 && !turnstile) return fail(400, "turnstile_failed", "The check that you are a person did not pass.", "Try it again.");
       const user = users.get(email);
-      if (!user || user.password !== password) {
+      // An unconfirmed account answers like a wrong password.
+      if (!user || !user.verified || user.password !== password) {
         failures.set(email, failed + 1);
-        return fail(401, "not_signed_in", "The email or the password is not right.", "");
+        return fail(401, "not_signed_in", "The email or the password is not right.", "If you have just signed up, open the link we emailed you first.");
       }
       failures.delete(email);
-      if (!user.verified) return fail(403, "not_verified", "Your email address is not confirmed yet.", "Open the link we emailed you.");
       const id = nextId("s");
       sessions.set(id, email);
       return ok(who(user), id);
@@ -264,17 +263,19 @@ export function createMockCloud(options: MockOptions = {}) {
     if (uploadRoute) {
       const upload = uploads.get(decodeURIComponent(uploadRoute[1]));
       if (!upload || upload.userId !== user.id) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
-      if (method === "GET" && !uploadRoute[2]) return ok(plan(upload));
+      if (method === "GET" && !uploadRoute[2]) return upload.completed ? fail(409, "bad_input", "That upload is already finished.", "") : ok(plan(upload));
       if (method === "DELETE" && !uploadRoute[2]) {
         uploads.delete(upload.id);
         return ok();
       }
       if (method === "POST" && uploadRoute[2]) {
+        const finished = () => ok({ uploadId: upload.id, key: upload.key, size: upload.size });
+        if (upload.completed) return finished();
         const sent = (data as unknown as { parts: { n: number; etag: string }[] }).parts ?? [];
         const all = sent.every((p) => upload.parts.get(p.n)?.etag === p.etag) && [...upload.parts.values()].reduce((sum, p) => sum + p.size, 0) === upload.size && sent.length === upload.parts.size;
         if (!all) return fail(400, "upload_incomplete", "The upload is not complete.", "Upload the file again.");
         upload.completed = true;
-        return ok();
+        return finished();
       }
     }
     if (route === "POST /api/jobs/estimate" || route === "POST /api/jobs") {

@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { API, emailLink, expect, newAccount, newEmail, PASSWORD, INVITE, shot, signIn, test, WEB } from "./fixtures.ts";
+import { API, confirm, emailLink, expect, newAccount, newEmail, PASSWORD, INVITE, shot, signIn, test, WEB } from "./fixtures.ts";
 
 test("sign up, verify, paste a link, see the price, wait, preview and download", async ({ page }) => {
   const email = newEmail();
@@ -16,9 +16,11 @@ test("sign up, verify, paste a link, see the price, wait, preview and download",
   await shot(page, "check-email");
 
   await page.goto(`${WEB}${await emailLink(page, email, "verify")}`);
-  await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Confirm your email" })).toBeVisible();
   // The one-time token is gone from the address at once.
   await expect(page).toHaveURL(`${WEB}/verify`);
+  await confirm(page);
+  await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await signIn(page, email);

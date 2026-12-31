@@ -1,41 +1,43 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { CloudError } from "../bridge/cloudApi";
 import type { Problem } from "../bridge/types";
 import { toProblem } from "../lib/problem";
-import { Button, Spinner } from "../ui";
+import { Button } from "../ui";
 import { track } from "./analytics";
-import { AuthCard, FormError, formProblem } from "./form";
+import { AuthCard, Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useLinkToken } from "./useLinkToken";
 
-/** The page an email's verification link opens. */
+/**
+ * The page an email's verification link opens. The password chosen at sign-up is asked for again, so that opening the link (a mail scanner,
+ * or someone else's sign-up with this address) confirms nothing by itself.
+ */
 export function Verify() {
   const { api } = useServices();
   const navigate = useNavigate();
   const token = useLinkToken(paths.verify);
+  const [password, setPassword] = useState("");
   const [done, setDone] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const sent = useRef(false);
-
-  useEffect(() => {
-    if (sent.current) return;
-    sent.current = true;
-    if (!token) return setProblem(formProblem("This link is not complete. Open the one in your email again."));
-    api.verify(token).then(
-      () => {
-        track("verified");
-        setDone(true);
-      },
-      (thrown) => setProblem(toProblem(thrown)),
-    );
-  }, [api, token]);
+  const [dead, setDead] = useState<Problem | null>(token ? null : formProblem("This link is not complete. Open the one in your email again."));
+  const form = useSubmit(async () => {
+    if (!password) throw formProblem("Type the password you chose when you signed up.");
+    try {
+      await api.verify(token!, password);
+    } catch (thrown) {
+      if (thrown instanceof CloudError && thrown.code === "bad_token") return setDead(toProblem(thrown));
+      throw thrown;
+    }
+    track("verified");
+    setDone(true);
+  });
 
   return (
-    <AuthCard title={done ? "Email verified" : problem ? "That did not work" : "Verifying your email"}>
-      {problem ? (
+    <AuthCard title={done ? "Email verified" : dead ? "That did not work" : "Confirm your email"}>
+      {dead ? (
         <>
-          <FormError problem={problem} />
+          <FormError problem={dead} />
           <Link to={paths.signin}>Go to sign in</Link>
         </>
       ) : done ? (
@@ -46,7 +48,16 @@ export function Verify() {
           </Button>
         </>
       ) : (
-        <Spinner />
+        <form className="stack" onSubmit={form.submit} noValidate>
+          <FormError problem={form.problem} />
+          <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" help="The one you chose when you signed up." autoFocus />
+          <Button variant="primary" large type="submit" busy={form.busy}>
+            Confirm
+          </Button>
+          <p className="small">
+            <Link to={paths.forgot}>I do not remember it</Link>
+          </p>
+        </form>
       )}
     </AuthCard>
   );
