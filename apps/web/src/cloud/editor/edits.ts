@@ -22,6 +22,16 @@ export interface EditMedia {
   words?: { s: number; e: number; text: string }[];
 }
 
+/** What the AI suggests for an instruction: not a change until it is sent as one. */
+export interface AiSuggestion {
+  patch: Patch;
+  summary: string;
+  /** The version it was made on: it is applied on that one only. */
+  rev: number;
+  /** The job that made it, to discard it by; null when none was needed. */
+  jobId: string | null;
+}
+
 export interface EditsApi {
   /** `POST /api/edits {jobId, clip}`: the clip's document, made the first time it is asked for. */
   open(jobId: string, clip: number): Promise<Edit>;
@@ -39,8 +49,10 @@ export interface EditsApi {
   render(id: string, rev: number): Promise<{ jobId: string; credits: number }>;
   media(edit: Edit): Promise<EditMedia>;
   /**
-   * Asks the AI for a change: a patch, sent like any other, and what it does in words. The editor shows its box only where this is there. Only the
-   * stand-in has it: the real one runs as a job (docs/phase2-editing.md, "AI edit") and is still being built.
+   * `POST /api/edits/:id/ai`, then `GET .../ai/:jobId` until the job has answered. The suggestion is applied with `patch`, to the letter, on its `rev`.
+   * `stop` gives up and stops the job. There only where the server does it (`AI_EDIT_ENABLED`): the editor shows its box only then.
    */
-  aiEdit?(docId: string, instruction: string): Promise<{ patch: Patch; summary: string }>;
+  aiEdit?(docId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion>;
+  /** `DELETE /api/edits/:id/ai/:jobId`: the suggestion is not wanted. */
+  discardAi?(docId: string, jobId: string): Promise<void>;
 }

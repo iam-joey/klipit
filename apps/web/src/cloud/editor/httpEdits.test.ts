@@ -91,13 +91,13 @@ describe("the adapter's AI edit", () => {
 
   it("waits for the job and gives its patch", async () => {
     const { edits, asked } = await open(ok(WITH_AI), ok({ jobId: "j1", credits: 15, rev: 0 }), ok({ status: "working" }), ok({ status: "ready", patch, summary: "Wrote a new title." }));
-    expect(await edits.aiEdit!("e1", "a new title")).toEqual({ patch, summary: "Wrote a new title." });
+    expect(await edits.aiEdit!("e1", "a new title")).toEqual({ patch, summary: "Wrote a new title.", rev: EDIT.rev, jobId: "j1" });
     expect(asked).toEqual(["POST /api/edits/e1/ai", "GET /api/edits/e1/ai/j1", "GET /api/edits/e1/ai/j1"]);
   });
 
   it("takes an answer at once when no model was needed", async () => {
     const { edits, asked } = await open(ok(WITH_AI), ok({ patch, summary: "Removed 2 filler words.", credits: 0, rev: 0 }));
-    expect(await edits.aiEdit!("e1", "remove the ums")).toEqual({ patch, summary: "Removed 2 filler words." });
+    expect(await edits.aiEdit!("e1", "remove the ums")).toEqual({ patch, summary: "Removed 2 filler words.", rev: 0, jobId: null });
     expect(asked).toEqual(["POST /api/edits/e1/ai"]);
   });
 
@@ -106,6 +106,17 @@ describe("the adapter's AI edit", () => {
     await expect(nothing.edits.aiEdit!("e1", "remove the ums")).rejects.toMatchObject({ code: "ai_unsure", message: "There were no filler words or pauses to remove." });
     const failed = await open(ok(WITH_AI), ok({ jobId: "j1" }), ok({ status: "failed", error: { code: "bad_reply", message: "The AI could not make that change.", fix: "Try again." } }));
     await expect(failed.edits.aiEdit!("e1", "do it")).rejects.toMatchObject({ code: "bad_reply", fix: "Try again." });
+  });
+
+  it("stops the job when told to, and discards a suggestion", async () => {
+    const { edits, asked } = await open(ok(WITH_AI), ok({ jobId: "j1" }), ok({ ok: true }));
+    const stop = new AbortController();
+    const asking = edits.aiEdit!("e1", "do it", stop.signal);
+    stop.abort();
+    await expect(asking).rejects.toMatchObject({ code: "stopped" });
+    expect(asked).toEqual(["POST /api/edits/e1/ai", "DELETE /api/edits/e1/ai/j1"]);
+    await edits.discardAi!("e1", "j2");
+    expect(asked.at(-1)).toBe("DELETE /api/edits/e1/ai/j2");
   });
 
   it("gives up after a while and stops the job", async () => {

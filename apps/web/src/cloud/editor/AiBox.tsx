@@ -1,67 +1,79 @@
-// "Tell the AI what to change": one instruction, the change it makes in words, and Undo. The change is a patch like any other, so it is checked, shown in
-// the preview and taken back the same way.
+// "Ask for a change": one instruction, "Working…" while it is made, then what it would do (shown in the preview) with Apply and Discard, and Undo once
+// it is applied.
 
-import type { Patch } from "@editdoc/index.ts";
 import { useState, type FormEvent } from "react";
-import { CloudError } from "../../bridge/cloudApi";
-import { Button, Card } from "../../ui";
+import { Button, Card, Spinner } from "../../ui";
+import type { AiState } from "./useAi";
 
-type Answer = { patch: Patch; summary: string };
-
-export function AiBox({ rev, ask, settled, onApply, onUndo }: { rev: number; ask: (instruction: string) => Promise<Answer>; /** The rev once everything on its way is saved. */ settled: () => Promise<number>; onApply: (label: string, patch: Patch) => void; onUndo: () => void }) {
+export function AiBox({ state, rev, onAsk, onStop, onApply, onDiscard, onUndo }: { state: AiState; rev: number; onAsk: (instruction: string) => void; onStop: () => void; onApply: () => void; onDiscard: () => void; onUndo: () => void }) {
   const [instruction, setInstruction] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [fault, setFault] = useState<string | null>(null);
-  /** What the last answer does, and the rev it was made on: applied, the clip is one further. */
-  const [made, setMade] = useState<{ summary: string; on: number } | null>(null);
+  const reviewing = state.at === "suggested" || state.at === "applying";
+  const free = !reviewing && state.at !== "working";
 
-  async function apply(event: FormEvent) {
+  function ask(event: FormEvent) {
     event.preventDefault();
-    const said = instruction.trim();
-    if (!said || busy) return;
-    setBusy(true);
-    setFault(null);
-    setMade(null);
-    try {
-      const on = await settled();
-      const { patch, summary } = await ask(said);
-      // A patch replaces whole lists (the order of the parts), so one made on an older version is not put over a newer one.
-      if ((await settled()) !== on) return setFault("The clip changed while the AI was working. Press Apply again.");
-      onApply(`AI: ${said}`.slice(0, 80), patch);
-      setMade({ summary, on });
-      setInstruction("");
-    } catch (error) {
-      setFault(error instanceof CloudError ? [error.message, error.fix].filter(Boolean).join(" ") : "That did not work. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    if (free && instruction.trim()) onAsk(instruction.trim());
   }
 
   return (
     <Card>
-      <form className="stack" onSubmit={(event) => void apply(event)}>
+      <form className="stack" onSubmit={ask}>
         <h2>Ask for a change</h2>
         <textarea
           className="field"
           rows={2}
           aria-label="What should the AI change?"
-          placeholder="For example: remove the last part"
+          placeholder="For example: remove the ums"
           maxLength={500}
+          readOnly={!free}
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) void apply(event);
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) ask(event);
           }}
         />
-        <div className="row">
-          <Button type="submit" variant="primary" busy={busy} disabled={!instruction.trim()}>
-            Apply
-          </Button>
-        </div>
-        {fault ? <p role="alert">{fault}</p> : null}
-        {made && rev === made.on + 1 ? (
+        {free ? (
+          <div className="row">
+            <Button type="submit" variant="primary" disabled={!instruction.trim()}>
+              Ask
+            </Button>
+          </div>
+        ) : null}
+        {state.at === "working" ? (
+          <div className="row spread">
+            <span className="row" role="status">
+              <Spinner /> Working…
+            </span>
+            <Button type="button" onClick={onStop}>
+              Stop
+            </Button>
+          </div>
+        ) : null}
+        {state.at === "suggested" || state.at === "applying" ? (
+          <div className="notice stack" role="status">
+            <span>Suggestion: {state.suggestion.summary}</span>
+            <div className="row">
+              <Button
+                type="button"
+                variant="primary"
+                busy={state.at === "applying"}
+                onClick={() => {
+                  setInstruction("");
+                  onApply();
+                }}
+              >
+                Apply
+              </Button>
+              <Button type="button" disabled={state.at === "applying"} onClick={onDiscard}>
+                Discard
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {state.at === "idle" && state.fault ? <p role="alert">{state.fault}</p> : null}
+        {state.at === "applied" && rev === state.on + 1 ? (
           <div className="notice row spread" role="status">
-            <span>{made.summary}</span>
+            <span>Applied: {state.summary}</span>
             <Button type="button" onClick={onUndo}>
               Undo this
             </Button>

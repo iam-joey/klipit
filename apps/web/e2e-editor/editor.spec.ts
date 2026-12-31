@@ -129,9 +129,19 @@ test("open a finished clip, cut it, fix a word, undo, and export", async ({ page
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();
 
-  // The AI box (the stand-in's).
+  // The AI box (the stand-in's): working, a suggestion shown and discarded, then asked again, applied and undone.
   await page.getByLabel("What should the AI change?").fill("remove the last part");
   await page.keyboard.press("Enter");
+  await expect(page.getByText("Working…")).toBeVisible();
+  await expect(page.getByText("Suggestion: Removed the last part.")).toBeVisible();
+  await expect(parts).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Export video" })).toBeDisabled();
+  await page.screenshot({ path: `test-results/editor-media/${browserName}-suggestion.png` });
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(parts).toHaveCount(2);
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("Applied: Removed the last part.")).toBeVisible();
   await expect(parts).toHaveCount(1);
   await page.getByRole("button", { name: "Undo this" }).click();
   await expect(parts).toHaveCount(2);

@@ -3,7 +3,7 @@
 
 import type { Patch } from "@editdoc/index.ts";
 import { CloudError, webAddress, type ApiRequest } from "../../bridge/cloudApi";
-import type { Edit, EditMedia, EditsApi } from "./edits";
+import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
 
 type Body = Record<string, unknown>;
 const isBody = (value: unknown): value is Body => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,18 +16,15 @@ const unknownAnswer = () => new CloudError(502, "server_error", "Clipkit answere
 const AI_EVERY_MS = 2000;
 const AI_LOOKS = 150;
 
-export interface AiAnswer {
-  patch: Patch;
-  summary: string;
-}
-
 /** A suggestion as the server says it. One that changes nothing is the AI saying why, and is shown as such. */
-function readSuggestion(body: Body): AiAnswer {
-  const { patch, summary } = body;
+function readSuggestion(body: Body, asked: number, jobId: string | null): AiSuggestion {
+  const { patch, summary, rev } = body;
   if (!isBody(patch) || typeof summary !== "string") throw unknownAnswer();
   if (!Object.keys(patch).length) throw new CloudError(422, "ai_unsure", summary || "Nothing was changed.", null);
-  return { patch: patch as Patch, summary };
+  return { patch: patch as Patch, summary, rev: num(rev) ? rev : asked, jobId };
 }
+
+const stopped = () => new CloudError(499, "stopped", "Stopped.", null);
 
 function readEdit(body: Body): Edit {
   const { id: edit, jobId, clip, rev, doc } = body;
@@ -51,7 +48,7 @@ function explained(error: unknown): unknown {
 export function createHttpEdits(
   request: ApiRequest,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
-): EditsApi & { aiEdit?(docId: string, instruction: string): Promise<AiAnswer> } {
+): EditsApi {
   const call = (method: string, path: string, body?: unknown) =>
     request(method, path, body).catch((error) => {
       throw explained(error);
@@ -59,28 +56,36 @@ export function createHttpEdits(
   // The rev each edit was last answered with: what this page shows, and so what "start over" is said about.
   const seen = new Map<string, number>();
   const one = (editId: string) => `/api/edits/${id(editId)}`;
+  const discardAi = async (editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/ai/${id(jobId)}`));
   /** Asks the server, and waits for the job that answers. */
-  async function aiEdit(editId: string, instruction: string): Promise<AiAnswer> {
-    const started = await call("POST", `${one(editId)}/ai`, { instruction, rev: seen.get(editId) });
+  async function aiEdit(editId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion> {
+    const rev = seen.get(editId)!;
+    const started = await call("POST", `${one(editId)}/ai`, { instruction, rev });
     // What needs no model is answered at once.
-    if (started.patch !== undefined) return readSuggestion(started);
-    if (typeof started.jobId !== "string" || !started.jobId) throw unknownAnswer();
-    const job = `${one(editId)}/ai/${id(started.jobId)}`;
+    if (started.patch !== undefined) return readSuggestion(started, rev, null);
+    const { jobId } = started;
+    if (typeof jobId !== "string" || !jobId) throw unknownAnswer();
+    // Stop is heard at once, not at the next look: the job is stopped before anything else is asked for.
+    const aborted = new Promise<void>((done) => stop?.addEventListener("abort", () => done(), { once: true }));
     for (let look = 0; look < AI_LOOKS; look++) {
-      await wait(AI_EVERY_MS);
-      const body = await call("GET", job);
-      if (body.status === "ready") return readSuggestion(body);
+      if (!stop?.aborted) await Promise.race([wait(AI_EVERY_MS), aborted]);
+      // Stopped, or given up below: the job is stopped, so that it costs no more and the next request is not refused.
+      if (stop?.aborted) {
+        await discardAi(editId, jobId);
+        throw stopped();
+      }
+      const body = await call("GET", `${one(editId)}/ai/${id(jobId)}`);
+      if (body.status === "ready") return readSuggestion(body, rev, jobId);
       if (body.status === "working") continue;
       const error = isBody(body.error) ? body.error : {};
       if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
       throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
     }
-    // Given up: the job is stopped, so that it costs no more and the next request is not refused.
-    await call("DELETE", job);
+    await discardAi(editId, jobId);
     throw new CloudError(504, "took_too_long", "The AI took too long.", "Try again in a few minutes.");
   }
 
-  const api: EditsApi & { aiEdit?: typeof aiEdit } = {
+  const api: EditsApi = {
     open: (jobId, clip) => edit("POST", "/api/edits", { jobId, clip }),
     get: (editId) => edit("GET", one(editId)),
     patch: (editId, rev, patch, label) => edit("PATCH", one(editId), { rev, patch, label }),
@@ -99,8 +104,11 @@ export function createHttpEdits(
     const raw = await call(method, path, body);
     const answer = readEdit(raw);
     seen.set(answer.id, answer.rev);
-    if (raw.ai === true) api.aiEdit = aiEdit;
-    else delete api.aiEdit;
+    if (raw.ai === true) Object.assign(api, { aiEdit, discardAi });
+    else {
+      delete api.aiEdit;
+      delete api.discardAi;
+    }
     return answer;
   };
   return api;

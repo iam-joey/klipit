@@ -33,6 +33,11 @@
   width: min(100%, calc((100vh - 220px) * 0.5625));
 }
 
+/* Seen, not to be changed: a suggestion is being looked at. */
+.editor .card[inert] {
+  opacity: 0.6;
+}
+
 .editor h2 {
   margin: 0;
   font-size: 15px;
