@@ -68,13 +68,15 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is one of
   - `{ type: "youtube", url }`: asked before a link is priced. `url` is always `https://www.youtube.com/watch?v=<id>`.
   - `{ type: "upload", key }`: asked when an upload is completed. `key` is `u/<userId>/uploads/<uploadId>/<name>`; the
-    engine refuses any other shape, and reads the file as it does in `fetch` (security E1, U4).
+    engine refuses any other shape, and reads the file as it does in `fetch` (security E1, U4). The request names no
+    user, so the Worker only ever sends the key of the signed-in person's own finished upload.
   - `200` `{ durationSeconds, title, width, height }`. `durationSeconds` is above 0; the rest may be left out (the title
-    of an upload is not used).
+    of an upload is not used). A video over 4 hours is answered with its length too: the Worker refuses it.
   - `422` `{ code }` when the video cannot be had. Link: `blocked`, `private`, `subscribers_only`, `age_restricted`,
     `geo_blocked`, `live_stream` (never a length of 0), `not_found`, `not_a_video`. Upload: `bad_file`, `not_a_video`,
-    for which the Worker throws the file away, so send them only when the file itself cannot be used.
-  - Anything else, or no answer in 25 s, is `service_down` to the person: nothing is held and no job is made.
+    `no_speech`, for which the Worker throws the file away, so send them only when the file itself cannot be used.
+  - `503` `{ code: "service_down" }` when the engine could not look (it gives up after 22 s). That, anything else, or no
+    answer in 25 s is 503 `service_down` with `retry-after: 60` to the person: nothing is held and no job is made.
   - It reads what is known of the video and downloads nothing of a link. The rules for `yt-dlp` (no cookies, the URL
     after `--`) and for the token are those of `fetch` and `start_job`. `fetch` still enforces `maxSeconds`.
   - The Worker keeps the answer for a link for an hour by video id, and for an upload with the upload (D1). An upload the
@@ -115,7 +117,7 @@ Uploads:
 - `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` (R2 multipart, presigned, links last 1 hour)
 - `GET /api/uploads/:id` → the same shape with fresh links, to resume an unfinished upload
 - `POST /api/uploads/:id/complete {parts:[{n,etag}]}` → `{uploadId,key,size}` · `DELETE /api/uploads/:id`. Completing also
-  probes the file, so it can take 25 s; 400 `bad_file` or `not_a_video` when the engine cannot read it.
+  probes the file, so it can take 25 s; 400 `bad_file`, `not_a_video` or `no_speech` when the engine cannot use it.
 
 Jobs and credits:
 - `source` is `{type:"youtube",url}` or `{type:"upload",key}`; `options` is

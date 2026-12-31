@@ -51,7 +51,8 @@ For the website:
 - How long a video is, a link or an upload, is asked of the engine; what a client says is ignored. So `estimate` and a new
   job can answer 422 with why the video cannot be had (`private`, `not_found`, ...), 503 `service_down`, or 429 after 30
   new videos an hour (100 a day). A balance too small is 402 `out_of_credits` with `needed` and `balance`, before anything
-  is started. Completing an upload asks too, and answers 400 `bad_file` for a file the engine cannot read.
+  is started. Completing an upload asks too, and answers 400 (`bad_file`, `not_a_video`, `no_speech`) for a file the engine
+  cannot use.
 - Upload links last one hour. A clip also has `thumbnailUrl`.
 
 For the engine:
