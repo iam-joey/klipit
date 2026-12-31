@@ -83,6 +83,10 @@ if job["jobId"] == "crash":
 if job["jobId"] == "error":
     say({"error": {"code": "private", "message": "That video is private.", "fix": None}})
     sys.exit(1)
+if job["jobId"] == "busy":
+    import subprocess
+    # CPU and memory of something it started, as ffmpeg's are.
+    subprocess.run([sys.executable, "-c", "import time\nheld = b'x' * (100 << 20)\nwhile time.process_time() < 0.6: pass\ntime.sleep(1.5)"])
 if job["jobId"] == "hog":
     data = bytearray(300 * 1024 * 1024)
     for at in range(0, len(data), 4096):

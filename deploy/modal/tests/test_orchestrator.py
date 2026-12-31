@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import common
 import orchestrator
@@ -25,13 +26,15 @@ class Backend:
     def __init__(self, fail=None, clips=3, width=1920, cached=False):
         self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
         self.calls, self.closed, self.payloads, self.asked = [], False, [], []
-        #: What each look at the job's files finds: (bytes, removed), the last one for all after it.
+        #: What each look at the job's files finds: (bytes, removed), or None when the look fails; the last one for all after it.
         self.sweeps, self.swept = [(0, 0)], 0
 
     def trusted(self, step, payload):
         if step == "sweep":
             found = self.sweeps[min(self.swept, len(self.sweeps) - 1)]
             self.swept += 1
+            if found is None:
+                return no("service_down")
             return ok({"bytes": found[0], "removed": found[1]})
         self.asked.append((step, payload.get("mode")))
         if payload.get("mode") == "take":
@@ -79,6 +82,29 @@ def run(backend, send=None, **more):
 
 def told(events):
     return [(e["type"], e.get("step")) for e in events]
+
+
+class Compute(unittest.TestCase):
+    def test_a_machine_costs_what_was_asked_for_or_what_was_used_whichever_is_more(self):
+        asked = 100 * (2 * sizes.USD_PER_CORE_SECOND + 3 * sizes.USD_PER_GIB_SECOND)
+        self.assertAlmostEqual(sizes.compute_cost("render", 100), asked)
+        self.assertAlmostEqual(sizes.compute_cost("render", 100, cpu_seconds=50, memory_mb=100), asked)
+        self.assertAlmostEqual(
+            sizes.compute_cost("render", 100, cpu_seconds=350, memory_mb=4096),
+            350 * sizes.USD_PER_CORE_SECOND + 4 * 100 * sizes.USD_PER_GIB_SECOND,
+        )
+
+    def test_a_jobs_usage_adds_the_compute_of_every_step_from_what_was_measured(self):
+        class Measured(Backend):
+            def run(self, function, step, payload):
+                return {**super().run(function, step, payload), "seconds": 10.0, "cpuSeconds": 100.0, "peakMemoryMb": 4096}
+
+        outcome, events = run(Measured())
+        told_cost = sum(line["costUsd"] for event in events for line in event.get("usage") or [] if line["kind"] == "compute")
+        # fetch, transcript, pick, three renders and finish.
+        functions = ["fetch", "transcript", "pick", "render", "render", "render", "finish"]
+        self.assertEqual(outcome["status"], "done")
+        self.assertAlmostEqual(told_cost, sum(sizes.compute_cost(f, 10, 100, 4096) for f in functions), places=5)
 
 
 class Orchestrator(unittest.TestCase):
@@ -198,6 +224,24 @@ class Orchestrator(unittest.TestCase):
         self.assertEqual((outcome["status"], outcome["step"]), ("failed", "transcript"))
         self.assertNotIn(("pick", "pick"), backend.calls)
         self.assertIn(("storage", 100.0), [(line["kind"], line["units"]) for line in events[-1]["usage"]])
+
+    @mock.patch.object(orchestrator, "SWEEP_PAUSE", 0)
+    def test_a_job_whose_files_cannot_be_looked_at_fails(self):
+        backend = Backend()
+        backend.sweeps = [None]
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "fetch", "service_down"))
+        self.assertNotIn(("transcript", "transcript"), backend.calls)
+        self.assertNotIn(("done", None), told(events))
+        # Tried again before giving up, and once more on the way out.
+        self.assertEqual(backend.swept, 2 * orchestrator.SWEEP_TRIES)
+        self.assertTrue(events[-1]["usage"])
+
+    @mock.patch.object(orchestrator, "SWEEP_PAUSE", 0)
+    def test_one_look_that_fails_is_tried_again(self):
+        backend = Backend()
+        backend.sweeps = [None, (10**6, 0)]
+        self.assertEqual(run(backend)[0]["status"], "done")
 
     def test_what_a_failed_step_paid_for_is_still_told(self):
         backend = Backend({("transcript", "transcript"): no("out_of_memory", oom=True), ("transcript_big", "transcript"): no("crashed")})

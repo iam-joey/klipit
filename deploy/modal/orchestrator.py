@@ -61,6 +61,9 @@ BIG_PICTURE = 1920 * 1080 * 1.5
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
+#: A look at the job's files that cannot be had is tried this many times, a little longer apart (seconds) each time.
+SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
+
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
@@ -124,8 +127,12 @@ def summed(usage: List[dict]) -> List[dict]:
     return list(lines.values())
 
 
-def machine_usage(function: str, seconds: float) -> dict:
-    return {"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(compute_cost(function, seconds), 6)}
+def machine_usage(function: str, result: dict) -> dict:
+    """What one run of a step cost in machine time, from what the runner measured. `units` is its seconds."""
+    seconds, cpu, memory = (number(result.get(name), 0, 1e7) or 0.0 for name in ("seconds", "cpuSeconds", "peakMemoryMb"))
+    cost = min(compute_cost(function, seconds, cpu, memory), MOST_USD)
+    log.info("%s: %.1f s, %.1f CPU-seconds, %.0f MB, $%.5f", function, seconds, cpu, memory, cost)
+    return {"kind": "compute", "provider": "modal", "units": round(seconds, 2), "costUsd": round(cost, 6)}
 
 
 class Job:
@@ -148,7 +155,7 @@ class Job:
                     self.proxy_gb += gb
                     # The price is ours, not the step's.
                     own.append({"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)})
-        own.append(machine_usage(function, result.get("seconds") or 0.0))
+        own.append(machine_usage(function, result))
         return own
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
@@ -188,19 +195,29 @@ class Job:
             log.exception("%s could not be run", step)
             return None
 
-    def sweep(self) -> bool:
+    def sweep(self) -> Optional[bool]:
         """Looks at what the job has in the store: a signed address cannot limit what is put there. False when
-        something was larger than the job can need; it has been removed. A look that could not be had fails nothing."""
-        result = self.trusted("sweep")
-        if not result or not result["ok"]:
+        something was larger than the job can need (it has been removed), None when no look could be had."""
+        for attempt in range(SWEEP_TRIES):
+            time.sleep(SWEEP_PAUSE * attempt)
+            result = self.trusted("sweep")
+            if result and result["ok"]:
+                self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
+                return not result["output"].get("removed")
             log.warning("the job's files could not be looked at")
-            return True
-        self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
-        return not result["output"].get("removed")
+        return None
 
     def swept(self, step: str, usage: list) -> None:
-        if not self.sweep():
-            raise StepFailed(step, {"code": "unexpected", "message": "This job's files grew larger than they can be.", "fix": "Try again."}, usage)
+        """The job goes on only when its files were looked at and are no larger than they can be."""
+        within = self.sweep()
+        if within:
+            return
+        code, message = (
+            ("service_down", "This job's files could not be checked.")
+            if within is None
+            else ("unexpected", "This job's files grew larger than they can be.")
+        )
+        raise StepFailed(step, {"code": code, "message": message, "fix": "Try again."}, usage)
 
     def stored_usage(self) -> list:
         """Told once, when the job ends."""
