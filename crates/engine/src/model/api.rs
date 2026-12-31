@@ -34,7 +34,11 @@ pub struct ApiProvider {
 
 /// The API providers the user has set up. A missing or unreadable file means none.
 pub fn configured() -> Vec<ApiProvider> {
-    paths::read_json(&paths::home().join("providers.json")).unwrap_or_default()
+    let mut list: Vec<ApiProvider> = paths::read_json(&paths::home().join("providers.json")).unwrap_or_default();
+    for provider in list.iter_mut().filter(|provider| privacy::is_openrouter(&provider.id, &provider.base_url)) {
+        privacy::replace_earlier_default(&mut provider.model);
+    }
+    list
 }
 
 impl ApiProvider {
@@ -299,6 +303,21 @@ mod tests {
                 assert_eq!(request.contains("Bearer sk-or-fake"), asked, "{request}");
             }
             std::env::remove_var("CLIPKIT_OPENROUTER_API_KEY");
+        });
+    }
+
+    #[test]
+    fn an_openrouter_saved_with_the_earlier_default_is_read_with_the_one_of_now() {
+        crate::process::with_home("api-earlier-default", || {
+            let entry = |id: &str, url: &str| json!({"id": id, "label": id, "base_url": url, "model": "openai/gpt-4o"});
+            let saved = json!([entry("openrouter", "https://openrouter.ai/api/v1"), entry("other", "https://example.com/v1")]);
+            crate::paths::write_atomic(&crate::paths::home().join("providers.json"), &saved.to_string()).unwrap();
+            let typed = json!({"thinking_models": {"openrouter": "openai/gpt-4o", "other": "openai/gpt-4o"}});
+            crate::paths::write_atomic(&crate::paths::home().join("settings.json"), &typed.to_string()).unwrap();
+            let models: Vec<String> = configured().into_iter().map(|provider| provider.model).collect();
+            assert_eq!(models, ["anthropic/claude-sonnet-5.5", "openai/gpt-4o"]);
+            let typed = crate::settings::load().thinking_models;
+            assert_eq!((typed["openrouter"].as_str(), typed["other"].as_str()), ("anthropic/claude-sonnet-5.5", "openai/gpt-4o"));
         });
     }
 

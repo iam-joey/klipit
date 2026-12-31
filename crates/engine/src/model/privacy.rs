@@ -49,6 +49,20 @@ pub fn is_openrouter(id: &str, base_url: &str) -> bool {
     id == super::openrouter::ID || host == "openrouter.ai" || host.ends_with(".openrouter.ai")
 }
 
+/// What Setup's OpenRouter preset and Docker named before: every endpoint of it is one that is left out.
+const EARLIER_DEFAULT: &str = "openai/gpt-4o";
+
+fn up_to_date(model: &mut String, strict: bool) {
+    if strict && model == EARLIER_DEFAULT {
+        *model = super::openrouter::MODELS[0].id.to_string();
+    }
+}
+
+/// Reads a saved OpenRouter model that cannot be answered as the default of now.
+pub fn replace_earlier_default(model: &mut String) {
+    up_to_date(model, strict());
+}
+
 /// OpenRouter's `provider` rules: the two switches, and whether the providers in [`MAY_KEEP`] are left out.
 fn rules(zdr: bool, deny: bool, leave_out: bool) -> Option<Value> {
     let mut rules = Map::new();
@@ -108,5 +122,18 @@ mod tests {
         assert!(is_openrouter("mine", "https://OpenRouter.ai:443/api/v1"));
         assert!(!is_openrouter("mine", "https://openrouter.ai.example.com/v1"));
         assert!(!is_openrouter("deepseek", "https://api.deepseek.com/v1"));
+    }
+
+    #[test]
+    fn the_earlier_default_is_replaced_only_while_it_cannot_be_answered() {
+        for (saved, strict, read_as) in [
+            ("openai/gpt-4o", true, "anthropic/claude-sonnet-5.5"),
+            ("openai/gpt-4o", false, "openai/gpt-4o"),
+            ("openai/gpt-4o-mini", true, "openai/gpt-4o-mini"),
+        ] {
+            let mut model = saved.to_string();
+            up_to_date(&mut model, strict);
+            assert_eq!(model, read_as, "{saved} {strict}");
+        }
     }
 }
