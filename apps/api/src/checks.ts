@@ -6,7 +6,7 @@ export interface Check {
   fails: number;
 }
 
-export type Name = "engine" | "cron";
+export type Name = "engine" | "cron" | "overrun";
 export type Checks = Partial<Record<Name, Check>>;
 
 export async function readChecks(env: Env): Promise<Checks> {

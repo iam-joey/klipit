@@ -37,6 +37,8 @@ All have defaults; set only to change them.
 | `DATABASE_LIMIT_BYTES` | 10000000000 | the database's size limit, for `database_size_*`; 500000000 on D1's free plan |
 | `ENGINE_CHECK_MINUTES` | 15 | how often the engine's address is called; `0`: never |
 | `SUMMARY_HOUR_UTC` | 3 | the daily summary is sent after this hour (08:30 in India) |
+| `OVERRUN_ALERT_PERCENT` | 10 | cost above the quoted prices, in percent, that raises `charge_overrun` |
+| `STORAGE_ALERT_BYTES` | 500000000000 | bytes of uploads that raise `upload_storage` |
 
 With the deploy templates (`deploy/cloudflare/wrangler.api.toml`), a setting that is not in the template's `[vars]` can
 be given as a secret (`wrangler secret put NAME`); it reaches the Worker the same way.
@@ -123,6 +125,33 @@ The D1 database holds over 60% or 80% of its limit (10 GB). At the limit every w
 2. Editor documents (each account may keep 50 MB): switch the editor off (`EDITOR_ENABLED=false`) to stop new ones.
    They go with their jobs after 30 days.
 3. Many made-up accounts: close sign-up (`SIGNUPS=invite`) and disable them.
+
+### "jobs are costing more than quoted" (`charge_overrun`)
+
+Nobody is charged more than the price shown, so what a job costs above it is ours. Sent at most once a day, when the last
+day's overrun is over `OVERRUN_ALERT_PERCENT` of what was quoted and at least 20 credits.
+1. Which jobs: compare `job_events.cost_microusd` with `jobs.estimate_credits` for the last day.
+2. Raise the estimate (`pricing.ts`) or lower what a step may spend.
+
+### "a payment message could not be handled" (`payments_failing`)
+
+Someone may have paid and got nothing. Check `DODO_API_KEY` (incident plan, "Rotating keys") and Dodo's status page. Dodo
+sends each message again for a while; after that, resend it from Dodo's dashboard.
+
+### "payment webhook signatures are being refused" (`payments_refused`)
+
+If Dodo's dashboard shows failed deliveries, `DODO_WEBHOOK_SECRET` is out of date. If not, somebody is sending junk; it
+changes nothing.
+
+### "no payment webhook has arrived" (`payments_silent`)
+
+Three or more checkouts in a day and no message from Dodo. Check the webhook's address in Dodo's dashboard, and whether
+anyone there shows as paid.
+
+### "uploads are taking much storage" (`upload_storage`)
+
+Uploads kept or waiting are over `STORAGE_ALERT_BYTES` (500 GB). Find the accounts in `uploads` and disable what is
+abuse; the files are removed after 7 days.
 
 ### Daily summary
 

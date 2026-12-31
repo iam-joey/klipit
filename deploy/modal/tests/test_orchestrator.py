@@ -410,6 +410,14 @@ class Orchestrator(unittest.TestCase):
         self.assertEqual(self.proxy_told(Backend({("fetch", "fetch"): direct}), source=LINK), 0)
         self.assertEqual(self.proxy_told(Backend({("fetch", "fetch"): no("blocked")})), 0)
 
+    def test_the_api_says_whether_there_is_a_proxy_and_its_price(self):
+        said = {**ok({"video": {}, "usage": [{"kind": "proxy", "units": 0.2}]})}
+        dear = {"on": True, "usdPerGb": 10}
+        _, events = run(Backend({("fetch", "fetch"): said}), source=LINK, proxy=dear)
+        lines = [line for event in events for line in event.get("usage") or [] if line["kind"] == "proxy"]
+        self.assertAlmostEqual(sum(line["costUsd"] for line in lines), 2.0)
+        self.assertEqual(self.proxy_told(Backend({("fetch", "fetch"): said}), source=LINK, proxy={"on": False, "usdPerGb": 10}), 0)
+
     def test_renders_that_failed_or_were_stopped_by_a_cancel_bill_the_proxy_too(self):
         least = orchestrator.PROXY_GB_FAILED
 
@@ -658,6 +666,12 @@ class Start(unittest.TestCase):
         for bad in ("900", 0, -1, True, None, float("inf"), float("nan")):
             self.assertEqual(self.start(self.body(maxSeconds=bad))[0], 400, bad)
         self.assertEqual(self.start(self.body(options={"maxClips": 500}))[0], 400)
+
+    def test_the_api_word_on_the_proxy_is_taken_whole_or_not_at_all(self):
+        status, began = self.start(self.body(proxy={"on": False, "usdPerGb": 4}))
+        self.assertEqual((status, began[0][0]["proxy"]), (202, {"on": False, "usdPerGb": 4}))
+        for bad in ({"on": "yes", "usdPerGb": 4}, {"on": True}, {"on": True, "usdPerGb": -1}, True):
+            self.assertEqual(self.start(self.body(proxy=bad))[0], 400, bad)
 
     def test_starts_are_counted(self):
         now = [0.0]

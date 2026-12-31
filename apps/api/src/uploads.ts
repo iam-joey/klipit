@@ -1,5 +1,6 @@
 // Uploads go from the browser straight to R2 in parts. The Worker starts and completes them, signs one link per part,
 // and checks what arrived before a job may use it.
+import { needsCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { limits, now, type Env } from "./env";
 import { failureProblem } from "./failures";
@@ -85,6 +86,7 @@ export async function createUpload(context: Context): Promise<Response> {
   if (size > limits(env).maxUploadBytes) {
     throw new Problem(413, "bad_input", "That video is too big.", "Make it smaller, or paste its YouTube link instead.");
   }
+  await needsCredits(env, user.id);
   if ((await attempt(env.DB, `uploads:${user.id}`, UPLOADS_A_DAY, 24 * 60 * 60)) === null) {
     throw new Problem(429, "busy", "You have started many uploads today.", "Try again tomorrow.");
   }

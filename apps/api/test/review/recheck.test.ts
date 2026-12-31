@@ -89,17 +89,18 @@ describe("per-clip charges", () => {
     expect(await held(id)).toBe(0);
   });
 
-  it("a job that costs more than it held takes what is free, never another job's hold, and never goes below zero", async () => {
+  // Changed after the whole-system review, round 2 (M1): the price shown is the most a person pays.
+  it("a job that costs more than it held takes its hold and nothing else", async () => {
     const who = await account();
     outside.probeAnswer = { durationSeconds: 600 };
     const first = await create(who, link(600));
     const second = await create(who, link(600));
     const kept = await held(second);
     await send(first, clipReady(1, 1, 5));
-    expect(await charged(first)).toBe(100 - kept);
+    expect(await charged(first)).toBe(kept);
     expect(await held(second)).toBe(kept);
     const after = await credits(who);
-    expect(after.balance).toBe(kept);
+    expect(after.balance).toBe(100 - kept);
     expect(after.held).toBe(kept);
   });
 });

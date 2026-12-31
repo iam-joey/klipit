@@ -6,7 +6,10 @@ import { spentToday, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
 import { alertEmail, summaryEmail } from "./emails";
 import { limits, now, watchLimits, type Env } from "./env";
 import { failureWords, NOT_OUR_FAULT } from "./failures";
+import { margin, priceSql } from "./lifecycle";
+import { selling, WEBHOOK_FAILED, WEBHOOK_REFUSED } from "./payments";
 import { PROBE_FAILURE_SECONDS } from "./probe";
+import { recent } from "./ratelimit";
 
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
@@ -18,6 +21,11 @@ const FAILED_AT_LEAST = 3;
 const FAILED_PERCENT = 30;
 /** The database's size is told of at these shares of its limit, the higher first: at its limit every write fails. */
 const DATABASE_PERCENT = [80, 60];
+/** Fewer credits absorbed in a day than this are not worth a mail, whatever share they are. */
+const OVERRUN_AT_LEAST = 20;
+/** Refused payment messages in an hour (anyone can send one), and abandoned checkouts in a day with no message at all. */
+const REFUSED_AT_LEAST = 3;
+const SILENT_CHECKOUTS = 3;
 
 /**
  * Jobs that have waited too long for a machine. One that waits because its owner already has as many running as one
@@ -141,6 +149,74 @@ async function alertOnDatabase(env: Env): Promise<void> {
   );
 }
 
+/**
+ * What the last day's jobs cost above what their owners were quoted. Nobody is charged it (lifecycle.ts), so a rising
+ * share means the estimates are wrong or somebody has found a way to make us pay. Looked at once an hour.
+ */
+async function alertOnOverruns(env: Env): Promise<void> {
+  const at = now();
+  if (((await readChecks(env)).overrun?.at ?? 0) > at - HOUR) return;
+  await note(env, "overrun", true);
+  const row = (await env.DB.prepare(
+    `SELECT COALESCE(SUM(quoted), 0) AS quoted, COALESCE(SUM(MAX(0, price - quoted)), 0) AS over, COALESCE(SUM(price > quoted), 0) AS jobs FROM
+       (SELECT j.estimate_credits AS quoted, ${priceSql(env, "j.id", "?2")} AS price FROM jobs j
+        WHERE j.status IN ('done', 'failed', 'cancelled') AND j.finished_at > ?1
+          AND EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`,
+  )
+    .bind(at - DAY, margin(env))
+    .first<{ quoted: number; over: number; jobs: number }>())!;
+  if (row.over < OVERRUN_AT_LEAST || row.over * 100 <= row.quoted * watchLimits(env).overrunPercent) return;
+  await raise(env, "charge_overrun", DAY, row, () =>
+    alertEmail(env.APP_URL, "jobs are costing more than quoted", [
+      `In the last day ${row.jobs} job(s) cost ${row.over} credits more than their quotes of ${row.quoted} credits together. Nobody was charged the difference.`,
+    ]),
+  );
+}
+
+/** Payment messages that cannot be taken: paid credits would not arrive, and refunds would not be taken back. */
+async function alertOnPayments(env: Env): Promise<void> {
+  const failed = await recent(env.DB, WEBHOOK_FAILED, HOUR);
+  if (failed) {
+    await raise(env, "payments_failing", HOUR, { failed }, () =>
+      alertEmail(env.APP_URL, "a payment message could not be handled", [
+        `${failed} signed message(s) from Dodo failed in the last hour (the webhook answered an error). Someone may have paid and got nothing. Check DODO_API_KEY and Dodo's status; Dodo sends each again for a while.`,
+      ]),
+    );
+  }
+  const refused = await recent(env.DB, WEBHOOK_REFUSED, HOUR);
+  if (refused >= REFUSED_AT_LEAST) {
+    await raise(env, "payments_refused", HOUR, { refused }, () =>
+      alertEmail(env.APP_URL, "payment webhook signatures are being refused", [
+        `${refused} message(s) to the payment webhook had a wrong signature in the last hour. If they are Dodo's (its dashboard shows failed deliveries), DODO_WEBHOOK_SECRET is out of date.`,
+      ]),
+    );
+  }
+  if (!selling(env)) return;
+  const at = now();
+  const quiet = (await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM checkouts c WHERE c.created_at > ?1 AND c.created_at <= ?2 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.session_id = c.session_id)) AS checkouts,
+       (SELECT COUNT(*) FROM payment_events WHERE at > ?1) AS events`,
+  )
+    .bind(at - DAY, at - HOUR)
+    .first<{ checkouts: number; events: number }>())!;
+  if (quiet.events || quiet.checkouts < SILENT_CHECKOUTS) return;
+  await raise(env, "payments_silent", DAY, quiet, () =>
+    alertEmail(env.APP_URL, "no payment webhook has arrived", [
+      `${quiet.checkouts} checkouts were opened in the last day and no message came from Dodo at all. Perhaps nobody finished paying; perhaps the webhook's address in Dodo is wrong.`,
+    ]),
+  );
+}
+
+async function alertOnStorage(env: Env): Promise<void> {
+  const { bytes } = (await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM uploads").first<{ bytes: number }>())!;
+  const limit = watchLimits(env).storageAlertBytes;
+  if (bytes <= limit) return;
+  const gb = (size: number) => Math.round(size / 1e9);
+  await raise(env, "upload_storage", DAY, { bytes, limit }, () =>
+    alertEmail(env.APP_URL, "uploads are taking much storage", [`The uploads kept and unfinished take ${gb(bytes)} GB, over the ${gb(limit)} GB alert.`]),
+  );
+}
+
 async function dailySummary(env: Env): Promise<void> {
   if (!env.ALERT_EMAIL) return;
   const at = now();
@@ -181,7 +257,7 @@ async function dailySummary(env: Env): Promise<void> {
 /** Each look on its own, so that one that fails does not hide the others; the first failure is thrown after them. */
 export async function watch(env: Env): Promise<void> {
   let failed: unknown;
-  for (const look of [() => note(env, "cron", true), () => checkEngine(env), () => alertOnQueue(env), () => alertOnFailures(env), () => alertOnDatabase(env), () => dailySummary(env)]) {
+  for (const look of [() => note(env, "cron", true), () => checkEngine(env), () => alertOnQueue(env), () => alertOnFailures(env), () => alertOnDatabase(env), () => alertOnOverruns(env), () => alertOnPayments(env), () => alertOnStorage(env), () => dailySummary(env)]) {
     try {
       await look();
     } catch (error) {

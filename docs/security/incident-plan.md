@@ -46,6 +46,7 @@ Order when you do not know what leaked: admin logins, then Cloudflare tokens, th
 | `MODAL_START_TOKEN` | see "The two keys shared with the engine" | nothing |
 | Events HMAC secret (`ENGINE_EVENTS_SECRET`) | the same. If leaked: replace at once without keeping the old one, fail running jobs | running jobs, only if leaked |
 | Groq, Deepgram, OpenRouter | create new in their dashboard, update Modal secret, delete old, check usage and spend limit | nothing if ordered so |
+| `DODO_API_KEY` | new key in Dodo's dashboard, put it in the env file, `setup.sh <env> --apply`, delete the old one; check payments and refunds in Dodo | checkout, and the webhook's reading of payments, until both are set (Dodo sends each message again) |
 | Email provider, Turnstile, Dodo webhook secret | roll in their dashboard, `wrangler secret put` | mail or webhooks for a minute |
 | All user sessions | `DELETE FROM sessions;` | everyone signs in again |
 | User passwords | if hashes may have been read: delete sessions, mark accounts `must_reset`, mail a reset link | sign-in until reset |

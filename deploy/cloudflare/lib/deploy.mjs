@@ -52,6 +52,8 @@ function deployEngine(tools, { environment, values, envFile }) {
       MODAL_START_TOKEN: values.MODAL_START_TOKEN,
       CLIPKIT_CALLBACK_SECRET: values.ENGINE_EVENTS_SECRET,
       CLIPKIT_CALLBACK_HOSTS: values.DOMAIN,
+      // For a run that does not say (the API's start_job does): the same price as the API quotes with.
+      CLIPKIT_PROXY_USD_PER_GB: values.PROXY_USD_PER_GB,
     },
   };
   for (const [name, content] of Object.entries(secrets)) {

@@ -34,6 +34,7 @@ MAX_UPLOAD_BYTES = "5368709120"            # 5 GiB
 UPLOAD_URL_SECONDS = "3600"                # life of an upload part's link
 DAILY_COST_CAP_USD = "100"                  # no new jobs once the last 24 hours cost this much, all users; alert at 80%
 NEW_USER_DAILY_COST_CAP_USD = "1"           # the same for one account that has only its welcome credits
+UNPAID_BUDGET_USD = "1"                     # what one account may cost and never pay for (cancelled, failed)
 USER_DAILY_COST_CAP_USD = "10"              # and for one that has been given more
 DAILY_CREDIT_CAP = ""                       # credits one account may use in 24 hours; empty: no limit
 MAIL_DAILY_CAP = "500"                      # emails in 24 hours, all users
