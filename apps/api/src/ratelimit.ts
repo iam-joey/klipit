@@ -1,3 +1,4 @@
+import { sha256Hex } from "./crypto";
 import { now } from "./env";
 import { Problem } from "./http";
 
@@ -6,7 +7,9 @@ import { Problem } from "./http";
  * requests at the same moment cannot all slip through. A refused attempt is not kept.
  * Gives the row's id (to forget a successful attempt), or null when over the limit.
  */
-export async function attempt(db: D1Database, key: string, max: number, windowSeconds: number): Promise<number | null> {
+export async function attempt(db: D1Database, name: string, max: number, windowSeconds: number): Promise<number | null> {
+  // Addresses are kept only as hashes.
+  const key = await sha256Hex(name);
   const at = now();
   const [added, counted] = await db.batch<{ n: number }>([
     db.prepare("INSERT INTO rate_events (key, at) VALUES (?1, ?2)").bind(key, at),
@@ -23,4 +26,9 @@ export const tooMany = () =>
 
 export async function limit(db: D1Database, key: string, max: number, windowSeconds: number): Promise<void> {
   if ((await attempt(db, key, max, windowSeconds)) === null) throw tooMany();
+}
+
+/** Forgets every attempt under a name (a correct password clears the failures). */
+export async function forget(db: D1Database, name: string): Promise<D1PreparedStatement> {
+  return db.prepare("DELETE FROM rate_events WHERE key = ?1").bind(await sha256Hex(name));
 }

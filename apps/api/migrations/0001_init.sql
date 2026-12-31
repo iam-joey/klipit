@@ -35,7 +35,9 @@ CREATE TABLE email_tokens (
   kind TEXT NOT NULL CHECK (kind IN ('verify', 'reset')),
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  used_at INTEGER
+  used_at INTEGER,
+  -- 'verify': the password given at that sign-up, applied when the link is used.
+  password_hash TEXT
 );
 CREATE INDEX email_tokens_user ON email_tokens(user_id, kind, created_at);
 
@@ -52,7 +54,8 @@ CREATE INDEX rate_events_key ON rate_events(key, at);
 -- `key` makes each of these happen at most once.
 CREATE TABLE credit_ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  -- No reference to users: the rows stay (without any address) after an account is deleted, for the accounts' books.
+  user_id TEXT NOT NULL,
   delta INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('signup', 'grant', 'hold', 'release', 'charge')),
   job_id TEXT,
@@ -146,4 +149,21 @@ CREATE TABLE clips (
 CREATE TABLE purges (
   prefix TEXT PRIMARY KEY,
   until INTEGER NOT NULL
+);
+
+-- Who did what, without addresses or secrets. Kept after an account is deleted.
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  user_id TEXT
+);
+CREATE INDEX audit_user ON audit(user_id, id);
+
+-- Written only when the local test hooks are on (TEST_HOOKS=1 and a request to localhost); empty everywhere else.
+CREATE TABLE test_outbox (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  token TEXT NOT NULL
 );

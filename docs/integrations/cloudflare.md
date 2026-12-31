@@ -90,8 +90,9 @@ R2 as the file store is also described from the engine's side in `r2.md` (lane 2
 | PBKDF2 (WebCrypto) | capped at **100,000 iterations** by `workerd` (OWASP asks 600,000 for SHA-256) | too weak |
 | **scrypt (`node:crypto`)** | native, memory-hard; `workerd` caps N x r x p at 2^20 | **chosen** |
 
-Chosen: scrypt with N = 2^15, r = 8, p = 3 (32 MiB), one of OWASP's equal-strength settings (N x r x p = 786,432, under the
-cap). 2^17 with p = 1 is also under the cap but needs 128 MiB, the whole isolate. A hash costs some hundreds of CPU-ms,
+Chosen: scrypt with N = 2^14, r = 8, p = 5 (16 MiB), one of OWASP's equal-strength settings (N x r x p = 655,360, under
+the cap) and the one in `docs/security/phase1-requirements.md`. 2^17 with p = 1 is also under the cap but needs 128 MiB,
+the whole isolate. A hash costs some hundreds of CPU-ms,
 about $0.00001. The parameters are stored with each hash, so they can be raised later.
 
 - Cap in the source: `DEFAULT_MAX_PBKDF2_ITERATIONS`, `DEFAULT_MAX_SCRYPT_COST` in

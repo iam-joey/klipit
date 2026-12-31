@@ -10,9 +10,9 @@ export async function sha256Hex(value: string): Promise<string> {
 }
 
 // scrypt, one of OWASP's settings that fits a Worker (docs/integrations/cloudflare.md says why).
-const N = 2 ** 15;
+const N = 2 ** 14;
 const R = 8;
-const P = 3;
+const P = 5;
 const KEY_BYTES = 32;
 
 function derive(password: string, salt: Buffer, n: number, r: number, p: number): Promise<Buffer> {

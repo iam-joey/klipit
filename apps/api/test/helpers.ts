@@ -56,7 +56,7 @@ export interface Options {
 
 /** One request through the Worker, with everything it put in `waitUntil` finished. */
 export async function call(method: string, path: string, body?: unknown, options: Options = {}): Promise<Response> {
-  const headers: Record<string, string> = { "cf-connecting-ip": options.ip ?? "203.0.113.1", ...options.headers };
+  const headers: Record<string, string> = { "cf-connecting-ip": options.ip ?? "203.0.113.1", origin: "https://app.test", ...options.headers };
   if (options.cookie) headers.cookie = options.cookie;
   if (body !== undefined) headers["content-type"] = "application/json";
   const request = new Request(`https://api.test${path}`, {
@@ -88,17 +88,25 @@ export async function invite(code: string, maxUses = 1): Promise<void> {
   await env.DB.prepare("INSERT OR REPLACE INTO invites (code, max_uses) VALUES (?1, ?2)").bind(code, maxUses).run();
 }
 
-/** A signed-up (and, unless told otherwise, confirmed) account with its own address. */
-export async function account(options: { verify?: boolean } = {}): Promise<{ id: string; email: string; cookie: string; ip: string }> {
+export interface Account {
+  id: string;
+  email: string;
+  cookie: string;
+  ip: string;
+}
+
+/** A signed-up, confirmed and signed-in account with its own address. */
+export async function account(): Promise<Account> {
   const n = ++count;
   const email = `person${n}-${crypto.randomUUID().slice(0, 8)}@example.com`;
-  const ip = `198.51.${Math.floor(n / 250)}.${n % 250}`;
+  const ip = `203.0.${Math.floor(n / 250)}.${n % 250}`;
   await invite(`code-${email}`);
-  const response = await call("POST", "/api/auth/signup", { email, password: PASSWORD, invite: `code-${email}`, turnstile: "token" }, { ip });
-  if (response.status !== 200) throw new Error(`signup: ${response.status} ${await response.text()}`);
-  const { id } = await read(response);
-  if (options.verify !== false) await call("POST", "/api/auth/verify", { token: mailToken(email, "verify") }, { ip });
-  return { id, email, cookie: cookieOf(response), ip };
+  const made = await call("POST", "/api/auth/signup", { email, password: PASSWORD, invite: `code-${email}`, turnstile: "token" }, { ip });
+  if (made.status !== 200) throw new Error(`signup: ${made.status} ${await made.text()}`);
+  await call("POST", "/api/auth/verify", { token: mailToken(email, "verify") }, { ip });
+  const signedIn = await call("POST", "/api/auth/signin", { email, password: PASSWORD }, { ip });
+  const { id } = await read(signedIn);
+  return { id, email, cookie: cookieOf(signedIn), ip };
 }
 
 export async function grant(userId: string, credits: number): Promise<void> {

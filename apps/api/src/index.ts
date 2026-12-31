@@ -2,6 +2,7 @@ import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from 
 import { getCredits } from "./credits";
 import type { AdmitMessage, Env } from "./env";
 import { json, notFound, Problem, Router } from "./http";
+import { hooksAllowed, outbox, setCredits } from "./testhooks";
 
 export const router = new Router()
   .on("GET", "/api/health", async () => json({ ok: true }))
@@ -13,7 +14,9 @@ export const router = new Router()
   .on("POST", "/api/auth/reset", reset)
   .on("GET", "/api/me", getMe)
   .on("DELETE", "/api/me", deleteMe)
-  .on("GET", "/api/credits", getCredits);
+  .on("GET", "/api/credits", getCredits)
+  .on("GET", "/__test/outbox", outbox)
+  .on("POST", "/__test/credits", setCredits);
 
 /** The website's own origin, when it is not the API's. */
 function appOrigin(env: Env): string {
@@ -30,8 +33,23 @@ function withCors(response: Response, request: Request, env: Env, url: URL): Res
   return out;
 }
 
-export async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+/**
+ * A change asked by the browser must come from our own pages: the cookie is SameSite=Lax, and this is the second lock.
+ * A body must be JSON, which another site's plain form cannot send. /internal is signed instead.
+ */
+function sameSite(request: Request, env: Env, url: URL): void {
+  if (!url.pathname.startsWith("/api/") || request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  const ours = origin ? origin === url.origin || origin === appOrigin(env) : request.headers.get("sec-fetch-site") === "same-origin";
+  if (!ours) throw new Problem(403, "bad_input", "Another site may not ask this.");
+  const body = request.body && request.headers.get("content-length") !== "0";
+  if (body && !request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) throw new Problem(415, "bad_input", "Send JSON.");
+}
+
+export async function handle(request: Request, bindings: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  // The test hooks exist only for requests to this machine.
+  const env = hooksAllowed(bindings, url) ? bindings : { ...bindings, TEST_HOOKS: undefined };
   try {
     if (request.method === "OPTIONS") {
       const preflight = new Response(null, {
@@ -44,17 +62,13 @@ export async function handle(request: Request, env: Env, ctx: ExecutionContext):
       });
       return withCors(preflight, request, env, url);
     }
-    // The cookie is SameSite=Lax; refusing other sites' pages here is the second lock. /internal is signed instead.
-    const origin = request.headers.get("origin");
-    if (url.pathname.startsWith("/api/") && !["GET", "HEAD"].includes(request.method) && origin) {
-      if (origin !== url.origin && origin !== appOrigin(env)) throw new Problem(403, "bad_input", "Another site may not ask this.");
-    }
+    sameSite(request, env, url);
     const found = router.match(request.method, url.pathname);
     if (!found) throw notFound();
     return withCors(await found.handler({ request, env, ctx, url, params: found.params }), request, env, url);
   } catch (error) {
     if (error instanceof Problem) return withCors(error.response(), request, env, url);
-    console.error("unexpected", request.method, url.pathname, error);
+    console.error("unexpected", request.method, url.pathname, (error as Error).stack ?? error);
     return withCors(new Problem(500, "unexpected", "Something went wrong on our side.", "Try again.").response(), request, env, url);
   }
 }

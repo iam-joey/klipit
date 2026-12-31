@@ -29,6 +29,8 @@ export function json(body: unknown, status = 200, headers: Record<string, string
       "content-type": "application/json",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "strict-transport-security": "max-age=31536000",
       ...headers,
     },
   });
@@ -93,4 +95,5 @@ export async function readJson(request: Request): Promise<Record<string, unknown
 
 export const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-export const clientIp = (request: Request): string => request.headers.get("cf-connecting-ip") ?? "unknown";
+export const clientIp = (request: Request, env: Env): string =>
+  (env.TEST_HOOKS === "1" ? request.headers.get("x-test-client-ip") : null) ?? request.headers.get("cf-connecting-ip") ?? "unknown";

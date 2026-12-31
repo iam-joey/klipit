@@ -9,6 +9,7 @@ interface Mail {
 }
 
 export async function sendMail(env: Env, mail: Mail): Promise<void> {
+  if (env.TEST_HOOKS === "1") return;
   if (env.MAIL_MODE === "log") {
     console.log(`MAIL to ${mail.to}: ${mail.subject}\n${mail.text}`);
     return;
@@ -24,5 +25,6 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     body: JSON.stringify({ from: env.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error(`Resend answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  // Only the status: the body can name the address.
+  if (!response.ok) throw new Error(`Resend answered ${response.status}`);
 }

@@ -32,9 +32,10 @@ describe("the ledger", () => {
 describe("the worker", () => {
   it("hashes passwords with scrypt inside workerd", async () => {
     const stored = await hashPassword("correct horse battery");
-    expect(stored.startsWith("scrypt$32768$8$3$")).toBe(true);
+    expect(stored.startsWith("scrypt$16384$8$5$")).toBe(true);
     expect(await verifyPassword("correct horse battery", stored)).toBe(true);
     expect(await verifyPassword("correct horse batterz", stored)).toBe(false);
+    expect(await hashPassword("correct horse battery")).not.toBe(stored);
   });
 
   it("answers in the Problem shape", async () => {

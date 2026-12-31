@@ -18,9 +18,11 @@ R2_S3_ENDPOINT = "http://127.0.0.1:8787/cdn-cgi/local/r2/s3"   # production: htt
 SIGNUP_CREDITS = "100"
 CREDIT_MARGIN = "3"
 MAX_RUNNING_GLOBAL = "10"                  # jobs running on Modal at once, all users
-MAX_RUNNING_PER_USER = "1"
-MAX_ACTIVE_PER_USER = "5"                  # waiting and running together
+MAX_RUNNING_PER_USER = "2"
+MAX_QUEUED_PER_USER = "5"                  # waiting, on top of those running
 MAX_UPLOAD_BYTES = "5368709120"            # 5 GiB
+UPLOAD_URL_SECONDS = "3600"                # life of an upload part's link
+DAILY_COST_CAP_USD = "25"                  # no new jobs once the last 24 hours cost this much, all users
 
 [[d1_databases]]
 binding = "DB"

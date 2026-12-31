@@ -50,6 +50,17 @@ export async function currentUser(env: Env, request: Request): Promise<User | nu
     .first<User>();
 }
 
+/** How long ago the request's session began, in seconds. */
+export async function sessionAge(env: Env, request: Request): Promise<number> {
+  const token = cookieValue(request);
+  if (!token) return Infinity;
+  const row = await env.DB.prepare("SELECT created_at FROM sessions WHERE id_hash = ?1").bind(await sha256Hex(token)).first<{ created_at: number }>();
+  return row ? now() - row.created_at : Infinity;
+}
+
+export const notVerified = () =>
+  new Problem(403, "not_verified", "Your email address is not confirmed yet.", "Open the link we emailed you.");
+
 export const notSignedIn = (env: Env) =>
   new Problem(401, "not_signed_in", "Sign in to use Clipkit.", null, env.SIGNUPS === "invite" ? { invite_required: true } : {});
 
@@ -62,6 +73,6 @@ export async function requireUser({ env, request }: Context): Promise<User> {
 
 export async function requireVerified(context: Context): Promise<User> {
   const user = await requireUser(context);
-  if (!user.verified_at) throw new Problem(403, "email_unverified", "Confirm your email address first.", "Open the link we emailed you.");
+  if (!user.verified_at) throw notVerified();
   return user;
 }

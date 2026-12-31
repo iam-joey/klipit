@@ -24,14 +24,27 @@ export interface Env {
   DAILY_CREDIT_CAP?: string;
   MAX_RUNNING_GLOBAL?: string;
   MAX_RUNNING_PER_USER?: string;
-  MAX_ACTIVE_PER_USER?: string;
+  MAX_QUEUED_PER_USER?: string;
   MAX_UPLOAD_BYTES?: string;
+  UPLOAD_URL_SECONDS?: string;
+  /** "1": no new jobs are taken. */
+  ADMISSION_PAUSED?: string;
+  DAILY_COST_CAP_USD?: string;
+  /** "1": a job that is cancelled or fails after a clip was delivered pays for what it used (see README). */
+  CHARGE_DELIVERED_ON_FAILURE?: string;
+  /** "1": `forgot` also needs a Turnstile token (the website must send one). */
+  TURNSTILE_ON_FORGOT?: string;
+  /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
+  TEST_HOOKS?: string;
 
   // secrets
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
   MODAL_START_TOKEN: string;
-  CALLBACK_HMAC_SECRET: string;
+  /** Signs the engine's job events (at least 32 characters). */
+  ENGINE_EVENTS_SECRET: string;
+  /** The one before, accepted while a new one is being rolled out. */
+  ENGINE_EVENTS_SECRET_PREVIOUS?: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
 }
@@ -47,9 +60,11 @@ export function limits(env: Env) {
     margin: number(env.CREDIT_MARGIN, 3),
     dailyCap: env.DAILY_CREDIT_CAP ? Math.floor(number(env.DAILY_CREDIT_CAP, 0)) : null,
     maxRunningGlobal: number(env.MAX_RUNNING_GLOBAL, 10),
-    maxRunningPerUser: number(env.MAX_RUNNING_PER_USER, 1),
-    maxActivePerUser: number(env.MAX_ACTIVE_PER_USER, 5),
+    maxRunningPerUser: number(env.MAX_RUNNING_PER_USER, 2),
+    maxQueuedPerUser: number(env.MAX_QUEUED_PER_USER, 5),
     maxUploadBytes: number(env.MAX_UPLOAD_BYTES, 5 * 1024 ** 3),
+    uploadUrlSeconds: number(env.UPLOAD_URL_SECONDS, 3600),
+    dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 25),
   };
 }
 
