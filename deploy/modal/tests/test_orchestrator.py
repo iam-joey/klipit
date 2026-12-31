@@ -116,6 +116,83 @@ class SecondTries(unittest.TestCase):
         self.assertIn("compute", [line["kind"] for line in events[-1]["usage"]])
 
 
+def edit_job(**more):
+    edit = {"sourcePrefix": "u/u1/j/j0/", "clip": 3, "clipKey": "u/u1/j/j1/edit.json"}
+    return {"kind": "edit", "edit": edit, "maxSeconds": 60, **more}
+
+
+class Edits(unittest.TestCase):
+    def test_an_edit_is_one_render_and_the_result_told_as_any_job_is(self):
+        backend = Backend()
+        outcome, events = run(backend, **edit_job())
+        self.assertEqual((outcome["status"], outcome["clips"], outcome["failed"]), ("done", 1, []))
+        self.assertEqual(backend.calls, [("render", 1), ("finish", "finish")])
+        # Nothing is taken from what many share, or given to it.
+        self.assertEqual(backend.asked, [])
+        self.assertEqual(backend.payloads[0]["job"]["edit"]["clip"], 3)
+        self.assertEqual(
+            told(events),
+            [("step_started", "render"), ("clip_ready", "render"), ("step_done", "render"), ("step_started", "finish"),
+             ("step_done", "finish"), ("done", None)],
+        )
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        ready = events[1]
+        self.assertEqual((ready["clip"]["n"], ready["clip"]["key"]), (1, "u/u1/j/j1/clips/1.mp4"))
+        self.assertEqual([line["kind"] for line in ready["usage"]], ["compute"])
+
+    def test_a_long_edit_and_one_out_of_memory_go_to_the_big_machine(self):
+        backend = Backend()
+        run(backend, **edit_job(maxSeconds=600))
+        self.assertEqual(backend.calls[0], ("render_big", 1))
+        backend = Backend({("render", 1): no("out_of_memory", oom=True)})
+        outcome, _ = run(backend, **edit_job())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls[:2], [("render", 1), ("render_big", 1)])
+
+    def test_an_edit_that_cannot_be_made_fails_with_what_ran(self):
+        backend = Backend({("render", 1): no("too_long_for_credits")})
+        outcome, events = run(backend, **edit_job())
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "render", "too_long_for_credits"))
+        self.assertEqual(backend.calls, [("render", 1)])
+        self.assertIn("compute", [line["kind"] for line in events[-1]["usage"]])
+
+    def test_an_edit_of_a_link_is_billed_the_stretch_it_fetched(self):
+        class Fetched(Backend):
+            def run(self, function, step, payload):
+                answer = super().run(function, step, payload)
+                if step == "render":
+                    answer["output"]["usage"] = [{"kind": "proxy", "provider": "proxy", "units": 0.8, "costUsd": 0}]
+                return answer
+
+        _, events = run(Fetched(), source=LINK, **edit_job(maxSeconds=600))
+        self.assertAlmostEqual(sum(l["units"] for e in events for l in e.get("usage") or [] if l["kind"] == "proxy"), 0.8)
+
+    def test_start_job_takes_an_edit_of_the_users_own_earlier_job_only(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **edit_job()}
+        job, _ = orchestrator.check_start(body)
+        self.assertEqual((job["kind"], job["edit"]), ("edit", body["edit"]))
+        plain, _ = orchestrator.check_start({**common.job(), "callbackUrl": "https://api.example/x", "maxSeconds": 60})
+        self.assertNotIn("kind", plain)
+        self.assertNotIn("edit", plain)
+        edit = body["edit"]
+        for bad in (
+            {"kind": None},
+            {"kind": "ai_edit"},
+            {"edit": None},
+            {"maxSeconds": None},
+            {"edit": {**edit, "sourcePrefix": "u/u2/j/j0/"}},
+            {"edit": {**edit, "sourcePrefix": "u/u1/j/j1/"}},
+            {"edit": {**edit, "sourcePrefix": "u/u1/j/../"}},
+            {"edit": {**edit, "sourcePrefix": "u/u1/j/j0"}},
+            {"edit": {**edit, "clip": 0}},
+            {"edit": {**edit, "clip": True}},
+            {"edit": {**edit, "clipKey": "u/u1/j/j0/edit.json"}},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                orchestrator.check_start({**body, **bad}, need_max=False)
+
+
 class Orchestrator(unittest.TestCase):
     def test_a_job_goes_through_the_steps_and_says_so(self):
         outcome, events = run(Backend())

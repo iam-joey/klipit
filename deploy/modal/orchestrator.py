@@ -58,6 +58,8 @@ FINAL = {
 
 #: A source with more pixels than this is rendered on the big machine.
 BIG_PICTURE = 1920 * 1080 * 1.5
+#: An edit that may be longer than this, in seconds, is rendered on the big machine: the small one's time would run out.
+LONG_EDIT = 180
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
@@ -177,7 +179,9 @@ class Job:
             said = [max(sum(said), seen, PROXY_GB_FAILED)]
         if not said:
             return []
-        gb = min(sum(said), PROXY_GB[step], PROXY_GB_PER_JOB - self.proxy_gb)
+        # An edit's one render may fetch 15 minutes of the video, more than any clip.
+        most = PROXY_GB["fetch" if self.job.get("kind") == "edit" else step]
+        gb = min(sum(said), most, PROXY_GB_PER_JOB - self.proxy_gb)
         self.proxy_gb += gb
         # The price is ours, not the step's.
         return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)}]
@@ -377,10 +381,31 @@ class Job:
         self.timings["clips"] = per_clip
         return done, failed
 
+    def finish(self, done: list, failed: list) -> dict:
+        """The job's result, and the word that it is done."""
+        self.emit("step_started", "finish")
+        self.step("finish", self.payload("finish", clips=done, failed=failed))
+        self.emit("step_done", "finish", usage=self.told())
+        self.emit("done", usage=self.stored_usage() or None)
+        return {"status": "done", "clips": len(done), "failed": failed}
+
+    def export(self) -> dict:
+        """An edit of an earlier job's clip: one render, of clip 1, and the result. Nothing is fetched whole, listened to,
+        picked or shared."""
+        self.emit("step_started", "render")
+        function = "render_big" if (number(self.job.get("maxSeconds")) or 0) > LONG_EDIT else "render"
+        clip = self.clip(1, self.step("render", self.payload("render", clip=1), function)["output"])
+        self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
+        self.emit("step_done", "render", usage=[])
+        return self.finish([clip], [])
+
     def run(self) -> dict:
         """Runs the job. Returns ``{"status": "done"|"failed"|"cancelled", ...}``; never raises for a job's own failure."""
         step = "fetch"
         try:
+            if self.job.get("kind") == "edit":
+                step = "render"
+                return self.export()
             shared = self.taken()
             if shared:
                 self.skip("fetch")
@@ -406,11 +431,7 @@ class Job:
             self.swept(step)
             self.emit("step_done", step, usage=self.told())
             step = "finish"
-            self.emit("step_started", step)
-            self.step("finish", self.payload("finish", clips=done, failed=[n for n, _ in failed]))
-            self.emit("step_done", step, usage=self.told())
-            self.emit("done", usage=self.stored_usage() or None)
-            return {"status": "done", "clips": len(done), "failed": [n for n, _ in failed]}
+            return self.finish(done, [n for n, _ in failed])
         except Cancelled:
             log.info("the API says this job is over: stopping")
             self.sweep()
@@ -592,6 +613,27 @@ def check_options(options) -> dict:
     return options
 
 
+def check_edit(body: dict) -> dict:
+    """The edited clip that an edit job renders. A job of any other kind is refused: run as a new video it would be made,
+    and paid for, as one."""
+    edit = body.get("edit")
+    if body.get("kind") != "edit" or not isinstance(edit, dict):
+        raise ValueError("kind is edit, with its edit")
+    user, job = body["userId"], body["jobId"]
+    prefix = edit.get("sourcePrefix")
+    found = re.fullmatch(f"u/{re.escape(user)}/j/([A-Za-z0-9_-]{{1,100}})/", prefix) if isinstance(prefix, str) else None
+    if not found or found[1] == job:
+        raise ValueError("sourcePrefix is not an earlier job of this user's")
+    clip = edit.get("clip")
+    if not (type(clip) is int and 1 <= clip <= MOST_CLIPS):
+        raise ValueError("clip is from 1 to 60")
+    if edit.get("clipKey") != f"u/{user}/j/{job}/edit.json":
+        raise ValueError("clipKey is not this job's edit.json")
+    if body.get("maxSeconds") is None:
+        raise ValueError("maxSeconds is a number of seconds")
+    return {"sourcePrefix": prefix, "clip": clip, "clipKey": edit["clipKey"]}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -622,6 +664,8 @@ def check_start(body, need_max: bool = True) -> tuple:
     job = {name: body.get(name) for name in JOB_FIELDS}
     job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
     job["options"] = options
+    if body.get("kind") is not None or body.get("edit") is not None:
+        job.update(edit=check_edit(body), kind="edit")
     return job, body["callbackUrl"]
 
 

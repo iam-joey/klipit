@@ -45,6 +45,23 @@ pub struct Job {
     /// The longest video the person can pay for.
     #[serde(default)]
     pub max_seconds: Option<f64>,
+    /// "edit": render an edited clip of an earlier job (`edit` says which). Not given: make clips from a video.
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub edit: Option<Edit>,
+}
+
+/// The edited clip a job of kind "edit" renders (`docs/phase2-editing.md`). What the earlier job made is only read.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Edit {
+    /// The earlier job's folder, the same person's: `u/<userId>/j/<id>/`.
+    pub source_prefix: String,
+    /// Which of its clips was edited.
+    pub clip: usize,
+    /// The edited clip file, in this job's own folder.
+    pub clip_key: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -124,6 +141,7 @@ impl Job {
             return Err(bad("The storage prefix is not this user's job."));
         }
         self.source.check(Some(&self.user_id))?;
+        self.check_edit()?;
         if let Some(kind) = self.content_type() {
             if kind != "podcast" && kind != "gaming" {
                 return Err(bad("The kind of video is auto, podcast or gaming."));
@@ -138,6 +156,40 @@ impl Job {
             return Err(bad("The number of clips is from 1 to 60."));
         }
         Ok(())
+    }
+
+    fn check_edit(&self) -> anyhow::Result<()> {
+        let edit = match (self.kind.as_deref(), &self.edit) {
+            (None, None) => return Ok(()),
+            (Some("edit"), Some(edit)) => edit,
+            _ => return Err(bad("The kind of job is not one.")),
+        };
+        if self.source_id(edit).is_none_or(|id| id == self.job_id) {
+            return Err(bad("The edited clip is not of this user's earlier job."));
+        }
+        if edit.clip == 0 || edit.clip > MOST_CLIPS || edit.clip_key != self.key("edit.json") {
+            return Err(bad("The edited clip is not one."));
+        }
+        if !self.max_seconds.is_some_and(|most| most.is_finite() && most > 0.0) {
+            return Err(bad("How long the edit may be was not said."));
+        }
+        Ok(())
+    }
+
+    /// The id of the earlier job an edit is of, when its folder is one of this user's jobs.
+    fn source_id<'a>(&self, edit: &'a Edit) -> Option<&'a str> {
+        let id = edit.source_prefix.strip_prefix(&format!("u/{}/j/", self.user_id))?.strip_suffix('/')?;
+        is_id(id).then_some(id)
+    }
+
+    /// The job whose video this is: the earlier one for an edit, this one otherwise.
+    pub fn video_job(&self) -> &str {
+        self.edit.as_ref().and_then(|edit| self.source_id(edit)).unwrap_or(&self.job_id)
+    }
+
+    /// A key of what was made of the video (`video.json`, the sound, the words, the picks): the earlier job's for an edit.
+    pub fn source_key(&self, name: &str) -> String {
+        format!("u/{}/j/{}/{name}", self.user_id, self.video_job())
     }
 
     fn prefix(&self) -> String {
@@ -192,7 +244,39 @@ mod tests {
     use super::*;
 
     fn job(source: Source) -> Job {
-        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None }
+        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None }
+    }
+
+    #[test]
+    fn an_edit_reads_only_its_users_earlier_job_and_its_own_clip_file() {
+        let mut good = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
+        good.kind = Some("edit".into());
+        good.max_seconds = Some(60.0);
+        good.edit = Some(Edit { source_prefix: "u/u1/j/j0/".into(), clip: 2, clip_key: "u/u1/j/j1/edit.json".into() });
+        good.check().unwrap();
+        assert_eq!(good.video_job(), "j0");
+        assert_eq!((good.source_key("audio"), good.key("audio")), ("u/u1/j/j0/audio".into(), "u/u1/j/j1/audio".into()));
+        for prefix in ["u/u2/j/j0/", "u/u1/j/j1/", "u/u1/j/../", "u/u1/j/j0", "u/u1/j/j0/x/", "cache/yt/x/", "u/u1/uploads/a1/"] {
+            let mut bad = good.clone();
+            bad.edit.as_mut().unwrap().source_prefix = prefix.into();
+            assert!(bad.check().is_err(), "{prefix}");
+        }
+        for key in ["u/u1/j/j0/edit.json", "u/u1/j/j1/clips/1.json", "u/u2/j/j1/edit.json"] {
+            let mut bad = good.clone();
+            bad.edit.as_mut().unwrap().clip_key = key.into();
+            assert!(bad.check().is_err(), "{key}");
+        }
+        let change = |change: fn(&mut Job)| {
+            let mut bad = good.clone();
+            change(&mut bad);
+            assert!(bad.check().is_err());
+        };
+        change(|job| job.edit.as_mut().unwrap().clip = 0);
+        change(|job| job.edit.as_mut().unwrap().clip = 61);
+        change(|job| job.max_seconds = None);
+        change(|job| job.kind = None);
+        change(|job| job.kind = Some("ai_edit".into()));
+        change(|job| job.edit = None);
     }
 
     #[test]

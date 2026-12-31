@@ -5,10 +5,12 @@
 mod cache;
 mod carry;
 mod checked;
+mod edit;
 mod env;
 mod grant;
 mod job;
 mod media;
+mod preview;
 mod steps;
 mod store;
 mod sweep;
@@ -73,6 +75,10 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     }
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
+    // An edit is one render of what an earlier job made: nothing is fetched whole, listened to or picked for it.
+    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache) {
+        return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
+    }
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
     if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep) {
         let store = store::Store::from_env()?;
@@ -132,6 +138,9 @@ fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
 fn describe(error: &anyhow::Error) -> Value {
     if let Some(over) = error.downcast_ref::<OverLimit>() {
         return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Use a shorter video, or add credits." });
+    }
+    if let Some(over) = error.downcast_ref::<edit::OverHeld>() {
+        return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Make the edit shorter, and export it again." });
     }
     let problem = Problem::of(error);
     json!({ "code": problem.code, "message": redact(&problem.message), "fix": problem.fix })
