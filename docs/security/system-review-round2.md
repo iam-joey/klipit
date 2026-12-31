@@ -1,0 +1,112 @@
+# Whole-system security review, round 2, 2027-01-01
+
+Reviewed `main` at d8f79a6 (API, website legal pages, deploy tools, and the engine where the API meets it). Branch
+`p2-engine` is not merged and was only compared at that boundary. Nothing was deployed and no real service was called.
+Everything about a live account (Dodo's retries, proxy bills, provider settings) is **not verified**.
+
+Tests, all failing today: `apps/api/test/review/system2.test.ts` (M1, M2) and
+`deploy/cloudflare/test/system2.test.mjs` (M3).
+
+**Result: no critical, no high. 4 medium, 4 low.** With today's defaults M4 and the video half of M1 are reachable;
+the rest need a setting that is off. Fix before: M1 before strangers are charged, M2 before `PAYMENTS_ENABLED`, M3 before
+a paid proxy, L1 and L2 before the editor flags.
+
+## Medium
+
+### M1. A person can be charged many times the price shown
+- Where: `apps/api/src/lifecycle.ts:56-74` (`chargeStatements`: `MIN(owed, held + free)`), `pricing.ts` `aiEditPrice`.
+- What happens: an AI edit is quoted at 6 credits. At the cost the design allows one ($0.17) it takes 51 from the free
+  balance (test). A video job has the same path: the hold is an estimate, the engine may spend up to
+  `CLIPKIT_JOB_MAX_USD` ($3 of AI, 900 credits, plus machines). `GO-LIVE-CHECKLIST.md` step 13 says a charge above the
+  quote stops the launch; nothing enforces or reports it.
+- Fix: charge at most the job's hold (`MIN(owed, held)`), take the rest out of the margin, and alert when it happens.
+  If charging above the quote is wanted instead, say so on the page and in the Terms. Founder's choice (round 1, M3).
+
+### M2. When a payment cannot be turned into credits, nobody is told
+- Where: `apps/api/src/payments.ts` `dodoWebhook`, `askDodo`; `watch.ts` has no payment check.
+- What happens: a wrong or expired `DODO_API_KEY`, a webhook secret changed on one side, or Dodo's read API failing:
+  every message gets 401 or 503. Both are `Problem`s, so nothing goes to Sentry, no notice is stored, health stays
+  `ok`. Buyers pay and get nothing; after Dodo stops retrying, the same is true of refunds and disputes (credits are
+  never taken back). The first sign is a complaint. (Two tests.)
+- Fix: raise an alert when a signed message cannot be synced, and (at most hourly, anyone can send junk) when
+  signatures are refused. Better still, the cron asks Dodo about checkouts older than an hour with no payment.
+
+### M3. The proxy's price and on/off switch are not tied between API and engine
+- Where: `deploy/cloudflare/lib/config.mjs` `check`, `lib/deploy.mjs:56-61`, `GO-LIVE-CHECKLIST.md` step 6,
+  `docs/integrations/youtube-fetch.md:124`.
+- What happens: (a) the checklist says to set `MODAL_PROXY_SECRET` and never mentions `YOUTUBE_PROXY=true`. Followed
+  as written, links are quoted and held without the proxy while the engine reports it and `PROXY_COST_TO_USER=on`
+  charges it, above the quote. (b) `PROXY_USD_PER_GB` changes only the API's quote. The engine reads
+  `CLIPKIT_PROXY_USD_PER_GB` in `run_job`; the doc says to add it to `clipkit-api` by hand, and every `deploy.sh`
+  replaces that secret (`--force`) without it, so charges and cost caps go back to $4 a GB.
+- Fix: `check` refuses `MODAL_PROXY_SECRET` without `YOUTUBE_PROXY=true` (and the reverse); `deployEngine` puts
+  `CLIPKIT_PROXY_USD_PER_GB` into `clipkit-api`; add the flag to the checklist step.
+
+### M4. Work that is never charged renews every day
+- Where: `apps/api/src/jobs.ts` `UNPAID_SQL` (24 hours), `costcap.ts` `userCapSql`.
+- Attack: cancel each job before its first clip. The hold comes back, so no credit is ever used. 5 videos or renders
+  and 10 AI edits a day, up to the account's cap: **$1 a day for ever from one free account** (about $30 a month), and
+  **$10 a day from an account that once bought the $5 pack**. About 100 free or 12 paying accounts keep the $100 daily
+  cap full, which closes the product to everyone each day. Free accounts accumulate (welcome credits never expire).
+  Sign-up is invite-only by default, which is what bounds this now.
+- Fix (founder): a ceiling on uncharged cost per account over 30 days (for example $2 for a free one, a part of what
+  was paid for a paying one), after which holds are not given back on cancel, or jobs are refused. Keep
+  `SIGNUPS=invite` until then. Set the providers' spend limits.
+
+## Low
+
+| | What | Where | Fix |
+|---|---|---|---|
+| L1 | `main`'s engine knows no `edit` or `ai_edit` job and drops `kind`: with `EDIT_RENDERS` or `AI_EDIT_ENABLED` on, it runs the source as a new video on that job's hold (a longer source is refused early; read, not run). No previews either. The settings check only asks for `true` or `false`. | `deploy/modal/orchestrator.py`, `config.mjs` | merge `p2-engine`, deploy the engine (not `--skip-modal`), then switch on. A checklist step for each flag. |
+| L2 | The legal pages predate the editor. AI instructions go to OpenRouter and its providers and stay in `jobs.source_json` until the account is deleted (the 30-day purge does not remove them). A failed AI edit is charged, while the Terms say charges are for delivered clips. | `Privacy.tsx`, `Terms.tsx`, `maintenance.ts` "old results" | say both; or remove `$.ai.instruction` at purge |
+| L3 | Probes and uploads need no credits: an account with 0 gets 100 probes a day (counted in the cap in all, not the account's) and 20 GiB kept for 7 days. No total for storage and no alert on it. Matters with `SIGNUPS=open`. | `jobs.ts` `readRequest`, `probe.ts`, `uploads.ts` | ask for a positive balance first; alert on total pending and kept bytes |
+| L4 | After a refund or dispute, jobs already queued still start and use the disputed credits (`admit` does not look at what is owed). A second partial refund of one payment sends no new notice. The incident plan has no row for `DODO_API_KEY`. | `admission.ts` `claim`, `payments.ts` `tell`, `incident-plan.md` | skip or cancel queued jobs of an account that owes; put the refunded sum in the notice's name; add the row |
+
+## Checked and holding
+
+- **Flags:** `PAYMENTS_ENABLED`, `EDITOR_ENABLED`, `EDIT_RENDERS`, `AI_EDIT_ENABLED` and `YOUTUBE_PROXY` are off unless
+  exactly `true`, in code, both Worker templates and the deploy defaults. Production refuses to sell against Dodo's
+  test address; staging refuses to sell with open sign-up. `TEST_HOOKS`, `MAIL_MODE` and test override URLs are not in
+  the production template.
+- **Money:** a hold, job and ledger row are one transaction; a clip and the end are charged once; the balance never goes
+  below zero; the ledger refuses delete and replace; failed and cancelled jobs release the hold; payments are read back
+  from Dodo, matched to our checkout and price, and repeats or late messages change nothing.
+- **Auth and CSRF:** every new route that changes something under `/api/` needs our `Origin` and a session; edit, AI and
+  media routes go through `own()` (signed in, editor on, own edit, job not purged); checkout and export need a session;
+  the webhook and events are signed over raw bytes. No new `GET` changes anything beyond rate counters.
+- **Deletion and export:** every table with a `user_id` is in `deletion.ts` except the books (ledger, checkouts,
+  payments, audit), which are meant to stay. Edits, steps and suggestions go with the account and the 30-day purge;
+  previews, `edit.json` and `patch.json` are under `u/<id>/j/`. Export lacks payment disputes and the text of past edit
+  steps (minor).
+- **Alerts:** stuck jobs, failure rate (AI edits and renders included), queue, cost cap, mail, welcome credits, engine,
+  database size. Missing: payments (M2), charge above quote (M1), storage (L3). The API's Sentry key is set by hand
+  (checklist step 12); without it a failing cron step is only in the log.
+
+## Secrets added since round 1
+
+| Secret | Kept in | Who can read it | To change it |
+|---|---|---|---|
+| `DODO_API_KEY` | env file, Worker | Worker | new key in Dodo, `setup.sh --apply` |
+| `DODO_WEBHOOK_SECRET` | env file, Worker | Worker | roll in Dodo, `wrangler secret put`; no previous value, so messages wait for Dodo's retry |
+
+## What deletion leaves, added since round 1
+
+| Where | What stays | How long |
+|---|---|---|
+| D1 | paid checkouts and payments (ids, amounts, user id), disputes, founder notices (payment ids); unpaid checkouts | for ever; 30 days |
+| D1, while the account lives | the AI instruction on its job row (L2) | until the account is deleted |
+| Dodo | the buyer's email and purchase | Dodo's retention |
+| OpenRouter and its model providers | instruction and the clip's words | per the ZDR setting (not verified) |
+
+## What an attacker can make us pay per day
+
+| Who | At most, each | Stopped by |
+|---|---|---|
+| Free account (100 credits) | about $1; worst case about $7 if two running jobs each hit the engine's $3 ceiling | account cap, 5 unpaid videos, 10 unpaid AI edits |
+| Account that bought once | about $10 (more in the same worst case) | the same |
+| Account with 0 credits | $0.20 of probes, 20 GiB of storage (about $0.07 a week) | 100 probes, 20 uploads |
+| All together | $100 plus what running jobs overrun their estimate (about $3,000 a month) | `DAILY_COST_CAP_USD`, provider limits |
+| Sign-ups | 50 new accounts a day with credits, 500 mails | invite code (default), 5 an hour an address, daily totals |
+| Database (editor on) | 50 MB an account, so about 200 full accounts fill 10 GB | alerts at 60% and 80% |
+
+The dollar figures come from the code's limits and `pricing.ts` estimates; none was measured against a provider's bill.
