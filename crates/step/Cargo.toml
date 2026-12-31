@@ -1,0 +1,23 @@
+[package]
+name = "clipkit-step"
+version = "0.0.1"
+edition = "2021"
+description = "The engine as small steps (fetch, transcript, pick, render, finish), one program run for each, for Clipkit Cloud."
+
+[[bin]]
+name = "clipkit-step"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+clipkit-engine = { path = "../engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
+ureq = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

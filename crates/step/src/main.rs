@@ -1,0 +1,198 @@
+//! `clipkit-step`: one step of making clips, run on its own small machine. JSON comes in (a file or stdin), JSON goes out on
+//! stdout, and files are read and written only in the object store (R2), under the keys of `docs/phase1-plan.md`. The engine's
+//! log goes to stderr. See `deploy/modal/README.md` for how the steps are put together.
+
+mod cache;
+mod carry;
+mod checked;
+mod env;
+mod grant;
+mod job;
+mod media;
+mod steps;
+mod store;
+mod sweep;
+mod work;
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, ValueEnum};
+use clipkit_engine::intake::OverLimit;
+use clipkit_engine::logging::redact;
+use clipkit_engine::problem::{Code, Problem};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Step {
+    /// The sound of the video and what is known of it.
+    Fetch,
+    /// Every word that is said, with its time.
+    Transcript,
+    /// The best moments, as clip files.
+    Pick,
+    /// One clip: its part of the video, framing, cut, captions, export.
+    Render,
+    /// The job's result.
+    Finish,
+    /// Before a job: a video's length, title and size, without downloading it.
+    Probe,
+    /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
+    Cache,
+    /// What a `transcript` or `pick` that failed or was killed had used and not said. Opens no media.
+    Spent,
+    /// How much the job has in the store, held to what its paid length can need: run after each step. Opens no media.
+    Sweep,
+    /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
+    Grant,
+}
+
+#[derive(Parser)]
+#[command(name = "clipkit-step", version, about = "One step of making clips, for Clipkit Cloud.")]
+struct Args {
+    step: Step,
+    /// The step's input as JSON; `-` (the default) reads it from stdin.
+    #[arg(long, default_value = "-")]
+    input: PathBuf,
+}
+
+fn run(args: &Args) -> Result<Value> {
+    let text = if args.input.as_os_str() == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text
+    } else {
+        std::fs::read_to_string(&args.input).with_context(|| format!("could not read {}", args.input.display()))?
+    };
+    let value: Value = usable(serde_json::from_str(&text))?;
+    // `probe` is asked about a video there is no job for yet.
+    if matches!(args.step, Step::Probe) || (matches!(args.step, Step::Grant) && value["for"] == "probe") {
+        return probe(args.step, usable(serde_json::from_value(value))?);
+    }
+    let input: job::Input = usable(serde_json::from_value(value))?;
+    input.job.check()?;
+    // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
+    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep) {
+        let store = store::Store::from_env()?;
+        env::scrub(args.step);
+        let work = work::Work::new()?;
+        let result = match args.step {
+            Step::Cache => cache::run(&input, &store, &work),
+            Step::Sweep => sweep::run(&input.job, &store),
+            _ => carry::spent(&input.job, &store, &work),
+        };
+        return result.map(|output| work.report(output));
+    }
+    if matches!(args.step, Step::Grant) {
+        let step = input.grant_for.as_deref().and_then(|name| Step::from_str(name, false).ok()).ok_or_else(|| Problem::new(Code::BadInput, "Which step the grant is for was not said."))?;
+        return grant::run(step, &input, &store::Store::from_env()?);
+    }
+    let store = store::Store::open(input.grant.as_ref())?;
+    // Before the engine or any program of it starts: nothing it runs sees a key this step has no use for.
+    env::scrub(args.step);
+    // Every run has a folder of its own, which is also the engine's home, and is removed when the run ends.
+    let work = work::Work::new()?;
+    let result = match args.step {
+        Step::Fetch => steps::fetch::run(&input.job, &store, &work),
+        Step::Transcript => steps::transcript::run(&input.job, &store, &work),
+        Step::Pick => steps::pick::run(&input.job, &store, &work),
+        Step::Render => steps::render::run(&input, &store, &work),
+        Step::Finish => steps::finish::run(&input, &store, &work),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
+    };
+    result.map(|output| work.report(output))
+}
+
+fn usable<T>(read: serde_json::Result<T>) -> Result<T> {
+    read.map_err(|error| Problem::new(Code::BadInput, format!("The step's input is not usable: {error}")).into())
+}
+
+/// `probe`, and the grant for it.
+fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
+    input.source.check(input.user_id.as_deref())?;
+    if matches!(step, Step::Grant) {
+        return grant::probe(&input.source, &store::Store::from_env()?);
+    }
+    // A link needs no store at all. The store is opened before the environment is scrubbed, as for the other steps.
+    let store = match &input.source {
+        job::Source::Upload { .. } => Some(store::Store::open(input.grant.as_ref())?),
+        job::Source::Youtube { .. } => None,
+    };
+    env::scrub(step);
+    let work = work::Work::new()?;
+    steps::probe::run(&input.source, store.as_ref(), &work).map(|output| work.report(output))
+}
+
+/// An error as the API knows it: the engine's `Problem`, and the one code of the API's own.
+fn describe(error: &anyhow::Error) -> Value {
+    if let Some(over) = error.downcast_ref::<OverLimit>() {
+        return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Use a shorter video, or add credits." });
+    }
+    let problem = Problem::of(error);
+    json!({ "code": problem.code, "message": redact(&problem.message), "fix": problem.fix })
+}
+
+/// The log on stderr, with the engine's own rules: keys and the signed part of addresses never reach it.
+#[derive(Default)]
+struct Redacted(Vec<u8>);
+
+impl Write for Redacted {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Redacted {
+    fn drop(&mut self) {
+        let _ = std::io::stderr().write_all(redact(&String::from_utf8_lossy(&self.0)).as_bytes());
+    }
+}
+
+/// Another program of the same user (an ffmpeg taken over by the file it reads) cannot read this one's memory or the
+/// environment it was started with, which holds the speech and AI keys in two of the steps.
+fn close_to_others() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a flag of this process, set before anything else is started.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
+fn main() {
+    close_to_others();
+    clipkit_engine::process::pass_only(env::PASSED_ON);
+    // However it is started, a step is the cloud's engine, and its yt-dlp is the image's, for YouTube and nothing else.
+    std::env::set_var("CLIPKIT_MODE", "cloud");
+    std::env::set_var("CLIPKIT_YTDLP_EXTRACTORS", "youtube");
+    let args = Args::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("CLIPKIT_LOG").unwrap_or_else(|_| "warn,clipkit_engine=info,clipkit_step=info".into()))
+        .with_writer(Redacted::default)
+        .with_ansi(false)
+        .init();
+    match run(&args) {
+        Ok(output) => println!("{output}"),
+        Err(error) => {
+            println!("{}", json!({ "error": describe(&error) }));
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_over_the_paid_length_has_the_apis_code() {
+        let error = anyhow::Error::from(OverLimit { seconds: 3725.0 });
+        assert_eq!(describe(&error)["code"], "too_long_for_credits");
+        assert!(describe(&error)["message"].as_str().unwrap().contains("63 minutes"));
+    }
+}

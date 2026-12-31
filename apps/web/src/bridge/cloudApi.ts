@@ -124,6 +124,8 @@ export interface CloudApi {
   me(): Promise<Me | null>;
   /** The password again: a borrowed, signed-in browser must not be enough. */
   deleteAccount(password: string): Promise<void>;
+  /** The account's data and the list of its files, as the API puts it together. */
+  exportData(): Promise<Record<string, unknown>>;
   createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
   /** The same upload with fresh part links, when the first ones have run out. */
   refreshUpload(uploadId: string): Promise<UploadPlan>;
@@ -265,6 +267,7 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
       }
     },
     deleteAccount: (password) => nothing(request("DELETE", "/api/me", { password })),
+    exportData: () => request("POST", "/api/me/export"),
     async createUpload(file) {
       return (await request("POST", "/api/uploads", file)) as unknown as UploadPlan;
     },

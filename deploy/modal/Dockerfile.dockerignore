@@ -1,0 +1,20 @@
+# Only what the Dockerfile copies goes into the build, so that no secret or private file lying about can.
+*
+!Cargo.toml
+!Cargo.lock
+!app.json
+!crates
+!models
+!sounds/sfx
+!sounds/music/songs.json
+!sounds/music/suggested_songs.json
+!packages/captions
+!deploy/modal/requirements-engine.txt
+!deploy/modal/esbuild/package.json
+!deploy/modal/esbuild/package-lock.json
+**/node_modules
+**/target
+**/.env*
+**/.dev.vars*
+**/*.pem
+**/*.key

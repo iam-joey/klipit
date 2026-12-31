@@ -29,10 +29,27 @@ pub fn encoders() -> Result<Encoders> {
     Ok(*FOUND.get_or_init(|| found))
 }
 
+/// How many threads an export may use (`CLIPKIT_FFMPEG_THREADS`): on a small machine that is a slice of a big one (a cloud
+/// container) ffmpeg counts the whole machine's cores, and takes that many threads and the memory that goes with them.
+fn threads() -> Option<u32> {
+    std::env::var("CLIPKIT_FFMPEG_THREADS").ok()?.trim().parse().ok().filter(|threads| *threads > 0)
+}
+
+/// `args` held to `threads` threads, for the filters and for the encoder (which goes before the output, the last argument).
+fn with_threads(args: &[String], threads: Option<u32>) -> Vec<String> {
+    let mut args = args.to_vec();
+    if let Some(threads) = threads.map(|threads| threads.to_string()) {
+        let at = args.len().saturating_sub(1);
+        args.splice(at..at, ["-threads".to_string(), threads.clone()]);
+        args.splice(0..0, ["-filter_complex_threads".to_string(), threads]);
+    }
+    args
+}
+
 /// Runs the job. `on_frame` hears how many frames have been written, as ffmpeg reports them.
 pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(&plan.args);
+    command.args(with_threads(&plan.args, threads()));
     let out = run_cancellable(&mut command, LIMIT, cancel.flag(), |line| {
         if let Some(frames) = line
             .strip_prefix("frame=")
@@ -49,4 +66,16 @@ pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> 
             .into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thread_limit_is_given_to_the_filters_and_to_the_encoder_before_the_output() {
+        let args: Vec<String> = ["-i", "a.mp4", "out.mp4"].map(String::from).to_vec();
+        assert_eq!(with_threads(&args, None), args);
+        assert_eq!(with_threads(&args, Some(4)), ["-filter_complex_threads", "4", "-i", "a.mp4", "-threads", "4", "out.mp4"]);
+    }
 }

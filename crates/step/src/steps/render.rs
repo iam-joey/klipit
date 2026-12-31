@@ -1,0 +1,150 @@
+//! `render`: one clip from start to finish. Only that clip's part of the video is fetched, then the engine frames it, draws
+//! its captions and exports it, exactly as `clipkit make` does with saved picks: no model is asked.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+use anyhow::{anyhow, Result};
+use clipkit_engine::clips::{self, ClipFile};
+use clipkit_engine::export::{Cancel, Mode};
+use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
+use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::{cover, make, picks, speech};
+use serde_json::{json, Value};
+
+use crate::checked;
+use crate::job::{Input, Job, Source};
+use crate::media;
+use crate::store::Store;
+use crate::work::{Video, Work};
+
+/// The stretch of the source a clip is made from.
+fn span(clip: &ClipFile) -> Option<(f64, f64)> {
+    let start = clip.kept.iter().map(|span| span.start).reduce(f64::min)?;
+    let end = clip.kept.iter().map(|span| span.end).reduce(f64::max)?;
+    Some((start, end))
+}
+
+pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
+    let job = &input.job;
+    let n = input.clip.filter(|n| *n > 0).ok_or_else(|| Problem::new(Code::BadInput, "Which clip to render was not said."))?;
+    let video = work.video(job, store)?;
+    let folder = work.folder(&video, Vec::new())?;
+    work.audio(job, store, &video, &folder)?;
+    work.bring(job, store, speech::speakers::SPEAKERS_FILE, &folder)?;
+    if !work.bring(job, store, picks::PICKS_FILE, &folder)? {
+        return Err(Problem::new(Code::NoPicks, "This job has no picks yet.").into());
+    }
+    let fetched = work.scratch.join("clip.json");
+    store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
+    trusted_clip(&fetched, &video)?;
+    let clip = clips::load(&fetched)?;
+    let file = folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id));
+    std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER))?;
+    std::fs::copy(&fetched, &file)?;
+
+    let window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
+    work.time("download_part", || part(job, store, work, &video, &folder, window))?;
+
+    let out = work.scratch.join("out");
+    let content_type = picks::saved_kind(&folder);
+    let id = clip.id.clone();
+    let only = [id.clone()];
+    let options = make::Options {
+        saved_only: Some(&video.info.key),
+        only: &only,
+        content_type: content_type.as_deref(),
+        mode: Mode::Final,
+        out: Some(&out),
+        ..Default::default()
+    };
+    // How long each of the engine's phases took.
+    let mut began = Instant::now();
+    let made = make::run(&video.info.origin, &options, &Cancel::default(), &mut |event| match event {
+        make::Event::Starting { .. } => began = Instant::now(),
+        make::Event::Finished { number, .. } if number > 5 => {
+            work.took(make::PHASES[number - 1], began.elapsed().as_secs_f64());
+        }
+        _ => {}
+    })?;
+    let exported = made.exported.first().ok_or_else(|| anyhow!("no video came out"))?;
+    if !exported.report.passed() {
+        return Err(Problem::new(Code::Unexpected, "The clip's video did not pass its checks.").detail(exported.report.problems.join("; ")).into());
+    }
+    let (key, thumb) = (job.key(&format!("clips/{n}.mp4")), job.key(&format!("clips/{n}.jpg")));
+    let picture = cover::file_path(&exported.file);
+    let thumb = work.time("upload", || {
+        store.put(&key, &exported.file)?;
+        if picture.is_file() {
+            store.put(&thumb, &picture)?;
+            return Ok(Some(thumb.clone()));
+        }
+        Ok(None)
+    })?;
+    // The clip file as it was rendered (its layout, its post caption) is what a later change would start from.
+    store.put(&job.key(&format!("clips/{n}.json")), &file)?;
+    let rendered = clips::load(&file)?;
+    Ok(json!({
+        "n": n,
+        "id": id,
+        "title": rendered.hook.lines.join(" "),
+        "seconds": (exported.report.seconds * 10.0).round() / 10.0,
+        "score": rendered.scorecard.as_ref().map(|card| (card.total * 10.0).round() / 10.0),
+        "key": key,
+        "thumbKey": thumb,
+        "post": rendered.post,
+        "bytes": exported.report.bytes,
+        "width": exported.report.width,
+        "height": exported.report.height,
+    }))
+}
+
+/// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and
+/// where the video came from is what the job says.
+fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
+    let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    let bad = || Problem::new(Code::BadFile, "A clip of this job is not what the picker writes.");
+    if !clip["id"].as_str().is_some_and(checked::plain_name) || clip["video"]["key"].as_str() != Some(video.info.key.as_str()) {
+        return Err(bad().into());
+    }
+    clip["video"]["origin"] = json!(video.info.origin);
+    checked::no_paths(&clip)?;
+    std::fs::write(file, clip.to_string())?;
+    Ok(())
+}
+
+/// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides.
+fn part(job: &Job, store: &Store, work: &Work, video: &Video, folder: &Path, window: (f64, f64)) -> Result<()> {
+    match &job.source {
+        // yt-dlp takes only the stretch asked for, and the engine finds where it starts by its sound.
+        Source::Youtube { .. } => {
+            let manifest = intake::fetch_sections(folder, &[window], 1080, &AtomicBool::new(false), &mut |_| {})?;
+            let bytes = manifest.sections.iter().filter_map(|section| std::fs::metadata(folder.join(&section.file)).ok()).map(|file| file.len());
+            super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
+        }
+        Source::Upload { key } => {
+            let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;
+            let start = (window.0 - SECTION_PADDING).max(0.0);
+            let end = (window.1 + SECTION_PADDING).min(video.info.duration);
+            let name = PathBuf::from("sections/part.mp4");
+            std::fs::create_dir_all(folder.join("sections"))?;
+            media::cut(&store.link(key)?, format, (start, end - start), (video.info.width, video.info.height), video.info.fps, &folder.join(&name))?;
+            let mut manifest = intake::open(folder)?;
+            manifest.info.kind = Kind::File;
+            let (width, height) = media::part_size(video.info.width, video.info.height);
+            manifest.sections = vec![Section {
+                start,
+                // The video's own end, which the picture can stop a frame short of.
+                end,
+                max_height: width.min(height),
+                min_height: 0,
+                file: name.display().to_string(),
+                source_start: start,
+                match_score: 1.0,
+            }];
+            std::fs::write(folder.join("video.json"), serde_json::to_string_pretty(&manifest)?)?;
+        }
+    }
+    Ok(())
+}

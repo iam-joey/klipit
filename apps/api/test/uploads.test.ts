@@ -29,7 +29,10 @@ describe("uploads", () => {
     const who = await account();
     const size = 40 * 1024 * 1024;
     const made = await read(await start(who, size, "../../My Talk (final).MP4"));
-    expect(made.key).toBe(`u/${who.id}/uploads/${made.uploadId}/My-Talk-final-.MP4`);
+    // The file's name is kept for the person, and is in no key: the engine would send it on as the video's title.
+    expect(made.key).toBe(`u/${who.id}/uploads/${made.uploadId}/video.mp4`);
+    const kept = await env.DB.prepare("SELECT name FROM uploads WHERE id = ?1").bind(made.uploadId).first<{ name: string }>();
+    expect(kept!.name).toBe("My-Talk-final-.MP4");
     expect(made.parts).toHaveLength(3);
     const url = new URL(made.parts[2].url);
     expect(url.host).toBe("r2.test");

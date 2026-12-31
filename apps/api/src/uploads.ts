@@ -33,7 +33,7 @@ interface Upload {
   status: "pending" | "complete";
 }
 
-/** The file's name as it may appear in a key: no folders, only plain characters, at most 100. */
+/** The file's name as it is kept: no folders, only plain characters, at most 100. */
 export function cleanName(name: string): string {
   const base = name.split(/[/\\]/).pop()!;
   const plain = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/\.{2,}/g, ".").replace(/^[.-]+/, "");
@@ -90,7 +90,8 @@ export async function createUpload(context: Context): Promise<Response> {
   }
 
   const id = randomHex(16);
-  const key = `u/${user.id}/uploads/${id}/${cleanName(name)}`;
+  // Not the file's name: the engine titles an upload after its key, and the title goes to the AI services.
+  const key = `u/${user.id}/uploads/${id}/video.${extension}`;
   const partSize = Math.max(PART_BYTES, Math.ceil(size / 10_000 / 1024 ** 2) * 1024 ** 2);
   const multipart = await env.FILES.createMultipartUpload(key, { httpMetadata: { contentType: type } });
   const added = await env.DB.prepare(

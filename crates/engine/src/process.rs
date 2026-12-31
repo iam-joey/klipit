@@ -1,10 +1,12 @@
 //! Finding command-line programs and running them with a time limit.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -78,6 +80,28 @@ pub(crate) fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_file()
+}
+
+/// All that a program may inherit, once [`pass_only`] has been told.
+static PASSED: OnceLock<&[&str]> = OnceLock::new();
+
+/// From now on a program started here inherits only these variables, and what is set on its command: for a server, whose
+/// own environment holds keys and which runs programs over strangers' files. Call before anything is started.
+pub fn pass_only(names: &'static [&'static str]) {
+    let _ = PASSED.set(names);
+}
+
+fn inherit_only(command: &mut Command, names: &[&str]) {
+    // Set or taken away on the command itself: kept as it is (`env_clear` forgets these too).
+    let own: Vec<(OsString, Option<OsString>)> = command.get_envs().map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned))).collect();
+    command.env_clear();
+    command.envs(names.iter().filter_map(|name| std::env::var_os(name).map(|value| (name, value))));
+    for (name, value) in own {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
 }
 
 /// Run a program to completion, feeding it `stdin` and stopping it after `timeout`.
@@ -503,6 +527,9 @@ fn spawn(command: &mut Command, stdin: Stdio) -> Result<Child> {
 /// Starts a program without the keys it has no need of. For one that is fed or read as it runs; [`run`] does this itself.
 pub(crate) fn start(command: &mut Command) -> Result<Child> {
     crate::secrets::scrub(command);
+    if let Some(names) = PASSED.get() {
+        inherit_only(command, names);
+    }
     command
         .spawn()
         .with_context(|| format!("could not start {:?}", command.get_program()))

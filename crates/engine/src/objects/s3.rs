@@ -45,6 +45,11 @@ impl S3Store {
         Ok(S3Store { bucket, credentials: Credentials::new(config.access_key_id.clone(), config.secret_access_key.clone()), agent })
     }
 
+    /// A link anyone who has it can write `key` with, in one request (up to 5 GiB), until `ttl` is over.
+    pub fn presigned_put(&self, key: &str, ttl: Duration) -> String {
+        self.bucket.put_object(Some(&self.credentials), key).sign(ttl).to_string()
+    }
+
     /// Makes the bucket (for a local MinIO and the tests; a bucket on R2 or S3 is made in their dashboard). One that is already there is fine.
     pub fn create_bucket(&self) -> Result<()> {
         let url = self.bucket.create_bucket(&self.credentials).sign(REQUEST_TTL);

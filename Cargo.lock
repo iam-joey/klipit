@@ -555,6 +555,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipkit-step"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clipkit-engine",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

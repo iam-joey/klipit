@@ -10,6 +10,7 @@ import { deleteAccount } from "./deletion";
 import { now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { scrub } from "./scrub";
 
 /** The most one grant or correction moves: 1,000 USD. A larger number is a slip of the finger. */
 const MOST_CREDITS = 100_000;
@@ -43,7 +44,8 @@ function reasonAndRef(body: Body): { reason: string; ref: string } {
   const ref = text(body.ref);
   if (!reason || reason.length > 200) throw badInput("Say why, in at most 200 characters (reason).");
   if (!/^[A-Za-z0-9._:-]{1,80}$/.test(ref)) throw badInput("Give a reference of letters, digits, . _ : - (ref).");
-  return { reason, ref };
+  // A note is kept and shown for years: an address or a file's name typed into it is blanked.
+  return { reason: scrub(reason), ref };
 }
 
 function whole(value: unknown, fallback: number, most: number, name: string): number {
@@ -58,7 +60,7 @@ async function invite(env: Env, body: Body) {
   const maxUses = whole(body.maxUses, 1, 10_000, "maxUses");
   const expiresAt = body.days === undefined ? null : now() + whole(body.days, 0, 365, "days") * 86400;
   const made = await env.DB.prepare("INSERT INTO invites (code, max_uses, expires_at, created_at, note) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(code) DO NOTHING")
-    .bind(code, maxUses, expiresAt, now(), text(body.note).slice(0, 200) || null)
+    .bind(code, maxUses, expiresAt, now(), scrub(text(body.note).slice(0, 200)) || null)
     .run();
   if (!made.meta.changes) throw conflict("That code exists already.");
   await audit(env, "admin_invite", null);
@@ -166,7 +168,7 @@ async function disable(env: Env, body: Body, ctx: ExecutionContext) {
   for (const job of results) await finishJob(env, job.id, "cancelled");
   await audit(env, "admin_disable", found.id);
   // Why is in the log, with ids only.
-  console.warn("account disabled", JSON.stringify({ userId: found.id, reason: text(body.reason).slice(0, 200) }));
+  console.warn("account disabled", JSON.stringify({ userId: found.id, reason: scrub(text(body.reason).slice(0, 200)) }));
   ctx.waitUntil(admit(env));
   return { userId: found.id, cancelled: results.length };
 }

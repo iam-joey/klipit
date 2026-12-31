@@ -6,6 +6,7 @@ import { toProblem } from "../lib/problem";
 import { APP_NAME } from "../lib/steps";
 import { ErrorNotice, Reference } from "../ui";
 import { Brand } from "./Brand";
+import { LegalLinks } from "./LegalLinks";
 
 export function AuthCard({ title, lead, children, foot }: { title: string; lead?: ReactNode; children?: ReactNode; foot?: ReactNode }) {
   return (
@@ -20,6 +21,7 @@ export function AuthCard({ title, lead, children, foot }: { title: string; lead?
         {children}
         {foot ? <p className="muted small auth-switch">{foot}</p> : null}
       </main>
+      <LegalLinks />
     </div>
   );
 }
