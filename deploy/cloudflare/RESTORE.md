@@ -47,7 +47,7 @@ Note the time, and keep a log of what you run.
      wrangler d1 execute clipkit --remote --command "DELETE FROM $table WHERE user_id = '$ID'"; done
    wrangler d1 execute clipkit --remote --command "DELETE FROM users WHERE id = '$ID'"
    ```
-   Disable again those disabled since T (`node tools/admin/admin.mjs disable <id> --reason restore`), and give again the
+   Disable again those disabled since T (`node tools/admin/admin.mjs production disable <id> --reason restore`), and give again the
    grants and refunds listed in `since-ledger.json`, if they were right.
 4. Check and resume (below).
 

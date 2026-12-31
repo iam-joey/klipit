@@ -3,6 +3,60 @@
 Read on 2027-01-01 from the official docs and from wrangler 4.177.0's own help and source. What each service costs and
 allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloudflare/`.
 
+## Go-live
+
+### Accounts, by hand (once)
+
+1. Cloudflare: the domain added as a zone (nameservers pointed there), **Workers Paid** ($5 a month), R2 switched on, 2FA.
+2. An API token (below), and an R2 S3 token for each environment's files bucket (Object Read & Write). The bucket is made by
+   `setup.sh`; an R2 token can be limited to it only after that, so run `setup.sh` once, make the token, run it again.
+3. A Turnstile widget for the site's host. Resend with the sending domain verified (tracking off). Modal (`pip install
+   modal`, `modal token new`). Groq, Deepgram and OpenRouter keys, each with a spend limit.
+4. The backup key: `cd deploy/cloudflare/backup && npm ci && node keygen.mjs ~/clipkit-backup.key`. Keep the file in the
+   password manager and one offline place, not on a server.
+
+### Then
+
+```sh
+cp deploy/cloudflare/env.example deploy/cloudflare/env/staging.env     # fill it in
+./deploy/cloudflare/go-live.sh staging            # dry run: what is missing and what would happen
+./deploy/cloudflare/go-live.sh staging --apply    # setup.sh, then deploy.sh
+```
+
+Then the same with `production` (from a clean checkout). `go-live.sh` can be run again after any change.
+
+`setup.sh`: D1, the files bucket with CORS and lifecycle rules, the backup bucket with lifecycle and lock, the queue, the
+Pages project with its domain and DNS record, and the four secrets it makes itself. `deploy.sh`: the engine on Modal (its
+three secrets, `modal deploy`, the addresses it prints), a Time Travel bookmark and the migrations, the API Worker with its
+secrets, the backup Worker, the website, then a look from outside.
+
+### Settings checklist (`env/<environment>.env`)
+
+| Setting | Where from | Default |
+|---|---|---|
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `DOMAIN`, `ZONE_NAME` | Cloudflare | needed |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (`MODAL_R2_*` for the engine's own) | R2 token | needed |
+| `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET_KEY` | Turnstile | needed |
+| `RESEND_API_KEY`, `MAIL_FROM` | Resend | needed |
+| `BACKUP_AGE_RECIPIENT` | `backup/keygen.mjs` | needed |
+| `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY` | the services | needed with the engine |
+| `MODAL_START_URL`, `MODAL_PROBE_URL` | `modal deploy` (filled by `deploy.sh`; the same token) | needed |
+| `MODAL_START_TOKEN`, `ENGINE_EVENTS_SECRET`, `SIGNUP_HASH_SECRET`, `ADMIN_SECRET` | `setup.sh` makes them | |
+| `ADMIN_ALLOWED_IPS` | the founder's addresses, comma-separated | any |
+| `ALERT_EMAIL` | where cost alerts go | off |
+| `MAX_RUNNING_GLOBAL` | jobs on Modal at once | 200 |
+| `DAILY_COST_CAP_USD` | no new jobs past this in 24 hours | 100 |
+| `SIGNUPS`, `SIGNUP_CREDITS`, `CREDIT_MARGIN` | | invite, 100, 3 |
+
+### After the first deploy
+
+```sh
+node tools/admin/admin.mjs production invite create --uses 5      # also: user, credits grant|refund, disable, metrics
+```
+
+Set the zone settings below, check one upload, one link and one download by hand, look the next day for the first backup
+(a `backup {...}` line in the backup Worker's logs), and do the restore drill on staging (`deploy/cloudflare/RESTORE.md`).
+
 ## One domain for the website and the API
 
 The session cookie is `SameSite=Lax` with no `Domain`, so the site and the API must be the same host (requirement X5).
