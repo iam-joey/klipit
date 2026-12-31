@@ -163,6 +163,32 @@ class Local(unittest.TestCase):
         self.assertEqual((status, body), (200, {"durationSeconds": 600.0, "title": "A talk", "height": 1080}))
         self.assertEqual(probe({"type": "youtube", "url": "https://youtu.be/private"}), (422, {"code": "private"}))
 
+    def test_clips_are_rendered_while_the_picking_goes_on(self):
+        began = time.monotonic()
+        seen = {}
+
+        def note(event):
+            seen.setdefault((event["type"], event.get("step")), time.monotonic() - began)
+            return 200, {"ok": True}
+
+        outcome, events = self.run_job("early", note)
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertLess(seen[("clip_ready", "render")], seen[("step_done", "pick")] - 1)
+        self.assertEqual(sorted(e["clip"]["n"] for e in events if e["type"] == "clip_ready"), [1, 2, 3])
+
+    def test_a_pick_that_dies_after_clips_leaves_them_and_ends_partial(self):
+        outcome, events = self.run_job("early-dies", lambda event: (200, {"ok": True}))
+        self.assertEqual(outcome["status"], "partial")
+        self.assertEqual(sorted(e["clip"]["n"] for e in events if e["type"] == "clip_ready"), [1, 2])
+        self.assertEqual((events[-1]["type"], events[-1]["error"]["code"]), ("failed", "partial"))
+
+    def test_cancel_stops_a_pick_still_going(self):
+        began = time.monotonic()
+        outcome, events = self.run_job("early-cancel", lambda event: (200, {"ok": True, "cancel": event["type"] == "clip_ready"}))
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertEqual(events[-1]["type"], "failed")
+        self.assertLess(time.monotonic() - began, 15)
+
     def test_cancel_stops_the_renders_still_going(self):
         began = time.monotonic()
         outcome, events = self.run_job("slow-renders", lambda event: (200, {"ok": True, "cancel": event["type"] == "clip_ready"}))
@@ -250,7 +276,7 @@ class Modal(unittest.TestCase):
         self.assertGreaterEqual(result["seconds"], 0.09)
         self.assertGreater(orchestrator.machine_usage("render", result)["costUsd"], 0)
 
-    def test_closing_the_fan_out_cancels_what_has_not_finished(self):
+    def test_closing_cancels_the_renders_that_have_not_finished(self):
         import app
 
         release, cancelled = threading.Event(), []
@@ -262,7 +288,8 @@ class Modal(unittest.TestCase):
             def get(self):
                 if self.n > 1:
                     release.wait(5)
-                return {"ok": True, "output": {"n": self.n}}
+                    raise TimeoutError()
+                return {"ok": True, "output": {"n": self.n}, "seconds": 1.0}
 
             def cancel(self):
                 cancelled.append(self.n)
@@ -270,11 +297,56 @@ class Modal(unittest.TestCase):
 
         function = mock.Mock()
         function.spawn = lambda step, payload: Call(payload["clip"])
-        stream = app.ModalBackend({"render": function}).fan_out("render", "render", [{"clip": 1}, {"clip": 2}, {"clip": 3}])
-        index, result = next(stream)
-        self.assertEqual((index, result["output"]["n"]), (0, 1))
-        stream.close()
+        running = app.ModalBackend({"render": function}).running()
+        for n in (1, 2, 3):
+            running.start(n, "render", "render", {"clip": n})
+        self.assertEqual(running.next()[0], 1)
+        ended = running.close()
         self.assertEqual(sorted(cancelled), [2, 3])
+        # What Modal gave up on is still paid for.
+        self.assertEqual({result["error"]["code"] for result in ended.values()}, {"crashed"})
+
+    def test_a_pick_is_read_as_it_goes_and_cancelled_by_the_id_it_says(self):
+        import app
+
+        release, cancelled = threading.Event(), []
+
+        def pick(step, payload):
+            yield {"call": "fc-1"}
+            yield {"told": {"n": 1}}
+            release.wait(5)
+            yield {"result": {"ok": True, "output": {}, "seconds": 1.0}}
+
+        function = mock.Mock()
+        function.remote_gen = pick
+        call = mock.Mock()
+        call.cancel = lambda: (cancelled.append(True), release.set())
+        running = app.ModalBackend({"pick": function}).running()
+        with mock.patch.object(app.modal.FunctionCall, "from_id", lambda name: call if name == "fc-1" else None):
+            running.start("pick", "pick", "pick", {})
+            self.assertEqual(running.next(), ("pick", {"n": 1}, None))
+            running.close()
+        self.assertEqual(cancelled, [True])
+
+    def test_the_pick_function_says_its_id_the_clips_and_the_result_and_stops_its_step(self):
+        import app
+
+        stops = []
+
+        def step(step, payload, **given):
+            stops.append(given["stop"])
+            given["told"]({"n": 1})
+            if payload.get("slow"):
+                given["stop"].wait(5)
+            return {"ok": True}
+
+        with mock.patch.object(app.runner, "run_step", step):
+            said = list(app._stream("pick", "pick", {}))
+            self.assertEqual([sorted(item) for item in said], [["call"], ["told"], ["result"]])
+            cut_short = app._stream("pick", "pick", {"slow": True})
+            next(cut_short), next(cut_short)
+            cut_short.close()
+        self.assertTrue(stops[-1].is_set())
 
 
 if __name__ == "__main__":

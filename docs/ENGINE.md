@@ -206,6 +206,34 @@ The prototype's own tests: `cd prototype && uv run pytest`.
 - **Cost:** each video folder has `speech-usage.json`, `pick-usage.json` and `cost.json` (totals, per hour, and `usage: [{kind, provider, units, costUsd}]`). A job run in steps on different machines has to carry these files along.
 - **Comparing:** `cargo run -p clipkit-engine --bin pick-compare -- <video folder or transcript.json> --out report.html` picks the old and the new way and writes both with their costs. Add `--fake` for a trial that calls nothing.
 
+### Clips while the picking goes on (`picks::pick_streaming`)
+
+For a podcast picked with two models, the good finds of the first windows that answer are judged at once (at most 2 requests,
+4 finds), checked like every clip (ending check included) and told as `Progress::Clip`, at most 3. The n-th clip told is the
+n-th of `Picks::best()`; its ends, title and scores do not change. They are kept in `pick-answers.json`, so a run taken up
+again tells the same ones. `pick_reporting` (the desktop) does none of this. Code: `picks/{early,scout}.rs`.
+
+Measured with a fake that waits like the real models (2 h 06 min, `picks/stream_tests.rs`; assumed Haiku 1.5 s + 200 tok/s,
+Sonnet 5 s + 100 tok/s, so read the figures as estimates): first clip 119 s before, 42 s now; whole pick 119 s before,
+102 s now (the ending check is also asked in parts of 12 side by side); model cost $0.24 before, $0.31 now.
+
+**In the cloud.** `clipkit-step pick` uses it. As each clip is told it uploads `pick-answers.json` and `clips/{n}.json` (post
+caption included: one small request a clip, which the figures above do not count) and prints one line on stdout, `{"told":{n,title,seconds,score,reason,post}}`; the
+last line is the result as before and lists every clip, the told ones too. A second try brings `pick-answers.json` back (only
+`pick` is granted it; entries that do not fit the transcript are dropped) and tells the same clips under the same numbers.
+`render` works from the clip file alone, `picks.json` need not be there yet.
+
+**On Modal (`deploy/modal`).** `run_step` passes each told line on as it arrives; `pick` and `pick_big` are generator
+functions read with `remote_gen`, which say their call's id first so that a cancel can stop them. Only `n` is taken from a
+told line: each number starts one `render`, once, also across the second try of `pick`. When `pick` ends, the numbers not
+started are rendered. When `pick` fails for good after renders were started, those finish and are delivered, `spent` runs,
+and the job sends `failed` with the code `partial`: delivered clips stay charged, the rest of the hold is released, no
+final charge. A cancel stops the pick and the renders, then runs `spent`, so the picking counts in the daily caps.
+Accepted: an early clip is charged before the picking's cost is reported, so a cancel then leaves the picking unpaid by
+the user (at most 3 clips).
+
+The API shows `pick` as done once a render has started (`apps/api/src/jobs.ts`, `stepStates`): cosmetic, the API lane's.
+
 ## The web app
 
 `apps/web` is the website: a React + TypeScript front end (Vite). It is the only app. The front end only draws and asks; the engine

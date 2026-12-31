@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -61,12 +62,8 @@ class Backend:
             return ok({"n": which, "title": "t" * 400, "seconds": 30.0, "key": f"{which}.mp4", "usage": []})
         return ok({"usage": []})
 
-    def fan_out(self, function, step, payloads):
-        try:
-            for index, payload in enumerate(payloads):
-                yield index, self.run(function, step, payload)
-        finally:
-            self.closed = True
+    def running(self):
+        return common.InTurn(self)
 
 
 def run(backend, send=None, **more):
@@ -307,6 +304,118 @@ class Orchestrator(unittest.TestCase):
         lines = [line for event in events for line in event.get("usage") or [] if line["kind"] == "proxy"]
         self.assertAlmostEqual(sum(line["units"] for line in lines), orchestrator.PROXY_GB_PER_JOB)
         self.assertAlmostEqual(sum(line["costUsd"] for line in lines), orchestrator.PROXY_GB_PER_JOB * sizes.USD_PER_PROXY_GB)
+
+
+class Telling(Backend):
+    """Its `pick` tells of `lines` as it goes, on each try."""
+
+    def __init__(self, lines=({"n": 1}, {"n": 2}), **more):
+        super().__init__(**more)
+        self.lines = list(lines)
+
+    def tells(self, step, payload):
+        return self.lines if step == "pick" else []
+
+
+class ClipsWhilePicking(unittest.TestCase):
+    def test_a_told_clip_is_rendered_at_once_and_only_once(self):
+        # Only a number of a clip the job may have starts anything, whatever else a line says.
+        odd = [{"n": 0}, {"n": 4}, {"n": "3"}, {"n": True}, {"n": 2.0}, {}, {"n": 1, "title": "x"}]
+        backend = Telling([{"n": 1}, {"n": 1}, *odd])
+        outcome, events = run(backend, options={"maxClips": 3})
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertEqual([which for _, which in backend.calls], ["fetch", "transcript", 1, "pick", 2, 3, "finish"])
+        self.assertEqual(
+            told(events)[4:11],
+            [("step_started", "pick"), ("step_started", "render"), ("clip_ready", "render"), ("step_done", "pick"),
+             ("clip_ready", "render"), ("clip_ready", "render"), ("step_done", "render")],
+        )
+        self.assertEqual(len({e["seq"] for e in events}), len(events))
+
+    def test_a_second_try_of_pick_tells_the_same_clips_and_they_are_not_started_again(self):
+        backend = Telling(fail={("pick", "pick"): no("out_of_memory", oom=True)})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertIn(("pick_big", "pick"), backend.calls)
+        self.assertEqual(sorted(which for _, which in backend.calls if type(which) is int), [1, 2, 3])
+
+    def test_a_pick_that_fails_after_clips_keeps_them_and_ends_partial(self):
+        backend = Telling(fail={("pick", "pick"): no("crashed")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("partial", "pick", "partial"))
+        self.assertEqual([e["clip"]["n"] for e in events if e["type"] == "clip_ready"], [1, 2])
+        self.assertEqual((events[-1]["type"], events[-1]["error"]["code"]), ("failed", "partial"))
+        # No other render is started, no finish, and what the picking paid for is told.
+        self.assertEqual([which for _, which in backend.calls if type(which) is int], [1, 2])
+        self.assertNotIn(("finish", "finish"), backend.calls)
+        said = [(line["kind"], line["costUsd"]) for event in events for line in event.get("usage") or []]
+        self.assertEqual(said.count(("speech", 0.02)), 1)
+
+    def test_a_pick_that_fails_with_no_clip_made_fails_with_its_own_error(self):
+        backend = Telling(fail={("pick", "pick"): no("spend_limit"), ("render", 1): no("bad_file"), ("render", 2): no("bad_file")})
+        outcome, _ = run(backend)
+        self.assertEqual((outcome["status"], outcome["error"]["code"]), ("failed", "spend_limit"))
+
+    def test_a_cancel_while_picking_stops_it_and_then_counts_what_it_paid_for(self):
+        backend = Telling()
+
+        def send(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        plain = backend.trusted
+        backend.trusted = lambda step, payload: (self.assertTrue(backend.closed) if step == "spent" else None) or plain(step, payload)
+        outcome, events = run(backend, send)
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertNotIn(("pick", "pick"), backend.calls)
+        self.assertEqual(events[-1]["type"], "failed")
+        self.assertIn(("speech", 0.02), [(line["kind"], line["costUsd"]) for line in events[-1]["usage"]])
+
+    def test_a_pick_that_had_ended_when_the_cancel_came_is_billed_what_it_said(self):
+        said = {"kind": "ai", "provider": "fake", "units": 1, "costUsd": 0.07}
+
+        class Ended(common.InTurn):
+            def close(self):
+                ended = {"pick": ok({"clips": [], "usage": [said]})} if self.waiting else {}
+                self.waiting = []
+                return ended
+
+        backend = Telling()
+        backend.running = lambda: Ended(backend)
+
+        def send(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        _, events = run(backend, send)
+        costs = [(line["kind"], line["costUsd"]) for line in events[-1]["usage"]]
+        self.assertIn(("ai", 0.07), costs)
+        # It told of its own cost: nothing is asked for a second time.
+        self.assertNotIn(("speech", 0.02), costs)
+
+
+class Side(unittest.TestCase):
+    def test_what_steps_say_comes_as_they_say_it_and_closing_stops_the_rest(self):
+        release, stopped = threading.Event(), []
+
+        def begin(function, step, payload, told):
+            def wait():
+                if step == "pick":
+                    told({"n": 1})
+                if step != "render":
+                    release.wait(5)
+                return ok({"step": step})
+
+            return wait, lambda: (stopped.append(step), release.set())
+
+        running = orchestrator.Running(begin)
+        running.start("pick", "pick", "pick", {})
+        self.assertEqual(running.next(), ("pick", {"n": 1}, None))
+        running.start(1, "render", "render", {})
+        self.assertEqual(running.next()[::2], (1, ok({"step": "render"})))
+        self.assertEqual(running.close(), {"pick": ok({"step": "pick"})})
+        self.assertEqual(stopped, ["pick"])
+        self.assertEqual(running.close(), {})
 
 
 class Start(unittest.TestCase):

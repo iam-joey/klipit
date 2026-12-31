@@ -1,0 +1,208 @@
+//! `pick` with clips handed on while it goes, run as the program against a model service that stands on this computer.
+
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+/// A sentence every five seconds.
+const SENTENCES: usize = 360;
+
+fn folder(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("clipkit-step-pick-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    root
+}
+
+fn put(root: &Path, key: &str, bytes: impl AsRef<[u8]>) {
+    let path = root.join("bucket").join(key);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn read(root: &Path, key: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(root.join("bucket").join(key)).unwrap()).unwrap()
+}
+
+/// A value that satisfies `schema` as far as the engine's schemas go.
+fn filled(schema: &Value) -> Value {
+    if let Some(choices) = schema.get("enum").and_then(Value::as_array) {
+        return choices[0].clone();
+    }
+    match schema["type"].as_str() {
+        Some("object") => schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|name| (name.to_string(), filled(&schema["properties"][name]))).collect::<serde_json::Map<_, _>>().into(),
+        Some("array") => json!((0..schema["minItems"].as_u64().unwrap_or(0)).map(|_| filled(&schema["items"])).collect::<Vec<_>>()),
+        Some("integer" | "number") => json!(schema["minimum"].as_u64().unwrap_or(0)),
+        Some("boolean") => json!(false),
+        _ => json!("x".repeat(schema["minLength"].as_u64().unwrap_or(1) as usize)),
+    }
+}
+
+/// What a model might say to `asked`, a prompt with the reply's schema at its end.
+fn said(asked: &str) -> Value {
+    let (prompt, schema) = asked.split_once("It must match this JSON schema:\n").unwrap();
+    let schema: Value = serde_json::from_str(schema).unwrap();
+    let ids: Vec<&str> = prompt.lines().filter_map(|line| line.strip_prefix("id ")).collect();
+    let item = &schema["properties"]["clips"]["items"];
+    if !schema["properties"]["posts"].is_null() {
+        let posts: Vec<Value> = ids.iter().map(|id| json!({"id": id, "post": "A caption for this test clip, long enough. #podcastclips"})).collect();
+        return json!({"posts": posts});
+    }
+    let clips: Vec<Value> = if prompt.contains("This is a quick first pass") {
+        let numbers: Vec<usize> = prompt.split("Transcript:\n").nth(1).unwrap().lines().filter_map(|line| line.split_whitespace().next()?.parse().ok()).collect();
+        (0..6)
+            .map(|at| numbers[0] + at * numbers.len() / 6 + 2)
+            .filter(|start| start + 7 <= *numbers.last().unwrap())
+            .map(|start| json!({"first": start, "last": start + 7, "category": "funny", "length_kind": "long", "score": 9, "why": "A fixed test moment.", "sponsor_or_intro": false}))
+            .collect()
+    } else if prompt.contains("\nProposed: sentences ") {
+        prompt
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.strip_prefix("Proposed: sentences ")?.split_whitespace();
+                let (first, last): (usize, usize) = (parts.next()?.parse().ok()?, parts.nth(1)?.parse().ok()?);
+                let mut clip = filled(item);
+                clip["first"] = json!(first);
+                clip["last"] = json!(last);
+                clip["title"] = json!(format!("Test clip from sentence {first}"));
+                clip["length_kind"] = json!("long");
+                for score in clip["scores"].as_object_mut()?.values_mut() {
+                    *score = json!(9);
+                }
+                Some(clip)
+            })
+            .collect()
+    } else if prompt.contains("CLIP ENDS HERE") {
+        (1..=schema["properties"]["clips"]["maxItems"].as_u64().unwrap()).map(|id| json!({"id": id, "reason": "It lands.", "finished": true, "end": 0, "end_finishes": false})).collect()
+    } else {
+        (1..=ids.len()).map(|id| json!({"id": id, "hook": 8, "moment": 8, "stands_alone": 8, "energy": 8, "share": 8})).collect()
+    };
+    json!({"clips": clips})
+}
+
+/// An OpenRouter of our own: answers every request, and counts them.
+fn model() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let count = count.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let content = &body["messages"].as_array().unwrap().last().unwrap()["content"];
+                let text = content.as_str().or_else(|| content.as_array()?.last()?["text"].as_str()).unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                let reply = json!({"choices": [{"message": {"content": said(text).to_string()}}], "usage": {"prompt_tokens": 100, "completion_tokens": 100, "cost": 0.001}}).to_string();
+                let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    (address, asked)
+}
+
+fn job() -> Value {
+    json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" },
+        "options": { "contentType": "podcast", "maxClips": 6 } })
+}
+
+/// Runs a step as the cloud does, with a grant made for it. Gives every line it printed.
+fn step(root: &Path, name: &str, mut input: Value, vars: &[(&str, &str)]) -> Vec<Value> {
+    let store = format!("fs:{}", root.join("bucket").display());
+    let run = |name: &str, input: &Value, vars: &[(&str, &str)]| -> Vec<Value> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_clipkit-step"));
+        command.arg(name).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", root).env("CLIPKIT_STEP_WORK", root.join("work")).envs(vars.iter().copied());
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    let mut asking = input.clone();
+    asking["for"] = json!(name);
+    input["grant"] = run("grant", &asking, &[("CLIPKIT_STEP_STORE", &store)])[0]["grant"].clone();
+    run(name, &input, vars)
+}
+
+/// What `fetch` and `transcript` leave.
+fn ready(root: &Path) {
+    let duration = SENTENCES * 5;
+    put(root, "u/u1/j/j1/video.json", json!({ "audio": "audio.m4a", "info": { "key": "upload-j1", "kind": "file", "origin": "upload", "title": "A talk",
+        "channel": null, "duration": duration, "width": 1280, "height": 720, "fps": 30.0, "chapters": [], "has_captions": false, "language": null } }).to_string());
+    let (mut words, mut sentences) = (Vec::new(), Vec::new());
+    for at in 0..SENTENCES {
+        let text = format!("Kai said thing {} about the way the show works.", at + 1);
+        let (start, first_word) = (at as f64 * 5.0, words.len());
+        words.extend(text.split(' ').enumerate().map(|(word, said)| json!({"text": said, "start": start + word as f64 * 0.45, "end": start + word as f64 * 0.45 + 0.45, "confidence": 0.99})));
+        sentences.push(json!({"text": text, "start": start, "end": start + 4.5, "first_word": first_word, "word_count": words.len() - first_word}));
+    }
+    put(root, "u/u1/j/j1/transcript.json", json!({ "language": "en", "model": "fake", "words": words, "sentences": sentences }).to_string());
+    let sound = root.join("bucket/u/u1/j/j1/audio");
+    let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("sine=sample_rate=8000:duration={duration}"), "-c:a", "aac", "-f", "mp4"]).arg(sound).status().unwrap();
+    assert!(made.success());
+}
+
+#[test]
+fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_without_the_picks() {
+    let root = folder("streamed");
+    ready(&root);
+    let (address, asked) = model();
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    let lines = step(&root, "pick", json!({ "job": job() }), &vars);
+    let (result, before) = lines.split_last().unwrap();
+    let listed = result["clips"].as_array().unwrap_or_else(|| panic!("{result}"));
+    assert!(!before.is_empty() && before.len() <= 3, "{lines:?}");
+    for (at, line) in before.iter().enumerate() {
+        assert_eq!(line["told"]["n"], at + 1, "{line}");
+        assert_eq!(line["told"], listed[at], "what was told stands in the result");
+        assert!(line["told"]["post"].is_string(), "{line}");
+    }
+    assert!(listed.len() > before.len() && listed.len() <= 6, "{listed:?}");
+    for (at, clip) in listed.iter().enumerate() {
+        assert_eq!(clip["n"], at + 1);
+        assert_eq!(read(&root, &format!("u/u1/j/j1/clips/{}.json", at + 1))["post"], clip["post"]);
+    }
+    assert!(!read(&root, "u/u1/j/j1/pick-answers.json")["handed_on"].as_array().unwrap().is_empty());
+
+    // A second try, as after a lost machine: the same clips under the same numbers, and nothing paid for twice.
+    let paid = asked.load(Ordering::SeqCst);
+    let again = step(&root, "pick", json!({ "job": job() }), &vars);
+    assert_eq!(&again[..again.len() - 1], before);
+    assert_eq!(again.last().unwrap()["clips"], result["clips"]);
+    assert_eq!(asked.load(Ordering::SeqCst), paid);
+
+    // A render that starts while the picking goes on has no picks yet: it gets as far as fetching its part of the video.
+    std::fs::remove_file(root.join("bucket/u/u1/j/j1/picks.json")).unwrap();
+    put(&root, "u/u1/uploads/a1/talk.mp4", "a video");
+    let mut video = read(&root, "u/u1/j/j1/video.json");
+    video["format"] = json!("mov");
+    put(&root, "u/u1/j/j1/video.json", video.to_string());
+    let (seen, probe) = (root.join("seen"), root.join("ffmpeg"));
+    std::fs::write(&probe, format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", seen.display())).unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &probe.display().to_string())]);
+    let called = std::fs::read_to_string(&seen).unwrap_or_default();
+    assert!(called.contains("talk.mp4"), "{rendered:?} {called}");
+    std::fs::remove_dir_all(root).unwrap();
+}
