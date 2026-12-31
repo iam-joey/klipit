@@ -65,7 +65,7 @@ if (args.mock) {
       s3: s3FromEnv(),
       log: (line) => process.env.SIM_VERBOSE && console.log(line),
     });
-    console.log(`pretend engine on ${engine.url}/start_job: the API's MODAL_START_URL must point here`);
+    console.log(`pretend engine on ${engine.url}: the API's MODAL_START_URL (/start_job) and MODAL_PROBE_URL (/probe) must point here`);
   }
   if (process.env.SEC_API_DIR) {
     if (!/^[A-Za-z0-9-]{1,100}$/.test(cfg.invite)) throw new Error('SEC_INVITE: letters, digits and dashes only');

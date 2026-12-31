@@ -29,6 +29,7 @@ const vars = {
   R2_ACCESS_KEY_ID: DEV.accessKeyId,
   R2_SECRET_ACCESS_KEY: DEV.secretAccessKey,
   MODAL_START_URL: `${fake.url}/start_job`,
+  MODAL_PROBE_URL: `${fake.url}/probe`,
   MODAL_START_TOKEN: DEV.token,
   ENGINE_EVENTS_SECRET: DEV.secret,
   SIGNUP_HASH_SECRET: "local-signup-hash-secret-000000000000",
@@ -79,6 +80,11 @@ try {
   await call("POST", "/api/auth/signin", { email, password });
   assert.equal((await call("GET", "/api/credits")).balance, 100);
   console.log("ok  sign up, confirm, sign in");
+
+  // Ten minutes, as the fake probe says: (10 / 60 x 0.45 + 0.02) x 300, rounded up.
+  const link = { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" } };
+  assert.equal((await call("POST", "/api/jobs/estimate", link)).credits, 29);
+  console.log("ok  a link priced by its real length");
 
   const file = new Uint8Array(20 * 1024 * 1024).map((_, at) => at % 251);
   file.set([0, 0, 0, 24, ...new TextEncoder().encode("ftypisom")]);

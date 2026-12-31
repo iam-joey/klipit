@@ -1,9 +1,8 @@
+import type { Email } from "./emails";
 import type { Env } from "./env";
 
-interface Mail {
+interface Mail extends Email {
   to: string;
-  subject: string;
-  text: string;
   /** Resend sends a repeat of the same key only once. */
   key: string;
 }
@@ -22,7 +21,7 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
       "content-type": "application/json",
       "idempotency-key": mail.key,
     },
-    body: JSON.stringify({ from: env.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text }),
+    body: JSON.stringify({ from: env.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html }),
     signal: AbortSignal.timeout(10_000),
   });
   // Only the status: the body can name the address.

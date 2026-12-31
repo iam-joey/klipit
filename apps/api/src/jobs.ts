@@ -1,11 +1,13 @@
 import { admit } from "./admission";
 import { randomHex } from "./crypto";
 import { spentToday } from "./costcap";
-import { balances, FREE_SQL, HELD_SQL, outOfCredits } from "./credits";
+import { balances, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
+import { failureWords, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { MAX_SECONDS, price } from "./pricing";
+import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
@@ -15,6 +17,7 @@ export const STEPS = ["fetch", "transcript", "pick", "render", "finish"] as cons
 interface Source {
   type: "youtube" | "upload";
   url?: string;
+  videoId?: string;
   key?: string;
   title: string;
 }
@@ -33,7 +36,7 @@ export function youtubeUrl(input: string): string | null {
   let id: string | null | undefined;
   if (url.hostname === "youtu.be") id = url.pathname.slice(1);
   else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) {
-    id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/(?:shorts|live|embed)\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+    id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/shorts\/([^/]+)\/?$/.exec(url.pathname)?.[1];
   }
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
@@ -44,18 +47,26 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const given = (body.source ?? {}) as Record<string, unknown>;
   const asked = (body.options ?? {}) as Record<string, unknown>;
   let source: Source;
-  let uploadBytes: number | null = null;
+  /** The video's length, asked of the engine; never what the browser says. */
+  let length: () => Promise<number>;
   if (given.type === "youtube") {
     const url = youtubeUrl(text(given.url));
     if (!url) throw badInput("That is not a link to a YouTube video.", "Paste the link of one video.");
-    source = { type: "youtube", url, title: url };
+    const videoId = new URL(url).searchParams.get("v")!;
+    const link: Source = { type: "youtube", url, videoId, title: url };
+    source = link;
+    length = async () => {
+      const found = await probeVideo(env, userId, videoId, url);
+      link.title = found.title || url;
+      return found.durationSeconds;
+    };
   } else if (given.type === "upload") {
-    const upload = await env.DB.prepare("SELECT key, name, size FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
+    const upload = await env.DB.prepare("SELECT id, key, name, duration_seconds FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
       .bind(userId, text(given.key))
-      .first<{ key: string; name: string; size: number }>();
+      .first<Measured & { name: string }>();
     if (!upload) throw new Problem(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
     source = { type: "upload", key: upload.key, title: upload.name };
-    uploadBytes = upload.size;
+    length = () => uploadSeconds(env, userId, upload);
   } else {
     throw badInput("Nothing to make clips from.", "Paste a link or upload a video.");
   }
@@ -69,12 +80,10 @@ async function readRequest(env: Env, userId: string, request: Request) {
   if (!/^(auto|[a-z]{2}(-[A-Za-z]{2,4})?)$/.test(options.language)) throw badInput("That is not a language code.");
   if (!Number.isInteger(options.maxClips) || options.maxClips < 1 || options.maxClips > 60) throw badInput("The number of clips is from 1 to 60.");
 
-  // How long the video is: the website may say (it can read an uploaded file); else a guess from the file's size, taken
-  // on the long side, or half an hour for a link.
-  const seconds = typeof given.durationSeconds === "number" ? given.durationSeconds : 0;
-  const known = seconds > 0 && seconds <= MAX_SECONDS;
-  const minutes = known ? seconds / 60 : uploadBytes === null ? 30 : Math.min(MAX_SECONDS / 60, uploadBytes / (15 * 1000 * 1000));
-  return { source, options, minutes, approximate: !known };
+  // Only once the rest of the request is right.
+  const seconds = await length();
+  if (seconds > MAX_SECONDS) throw badInput("That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video.");
+  return { source, options, minutes: seconds / 60 };
 }
 
 /** How long a finished job has been taking lately. */
@@ -105,7 +114,7 @@ export async function estimate(context: Context): Promise<Response> {
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = price(env, asked.minutes);
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
-  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds, approximate: asked.approximate });
+  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds });
 }
 
 /** The lane of a new job (see admission.ts). `?1` is the user. */
@@ -130,15 +139,14 @@ const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
 
 /**
- * `POST /api/jobs {source,options}` → `{jobId}`. The hold is taken at once, in the same transaction as the job: the
- * estimate, and for a video of unknown length as much as the longest one costs, as far as the balance goes. What is held
- * is also the longest video the engine will take on (`maxSeconds`).
+ * `POST /api/jobs {source,options}` → `{jobId}`. The hold, which is the estimate, is taken at once, in the same
+ * transaction as the job, and is also the longest video the engine will take on (`maxSeconds`). A balance too small for
+ * it is refused here, before anything is started.
  */
 export async function createJob(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request, ctx } = context;
   const { maxQueuedPerUser, dailyCap, dailyCostCapUsd } = limits(env);
-  const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
   if (env.ADMISSION_PAUSED === "1") throw paused();
   if (!secretIsGood(env.MODAL_START_TOKEN) || !secretIsGood(env.ENGINE_EVENTS_SECRET)) {
     console.error("MODAL_START_TOKEN or ENGINE_EVENTS_SECRET is missing or shorter than 32 characters");
@@ -159,7 +167,6 @@ export async function createJob(context: Context): Promise<Response> {
   // Cancelling gives the hold back, so the holds do not limit how often a job can be made.
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
-  const extra = asked.approximate ? price(env, MAX_SECONDS / 60).credits - credits : 0;
   const id = randomHex(16);
   const at = now();
   let made: D1Result;
@@ -175,13 +182,6 @@ export async function createJob(context: Context): Promise<Response> {
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
          SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
       ).bind(user.id, id, credits, at),
-      // More for a video of unknown length: what is free, within the daily cap.
-      env.DB.prepare(
-        `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
-         SELECT ?1, -amount, 'hold', ?3, 'job:' || ?3 || ':hold:more', ?4 FROM
-           (SELECT MIN(?5, ${FREE_SQL}, COALESCE(?6 - ${todaySql("?2")}, ?5)) AS amount)
-         WHERE amount > 0 AND EXISTS (SELECT 1 FROM jobs WHERE id = ?3)`,
-      ).bind(user.id, at - 86400, id, at, extra, dailyCap),
     ])) as [D1Result];
   } catch (error) {
     if (!String(error).includes("insufficient_credits")) throw error;
@@ -265,31 +265,10 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
   });
 }
 
-/** Fixed words for why a job failed: what the engine wrote is not shown. */
-const FAILURES: Record<string, [string, string]> = {
-  blocked: ["YouTube did not let us fetch that video.", "Upload the file instead."],
-  private: ["That video is private.", "Upload the file instead."],
-  subscribers_only: ["That video is for subscribers only.", "Upload the file instead."],
-  age_restricted: ["That video is age-restricted.", "Upload the file instead."],
-  geo_blocked: ["That video is not available where we fetch it from.", "Upload the file instead."],
-  live_stream: ["That stream is still live.", "Try again when it has ended."],
-  not_found: ["That video was not found.", "Check the link."],
-  not_a_video: ["That is not a video we can read.", "Try another file or link."],
-  bad_file: ["That file could not be read.", "Export it again as MP4."],
-  no_speech: ["No speech was found in this video.", "Try a video where people talk."],
-  no_transcript: ["The speech could not be written down.", "Try again, or try another video."],
-  no_picks: ["No clips worth posting were found.", "Try a longer video."],
-  too_long_for_credits: ["This video is longer than your credits pay for.", "Use a shorter video, or add credits."],
-  took_too_long: ["This video took too long to process.", "Try a shorter one."],
-  service_down: ["A service we rely on did not answer.", "Try again in a few minutes."],
-};
-
 function failure(job: JobRow) {
   if (job.status !== "failed") return null;
   const code = job.error_json ? text((JSON.parse(job.error_json) as { code?: unknown }).code) : "";
-  const known = Object.hasOwn(FAILURES, code) ? FAILURES[code] : undefined;
-  const [message, fix] = known ?? ["This video could not be processed.", "Try again, or try another video."];
-  return { code: known ? code : "job_failed", message, fix };
+  return failureWords(code);
 }
 
 /** `GET /api/jobs`: the newest 50. */

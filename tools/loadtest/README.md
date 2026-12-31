@@ -39,7 +39,7 @@ Exit code 0 only when all targets pass:
 ## Against `wrangler dev`
 
 `apps/api/.dev.vars` as in `../security-tests/README.md` (`TEST_HOOKS=1`, `MODAL_START_URL=http://127.0.0.1:8799/start_job`,
-`ENGINE_EVENTS_SECRET`, `MODAL_START_TOKEN`), plus, for a load run:
+`MODAL_PROBE_URL=http://127.0.0.1:8799/probe`, `ENGINE_EVENTS_SECRET`, `MODAL_START_TOKEN`), plus, for a load run:
 
 ```
 MAX_RUNNING_GLOBAL="1000"        # or what you want to test
