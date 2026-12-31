@@ -129,6 +129,10 @@ Secrets (`npx wrangler secret put NAME`):
 7. Check once by hand, as it cannot be seen locally: a clip's `downloadUrl` saves the file (`response-content-disposition`
    is not in R2's S3 documentation and the local bucket ignores it); a sign-in works (scrypt inside the CPU limit).
 
+The emails are in `src/emails.ts` (confirm, reset, "somebody tried to sign up", account deleted, the cost alert), as text
+and HTML. In Resend, leave open and click tracking off for the sending domain: they add a picture that reports opening,
+and send the links through another address.
+
 Invites and credits, with `--remote`:
 
 ```

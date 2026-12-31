@@ -1,6 +1,7 @@
 // The daily cost cap: what the engine reports it spent in the last 24 hours, everybody together. At the cap no new job is
 // taken; before that the founder is told, so that the product does not stop without anybody knowing.
 import { sendMail } from "./email";
+import { costAlertEmail } from "./emails";
 import { limits, now, type Env } from "./env";
 import { MAX_JOB_MICRO_USD } from "./pricing";
 
@@ -36,8 +37,7 @@ export async function alertOnCost(env: Env): Promise<void> {
   if (!env.ALERT_EMAIL) return;
   await sendMail(env, {
     to: env.ALERT_EMAIL,
-    subject: `Clipkit: ${level}% of the daily cost cap is used`,
-    text: `Spent in the last 24 hours: ${usd.toFixed(2)} USD of ${capUsd} USD.\n\nAt 100% no new videos are taken. To raise the cap, set DAILY_COST_CAP_USD.`,
     key: `daily-cost-${level}-${Math.floor(at / DAY)}`,
+    ...costAlertEmail(env.APP_URL, level, usd, capUsd),
   });
 }

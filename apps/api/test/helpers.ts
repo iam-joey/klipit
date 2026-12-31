@@ -8,6 +8,7 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
+  html: string;
 }
 
 export interface Started {
@@ -45,8 +46,8 @@ export function fakeOutside(): void {
     const url = new URL(request.url);
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
     if (url.host === "resend.test") {
-      const mail = (await request.json()) as { to: string[]; subject: string; text: string };
-      outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text });
+      const mail = (await request.json()) as { to: string[] } & Omit<Mail, "to">;
+      outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text, html: mail.html });
       return Response.json({ id: "mail" });
     }
     if (url.host === "modal.test" && url.pathname === "/probe") {
