@@ -71,3 +71,34 @@ page views, addresses cleaned in what is sent (checked with the real SDK: the re
 token). Sentry: no user info, cookies, headers, bodies or query strings; no DOM or console breadcrumbs. The mock is not in
 a production build (built and searched); no source maps; `posthog-js` and `@sentry/react` are pinned by the lockfile and
 load no outside scripts as configured.
+
+## Re-check of ebee6fe (2026-12-31)
+
+**Merge gate: passed.** M1, M2 and the seven lows are fixed, checked in the code. The review tests are unchanged and pass;
+674 tests pass with `--testTimeout 60000` on a loaded machine, type check passes, `npm audit` finds nothing. Playwright was
+not run, and nothing here was run against real Cloudflare, Sentry or PostHog.
+
+| Finding | State | How |
+|---|---|---|
+| M1 | fixed | `cleanAddress` cuts another host to its origin and hides upload and job ids; the SDK (11.30) puts addresses only in the `url`, `from`, `to` and `Referer` fields that are cleaned |
+| M2 | fixed | only the upload id, part size and ETags are kept, under a SHA-256; sign out, deletion and reset remove them; an upload begun before a sign out writes nothing more |
+| L1 | fixed | closing the box clears the password |
+| L2 | fixed | the reset page ends this browser's session, and reads the session again if that fails |
+| L3 | fixed | `from` must start with a single `/` |
+| L4 | fixed | read as a browser reads it; `https`, or `http` on this machine only |
+| L5 | fixed | an upload cancelled while being created is aborted |
+| L6 | fixed | `build:cloud` fails without the Turnstile key and one storage origin (tried); the policy no longer has a wildcard; `CLIPKIT_TEST_BUILD=1` skips this and must not be set where the site is deployed |
+| L7 | fixed | `ws` 8.23.4 |
+
+New code, looked at for new holes:
+
+- Verify page: the token leaves the address at once and goes only in the POST body; the password stays in the page's state,
+  is not stored, and is not in anything Sentry or PostHog send (no bodies, no autocapture or recording). Opening the link
+  confirms nothing by itself.
+- Unconfirmed sign-in to reset link: the hint follows every refused sign-in alike, so it tells nothing about an address. The
+  address is passed in the router's state, not in the URL.
+- Resume with fresh links, and `complete` for an already finished upload: match `apps/api` at 42e175f (409, then the same
+  answer again). Presigned links there are path-style, so the single storage origin in the policy covers them.
+
+No new findings. Wording only: the sign-in page says "Confirm your email first" after any wrong password, also to someone
+whose account is confirmed.
