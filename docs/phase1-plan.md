@@ -75,32 +75,73 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   - The Worker keeps each answer for an hour by video id (D1), and one person gets 30 new ones an hour, 100 a day.
     Uploads are not probed.
 - Worker admits a job (fair share: max running jobs per user; global cap) and calls Modal `start_job`
-  `{ jobId, userId, source, options, r2Prefix, callbackUrl }` with `Authorization: Bearer <MODAL_START_TOKEN>`.
+  `{ jobId, userId, source, options, videoId?, maxSeconds, r2Prefix, callbackUrl }` with
+  `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is `{ type: "youtube", url }` or `{ type: "upload", key }`.
 - Modal orchestrates the steps (fan-out with `.map` for renders), sizes each machine per step, retries a step on a
   bigger machine if it runs out of memory, and posts events to `callbackUrl`:
   `POST /internal/jobs/:id/events`, header `X-Clipkit-Signature: hex(HMAC-SHA256(secret, body))`, body
-  `{ seq, type: "step_started"|"step_done"|"clip_ready"|"failed"|"done", step?, clip?, usage?: [{ kind, provider, units, costUsd }], error? }`.
-  Events are idempotent by `(jobId, seq)`.
+  `{ jobId, ts, seq, type: "step_started"|"step_done"|"clip_ready"|"failed"|"done", step?, clip?, usage?: [{ kind, provider, units, costUsd }], error?: { code } }`.
+  `ts` is unix seconds, at most 5 minutes off; `clip_ready` has `clip: { n, title, seconds }` and its files are already at
+  `<r2Prefix>clips/<n>.mp4` and `<n>.jpg`. Events are idempotent by `(jobId, seq)`. An answer of `{"cancel":true}` or a 404
+  means stop; there is no cancel call.
 - Credits: when the job is created, hold the most it may cost (the estimate, from the probed length of a link; for an
   upload of unknown length up to the longest video's price, as far as the free balance goes), and tell the engine the longest video that hold pays for
   (`maxSeconds`). Each clip is charged when it becomes ready and downloadable: the real cost so far × margin (3) not yet
   charged, out of the hold. On `done` charge what is left of the real cost and release the rest; on `failed` or cancel
   release only what no delivered clip was charged (no clip delivered: everything). Ledger can never go negative or charge
-  twice (unique key per job and clip). Events carry `jobId` and `ts`, and `usage` on each step and clip.
+  twice (unique key per job and clip). `usage` comes on each step and clip, so that what was spent is known even if the
+  job ends early.
 
 ## Website ↔ API (JSON, cookie `clipkit_session`, HttpOnly, Secure, SameSite=Lax)
 
-- `POST /api/auth/signup {email,password,invite,turnstile}` · `POST /api/auth/verify {token,password}` ·
-  `POST /api/auth/signin {email,password,turnstile?}` (needed after 3 failures) ·
-  `POST /api/auth/signout` · `POST /api/auth/forgot {email}` · `POST /api/auth/reset {token,password}` · `GET /api/me` · `DELETE /api/me`
-- `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` (R2 multipart, presigned, resumable) ·
-  `POST /api/uploads/:id/complete {parts:[{n,etag}]}` · `DELETE /api/uploads/:id`
-- `POST /api/jobs/estimate {source,options}` → `{credits, etaSeconds}` · `POST /api/jobs` → `{jobId}` ·
-  `GET /api/jobs` · `GET /api/jobs/:id` → `{status, queuePosition, etaSeconds, steps, clips:[{n,title,seconds,previewUrl,downloadUrl}]}` ·
-  `DELETE /api/jobs/:id` (cancel)
-- `GET /api/credits`
+Accounts:
+- `POST /api/auth/signup {email,password,invite,turnstile}` (password 10 to 128 characters). Same answer for a taken address.
+- `POST /api/auth/verify {token,password}`: the emailed token and the password chosen at sign-up (`password_needed`
+  without it). Confirms the address and gives the welcome credits; signs nobody in.
+- `POST /api/auth/signin {email,password,turnstile?}` → `{id,email,emailVerified}`. `turnstile` is needed after 3 tries for
+  an address in 15 minutes. An unconfirmed account answers like a wrong password.
+- `POST /api/auth/forgot {email,turnstile}` · `POST /api/auth/reset {token,password}` (ends every session) ·
+  `POST /api/auth/signout`
+- `GET /api/me` → `{id,email,emailVerified}` · `DELETE /api/me {password?}`: the password is needed unless the session is
+  younger than 10 minutes. An email says the account is deleted.
+- The emailed links are `/verify#token=` and `/reset#token=`.
+
+Uploads:
+- `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` (R2 multipart, presigned, links last 1 hour)
+- `GET /api/uploads/:id` → the same shape with fresh links, to resume an unfinished upload
+- `POST /api/uploads/:id/complete {parts:[{n,etag}]}` → `{uploadId,key,size}` · `DELETE /api/uploads/:id`
+
+Jobs and credits:
+- `source` is `{type:"youtube",url}` or `{type:"upload",key,durationSeconds?}`; `options` is
+  `{contentType:"auto"|"podcast"|"gaming", language:"auto"|code, maxClips: 1..60}`. A link is one video, as `watch?v=`,
+  `youtu.be/` or `shorts/`; anything else is refused.
+- `durationSeconds` counts for uploads only (the browser reads it from the file); a link's length is probed. An upload
+  without it is priced from its size.
+- `POST /api/jobs/estimate` → `{credits, etaSeconds, approximate}`; `approximate` is true when the length is a guess.
+- `POST /api/jobs` → `{jobId}`. Too few credits: 402 `out_of_credits` with `needed` and `balance`, before any work starts.
+- Both can answer for a link: 422 with why the video cannot be had, 503 `service_down`, 429 `busy`.
+- `GET /api/jobs` → `{jobs:[{jobId,status,title,createdAt,queuePosition,etaSeconds}]}` (newest 50) ·
+  `GET /api/jobs/:id` → the same fields and `{steps:[{name,state}], clips:[{n,title,seconds,previewUrl,downloadUrl,thumbnailUrl}], error}`.
+  `status` is `queued`, `running`, `done`, `failed` or `cancelled`.
+- `DELETE /api/jobs/:id` (cancel; delivered clips stay and stay charged)
+- `GET /api/credits` → `{balance, held, daily_cap, history}`; `balance` includes what is held.
+
+Other:
+- `GET /api/health` · `GET /api/admin/metrics` with `Authorization: Bearer <ADMIN_SECRET>` →
+  `{jobsToday, running, queued, failedToday, spendTodayUsd, capUsd}` (last 24 hours; counts and money only; 404 without
+  the secret, or when none is set).
 - Errors: `{ code, message, fix }` with fitting HTTP status (same shape as the engine's Problem).
 - Phase 1 progress: the website polls `GET /api/jobs/:id` every 2 s while a job runs.
+
+## Launch defaults (`apps/api/wrangler.toml` and the Worker)
+
+- Invite-only sign-up. 100 welcome credits (1 credit = 1 US cent); price is cost × 3.
+- 200 jobs on machines at once; per person 2 running, 5 waiting, 20 new an hour and 50 a day, and no more for the day
+  after 5 cancelled with work done and nothing charged.
+- No new jobs once the last 24 hours cost 100 USD. At 80% and 100% the log gets an alert once a day each, and so does
+  `ALERT_EMAIL` when it is set (it is not by default).
+- Uploads: 5 GiB a file, 20 a day, 10 GiB unfinished and 20 GiB kept per person. Unfinished ones are removed after a day,
+  finished ones after 7 days, clips after 30.
 
 ## Rules for every lane
 
