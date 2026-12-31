@@ -853,7 +853,10 @@ fn pick_with(
         Some(name) => settings::content_type(name)?,
         // With no model nothing can be asked: it is a podcast (a talking video), which is what the offline picker picks for.
         None if model::heuristic::is_offline(provider) => "podcast",
-        None => kind_of_video(folder, info, transcript, provider, tiers.as_ref(), meter)?,
+        None => {
+            cancel.check()?;
+            kind_of_video(folder, info, transcript, provider, tiers.as_ref(), meter)?
+        }
     };
     let settled = options.settle(info.duration, content_type)?;
     let settled = if content_type == "gaming" && options.length.is_none() && crate::gaming::saved(folder).is_none() { settled.unshaped() } else { settled };

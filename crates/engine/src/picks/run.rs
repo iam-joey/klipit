@@ -30,7 +30,7 @@ use crate::moments::Moment;
 use crate::paths;
 use crate::parallel;
 use crate::problem::{Code, Problem};
-use crate::speech::Transcript;
+use crate::speech::{Sentence, Transcript};
 
 const ANSWERS_FILE: &str = "pick-answers.json";
 /// How many windows are read at the same time. A few at once is much faster
@@ -71,16 +71,17 @@ impl Job<'_> {
         self.gaming.get_or_init(|| crate::gaming::context(self.folder, &self.settled.content_type)).as_ref()
     }
 
-    /// `options` for a request that judges: the strong model, when there are two.
+    /// `options` for a request that judges: the strong model, when there are two. It is not made once the job is stopped.
     fn judging(&self, options: AskOptions) -> AskOptions {
+        let options = AskOptions { stop: Some(self.cancel.clone()), ..options };
         match &self.tiers {
             Some(tiers) => tiers.strong.options(options),
             None => options,
         }
     }
 
-    /// The options of a request of a gaming video's own steps: it is stopped when the job is.
-    fn stoppable(&self, system: &str) -> AskOptions {
+    /// The options of a request with `system` as its instructions: it is stopped when the job is.
+    pub(super) fn stoppable(&self, system: &str) -> AskOptions {
         AskOptions { system: Some(system.to_string()), stop: Some(self.cancel.clone()), ..AskOptions::default() }
     }
 }
@@ -136,10 +137,14 @@ pub(super) struct Answers {
 }
 
 impl Answers {
-    /// The answers saved in `folder`, if they were made from the same things; otherwise none yet.
-    fn load(folder: &Path, made_from: &ModelBasis) -> Self {
+    /// The answers saved in `folder`, if they were made from the same things; otherwise none yet. The file may have come back
+    /// from a store, so what names a sentence or a part of the video (of `parts`) that is not there is dropped.
+    fn load(folder: &Path, made_from: &ModelBasis, sentences: &[Sentence], parts: usize) -> Self {
         match paths::read_json::<Self>(&folder.join(ANSWERS_FILE)) {
-            Some(saved) if saved.made_from == *made_from => saved,
+            Some(mut saved) if saved.made_from == *made_from => {
+                saved.drop_what_does_not_fit(sentences, parts);
+                saved
+            }
             _ => Self {
                 made_from: made_from.clone(),
                 windows: Vec::new(),
@@ -152,6 +157,17 @@ impl Answers {
                 finish: None,
             },
         }
+    }
+
+    fn drop_what_does_not_fit(&mut self, sentences: &[Sentence], parts: usize) {
+        let fits = |first: usize, last: usize| first >= 1 && first <= last && last <= sentences.len();
+        let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        self.windows.retain(|answered| answered.index < parts);
+        self.scouted.retain_mut(|found| found.keep_fitting(parts, &fits));
+        self.finals.retain(|judged| judged.fits(&fits));
+        self.early_finals.retain(|judged| judged.fits(&fits));
+        self.handed_on.retain(|pick| fits(pick.first, pick.last) && same(pick.start, sentences[pick.first - 1].start) && same(pick.end, sentences[pick.last - 1].end));
+        self.handed_on.truncate(early::MOST);
     }
 
     pub(super) fn save(&self, folder: &Path) -> Result<()> {
@@ -172,7 +188,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         .fix("Choose a different part of the video.")
         .into());
     }
-    let answers = Mutex::new(Answers::load(job.folder, &basis.model));
+    let answers = Mutex::new(Answers::load(job.folder, &basis.model, sentences, plan.len()));
     let mut dropped = Dropped::default();
     // Who says each sentence, when the speech service told the voices apart.
     let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(job.folder), sentences);
@@ -216,6 +232,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
     let drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Words cannot tell whether a thought is finished: the model reads each end, and the ones that are not are mended or thrown out.
     let mut drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
+    job.cancel.check()?;
     drafts.retain(|draft| !early::repeats(draft, &handed_on, sentences));
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
@@ -695,10 +712,7 @@ fn ask_window(
         Some((signals, windows)) => crate::gaming::prompt::decorate(&prompt, signals, job.transcript, windows),
         None => prompt,
     };
-    let options = AskOptions {
-        system: Some(system.to_string()),
-        ..AskOptions::default()
-    };
+    let options = job.stoppable(system);
     let reply = model::ask_json(
         &job.meter.step(job.provider, step),
         &prompt,
@@ -1029,7 +1043,7 @@ mod tests {
         };
         let meter = Meter::default();
         let job = Job { folder, home: folder, info: &info, chapters: &Chapters::default(), transcript: &transcript, moments: &[], scores: &[], settled, provider: judge, tiers: None, early: false, meter: &meter, cancel: &Cancel::default(), gaming: Default::default() };
-        let mut answers = Answers::load(folder, &basis.model);
+        let mut answers = Answers::load(folder, &basis.model, &transcript.sentences, 1);
         let mut dropped = Dropped::default();
         let kept = finish_endings(&job, &basis, &mut answers, &[], vec![draft(1, 8)], &mut dropped);
         (kept, answers, dropped)

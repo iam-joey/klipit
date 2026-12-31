@@ -77,11 +77,25 @@ pub(super) struct Scouted {
     finds: Vec<Find>,
 }
 
+impl Scouted {
+    /// Keeps the finds whose sentences `fits` takes; false when the part of the video is not one of `parts`.
+    pub(super) fn keep_fitting(&mut self, parts: usize, fits: &dyn Fn(usize, usize) -> bool) -> bool {
+        self.finds.retain(|find| fits(find.first, find.last));
+        self.index < parts
+    }
+}
+
 /// What the strong model picked from the proposals named (first and last sentence of each).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Final {
     proposals: Vec<(usize, usize)>,
     clips: Vec<Candidate>,
+}
+
+impl Final {
+    pub(super) fn fits(&self, fits: &dyn Fn(usize, usize) -> bool) -> bool {
+        self.proposals.iter().all(|(first, last)| fits(*first, *last))
+    }
 }
 
 /// Some lines of the transcript that hold one or more proposals.
@@ -125,7 +139,7 @@ fn scout(job: &Job, basis: &Basis, plan: &[Window], index: usize, span: f64, tie
     let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &wanted, job.chapters) + FIRST_PASS;
     let step = format!("first pass {} of {}", index + 1, plan.len());
     let ask = |tier: &Tier| -> Result<Vec<Find>> {
-        let options = tier.options(AskOptions { system: Some(basis.model.prompt.clone()), ..AskOptions::default() });
+        let options = tier.options(job.stoppable(&basis.model.prompt));
         let reply = model::ask_json(&job.meter.step(job.provider, step.clone()), &prompt, &scout_schema(job), &options)?;
         Ok(reply_clips(job.provider, &reply)?)
     };
@@ -288,7 +302,7 @@ fn final_prompt(job: &Job, excerpts: &[Excerpt], most: usize) -> String {
 
 fn final_pick(job: &Job, basis: &Basis, excerpts: &[Excerpt], proposed: usize, step: String, tiers: &Tiers) -> Result<Vec<Candidate>> {
     let most = ((KEPT_SHARE * proposed as f64).ceil() as usize).max(1);
-    let options = tiers.strong.options(AskOptions { system: Some(basis.model.prompt.clone()), ..AskOptions::default() });
+    let options = tiers.strong.options(job.stoppable(&basis.model.prompt));
     let reply = model::ask_json(&job.meter.step(job.provider, step), &final_prompt(job, excerpts, most), &prompts::window_schema(&job.settled), &options)?;
     Ok(reply_clips(job.provider, &reply)?)
 }
