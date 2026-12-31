@@ -200,11 +200,11 @@ mod tests {
     fn a_request_waits_only_so_long_for_room_and_not_at_all_with_none_on_the_way() {
         let account = account("budget-waits", || 0.0);
         let going = || false;
-        let first = account.hold(0.9, 1.0, PATIENCE, &going).ok().expect("nothing is on the way");
+        let first = account.hold(0.9, 1.0, PATIENCE, &going).expect("nothing is on the way");
         assert_eq!(account.hold(0.9, 1.0, Duration::from_millis(30), &going).err(), Some(Refusal::NoRoom));
         first.settle(f64::NAN);
         // What was no amount is counted at the most: $0.90 of $1 is spent, and a request that does not fit goes at once.
-        let second = account.hold(0.9, 1.0, Duration::ZERO, &going).ok().expect("nothing is on the way");
+        let second = account.hold(0.9, 1.0, Duration::ZERO, &going).expect("nothing is on the way");
         second.settle(0.2);
         assert_eq!(account.hold(0.1, 1.0, PATIENCE, &going).err(), Some(Refusal::Spent));
     }
