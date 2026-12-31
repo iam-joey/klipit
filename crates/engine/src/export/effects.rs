@@ -401,23 +401,44 @@ fn flash(placed: &Placed, fx: &Effects) -> String {
     )
 }
 
-/// The filters of a look, each given the `enable` that keeps it to its stretch (none when the look is on the whole clip).
-/// A look that is a lookup table is drawn at the effect's strength; the others have none.
-fn look(placed: &Placed, fx: &Effects, matrix: &str) -> Result<Vec<String>> {
-    let Some(name) = placed.effect.text("name") else {
-        return Ok(Vec::new());
-    };
-    let kept = |filter: String| {
-        if placed.whole_clip {
-            filter
-        } else {
-            format!("{filter}{}{}", if filter.contains('=') { ":" } else { "=" }, placed.enable(0.0, 0.0))
+/// The filters of the colour looks, each kept to its stretch by `enable` (none when it is on the whole clip). The looks
+/// that are lookup tables are drawn at their effect's strength, inside one turn to RGB and back however many there are
+/// (that runs on every frame): one `lut3d` for each different table, on for all of its stretches.
+fn colour_looks(placed: &[&Placed], fx: &Effects, matrix: &str) -> Result<Vec<String>> {
+    let mut chain = Vec::new();
+    let mut tables: Vec<([String; 3], Vec<&Placed>)> = Vec::new();
+    for p in placed {
+        let Some(name) = p.effect.text("name") else {
+            continue;
+        };
+        if let Some(filters) = looks::filters(name, p.effect.strength, matrix)? {
+            match tables.iter_mut().find(|(table, _)| *table == filters) {
+                Some((_, on)) => on.push(p),
+                None => tables.push((filters, vec![p])),
+            }
+        } else if let Some(filters) = fx.looks.get(name) {
+            chain.extend(top_level_commas(filters).into_iter().map(|filter| {
+                if p.whole_clip {
+                    filter
+                } else {
+                    format!("{filter}{}{}", if filter.contains('=') { ":" } else { "=" }, p.enable(0.0, 0.0))
+                }
+            }));
         }
-    };
-    if let Some([to_rgb, table, back]) = looks::filters(name, placed.effect.strength, matrix)? {
-        return Ok(vec![to_rgb, kept(table), back]);
     }
-    Ok(fx.looks.get(name).map(|filters| top_level_commas(filters).into_iter().map(kept).collect()).unwrap_or_default())
+    if let Some(([to_rgb, _, back], _)) = tables.first() {
+        chain.push(to_rgb.clone());
+        chain.extend(tables.iter().map(|([_, table, _], on)| {
+            if on.iter().any(|p| p.whole_clip) {
+                table.clone()
+            } else {
+                let times: Vec<String> = on.iter().map(|p| format!("between(t,{:.4},{:.4})", p.start, p.end)).collect();
+                format!("{table}:enable='{}'", times.join("+"))
+            }
+        }));
+        chain.push(back.clone());
+    }
+    Ok(chain)
 }
 
 /// A filter chain split at the commas that are not inside single quotes.
@@ -528,9 +549,8 @@ pub fn build(
             }
         }
     }
-    for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Look) {
-        chain.extend(look(p, fx, matrix)?);
-    }
+    let coloured: Vec<&Placed> = placed.iter().filter(|p| p.effect.kind == EffectKind::Look).collect();
+    chain.extend(colour_looks(&coloured, fx, matrix)?);
     for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Flash) {
         chain.push(if p.effect.text("mode") == Some("cut") {
             flash_cut(p, frame)

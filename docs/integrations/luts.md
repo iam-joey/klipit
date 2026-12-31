@@ -52,6 +52,10 @@ The reference also darkens toward the corners (a wide lens). A LUT cannot do tha
 - **AI edit** offers these seven with a strength ("make it warmer", "make it cinematic"). The browser preview draws an
   approximation (`apps/web/src/lib/lutLooks.ts`, also written by the script): the tint by lightness and the saturation, not the
   hue-by-hue part or skin protection.
+- **Limits** (each look is work on every frame it covers): a video has one look over all of it, or at most 8 on parts of it
+  (9 stretches once moved segments split them). The editor's check (`validate.ts`) and the engine's (`clips/effects.rs`)
+  both hold to this. However many there are, the export turns the picture to RGB and back once, with one `lut3d` for each
+  different table and strength.
 
 ## Changing a look
 

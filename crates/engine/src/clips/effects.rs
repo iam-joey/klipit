@@ -361,6 +361,10 @@ pub fn is_colour(text: &str) -> bool {
         .is_some_and(|hex| matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// The most colour looks a clip file holds: one over all of it, or those of up to eight stretches (`validate.ts`). Each is
+/// work on every frame it covers, and part of the filter graph.
+pub const MOST_LOOKS: usize = 9;
+
 /// What is wrong with the list as a whole: effects that cannot share the picture.
 pub(super) fn list_fault(effects: &[Effect]) -> Option<String> {
     let overlap = |a: &Effect, b: &Effect| a.start < b.end && b.start < a.end;
@@ -375,6 +379,9 @@ pub(super) fn list_fault(effects: &[Effect]) -> Option<String> {
                 return Some("two colour looks overlap".into());
             }
         }
+    }
+    if effects.iter().filter(|effect| effect.kind == EffectKind::Look).count() > MOST_LOOKS {
+        return Some(format!("a clip has at most {MOST_LOOKS} colour looks"));
     }
     (effects
         .iter()
@@ -783,6 +790,13 @@ mod tests {
         // What came before it did not move, and what was cut has no moment.
         assert!((at(&clip, 10.0) - 0.12).abs() < 1e-9);
         assert_eq!(Timeline::new(&clip).clip_time(11.6), None);
+    }
+
+    #[test]
+    fn a_clip_holds_only_so_many_colour_looks() {
+        let looks = |count: usize| (0..count).map(|n| Effect::new(EffectKind::Look, n as f64, n as f64 + 0.5).with("name", json!("warm"))).collect::<Vec<_>>();
+        assert_eq!(list_fault(&looks(MOST_LOOKS)), None);
+        assert!(list_fault(&looks(MOST_LOOKS + 1)).is_some_and(|fault| fault.contains("colour looks")));
     }
 
     #[test]
