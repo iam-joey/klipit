@@ -185,3 +185,40 @@ fn a_file_that_says_it_is_shorter_than_it_is_cannot_get_past_max_seconds() {
     let _ = std::fs::remove_dir_all(&root);
     assert!(seconds <= 33.0, "maxSeconds is 30, and {seconds} s of sound were passed on to be transcribed: {answer}");
 }
+
+// Re-check of the fixes (65ff488).
+
+/// `transcript` holds the speech and AI keys and runs ffmpeg on the job's `audio`, which `fetch` (the step that opens the
+/// stranger's file) can write. ffmpeg is started with the step's whole environment, so whatever takes it over has the keys in
+/// its own memory: `PR_SET_DUMPABLE` on the parent does not help. Programs that read media should be started without them.
+#[test]
+fn the_ffmpeg_that_reads_the_jobs_sound_is_not_given_the_ai_keys() {
+    let root = folder("keys");
+    let (seen, ffmpeg) = (root.join("seen"), root.join("ffmpeg"));
+    script(&ffmpeg, &format!("env >> '{}'\nexit 1", seen.display()));
+    put(&root, "u/u1/j/j1/video.json", record("upload-j1", "file", "upload", "audio.m4a").to_string());
+    put(&root, "u/u1/j/j1/audio", "bytes a taken-over fetch wrote");
+    let path = ffmpeg.display().to_string();
+    let answer = step(
+        &root,
+        "transcript",
+        json!({ "job": upload_job() }),
+        &[("CLIPKIT_FAKE_SPEECH", "1"), ("CLIPKIT_FFMPEG", &path), ("OPENROUTER_API_KEY", "canary-ai"), ("CLIPKIT_DEEPGRAM_API_KEY", "canary-speech")],
+    );
+    let seen = std::fs::read_to_string(&seen).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(!seen.is_empty(), "ffmpeg was not run: {answer}");
+    assert!(!seen.contains("canary-ai") && !seen.contains("canary-speech"), "ffmpeg was given the keys");
+}
+
+/// ffprobe's message names the file, and the file's name is the uploader's. A broken file called `connection.mp4` is taken
+/// for a store that cannot be reached: the API keeps it, the user is told to try again, and the engine watch counts it.
+#[test]
+fn a_broken_upload_is_not_read_as_an_outage_because_of_its_name() {
+    let root = folder("named");
+    let key = "u/u1/uploads/a1/connection.mp4";
+    put(&root, key, "not a video");
+    let answer = step(&root, "probe", json!({ "source": { "type": "upload", "key": key } }), &[]);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(answer["error"]["code"], "bad_file", "{answer}");
+}

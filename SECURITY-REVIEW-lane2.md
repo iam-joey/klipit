@@ -131,3 +131,70 @@ constant-time and fails closed on an empty token; callback hosts are an allowlis
 `jobId`, `ts`, `seq` and are HMAC-SHA256 over the raw body; signed URLs are kept out of errors and logs; ffprobe of uploads
 limits protocols and containers; `-map` takes one video and one audio stream (no subtitles or attachments); retries are
 bounded at one per step; saved-answer file names are checked before writing.
+
+---
+
+# Re-check of the fixes (65ff488)
+
+**Verdict: PASS. The four High are closed. Fix N1 and N2 before merging (both a few lines, two failing tests), and merge
+with `p1-ytfetch` (N3).** Critical 0, High 0, Medium 1 (rest of M4), Low as listed.
+
+Run: `cargo test -p clipkit-step` 34/34 before the two tests added here; `cargo test -p clipkit-engine --lib intake::`
+65/65; `deploy/modal/tests` 46/46 (4 skip without `modal`; with `requirements-deploy.txt` under Python 3.12 all 46 ran and
+passed, after one run where `test_the_step_that_is_started_sees_nothing_else` failed to find `ps` and passed on rerun).
+Base image digests resolve. Not done: the image was not built, nothing ran on Modal or Linux (the uid drop and
+`PR_SET_DUMPABLE` are checked by reading only), nothing ran against R2.
+
+## The earlier findings
+
+| Finding | Now |
+|---|---|
+| H1 short header | Closed: length counted from decoded samples, capped at `maxSeconds`, again before transcription; `probe` counts packets |
+| H2 paths in `video.json` | Closed: key, sound name, numbers and container checked on every read; step JSON refused if it names a path |
+| H3 render SSRF | Closed: origin rebuilt from the job's id, also in the clip file |
+| H4 shared cache | Closed: no step is granted `cache/`; written once by a step that opens no media; files named by SHA-256 |
+| M1, M2, M3, M5, M6 | Closed |
+| M4 | Partly: `-f mov` and the uid drop are in, but see N1 |
+| L1, L2, L4, L7, L8, L9 | Closed |
+| L3 | Grants 1 h and downloads capped; PUT size still open (below) |
+| L5 | No proxy password for uploads; link `fetch` and `render` must still hold it |
+| L6 | The step checks `userId` when sent; the API does not send it, but checks ownership itself |
+
+The old test `a_shared_record_that_names_other_places_...` now passes without reaching the code it was written for (`fetch`
+no longer reads the cache); `the_shared_cache_is_written_once_...` in `sandbox.rs` covers the new path.
+
+## New
+
+**N1 (Medium, rest of M4). The ffmpeg that reads `job/audio` holds the AI keys.** `crates/step/src/media.rs:44` `decode()`
+starts ffmpeg with the step's environment, so in `transcript` and `pick` it has the Deepgram and OpenRouter keys in its own
+memory, with the network on. `job/audio` is written by `fetch`. One ffmpeg bug in the MOV demuxer serves twice: take over
+`fetch` with an upload, write the same kind of file as `audio`, read the keys in `transcript`.
+Fix, in `decode()` (and `measure()`): `env_remove` every variable for which `env::unwanted(Step::Render, name)` is true.
+Test: `the_ffmpeg_that_reads_the_jobs_sound_is_not_given_the_ai_keys`.
+
+**N2 (Low). A broken upload's file name turns it into an outage.** `media.rs:161`: `out_of_reach` searches ffprobe's words,
+which contain the address and so the uploader's file name. `connection.mp4`, `tls-talk.mp4` or `network.mp4`, when broken,
+answer `service_down`: the API keeps the file, the user retries for ever, and the engine watch counts an outage.
+Fix: `out_of_reach(&out.stderr.replace(source, ""))`. Test: `a_broken_upload_is_not_read_as_an_outage_because_of_its_name`.
+
+**N3 (Low, integration). On this branch alone the proxy is not used and is still billed.** Nothing here reads
+`CLIPKIT_YTDLP_PROXY` (it comes with `p1-ytfetch`) and `HTTPS_PROXY` is no longer passed to steps, while
+`steps/fetch.rs:27` charges for proxy bytes when the variable is set. Merge the two together;
+`deploy/cloudflare/env.example:40` still says to put `HTTPS_PROXY` in the Modal secret. After the merge `render`'s ffmpeg
+and Node still inherit `CLIPKIT_YTDLP_PROXY` with its password (yt-dlp alone needs it).
+
+## The three items left open
+
+1. **Network on in parsing steps: accept for Phase 1, in writing.** E1 asks for `block_network` where a step needs only local
+   files, and each of these needs the store; E8 (P1) stays open. A taken-over step has its own job's addresses for 1 h and,
+   for links, the proxy password, so set a spend limit at the proxy. Sandboxes with outbound rules are the follow-up.
+2. **PUT size: a hard maximum is not possible with R2 presigned PUT, and none is needed to merge (Low).** R2 has no POST
+   policy, so no `content-length-range`; a signed `Content-Length` (as the API signs upload parts) pins one exact size, which
+   is not known when the grant is made. Worst case after a takeover: each granted key holds one object up to R2's single-PUT
+   limit (about 5 GiB); reads are capped (`store.rs` `most_bytes`), and lifecycle rules delete `u/` after 31 days.
+   Proposed: after each step, and once more at job end (addresses live 1 h), a trusted step HEADs every key the grant let be
+   written, deletes any over `most_bytes(key)` and fails the step. A hard cap needs the step to ask for an address after it
+   knows the size (a new authenticated endpoint); not worth it now.
+3. **A taken-over `fetch` can spoil one video's shared copy: accept.** It needs an exploit carried in YouTube's own
+   re-encoded stream, touches one video id, and `cache/` is deleted after 30 days. Add to the incident plan: delete
+   `cache/yt/<id>/` on a report.
