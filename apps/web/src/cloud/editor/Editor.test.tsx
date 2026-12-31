@@ -163,6 +163,26 @@ describe("the editor", () => {
     expect((await stored()).rev).toBe(2);
   });
 
+  it("does not start over a newer version from a page that has not seen it", async () => {
+    const { stored, other } = await open();
+    const { id } = await stored();
+    await other.patch(id, 0, { captions: { style: "soft" } }, "elsewhere");
+    const user = userEvent.setup();
+    await user.click(button("Start over"));
+    await user.click(screen.getAllByRole("button", { name: "Start over" }).at(-1)!);
+    const asked = await screen.findByRole("dialog", { name: "This clip was changed somewhere else" });
+    expect(asked.textContent).toContain("Start over");
+    expect(screen.queryByRole("button", { name: "Make my change again" })).toBeNull();
+    expect((await stored()).rev).toBe(1);
+    await user.click(button("Keep the newer version"));
+    await waitFor(() => expect(style()).toBe("soft"));
+    // Seen now: asked again, it starts over.
+    await user.click(button("Start over"));
+    await user.click(screen.getAllByRole("button", { name: "Start over" }).at(-1)!);
+    await waitFor(() => expect(style()).toBe("bold"));
+    expect((await stored()).rev).toBe(0);
+  });
+
   it("keeps a change made while offline, and sends it when the connection is back", async () => {
     const view = await open();
     const edits = view.services.edits!;

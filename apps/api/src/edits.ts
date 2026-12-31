@@ -196,17 +196,6 @@ export async function editMedia(context: Context): Promise<Response> {
   return json({ videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null, start: found.start, end: found.end, words: found.words });
 }
 
-/** `DELETE /api/edits/:id`: start the clip over. */
-export async function deleteEdit(context: Context): Promise<Response> {
-  const { edit } = await own(context);
-  const { env } = context;
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM edit_steps WHERE edit_id = ?1").bind(edit.id),
-    env.DB.prepare("DELETE FROM edits WHERE id = ?1").bind(edit.id),
-  ]);
-  return json({ ok: true });
-}
-
 /** The rev the caller worked on: `If-Match: "7"`, or `rev` in the body. */
 function baseRev(request: Request, body: Record<string, unknown>): number {
   const header = /^"?(\d{1,12})"?$/.exec(request.headers.get("if-match") ?? "")?.[1];
@@ -215,7 +204,7 @@ function baseRev(request: Request, body: Record<string, unknown>): number {
   return rev;
 }
 
-/** The request of a change, undo or redo: the edit, and the rev it has to be at. */
+/** The request of a change, undo, redo or start over: the edit, and the rev it has to be at. */
 async function change(context: Context) {
   const { userId, edit } = await own(context);
   const sent = await readBody(context.request, MOST_PATCH_BYTES);
@@ -288,6 +277,25 @@ export async function patchEdit(context: Context): Promise<Response> {
   // Who made the change is ours to say: the AI's edits are written by the server's own path.
   const step = { by: "person" as const, label, patch: JSON.stringify(body.patch), inverse: JSON.stringify(applied.inverse) };
   return write(env, userId, edit, applied.doc, bytes(step.patch) + bytes(step.inverse), (mark) => addStep(env, userId, edit.id, mark, step));
+}
+
+/**
+ * `DELETE /api/edits/:id {rev}`: start the clip over. Like any change it names the rev it was made on, so that a page left
+ * behind cannot throw a newer version away unasked.
+ */
+export async function deleteEdit(context: Context): Promise<Response> {
+  const { edit } = await change(context);
+  const { env } = context;
+  const [, gone] = await env.DB.batch([
+    env.DB.prepare("DELETE FROM edit_steps WHERE edit_id = ?1 AND EXISTS (SELECT 1 FROM edits WHERE id = ?1 AND rev = ?2)").bind(edit.id, edit.rev),
+    env.DB.prepare("DELETE FROM edits WHERE id = ?1 AND rev = ?2").bind(edit.id, edit.rev),
+  ]);
+  if (!gone!.meta.changes) {
+    const newest = await env.DB.prepare("SELECT rev FROM edits WHERE id = ?1").bind(edit.id).first<{ rev: number }>();
+    if (!newest) throw notFound();
+    throw stale(newest.rev);
+  }
+  return json({ ok: true });
 }
 
 async function move(context: Context, way: "undo" | "redo"): Promise<Response> {

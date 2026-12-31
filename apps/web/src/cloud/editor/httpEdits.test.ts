@@ -38,7 +38,7 @@ describe("the edit API's adapter", () => {
       ["PATCH", "/api/edits/e1", { rev: 0, patch: { title: null }, label: "Title" }],
       ["POST", "/api/edits/e1/undo", { rev: 1 }],
       ["POST", "/api/edits/e1/redo", { rev: 2 }],
-      ["DELETE", "/api/edits/e1", undefined],
+      ["DELETE", "/api/edits/e1", { rev: 0 }],
       ["POST", "/api/edits/e1/render", { rev: 3 }],
       ["GET", "/api/edits/e1/media", undefined],
     ]);

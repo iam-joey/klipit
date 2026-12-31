@@ -35,7 +35,13 @@ export function createHttpEdits(request: ApiRequest): EditsApi {
     request(method, path, body).catch((error) => {
       throw explained(error);
     });
-  const edit = async (method: string, path: string, body?: unknown) => readEdit(await call(method, path, body));
+  // The rev each edit was last answered with: what this page shows, and so what "start over" is said about.
+  const seen = new Map<string, number>();
+  const edit = async (method: string, path: string, body?: unknown) => {
+    const answer = readEdit(await call(method, path, body));
+    seen.set(answer.id, answer.rev);
+    return answer;
+  };
   const one = (editId: string) => `/api/edits/${id(editId)}`;
   return {
     open: (jobId, clip) => edit("POST", "/api/edits", { jobId, clip }),
@@ -43,7 +49,7 @@ export function createHttpEdits(request: ApiRequest): EditsApi {
     patch: (editId, rev, patch, label) => edit("PATCH", one(editId), { rev, patch, label }),
     undo: (editId, rev) => edit("POST", `${one(editId)}/undo`, { rev }),
     redo: (editId, rev) => edit("POST", `${one(editId)}/redo`, { rev }),
-    reset: async (editId) => void (await call("DELETE", one(editId))),
+    reset: async (editId) => void (await call("DELETE", one(editId), { rev: seen.get(editId) })),
     async render(editId, rev) {
       const body = await call("POST", `${one(editId)}/render`, { rev });
       if (typeof body.jobId !== "string" || !body.jobId) throw unknownAnswer();

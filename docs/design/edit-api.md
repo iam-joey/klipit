@@ -47,7 +47,7 @@ interface ApiError {        // every answer that is not 2xx
 | `POST /api/edits` | `{ jobId: string, clip: number }` | `Edit` (made the first time, the same one afterwards) |
 | `GET /api/edits/:id` | | `Edit` |
 | `GET /api/edits/:id/media` | | `Media` |
-| `DELETE /api/edits/:id` | | `{ ok: true }` (creating again starts the clip over, `rev` 0) |
+| `DELETE /api/edits/:id` | `{ rev: number }` | `{ ok: true }` (creating again starts the clip over, `rev` 0) |
 | `PATCH /api/edits/:id` | `{ rev: number, patch: object, label?: string }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/undo` | `{ rev: number }` | `Edit` with `rev + 1` |
 | `POST /api/edits/:id/redo` | `{ rev: number }` | `Edit` with `rev + 1` |

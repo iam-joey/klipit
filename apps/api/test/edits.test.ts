@@ -220,7 +220,13 @@ describe("an edit", () => {
     for (let rev = 0; rev < 205; rev++) expect((await patch(who, id, rev, title(`Title ${rev}`))).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(200);
     expect(await count("SELECT MIN(seq) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(6);
-    expect((await call("DELETE", `/api/edits/${id}`, undefined, as(who))).status).toBe(200);
+    // Starting over is a change like any other: it names the rev it was made on.
+    expect((await call("DELETE", `/api/edits/${id}`, undefined, as(who))).status).toBe(400);
+    const stale = await call("DELETE", `/api/edits/${id}`, { rev: 204 }, as(who));
+    expect(stale.status).toBe(409);
+    expect(await read(stale)).toMatchObject({ code: "stale_edit", rev: 205 });
+    expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(200);
+    expect((await call("DELETE", `/api/edits/${id}`, { rev: 205 }, as(who))).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM edit_steps WHERE edit_id = ?1", id)).toBe(0);
     expect((await opened(who)).rev).toBe(0);
   });
