@@ -194,11 +194,10 @@ these can replace its lines.
 
 Next to the link box, before anyone pastes:
 
-- Under the box: "YouTube links work most of the time. If you have the file, uploading it is the surest way."
+- Under the box: "YouTube links sometimes fail. If you have the file, upload it."
 - A required checkbox: "This is my video, or I have permission to clip it."
 
-The first line promises "most of the time": use it only once the probe shows that. Until then: "YouTube links sometimes
-fail. If you have the file, upload it."
+Soften the first line only once the probe shows a high success rate.
 
 The 4-hour limit above is the engine step's (`crates/step`), which reports it as `not_a_video` today; it should use
 `too_long`.
