@@ -32,8 +32,16 @@ export interface Env {
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
-  /** Who is emailed when the daily cost cap is nearly or fully used. */
+  /** Who gets the alerts and the daily summary (docs/monitoring.md). */
   ALERT_EMAIL?: string;
+  /** Errors are sent to this Sentry project; without it nothing is sent. */
+  SENTRY_DSN?: string;
+  STUCK_JOB_MINUTES?: string;
+  QUEUE_ALERT_MINUTES?: string;
+  /** How often the engine's address is called to see that it answers; "0": never. */
+  ENGINE_CHECK_MINUTES?: string;
+  /** The hour (UTC) after which the daily summary is sent. */
+  SUMMARY_HOUR_UTC?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -71,6 +79,18 @@ export function limits(env: Env) {
     maxUploadBytes: number(env.MAX_UPLOAD_BYTES, 5 * 1024 ** 3),
     uploadUrlSeconds: number(env.UPLOAD_URL_SECONDS, 3600),
     dailyCostCapUsd: number(env.DAILY_COST_CAP_USD, 100),
+  };
+}
+
+/** When the watchdog speaks up (docs/monitoring.md). */
+export function watchLimits(env: Env) {
+  return {
+    stuckMinutes: Math.max(5, number(env.STUCK_JOB_MINUTES, 30)),
+    queueMinutes: number(env.QUEUE_ALERT_MINUTES, 10),
+    // Every 15 minutes keeps the calls to Modal within its free credits.
+    engineCheckMinutes: number(env.ENGINE_CHECK_MINUTES, 15),
+    // 08:30 in India.
+    summaryHourUtc: Math.min(23, Math.floor(number(env.SUMMARY_HOUR_UTC, 3))),
   };
 }
 

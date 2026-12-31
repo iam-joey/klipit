@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type
 import type { Problem } from "../bridge/types";
 import { toProblem } from "../lib/problem";
 import { APP_NAME } from "../lib/steps";
-import { ErrorNotice } from "../ui";
+import { ErrorNotice, Reference } from "../ui";
 import { Brand } from "./Brand";
 
 export function AuthCard({ title, lead, children, foot }: { title: string; lead?: ReactNode; children?: ReactNode; foot?: ReactNode }) {
@@ -52,6 +52,7 @@ export function FormError({ problem }: { problem: Problem | null }) {
     <div className="notice error" role="alert">
       <div className="notice-title">{problem.message}</div>
       {problem.fix ? <div>{problem.fix}</div> : null}
+      <Reference problem={problem} />
     </div>
   );
 }

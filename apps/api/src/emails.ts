@@ -80,3 +80,11 @@ export const costAlertEmail = (appUrl: string, percent: number, usd: number, cap
     `Spent in the last 24 hours: ${usd.toFixed(2)} USD of ${capUsd} USD.`,
     "At 100% no new videos are taken. To raise the cap, set DAILY_COST_CAP_USD.",
   ]);
+
+/** To the founder: something is wrong. `lines` are counts and our own words only. */
+export const alertEmail = (appUrl: string, subject: string, lines: string[]) =>
+  write(appUrl, `Clipkit: ${subject}`, [...lines, "What to do is in docs/monitoring.md."]);
+
+/** To the founder, once a day. */
+export const summaryEmail = (appUrl: string, headline: string, lines: string[]) =>
+  write(appUrl, `Clipkit: the last 24 hours, ${headline}`, lines);

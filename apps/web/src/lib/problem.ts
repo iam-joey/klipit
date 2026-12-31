@@ -10,6 +10,7 @@ export function toProblem(thrown: unknown): Problem {
       fix: p.fix ?? null,
       subject: p.subject ?? null,
       detail: p.detail ?? null,
+      ...(p.reference && { reference: p.reference }),
     };
   }
   const detail = thrown instanceof Error ? thrown.message : String(thrown);

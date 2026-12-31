@@ -246,9 +246,12 @@ test('the template keeps up with apps/api/wrangler.toml', () => {
     ['compatibility date', /^compatibility_date = "([^"]+)"/gm],
     ['compatibility flags', /^compatibility_flags = (\[.*\])/gm],
     ['crons', /^crons = (\[.*\])/gm],
+    // Cloudflare's own request lines hold addresses: off in both.
+    ['invocation logs', /^invocation_logs = (\w+)/gm],
   ]) {
     assert.deepEqual(all(template, pattern), all(local, pattern), what);
   }
+  assert.match(template, /^\[observability\.logs\]\nenabled = true\ninvocation_logs = false$/m);
   const vars = (text) => all(text.split('[vars]')[1].split(/^\[/m)[0], /^([A-Z0-9_]+) =/gm);
   for (const name of vars(local)) assert.ok(vars(template).includes(name), `${name} is not in the template`);
 });

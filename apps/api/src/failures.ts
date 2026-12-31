@@ -19,6 +19,20 @@ const FAILURES: Record<string, [string, string]> = {
   service_down: ["A service we rely on did not answer.", "Try again in a few minutes."],
 };
 
+/** Failures that come from the video or the balance, not from a fault of ours: they raise no alert. */
+export const NOT_OUR_FAULT = [
+  "private",
+  "subscribers_only",
+  "age_restricted",
+  "geo_blocked",
+  "live_stream",
+  "not_found",
+  "not_a_video",
+  "bad_file",
+  "no_speech",
+  "too_long_for_credits",
+];
+
 /** No new work for the engine: the pause switch, or the day's cost cap. */
 export const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
 
