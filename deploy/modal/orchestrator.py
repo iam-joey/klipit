@@ -409,6 +409,8 @@ class Job:
         done, failed, later, per_clip = [], [], [], {}
         #: Each render's input by clip number: a clip is started once, however often it is told of.
         payloads: dict = {}
+        #: The captions `pick` tells of after its clips, by number: it writes them while the renders run.
+        posts: dict = {}
         #: What has not ended, by "pick" or clip number: (step, function, since when).
         going: dict = {}
         picking_tries, picking_seconds, gave_up = 1, 0.0, None
@@ -430,6 +432,8 @@ class Job:
 
         def ready(n, result, usage):
             clip = self.clip(n, result["output"])
+            # A render that started before the caption was written does not know it.
+            clip["post"] = clip["post"] or posts.get(n)
             done.append(clip)
             self.emit("clip_ready", "render", clip=clip, usage=usage, seq=CLIP_SEQ + n)
 
@@ -439,10 +443,13 @@ class Job:
             while going:
                 key, clip, result = running.next()
                 if result is None:
-                    # Only the number is taken from what the step tells: it reads a stranger's sound.
+                    # Only the number and the caption are taken from what the step tells: it reads a stranger's sound.
                     n = clip.get("n")
-                    if type(n) is int and 1 <= n <= self.most_clips() and n not in payloads:
-                        render([n])
+                    if type(n) is int and 1 <= n <= self.most_clips():
+                        if isinstance(clip.get("post"), str):
+                            posts[n] = text(clip["post"], 4000)
+                        if n not in payloads:
+                            render([n])
                     continue
                 step, machine, _ = going.pop(key)
                 usage = self.usage_of(step, machine, result)

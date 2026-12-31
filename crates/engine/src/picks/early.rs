@@ -1,6 +1,7 @@
-//! Clips that are ready before the rest. While the first pass is still reading, its strongest finds go to the strong model one at
-//! a time, pass the same checks as every clip (the ending check too) and are handed on at once, so that their videos can be made
-//! while the picking goes on. A clip handed on keeps its place whatever is found later.
+//! Clips that are ready before the rest. In a long video the strong model is at once asked about the first minutes by
+//! themselves, and while the first pass is still reading, its strongest finds go to the strong model a few at a time. Each pass
+//! the same checks as every clip (the ending check too) and is handed on at once, so that its video can be made while the
+//! picking goes on. A clip handed on keeps its place whatever is found later.
 
 use super::checks::{self, Draft};
 use super::Settled;
@@ -13,6 +14,12 @@ pub const MOST: usize = 3;
 /// so the good finds of one window go together.
 pub(super) const MOST_ASKED: usize = 4;
 pub(super) const MOST_REQUESTS: usize = 2;
+/// The opening that is picked from by itself, at once, while the whole video is still being read: its length in seconds, the
+/// least length of a video for which that is worth a request of its own, and how many clips are asked of it. It counts as one
+/// of the [`MOST_REQUESTS`].
+pub(super) const OPENING_SECONDS: f64 = 8.0 * 60.0;
+pub(super) const OPENING_AT_LEAST: f64 = 12.0 * 60.0;
+pub(super) const OPENING_CLIPS: usize = 2;
 /// How good the first pass has to say a find is to be asked about on its own...
 pub(super) const FIND_AT_LEAST: u8 = 7;
 /// ...and the total the finished clip has to reach to be handed on.

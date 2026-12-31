@@ -1,8 +1,8 @@
 //! `pick`: the best moments of the video, each made into a clip file that a `render` works from.
 //!
 //! The strongest clips are handed on while the picking goes on: each is uploaded at once and named in a line of its own on
-//! stdout, `{"told":{"n":1,...}}`, so that its render can start. The step's result is still the last line, and lists every
-//! clip, those too.
+//! stdout, `{"told":{"n":1,...}}`, so that its render can start. Its Instagram caption is written meanwhile and told in a
+//! second line, `{"told":{"n":1,"post":...}}`. The step's result is still the last line, and lists every clip, those too.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,7 +54,6 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
                 // Only a podcast's clips are told early.
                 match tell(job, store, work, &video.info, &folder, &transcript, pick, number) {
                     Ok(clip) => {
-                        println!("{}", json!({ "told": clip }));
                         told.insert(number, clip);
                     }
                     // It is made with the others, under the same number.
@@ -97,10 +96,24 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
 #[allow(clippy::too_many_arguments)]
 fn tell(job: &Job, store: &Store, work: &Work, info: &VideoInfo, folder: &Path, transcript: &Transcript, pick: &picks::Pick, n: usize) -> Result<Value> {
     let made = clips::make_ranked(&work.home, folder, info, transcript, std::slice::from_ref(pick), n, "podcast", Cleanup::Auto)?;
-    post::fill_quietly(folder, info);
+    let summary = made.clips.first().ok_or_else(|| anyhow!("no clip was made"))?;
     // The answers first: whoever has heard of a clip must hear of the same one again.
     store.put(&job.key(picks::ANSWERS_FILE), &folder.join(picks::ANSWERS_FILE))?;
-    upload(job, store, made.clips.first().ok_or_else(|| anyhow!("no clip was made"))?, n)
+    let mut clip = upload(job, store, summary, n)?;
+    println!("{}", json!({ "told": clip }));
+    // The caption does not hold up the render: it is written once the render can start, and follows.
+    post::fill_quietly(folder, info);
+    match upload(job, store, summary, n) {
+        Ok(captioned) => {
+            if !captioned["post"].is_null() {
+                println!("{}", json!({ "told": { "n": n, "post": captioned["post"] } }));
+            }
+            clip = captioned;
+        }
+        // The clip is out; only its caption is missing.
+        Err(error) => tracing::warn!("the caption of clip {n} was not saved: {error:#}"),
+    }
+    Ok(clip)
 }
 
 /// Uploads the clip file of clip `n` and gives what the step says of it.

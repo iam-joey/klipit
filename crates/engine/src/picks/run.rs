@@ -125,6 +125,9 @@ pub(super) struct Answers {
     /// What the strong model picked from a find asked about on its own, ahead of the rest.
     #[serde(default)]
     pub(super) early_finals: Vec<Final>,
+    /// What the strong model picked from the opening of the video, asked about on its own.
+    #[serde(default)]
+    pub(super) opening: Option<Vec<Candidate>>,
     /// The clips handed on while the picking went on, in that order.
     #[serde(default)]
     pub(super) handed_on: Vec<super::Pick>,
@@ -152,6 +155,7 @@ impl Answers {
                 scouted: Vec::new(),
                 finals: Vec::new(),
                 early_finals: Vec::new(),
+                opening: None,
                 handed_on: Vec::new(),
                 fallbacks: 0,
                 ranking: None,
@@ -167,6 +171,9 @@ impl Answers {
         self.scouted.retain_mut(|found| found.keep_fitting(parts, &fits));
         self.finals.retain(|judged| judged.fits(&fits));
         self.early_finals.retain(|judged| judged.fits(&fits));
+        if let Some(clips) = &mut self.opening {
+            clips.retain(|clip| fits(clip.first, clip.last));
+        }
         self.handed_on.retain(|pick| fits(pick.first, pick.last) && same(pick.start, sentences[pick.first - 1].start) && same(pick.end, sentences[pick.last - 1].end));
         self.handed_on.truncate(early::MOST);
     }

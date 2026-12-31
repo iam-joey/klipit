@@ -332,6 +332,15 @@ class ClipsWhilePicking(unittest.TestCase):
         )
         self.assertEqual(len({e["seq"] for e in events}), len(events))
 
+    def test_a_caption_told_after_its_clip_goes_with_the_clip(self):
+        backend = Telling([{"n": 1}, {"n": 1, "post": "A caption #clips" + "x" * 5000}, {"n": 2}, {"n": 2, "post": ["not words"]}])
+        outcome, events = run(backend)
+        self.assertEqual(outcome["status"], "done")
+        clips = {e["clip"]["n"]: e["clip"] for e in events if e["type"] == "clip_ready"}
+        self.assertEqual((clips[1]["post"][:16], len(clips[1]["post"])), ("A caption #clips", 4000))
+        self.assertIsNone(clips[2]["post"])
+        self.assertEqual(sorted(which for _, which in backend.calls if type(which) is int), [1, 2, 3])
+
     def test_a_second_try_of_pick_tells_the_same_clips_and_they_are_not_started_again(self):
         backend = Telling(fail={("pick", "pick"): no("out_of_memory", oom=True)})
         outcome, events = run(backend)

@@ -56,7 +56,17 @@ fn said(asked: &str) -> Value {
         let posts: Vec<Value> = ids.iter().map(|id| json!({"id": id, "post": "A caption for this test clip, long enough. #podcastclips"})).collect();
         return json!({"posts": posts});
     }
-    let clips: Vec<Value> = if prompt.contains("This is a quick first pass") {
+    let clips: Vec<Value> = if prompt.contains("only the opening of a longer video") {
+        let mut clip = filled(item);
+        clip["first"] = json!(40);
+        clip["last"] = json!(47);
+        clip["title"] = json!("Test clip from the opening");
+        clip["length_kind"] = json!("long");
+        for score in clip["scores"].as_object_mut().unwrap().values_mut() {
+            *score = json!(9);
+        }
+        vec![clip]
+    } else if prompt.contains("This is a quick first pass") {
         let numbers: Vec<usize> = prompt.split("Transcript:\n").nth(1).unwrap().lines().filter_map(|line| line.split_whitespace().next()?.parse().ok()).collect();
         (0..6)
             .map(|at| numbers[0] + at * numbers.len() / 6 + 2)
@@ -172,13 +182,17 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let (result, before) = lines.split_last().unwrap();
     let listed = result["clips"].as_array().unwrap_or_else(|| panic!("{result}"));
-    assert!(!before.is_empty() && before.len() <= 3, "{lines:?}");
-    for (at, line) in before.iter().enumerate() {
-        assert_eq!(line["told"]["n"], at + 1, "{line}");
-        assert_eq!(line["told"], listed[at], "what was told stands in the result");
-        assert!(line["told"]["post"].is_string(), "{line}");
+    // Each clip is told twice: at once, so that its render can start, and again with its caption.
+    assert!(!before.is_empty() && before.len() <= 6 && before.len() % 2 == 0, "{lines:?}");
+    for (at, pair) in before.chunks(2).enumerate() {
+        let (clip, caption) = (&pair[0]["told"], &pair[1]["told"]);
+        assert_eq!((&clip["n"], &caption["n"]), (&json!(at + 1), &json!(at + 1)), "{pair:?}");
+        assert!(clip["post"].is_null() && caption["post"].is_string(), "{pair:?}");
+        let mut whole = clip.clone();
+        whole["post"] = caption["post"].clone();
+        assert_eq!(whole, listed[at], "what was told stands in the result");
     }
-    assert!(listed.len() > before.len() && listed.len() <= 6, "{listed:?}");
+    assert!(listed.len() > before.len() / 2 && listed.len() <= 6, "{listed:?}");
     for (at, clip) in listed.iter().enumerate() {
         assert_eq!(clip["n"], at + 1);
         assert_eq!(read(&root, &format!("u/u1/j/j1/clips/{}.json", at + 1))["post"], clip["post"]);
