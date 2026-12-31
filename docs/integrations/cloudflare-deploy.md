@@ -22,6 +22,13 @@ allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloud
    - OpenRouter, [privacy settings](https://openrouter.ai/settings/privacy): choose **"ZDR only"**, and leave input/output
      logging and "use of inputs/outputs" off.
    - Give the engine no Anthropic or Gemini key: those follow their own account's terms.
+7. **Before credits are sold** (`PAYMENTS_ENABLED=true`; all of it in [dodo.md](dodo.md)):
+   - Dodo has approved the product.
+   - In Dodo's dashboard, **abandoned cart recovery off**: it opens a checkout of its own, whose payment would give no
+     credits.
+   - **Staging stays invite-only** (`SIGNUPS=invite`): Dodo's test cards are free, the engine's minutes are not. The
+     scripts refuse `open` there.
+   - The terms no longer say that credits cannot be bought.
 
 ### Then
 

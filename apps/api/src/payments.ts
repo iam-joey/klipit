@@ -8,13 +8,14 @@
 //
 // `PAYMENTS_ENABLED=true` is what sells. The webhook works whenever its secrets are set, also with selling switched off:
 // what was sold must still be refunded and disputed.
-import { raise } from "./alerts";
 import { audit } from "./audit";
+import { sendMail } from "./email";
 import { alertEmail } from "./emails";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
 import { limit } from "./ratelimit";
 import { scrub } from "./scrub";
+import { report } from "./sentry";
 import { requireUser } from "./session";
 
 export const CURRENCY = "USD";
@@ -167,9 +168,44 @@ const whole = (value: unknown): value is number => Number.isSafeInteger(value) &
 const items = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter((item) => typeof item === "object" && item !== null) : [];
 
-/** Money moved in a way somebody should look at. Ids and amounts only: they are in Dodo's dashboard. */
-const tell = (env: Env, name: string, subject: string, line: string) =>
-  raise(env, name, 365 * 24 * 60 * 60, { payment: name }, () => alertEmail(env.APP_URL, subject, [line]));
+/**
+ * Emails the founder what has not reached him yet (`name`: that one notice only). One that cannot be sent stays, for the
+ * next minute's run; the key makes Resend send it once.
+ */
+export async function sendNotices(env: Env, name: string | null = null): Promise<void> {
+  if (!env.ALERT_EMAIL) return;
+  const { results } = await env.DB.prepare(
+    "SELECT name, subject, line FROM payment_notices WHERE sent_at IS NULL AND (?1 IS NULL OR name = ?1) ORDER BY created_at LIMIT 20",
+  )
+    .bind(name)
+    .all<{ name: string; subject: string; line: string }>();
+  for (const notice of results) {
+    try {
+      await sendMail(env, { to: env.ALERT_EMAIL, key: notice.name, alert: true, ...alertEmail(env.APP_URL, notice.subject, [notice.line]) });
+    } catch (error) {
+      // 409: Resend has had this key already. It went.
+      if ((error as Error).message !== "Resend answered 409") {
+        console.error("alert email not sent", notice.name, scrub(error, env));
+        await report(env, error, { where: "cron" });
+        continue;
+      }
+    }
+    await env.DB.prepare("UPDATE payment_notices SET sent_at = ?2 WHERE name = ?1").bind(notice.name, now()).run();
+  }
+}
+
+/**
+ * Money moved in a way somebody should look at: kept until the founder has been emailed, so the webhook need not fail for
+ * it. Ids and amounts only: the rest is in Dodo's dashboard.
+ */
+async function tell(env: Env, name: string, subject: string, line: string): Promise<void> {
+  const added = await env.DB.prepare("INSERT INTO payment_notices (name, subject, line, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(name) DO NOTHING")
+    .bind(name, subject, line, now())
+    .run();
+  if (!added.meta.changes) return;
+  console.error("alert", JSON.stringify({ alert: name }));
+  await sendNotices(env, name);
+}
 
 /** How much of the payment has been given back, in its smallest unit. A refund that does not say how much counts as all. */
 function refunded(payment: Record<string, unknown>, total: number): number {

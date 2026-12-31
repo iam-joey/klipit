@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { goTo } from "./goTo";
+import { cleanedReturn } from "./returnAddress";
 import { DUMMY_TOKEN } from "./Turnstile";
 import { createMockCloud, MOCK_INVITE, MOCK_USER } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
@@ -118,6 +119,15 @@ describe("accounts on the Cloud website", () => {
     await renderCloud("/account?checkout=returned", { signedIn: true, owed: 460 });
     await screen.findByText(/460 credits owed/);
     expect(screen.getByRole("status").textContent).toContain("If your payment went through");
+  });
+
+  it("keeps nothing Dodo adds to the way back, however it adds it", () => {
+    for (const added of ["&payment_id=pay_1&status=succeeded&email=me%40example.com", "?payment_id=pay_1&email=me%40example.com"]) {
+      expect(cleanedReturn(`?checkout=returned${added}`)).toBe("?checkout=returned");
+    }
+    expect(cleanedReturn("?email=me%40example.com")).toBe("");
+    expect(cleanedReturn("?checkout=returned")).toBeNull();
+    expect(cleanedReturn("")).toBeNull();
   });
 
   it("resets a forgotten password", async () => {

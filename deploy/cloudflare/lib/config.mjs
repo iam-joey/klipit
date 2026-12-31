@@ -132,6 +132,8 @@ export function check(values, environment, have = []) {
   bad('DODO_API_URL', (v) => [DODO_LIVE, 'https://test.dodopayments.com'].includes(v), `is ${DODO_LIVE} or https://test.dodopayments.com`);
   // Test cards cost nothing: production selling in test mode would give credits away.
   if (environment === 'production' && values.PAYMENTS_ENABLED === 'true') bad('DODO_API_URL', (v) => v === DODO_LIVE, `is ${DODO_LIVE} in production`);
+  // Staging pays with free test cards, and what they buy is made with real engine money.
+  if (environment === 'staging' && values.PAYMENTS_ENABLED === 'true') bad('SIGNUPS', (v) => v !== 'open', 'is invite or closed while staging sells credits');
   bad('DODO_WEBHOOK_SECRET', (v) => v.startsWith('whsec_') && v.length >= 32, "is the webhook's signing secret, starting with whsec_");
   const numbers = [
     'SIGNUP_CREDITS',

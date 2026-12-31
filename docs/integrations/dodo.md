@@ -64,6 +64,9 @@ may take 60 to 75 days, and the fee is kept even when it is won. Being the merch
 - A message only names a payment. It is read back with `GET /payments/{id}`; credits are added only if it `succeeded`,
   belongs to a checkout we opened, holds that one product once, in USD, at our price (with tax on top or inside).
   Anything else adds nothing and emails the founder.
+- **The email is not lost.** What the founder has to hear (no credits, a refund, a dispute) is stored before the message is
+  noted as done, and the minute cron emails it until it went. The webhook still answers 200: the books are written, and
+  Dodo's retries would not help a mail service that is down.
 - What a payment is worth is recomputed each time: its credits, less the refunded share (rounded against the buyer),
   nothing while a dispute is open or lost. The ledger moves to that figure in one statement, so repeats and late messages
   change nothing. A refunded amount only rises; a decided dispute stays decided, and a loss overrides a win.
@@ -71,17 +74,26 @@ may take 60 to 75 days, and the fee is kept even when it is won. Being the merch
   (402 `payment_reversed`), and the next free credits pay it (`credits grant` can be used to forgive it). Running jobs
   are not cancelled. The founder is emailed; `tools/admin user` shows payments and what is owed.
 - Paid credits are `grant` rows, so they lift the account's daily cost cap (to $10) until taken back.
+- Back from paying, Dodo adds the buyer's `email` to the return address. The website takes it out of the address before
+  anything else runs; the website host's own request log still sees that one request, so check what Cloudflare Pages keeps.
 - Kept after an account is deleted, as books: checkouts paid and payments (ids and amounts, no address). Unpaid checkouts
   and message ids go after 30 days. A payment for a deleted account adds nothing and emails the founder.
 
 ## Setting it up (test mode first)
+
+- **Abandoned cart recovery off** (Dodo's default; leave it). It opens a new checkout session with a new id, and that
+  payment would give no credits.
+- **Staging invite-only** (`SIGNUPS=invite` or `closed`; the deploy refuses `open` while staging sells): test cards are
+  free, the engine's minutes they buy are real.
 
 1. In Dodo (test mode): three one-time products at the pack prices, adaptive currency off; an API key; a webhook to
    `https://<DOMAIN>/internal/payments/dodo` with the events above, and its signing secret.
 2. In `deploy/cloudflare/env/staging.env` fill `PAYMENTS_ENABLED=true` and the `DODO_*` lines, deploy.
 3. Try with test cards: a purchase, a partial and a full refund, a dispute, and "resend" of a message. Check two things
    the docs do not spell out: that a retry carries a fresh `webhook-timestamp` (otherwise retries after 5 minutes are
-   refused), and what `GET /payments` lists for a partial refund's `amount`.
+   refused), and what `GET /payments` lists for a partial refund's `amount`. Also: that `GET /payments` already shows what
+   a message is about (a read that lags would be noted as done), a business purchase with a tax id on a tax-inclusive price
+   (a lower total gives no credits), and what `dispute.expired` means (treated as lost).
 4. Production refuses to deploy selling against the test URL. If every retry of a message failed (an outage of more than
    a day), send it again from the dashboard.
 

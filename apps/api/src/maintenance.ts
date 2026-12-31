@@ -8,7 +8,7 @@ import { mailsToday } from "./email";
 import { alertEmail, mailAlertEmail, signupCreditsAlertEmail } from "./emails";
 import { limits, now, watchLimits, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
-import { collectOwed } from "./payments";
+import { collectOwed, sendNotices } from "./payments";
 import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
 import { scrub } from "./scrub";
 import { removeUpload } from "./uploads";
@@ -89,6 +89,7 @@ export async function maintain(env: Env): Promise<void> {
   });
   // Credits a finished job gave back pay what a refunded or disputed payment left owing.
   await step("owed credits", () => collectOwed(env));
+  await step("payment notices", () => sendNotices(env));
   await step("admit", () => admit(env));
   await step("cost alert", () => alertOnCost(env));
   await step("limit alerts", () => alertOnLimits(env));
