@@ -117,6 +117,36 @@ The ISP column is a guess until the probe has run: the failure rate decides how 
 To spend less: offer upload first; keep the shared sound and transcript cache; cap clips per job. Fetching at 720p would
 roughly halve the picture but the vertical crop would look soft.
 
+## In the quote
+
+With `YOUTUBE_PROXY=true` (and `PROXY_COST_TO_USER` not `off`) the API adds what a link is expected to download to its
+quote and hold (`apps/api/src/pricing.ts`, `proxyGb`); uploads are not changed. Set the flag when the engine is deployed
+with `CLIPKIT_PROXY_SECRET`, and `PROXY_USD_PER_GB` to the engine's `CLIPKIT_PROXY_USD_PER_GB` (in the `clipkit-api`
+secret when it is not 4).
+
+`GB = 1.3 x (seconds x 8,000 + clips x min(seconds, 80) x 450,000 + (1 + clips) x 1,500,000) / 1e9`, at most 4,
+with `clips = min(maxClips, ceil(seconds / 45))`.
+
+| Number | Where it comes from |
+|---|---|
+| Sound 8,000 bytes/s | the small stream, 22 to 28 MB an hour (measured, above) |
+| Picture 450,000 bytes/s | 1080p H.264 with sound, 3.6 Mbit/s. Parts of three videos the engine had downloaded measured 139, 147 and 668 kB/s (the last at 60 frames a second): a small sample |
+| 80 s a part | a 60 s clip and 10 s either side |
+| 1.5 MB a page | what the engine counts for each |
+| 1.3 | second tries and faster sources |
+
+At 4 USD a GB and a margin of 3, with 10 clips:
+
+| Video | Quoted through the proxy | Credits: link | upload |
+|---|---|---|---|
+| 5 min | 0.35 GB | 441 | 25 |
+| 30 min | 0.51 GB | 697 | 87 |
+| 1 hour | 0.53 GB | 795 | 162 |
+
+What a job does not use of its hold is returned. A source far above the rate (60 frames a second and every clip at its longest)
+can still pass it, and the rest then comes out of free credits. The 100 welcome credits do not cover a link of 10 clips at
+this price per GB.
+
 ## Fallbacks
 
 - **Upload the file** (already part of Phase 1). Every refusal message points to it.
@@ -158,8 +188,8 @@ Error codes (`Problem.code`), by the names used here: bot_check = `blocked`, `pr
 - **Same place:** the Dockerfile pins yt-dlp 2026.10.26; move to 2026.12.12 or later and keep it moving.
 - **Before turning on a PO-token server:** the bgutil plugin sends it the proxy address, password included. Check what the
   server logs (not verified).
-- **Costs:** proxy bytes are not yet in a job's `usage`, so credits do not cover them. Add the size of what `fetch` and
-  `render` download.
+- **Costs:** what `fetch` and `render` download is in a job's `usage` (kind `proxy`), and the quote includes it ("In the
+  quote", above).
 - **API:** add a `too_long` line to the failure messages (below).
 
 ## Running the probe
