@@ -149,3 +149,64 @@ All 18 findings are fixed; the review tests are unchanged and pass. No test was 
 - M2/M3: `verify` needs the sign-up password (lane 4: add the field). An unconfirmed sign-in answers 401, so
   `not_verified` is no longer sent. Lane 5's suite must send `password` to `verify` (three calls); with that it passes.
 
+## Re-check of 42e175f (2026-12-31)
+
+**Merge gate: passed.** All 18 findings are fixed, checked in the code and not only by the tests. Two new low findings are
+open (N1, N2); neither gives clips away, double charges or crosses accounts. Line numbers below are those of 42e175f.
+Attack tests: `test/review/recheck.test.ts`. 76 tests pass with `--testTimeout 60000`, two of them `it.fails` for N1 and
+N2; type check passes. At the default 5 s, 6 tests timed out on a machine with a load average near 67.
+
+| Finding | State | How |
+|---|---|---|
+| C1 | fixed | each clip is charged in the batch that delivers it (`events.ts:108-124`); the switch is gone |
+| H1 | fixed | `maxSeconds` from the job's own hold only (`admission.ts:43-50`); the engine enforces it (`fetch.rs:74`) |
+| H2 | fixed, see N1 | late usage recorded (`events.ts:91-101`), 20 jobs an hour and 50 a day, slot kept after cancel |
+| M1 | fixed | every per-address limit uses `addressKey` (the /64) |
+| M2 | fixed | unconfirmed, unknown and wrong password answer the same 401; Turnstile count is per email, account or not |
+| M3 | fixed | `verify` needs a password chosen at a sign-up; a stranger's password is never set without being typed |
+| M4 | fixed | `readBody` caps at 64 KiB while reading; events are signed over the raw bytes |
+| M5 | fixed | Turnstile after 3 attempts per email; a refused check does not count towards the lock |
+| L1 | fixed | only plain address characters |
+| L2 | fixed | `Object.hasOwn`, `typeof` checks |
+| L3 | fixed | `job_events` no longer reference `jobs` and are kept |
+| L4 | fixed | the session is inserted only while the password checked is still the account's |
+| L5 | fixed | `#token=` |
+| L6 | fixed | no secret, no confirmation (503) |
+| L7 | fixed | test Turnstile secrets, `MAIL_MODE=log` and `http` `APP_URL` are refused for any non-local host |
+| L8 | fixed | 20 GiB of kept uploads, checked in the insert |
+| L9 | fixed | the claim requires `disabled = 0` |
+| L10 | fixed | history has no `detail_json` |
+
+Per-clip charging, tried under attack and sound: clips arriving at once (one total, rounded up once), a clip racing a
+cancel or a failure (delivered and paid, or neither), a repeat of `done`, a cost above hold plus balance (takes what is
+free, never another job's hold, never below zero). A clip row, and so its download link, exists only from the batch that
+charged it. The one way to get a clip partly or wholly unpaid is a job that costs more than the balance covers, which M2
+allows; it is logged only for jobs that end `done`.
+
+### N1 (low while sign-up is invite-only): cancelled jobs spend our money and can stop the product for a day
+- Where: `src/jobs.ts:151-152`, `src/lifecycle.ts:62-69`.
+- Attack: create a job, cancel after `pick` and before the first clip. The hold comes back in full (as X3 asks: no clip, no
+  charge) but the speech and the AI are paid by us. 50 a day per account, about 0.35 USD each on a 100-credit balance, is
+  about 18 USD: two accounts reach the 25 USD cap and nobody can make a job.
+- Fix (founder's decision, before `SIGNUPS = "open"`): limit each account's unpaid spend in 24 h (say 2 USD), or charge
+  the cost so far when the person cancels.
+- Test: `recheck.test.ts` "N1".
+
+### N2 (low): a clip repeated under a new `seq` answers 500 when little balance is left
+- Where: `src/lifecycle.ts:36-44`.
+- What happens: the second `clip_ready` for the same clip number finds its charge key taken, but the never-negative
+  trigger runs before `ON CONFLICT DO NOTHING` and aborts the batch; the release row that was to fund it is skipped by its
+  own key. The event and its `usage` are never stored, on every retry. Nothing is charged twice. Lane 2's engine numbers a
+  clip's event by the clip (1000+n), so it does not send this today.
+- Fix: in both rows of `chargeStatements`, add `AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = <this row's key>)`.
+- Test: `recheck.test.ts` "N2".
+
+### Notes (no action needed for the merge)
+- After a cancel, only the first event still carries its usage for certain: other clips rendering at the same time are not
+  counted, nor is a restarted engine's work sent under numbers already used (lane 2).
+- A late `clip_ready` of a cancelled job is now stored, so its steps can show `render` as running (cosmetic).
+- Somebody else's sign-ups can use up the 3 second-sign-up mails an hour, or push an owner's password past the 5 that
+  `verify` tries if the owner clicks a stranger's link. "Forgot your password" gets around both.
+- A confirmation link that ran out is no longer sent again at sign-in, and a single-use invite is spent: the way back is
+  "Forgot your password". Lane 4 should say so on the sign-in and verify screens.
+- Still as before: invite codes are checked before Turnstile; one failing R2 call in `maintain` skips the rest of the run.
