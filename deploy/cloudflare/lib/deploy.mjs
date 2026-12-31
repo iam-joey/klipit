@@ -62,7 +62,10 @@ function deployEngine(tools, { environment, values, envFile }) {
   }
   const done = tools.run(modal, ['deploy', '--env', modalEnv, modalApp()], {
     quiet: true,
-    env: values.MODAL_MAX_CONTAINERS ? { CLIPKIT_MAX_CONTAINERS: values.MODAL_MAX_CONTAINERS } : {},
+    env: {
+      ...(values.MODAL_MAX_CONTAINERS && { CLIPKIT_MAX_CONTAINERS: values.MODAL_MAX_CONTAINERS }),
+      ...(values.MODAL_PROXY_SECRET && { CLIPKIT_PROXY_SECRET: values.MODAL_PROXY_SECRET }),
+    },
   });
   if (!tools.apply) return;
   tools.log(done.out);
