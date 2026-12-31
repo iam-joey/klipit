@@ -10,6 +10,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::deepgram::Deepgram;
+use super::groq::Groq;
 use super::SpeechModel;
 use crate::intake::media;
 use crate::problem::{Code, Problem};
@@ -28,6 +29,13 @@ pub struct ServiceSpec {
 }
 
 pub const CATALOGUE: &[ServiceSpec] = &[ServiceSpec {
+    id: "groq",
+    label: "Groq",
+    key_env: "GROQ_API_KEY",
+    good_for:
+        "Cheapest and fastest. The audio is sent to Groq, on your own key; Hindi and Hinglish go to Deepgram when its key is saved too",
+    connect: Groq::connect,
+}, ServiceSpec {
     id: "deepgram",
     label: "Deepgram",
     key_env: "DEEPGRAM_API_KEY",

@@ -277,7 +277,10 @@ fn transcribe_all(
     join_sound(&source, regions, &work.join(intake::SPEECH_FILE), cancel)?;
     // The joined sound is its own small video folder, so that the whole transcription code runs on it as it is.
     let _ = std::fs::remove_file(work.join(speech::TRANSCRIPT_FILE));
+    // What the video has already used goes with it, so that one limit holds for the whole job, and comes back after.
+    crate::costs::carry(folder, &work);
     let written = speech::transcribe(&work, model, language, on_progress);
+    crate::costs::carry(&work, folder);
     // Neither the joined sound nor its transcript is kept: what was said is restored onto the stream's clock and saved by the caller.
     let _ = std::fs::remove_file(work.join(intake::SPEECH_FILE));
     let _ = std::fs::remove_file(work.join(speech::TRANSCRIPT_FILE));
