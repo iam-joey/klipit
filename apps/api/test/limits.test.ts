@@ -5,6 +5,7 @@ import { hmacHex } from "../src/crypto";
 import { mailbox, isDisposable } from "../src/disposable";
 import type { Env } from "../src/env";
 import { maintain } from "../src/maintenance";
+import { waitingTooLong } from "../src/watch";
 import { account, call, fakeOutside, grant, invite, mailToken, outside, PASSWORD, read, type Account } from "./helpers";
 
 beforeAll(fakeOutside);
@@ -61,6 +62,18 @@ describe("the daily cost caps", () => {
     await grant(who.id, 100);
     await run(over);
     expect((await job(second)).status).toBe("running");
+  });
+
+  it("is no reason for the watchdog to say that videos wait too long", async () => {
+    const who = await account();
+    outside.probeAnswer = { durationSeconds: 120 };
+    const over = { MAX_RUNNING_PER_USER: "1" };
+    const [first, second] = [await made(who, over), await made(who, over)];
+    await fail(first, 1.5, over);
+    await env.DB.prepare("UPDATE jobs SET created_at = created_at - 3600 WHERE id = ?1").bind(second).run();
+    expect((await waitingTooLong(env)).waiting).toBe(0);
+    await grant(who.id, 100);
+    expect((await waitingTooLong(env)).waiting).toBe(1);
   });
 
   it("see the probes, which are counted and shown", async () => {
@@ -140,7 +153,7 @@ describe("cleanup", () => {
       },
     } as unknown as R2Bucket;
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    await run({ FILES: files });
+    await expect(run({ FILES: files })).rejects.toThrow("R2 is away");
     log.mockRestore();
     expect(await env.DB.prepare("SELECT 1 FROM probes").first()).toBeNull();
     await env.DB.prepare("DELETE FROM purges").run();

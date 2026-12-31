@@ -77,11 +77,11 @@ export async function probesToday(env: Env): Promise<number> {
   return row!.n;
 }
 
-/** Raises `daily_cost` once a day for each level: a line in the log, and an email when `ALERT_EMAIL` is set. */
+/** Raises `daily_cost` once a day for each level. */
 export async function alertOnCost(env: Env): Promise<void> {
   const capUsd = limits(env).dailyCostCapUsd;
   const usd = await spentToday(env);
-  const level = ALERT_AT.find((percent) => usd >= (capUsd * percent) / 100);
-  if (level === undefined) return;
-  await raise(env, `daily_cost_${level}`, { alert: "daily_cost", percent: level, usd, capUsd }, costAlertEmail(env.APP_URL, level, usd, capUsd));
+  const percent = ALERT_AT.find((level) => usd >= (capUsd * level) / 100);
+  if (percent === undefined) return;
+  await raise(env, `daily_cost_${percent}`, DAY, { percent, usd, capUsd }, () => costAlertEmail(env.APP_URL, percent, usd, capUsd));
 }

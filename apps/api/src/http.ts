@@ -48,6 +48,7 @@ export type Handler = (context: Context) => Promise<Response>;
 
 interface Route {
   method: string;
+  path: string;
   parts: string[];
   handler: Handler;
 }
@@ -57,11 +58,12 @@ export class Router {
   private routes: Route[] = [];
 
   on(method: string, path: string, handler: Handler): this {
-    this.routes.push({ method, parts: path.split("/"), handler });
+    this.routes.push({ method, path, parts: path.split("/"), handler });
     return this;
   }
 
-  match(method: string, path: string): { handler: Handler; params: Record<string, string> } | null {
+  /** `route` is the pattern that matched: what may be logged, where the path itself may not. */
+  match(method: string, path: string): { handler: Handler; params: Record<string, string>; route: string } | null {
     const parts = path.split("/");
     for (const route of this.routes) {
       if (route.method !== method || route.parts.length !== parts.length) continue;
@@ -71,7 +73,7 @@ export class Router {
         params[want.slice(1)] = parts[at]!;
         return parts[at] !== "";
       });
-      if (fits) return { handler: route.handler, params };
+      if (fits) return { handler: route.handler, params, route: route.path };
     }
     return null;
   }

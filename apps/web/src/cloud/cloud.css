@@ -28,6 +28,18 @@ a.btn {
   border-color: color-mix(in srgb, var(--good) 35%, transparent);
 }
 
+/* Over the page's foot, so that nothing moves when it comes and goes. */
+.status-banner {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  max-width: 560px;
+  margin: 0 auto;
+  z-index: 20;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+}
+
 .cloud-centre {
   height: 100%;
   display: grid;

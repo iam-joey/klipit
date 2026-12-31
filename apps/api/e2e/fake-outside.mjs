@@ -7,8 +7,8 @@ import { pathToFileURL } from "node:url";
 import { AwsClient } from "aws4fetch";
 
 export const DEV = {
-  token: "local-modal-start-token-000000000000",
-  secret: "local-engine-events-secret-000000000",
+  token: "local-made-up-modal-start-token-0000",
+  secret: "local-made-up-events-secret-000000",
   accessKeyId: "local-access-key-id",
   secretAccessKey: "local-secret-access-key",
   bucket: "clipkit-files",
@@ -71,6 +71,8 @@ export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
     for await (const chunk of request) chunks.push(chunk);
     const answer = (status, body) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (request.url === "/turnstile") return answer(200, { success: true });
+    // The watchdog's look at the engine: only POST is served, as on Modal.
+    if (request.method === "GET") return answer(405, {});
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     if (request.url === "/emails") {
       seen.mails.push({ to: body.to[0], text: body.text });

@@ -1,5 +1,5 @@
 // The client of Clipkit Cloud's API (apps/api), one method per endpoint of docs/phase1-plan.md ("Website ↔ API"). JSON over HTTPS with the
-// `clipkit_session` cookie. Every failure is thrown as a `CloudError`, which has the contract's `{ code, message, fix }` and so shows in
+// `__Host-clipkit_session` cookie. Every failure is thrown as a `CloudError`, which has the contract's `{ code, message, fix }` and so shows in
 // `ErrorNotice` like any other Problem. Not the self-hosted server's API: that is `http.ts`.
 
 export interface Me {
@@ -87,21 +87,30 @@ export class CloudError extends Error {
   readonly fix: string | null;
   readonly subject = null;
   readonly detail: string | null;
+  /** The API's id of this request (`x-request-id`), shown when the fault was ours. */
+  readonly reference: string | null;
   constructor(
     /** The HTTP status, or 0 when the API could not be reached. */
     readonly status: number,
     readonly code: string,
     message: string,
     fix: string | null = null,
+    requestId: string | null = null,
   ) {
     super(message);
     this.name = "CloudError";
     this.fix = fix;
-    this.detail = status ? `HTTP ${status}` : null;
+    this.detail = status ? `HTTP ${status}${requestId ? ` · request ${requestId}` : ""}` : null;
+    this.reference = status >= 500 ? requestId : null;
   }
 }
 
+/** `degraded`: new videos may wait or be refused. `down`: much of the site does not work. */
+export type ServiceStatus = "ok" | "degraded" | "down";
+
 export interface CloudApi {
+  /** How Clipkit is doing. "ok" too when there was no telling: the screens say so themselves when a request fails. */
+  health(): Promise<ServiceStatus>;
   signup(input: { email: string; password: string; invite: string; turnstile: string }): Promise<void>;
   /** The link proves the address; the password, that whoever signed up is the one reading it. */
   verify(token: string, password: string): Promise<void>;
@@ -177,10 +186,10 @@ export function readJob(value: unknown): Job {
 }
 
 /** What to say when a refusal does not carry the contract's error shape (a proxy's page, say). */
-function fallback(statusCode: number): CloudError {
-  if (statusCode === 429) return new CloudError(429, "rate_limited", "Too many tries.", "Wait a few minutes, then try again.");
-  if (statusCode >= 500) return new CloudError(statusCode, "server_error", "Clipkit had a problem on its side.", "Try again in a minute.");
-  return new CloudError(statusCode, "request_failed", "That did not work.", "Reload the page and try again.");
+function fallback(statusCode: number, requestId: string | null = null): CloudError {
+  if (statusCode === 429) return new CloudError(429, "rate_limited", "Too many tries.", "Wait a few minutes, then try again.", requestId);
+  if (statusCode >= 500) return new CloudError(statusCode, "server_error", "Clipkit had a problem on its side.", "Try again in a minute.", requestId);
+  return new CloudError(statusCode, "request_failed", "That did not work.", "Reload the page and try again.", requestId);
 }
 
 export interface CloudApiConfig {
@@ -215,8 +224,10 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     }
     if (response.ok) return (Array.isArray(parsed) ? { items: parsed } : isBody(parsed) ? parsed : {}) as Body;
     if (response.status === 401 && session) onSignedOut?.();
-    if (isBody(parsed) && text(parsed.code) && text(parsed.message)) throw new CloudError(response.status, String(parsed.code), String(parsed.message), text(parsed.fix));
-    throw fallback(response.status);
+    const header = response.headers.get("x-request-id");
+    const requestId = header && /^[\w-]{1,64}$/.test(header) ? header : null;
+    if (isBody(parsed) && text(parsed.code) && text(parsed.message)) throw new CloudError(response.status, String(parsed.code), String(parsed.message), text(parsed.fix), requestId);
+    throw fallback(response.status, requestId);
   }
 
   const id = encodeURIComponent;
@@ -224,6 +235,16 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
   const open = { session: false };
 
   return {
+    async health() {
+      try {
+        // Its own request: "down" is answered with 503, and the answer is what counts.
+        const response = await (send ?? fetch)(`${baseUrl}/api/health`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+        const { status: found } = (await response.json()) as { status?: unknown };
+        return found === "degraded" || found === "down" ? found : "ok";
+      } catch {
+        return "ok";
+      }
+    },
     signup: (input) => nothing(request("POST", "/api/auth/signup", input, open)),
     verify: (token, password) => nothing(request("POST", "/api/auth/verify", { token, password }, open)),
     signin: (email, password, turnstile) => nothing(request("POST", "/api/auth/signin", { email, password, ...(turnstile ? { turnstile } : {}) }, open)),

@@ -79,7 +79,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   console.error("start_job answered", job.id, status);
   const unknown = unknownToEngine(status);
   const refused = !unknown && status >= 400 && status < 500 && status !== 408 && status !== 429;
-  if (refused || job.start_attempts >= (unknown ? UNKNOWN_TRIES : START_TRIES)) return finishJob(env, job.id, "failed", { code: "service_down" });
+  if (refused || job.start_attempts >= (unknown ? UNKNOWN_TRIES : START_TRIES)) return void (await finishJob(env, job.id, "failed", { code: "service_down" }));
   const delaySeconds = unknown ? 60 : job.start_attempts * 15;
   await env.DB.prepare("UPDATE jobs SET status = 'queued', retry_at = ?2 WHERE id = ?1 AND status = 'starting'")
     .bind(job.id, now() + delaySeconds)

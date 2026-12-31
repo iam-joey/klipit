@@ -8,6 +8,7 @@ import { uploadSeconds } from "./probe";
 import { attempt } from "./ratelimit";
 import { requireUser } from "./session";
 import { partUrl } from "./storage";
+import { scrub } from "./scrub";
 
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_UNFINISHED_BYTES = 10 * 1024 ** 3;
@@ -141,7 +142,7 @@ export async function completeUpload(context: Context): Promise<Response> {
     const ordered = [...parts].sort(([a], [b]) => a - b).map(([partNumber, etag]) => ({ partNumber, etag }));
     size = (await multipart.complete(ordered)).size;
   } catch (error) {
-    console.error("complete upload", upload.id, (error as Error).message);
+    console.error("complete upload", upload.id, scrub(error, env));
     throw incomplete;
   }
   const head = await env.FILES.get(upload.key, { range: { offset: 0, length: 16 } });
@@ -170,7 +171,7 @@ export async function removeUpload(env: Env, upload: Pick<Upload, "id" | "key" |
   if (upload.status === "pending") {
     await env.FILES.resumeMultipartUpload(upload.key, upload.r2_upload_id)
       .abort()
-      .catch((error) => console.error("abort upload", upload.id, (error as Error).message));
+      .catch((error) => console.error("abort upload", upload.id, scrub(error, env)));
   } else {
     await env.FILES.delete(upload.key);
   }

@@ -2,6 +2,7 @@
 // The answer for a YouTube video is kept for an hour, so that the price and then the job ask once, and so do two people
 // with the same video. The answer for an upload is kept with it.
 import { probeKey, spentToday } from "./costcap";
+import { sha256Hex } from "./crypto";
 import { callEngine } from "./engine";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { failureProblem, paused } from "./failures";
@@ -9,6 +10,8 @@ import { jsonObject, notFound, Problem, readBody, text } from "./http";
 import { limit } from "./ratelimit";
 
 export const PROBE_CACHE_SECONDS = 60 * 60;
+/** How long an unanswered probe counts against the engine. */
+export const PROBE_FAILURE_SECONDS = 15 * 60;
 /** yt-dlp reads a video's page in seconds; a Modal function may need a few more to start. */
 const CALL_MS = 25_000;
 /** Each answer that is not already kept is a call to Modal, so one person gets only so many. */
@@ -39,7 +42,27 @@ type ProbeRequest = { source: ProbeSource; userId?: string };
 const unreachable = () =>
   new Problem(503, "service_down", "Clipkit could not check that video just now.", "Try again in a minute.", {}, { "retry-after": "60" });
 
-async function ask(env: Env, request: ProbeRequest): Promise<Probed> {
+/**
+ * An answer, or none. Who asked about what is noted for a failure (the video only as a hash), so that one person, or one
+ * video the engine chokes on, is not taken for the engine being out (watch.ts). Any answer clears them all.
+ */
+async function ask(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
+  const answered = () => env.DB.prepare("DELETE FROM probe_failures").run();
+  try {
+    const found = await call(env, source.type === "upload" ? { source, userId } : { source });
+    await answered();
+    return found;
+  } catch (error) {
+    if (error instanceof Problem && error.status === 503 && error.code === "service_down") {
+      await env.DB.prepare("INSERT OR REPLACE INTO probe_failures (user_id, video, at) VALUES (?1, ?2, ?3)")
+        .bind(userId, await sha256Hex(source.type === "youtube" ? source.url : source.key), now())
+        .run();
+    } else await answered();
+    throw error;
+  }
+}
+
+async function call(env: Env, request: ProbeRequest): Promise<Probed> {
   if (!env.MODAL_PROBE_URL || !secretIsGood(env.MODAL_START_TOKEN)) {
     console.error("MODAL_PROBE_URL or a MODAL_START_TOKEN of at least 32 characters is missing");
     throw unreachable();
@@ -73,7 +96,7 @@ async function askFor(env: Env, userId: string, source: ProbeSource): Promise<Pr
   await limit(env.DB, `probe:hour:${userId}`, PROBES_AN_HOUR, 60 * 60);
   await limit(env.DB, `probe:day:${userId}`, PROBES_A_DAY, 24 * 60 * 60);
   await env.DB.prepare("INSERT INTO rate_events (key, at) VALUES (?1, ?2)").bind(await probeKey(), now()).run();
-  return ask(env, source.type === "upload" ? { source, userId } : { source });
+  return ask(env, userId, source);
 }
 
 /** `url` is the canonical link of `videoId` (see `youtubeUrl`). Throws the `Problem` to show when the video cannot be had. */

@@ -5,17 +5,13 @@ import { alertOnCost } from "./costcap";
 import { signupGivenSql } from "./credits";
 import { deletePrefix } from "./deletion";
 import { mailsToday } from "./email";
-import { mailAlertEmail, signupCreditsAlertEmail } from "./emails";
-import { limits, now, type Env } from "./env";
+import { alertEmail, mailAlertEmail, signupCreditsAlertEmail } from "./emails";
+import { limits, now, watchLimits, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
-import { PROBE_CACHE_SECONDS } from "./probe";
+import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
+import { scrub } from "./scrub";
 import { removeUpload } from "./uploads";
 
-/**
- * A job that has said nothing for this long is lost. The longest step (a long fetch or transcript, first try and then the
- * big machine) may say nothing for 60 minutes.
- */
-const SILENT_SECONDS = 65 * 60;
 /** `start_job` answers in seconds; after this the Worker that called it is gone. */
 const STARTING_SECONDS = 2 * 60;
 const DAY = 24 * 60 * 60;
@@ -26,46 +22,66 @@ const RESULT_DAYS = 30;
 const UNCONFIRMED_DAYS = 30;
 const FAILED_SIGNIN_DAYS = 365;
 
-/** One step that fails is logged and does not stop the ones after it; it is tried again the next minute. */
-async function step(what: string, work: () => Promise<unknown>): Promise<void> {
-  try {
-    await work();
-  } catch (error) {
-    console.error("maintenance", what, (error as Error).message);
-  }
-}
-
 /** The founder is told when a daily limit of the whole service is near (emails) or reached (welcome credits). */
 async function alertOnLimits(env: Env): Promise<void> {
   const { mailDailyCap, signupCredits, signupCreditsDailyCap } = limits(env);
   const mails = await mailsToday(env);
   if (mails >= mailDailyCap * 0.8) {
-    await raise(env, "daily_mail", { alert: "daily_mail", sent: mails, cap: mailDailyCap }, mailAlertEmail(env.APP_URL, mails, mailDailyCap));
+    await raise(env, "daily_mail", DAY, { sent: mails, cap: mailDailyCap }, () => mailAlertEmail(env.APP_URL, mails, mailDailyCap));
   }
   const { given } = (await env.DB.prepare(`SELECT ${signupGivenSql("?1")} AS given`).bind(now() - DAY).first<{ given: number }>())!;
   if (signupCredits > 0 && given + signupCredits > signupCreditsDailyCap) {
-    const line = { alert: "daily_signup_credits", given, cap: signupCreditsDailyCap };
-    await raise(env, "daily_signup_credits", line, signupCreditsAlertEmail(env.APP_URL, given, signupCreditsDailyCap));
+    await raise(env, "daily_signup_credits", DAY, { given, cap: signupCreditsDailyCap }, () =>
+      signupCreditsAlertEmail(env.APP_URL, given, signupCreditsDailyCap),
+    );
   }
 }
 
-/** Accounts whose address was never confirmed, perhaps somebody else's address, with no link left that works. */
+/**
+ * Accounts whose address was never confirmed, perhaps somebody else's address, with no link left that works. Such an
+ * account cannot have jobs or uploads; should one have them after all, it stays, rather than stopping the others.
+ */
 const NEVER_CONFIRMED = `SELECT id FROM users u WHERE verified_at IS NULL AND disabled = 0 AND created_at < ?1
-  AND NOT EXISTS (SELECT 1 FROM email_tokens t WHERE t.user_id = u.id AND t.expires_at > ?2)`;
+  AND NOT EXISTS (SELECT 1 FROM email_tokens t WHERE t.user_id = u.id AND t.expires_at > ?2)
+  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM uploads f WHERE f.user_id = u.id)`;
 
 export async function maintain(env: Env): Promise<void> {
   const at = now();
+  // A step that fails does not stop the ones after it, and is tried again the next minute; the first failure is thrown
+  // at the end, to be reported.
+  const failures: unknown[] = [];
+  const step = async (what: string, work: () => Promise<unknown>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      console.error("maintenance", what, scrub(error, env));
+      failures.push(error);
+    }
+  };
   await step("requeue", () =>
     env.DB.prepare("UPDATE jobs SET status = 'queued' WHERE status = 'starting' AND admitted_at < ?1").bind(at - STARTING_SECONDS).run(),
   );
 
   await step("lost jobs", async () => {
+    // A job that has said nothing for this long is lost.
+    const { stuckMinutes } = watchLimits(env);
     const { results: lost } = await env.DB.prepare("SELECT id FROM jobs WHERE status = 'running' AND updated_at < ?1 LIMIT 100")
-      .bind(at - SILENT_SECONDS)
+      .bind(at - stuckMinutes * 60)
       .all<{ id: string }>();
+    let stuck = 0;
     for (const job of lost) {
+      // Only if it is still silent: it may have spoken since the list was made.
+      if (!(await finishJob(env, job.id, "failed", { code: "took_too_long" }, at - stuckMinutes * 60))) continue;
       console.warn("job lost", job.id);
-      await finishJob(env, job.id, "failed", { code: "took_too_long" });
+      stuck++;
+    }
+    if (stuck) {
+      await raise(env, "stuck_jobs", 60 * 60, { jobs: stuck }, () =>
+        alertEmail(env.APP_URL, "jobs stopped answering", [
+          `${stuck} job(s) said nothing for ${stuckMinutes} minutes. They are marked failed and their held credits are given back.`,
+        ]),
+      );
     }
   });
   await step("admit", () => admit(env));
@@ -127,7 +143,10 @@ export async function maintain(env: Env): Promise<void> {
       env.DB.prepare("DELETE FROM email_tokens WHERE expires_at <= ?1").bind(at - DAY),
       env.DB.prepare("DELETE FROM rate_events WHERE at <= ?1").bind(at - DAY),
       env.DB.prepare("DELETE FROM probes WHERE at <= ?1").bind(at - PROBE_CACHE_SECONDS),
+      env.DB.prepare("DELETE FROM probe_failures WHERE at <= ?1").bind(at - PROBE_FAILURE_SECONDS),
       env.DB.prepare("DELETE FROM audit WHERE action = 'signin_failed' AND at <= ?1").bind(at - FAILED_SIGNIN_DAYS * DAY),
     ]),
   );
+
+  if (failures.length) throw failures[0];
 }

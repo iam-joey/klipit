@@ -8,6 +8,8 @@ import { accountDeletedEmail, alreadyHaveAccountEmail, resetEmail, verifyEmail }
 import { now, type Env } from "./env";
 import { addressKey, badInput, clientIp, json, Problem, readJson, text, type Context } from "./http";
 import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
+import { scrub } from "./scrub";
+import { report } from "./sentry";
 import { clearedCookie, currentUser, endSession, notSignedIn, requireUser, sessionAge, startSession, type User } from "./session";
 import { isLoadTestIp } from "./testhooks";
 import { checkTurnstile } from "./turnstile";
@@ -61,7 +63,11 @@ async function sendLink(env: Env, user: { id: string; email: string }, kind: "ve
   await sendMail(env, { to: user.email, key: `${kind}-${hash.slice(0, 32)}`, ...mail });
 }
 
-const logged = (what: string) => (error: unknown) => console.error(what, (error as Error).message);
+/** An email that could not be sent: the person is not told, so we have to be. */
+const logged = (env: Env, what: string) => async (error: unknown) => {
+  console.error(what, scrub(error, env));
+  await report(env, error, { where: "request" });
+};
 
 /**
  * `POST /api/auth/signup {email,password,invite,turnstile}`. The answer is the same whether the address has an account
@@ -99,10 +105,10 @@ export async function signup({ request, env, ctx }: Context): Promise<Response> 
     env.DB.prepare(`UPDATE invites SET uses = uses + 1 WHERE code = ?1 AND ?3 = 0 AND EXISTS (${usable})`).bind(invite, now(), open),
   ]);
   if (made!.meta.changes === 1) {
-    ctx.waitUntil(sendLink(env, { id, email }, "verify", hash).catch(logged("verification email")));
+    ctx.waitUntil(sendLink(env, { id, email }, "verify", hash).catch(logged(env, "verification email")));
     ctx.waitUntil(audit(env, "signup", id));
   } else {
-    ctx.waitUntil(signupAgain(env, email, hash).catch(logged("second sign-up email")));
+    ctx.waitUntil(signupAgain(env, email, hash).catch(logged(env, "second sign-up email")));
   }
   return json({ ok: true });
 }
@@ -232,7 +238,7 @@ export async function forgot({ request, env, ctx }: Context): Promise<Response> 
       if ((await attempt(env.DB, `forgot:email:${email}`, 3, 60 * 60)) === null) return;
       const user = await env.DB.prepare("SELECT id, email FROM users WHERE email = ?1 AND disabled = 0").bind(email).first<{ id: string; email: string }>();
       if (user) await sendLink(env, user, "reset");
-    })().catch(logged("reset email")),
+    })().catch(logged(env, "reset email")),
   );
   return json({ ok: true });
 }
@@ -281,6 +287,6 @@ export async function deleteMe(context: Context): Promise<Response> {
   }
   await deleteAccount(env, user.id);
   const goodbye = { to: user.email, key: `deleted-${user.id}`, ...accountDeletedEmail(env.APP_URL) };
-  context.ctx.waitUntil(sendMail(env, goodbye).catch(logged("account deleted email")));
+  context.ctx.waitUntil(sendMail(env, goodbye).catch(logged(env, "account deleted email")));
   return json({ ok: true }, 200, { "set-cookie": clearedCookie() });
 }

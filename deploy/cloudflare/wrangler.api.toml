@@ -17,6 +17,12 @@ routes = [
 [observability]
 enabled = true
 
+# Cloudflare's own line for each request holds the address asked for and the headers, the caller's IP among them, which
+# must not be in the logs (rule L1). The Worker writes its own line (apps/api/src/index.ts).
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 [vars]
 APP_URL = "https://${DOMAIN}"
 API_URL = "https://${DOMAIN}"

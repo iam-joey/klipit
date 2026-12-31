@@ -40,8 +40,16 @@ export interface Env {
   MAIL_DAILY_CAP?: string;
   /** Welcome credits handed out in 24 hours, everybody together. */
   SIGNUP_CREDITS_DAILY_CAP?: string;
-  /** Who is emailed when a daily limit of the whole service is nearly or fully used. */
+  /** Who gets the alerts, those on the daily limits among them, and the daily summary (docs/monitoring.md). */
   ALERT_EMAIL?: string;
+  /** Errors are sent to this Sentry project; without it nothing is sent. */
+  SENTRY_DSN?: string;
+  STUCK_JOB_MINUTES?: string;
+  QUEUE_ALERT_MINUTES?: string;
+  /** How often the engine's address is called to see that it answers; "0": never. */
+  ENGINE_CHECK_MINUTES?: string;
+  /** The hour (UTC) after which the daily summary is sent. */
+  SUMMARY_HOUR_UTC?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -85,6 +93,19 @@ export function limits(env: Env) {
     newUserDailyCostCapUsd: number(env.NEW_USER_DAILY_COST_CAP_USD, 1),
     mailDailyCap: number(env.MAIL_DAILY_CAP, 500),
     signupCreditsDailyCap: Math.floor(number(env.SIGNUP_CREDITS_DAILY_CAP, 5000)),
+  };
+}
+
+/** When the watchdog speaks up (docs/monitoring.md). */
+export function watchLimits(env: Env) {
+  return {
+    // The longest step (a long fetch or transcript, first try and then the big machine) may say nothing for 60 minutes.
+    stuckMinutes: Math.max(5, number(env.STUCK_JOB_MINUTES, 65)),
+    queueMinutes: number(env.QUEUE_ALERT_MINUTES, 10),
+    // Every 15 minutes keeps the calls to Modal within its free credits.
+    engineCheckMinutes: number(env.ENGINE_CHECK_MINUTES, 15),
+    // 08:30 in India.
+    summaryHourUtc: Math.min(23, Math.floor(number(env.SUMMARY_HOUR_UTC, 3))),
   };
 }
 

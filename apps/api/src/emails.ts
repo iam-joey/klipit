@@ -94,3 +94,11 @@ export const signupCreditsAlertEmail = (appUrl: string, given: number, cap: numb
     `Given in the last 24 hours: ${given} of ${cap} credits.`,
     "Accounts confirmed now get none; give them by hand (admin credits grant), or set SIGNUP_CREDITS_DAILY_CAP.",
   ]);
+
+/** To the founder: something is wrong. `lines` are counts and our own words only. */
+export const alertEmail = (appUrl: string, subject: string, lines: string[]) =>
+  write(appUrl, `Clipkit: ${subject}`, [...lines, "What to do is in docs/monitoring.md."]);
+
+/** To the founder, once a day. */
+export const summaryEmail = (appUrl: string, headline: string, lines: string[]) =>
+  write(appUrl, `Clipkit: the last 24 hours, ${headline}`, lines);
