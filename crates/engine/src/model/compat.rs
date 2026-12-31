@@ -77,7 +77,8 @@ impl Compat {
         // Thinking tokens are paid for as output; some services leave them out of `completion_tokens`, so the total says.
         let output = count("/completion_tokens").max(count("/total_tokens").saturating_sub(prompt));
         let usage = Usage { input_tokens: prompt.saturating_sub(cached + written), output_tokens: output, cache_read_tokens: cached, cache_write_tokens: written, ..Usage::default() };
-        let reported = self.0.reports_cost.then(|| used.get("cost").and_then(Value::as_f64)).flatten();
+        // A cost that is not an amount of money is not believed: the model's price is used.
+        let reported = self.0.reports_cost.then(|| used.get("cost").and_then(Value::as_f64)).flatten().filter(|cost| cost.is_finite() && *cost >= 0.0);
         let priced = Usage { cost_usd: reported, ..usage }.priced(model);
         if priced.cost_usd.is_none() {
             tracing::warn!(provider = self.0.id, model, "no price for this model: the request is counted as free");

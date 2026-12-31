@@ -130,7 +130,7 @@ impl<'a> Job<'a> {
             duration: info.duration,
             transcript,
             signals: Some(signals),
-            hint: format!(" \"{}\" on channel \"{}\"", info.title, info.channel.clone().unwrap_or_default()),
+            hint: untrusted::named_video(&info.title, info.channel.as_deref()),
             hinglish: transcript.language == crate::speech::hindi::HINDI,
             frames: None,
             ask,

@@ -103,7 +103,7 @@ pub fn remove(folder: &Path) {
 
 /// What `job` has spent on this video, going by the saved log.
 fn spent_on(folder: &Path, job: Option<&str>) -> f64 {
-    saved(folder).calls.iter().filter(|call| call.job.as_deref() == job).filter_map(|call| call.usage.as_ref()).filter(|used| !used.included_in_plan).filter_map(|used| used.cost_usd).sum()
+    saved(folder).calls.iter().filter(|call| call.job.as_deref() == job).filter_map(|call| call.usage.as_ref()).filter(|used| !used.included_in_plan).filter_map(|used| used.cost_usd).filter(|usd| budget::is_amount(*usd)).sum()
 }
 
 /// Collects the requests of one run, from every thread, and keeps them in the video's saved log.
@@ -247,12 +247,11 @@ impl ModelProvider for Metered<'_> {
         if let Some(ceiling) = budget::ceiling() {
             let worst = budget::worst(asked.as_deref(), input);
             let stopped = || options.stop.as_ref().is_some_and(|stop| stop.flag().load(Ordering::SeqCst));
-            let Some(hold) = self.meter.account().hold(worst.cost_usd.unwrap_or_default(), ceiling, &stopped) else {
-                if stopped() {
-                    return Err(Problem::cancelled().into());
-                }
-                return Err(Problem::new(Code::Refused, "This video reached the most that may be spent on it, so no more was asked of the AI.").into());
-            };
+            let hold = self.meter.account().hold(worst.cost_usd.unwrap_or_default(), ceiling, budget::PATIENCE, &stopped).map_err(|refusal| match refusal {
+                budget::Refusal::Stopped => Problem::cancelled(),
+                budget::Refusal::Spent => Problem::new(Code::Refused, "This video reached the most that may be spent on it, so no more was asked of the AI."),
+                budget::Refusal::NoRoom => Problem::new(Code::TookTooLong, "This video is close to the most that may be spent on it, and the requests on the way did not finish in time."),
+            })?;
             held = Some(hold);
             if let (Some(folder), true) = (&self.meter.folder, paid(self.inner.id())) {
                 let noted = call(0.0, false, Some(worst));

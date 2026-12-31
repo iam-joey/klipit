@@ -40,6 +40,11 @@ pub fn block(content: &str) -> String {
     format!("{OPEN}\n{content}{end}{CLOSE}\n")
 }
 
+/// A video as a question's instructions name it, after "a game stream": its title and channel, marked off.
+pub fn named_video(title: &str, channel: Option<&str>) -> String {
+    format!(":\n{}", block(&format!("\"{title}\" on channel \"{}\"", channel.unwrap_or_default())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
