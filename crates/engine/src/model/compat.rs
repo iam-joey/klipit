@@ -15,6 +15,9 @@ use super::{api, AskOptions, ModelChoice, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 use crate::secrets;
 
+/// The longest answer asked of a service that charges by the token.
+pub(crate) const MOST_TOKENS: u32 = 32_000;
+
 pub struct Spec {
     pub id: &'static str,
     pub label: &'static str,
@@ -69,11 +72,13 @@ impl Compat {
         }
         let count = |pointer: &str| used.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
         let cached = count("/prompt_tokens_details/cached_tokens");
+        let written = count("/prompt_tokens_details/cache_write_tokens");
         let prompt = count("/prompt_tokens");
         // Thinking tokens are paid for as output; some services leave them out of `completion_tokens`, so the total says.
         let output = count("/completion_tokens").max(count("/total_tokens").saturating_sub(prompt));
-        let usage = Usage { input_tokens: prompt.saturating_sub(cached), output_tokens: output, cache_read_tokens: cached, ..Usage::default() };
-        let reported = self.0.reports_cost.then(|| used.get("cost").and_then(Value::as_f64)).flatten();
+        let usage = Usage { input_tokens: prompt.saturating_sub(cached + written), output_tokens: output, cache_read_tokens: cached, cache_write_tokens: written, ..Usage::default() };
+        // A cost that is not an amount of money is not believed: the model's price is used.
+        let reported = self.0.reports_cost.then(|| used.get("cost").and_then(Value::as_f64)).flatten().filter(|cost| cost.is_finite() && *cost >= 0.0);
         let priced = Usage { cost_usd: reported, ..usage }.priced(model);
         if priced.cost_usd.is_none() {
             tracing::warn!(provider = self.0.id, model, "no price for this model: the request is counted as free");
@@ -134,6 +139,13 @@ impl ModelProvider for Compat {
         messages.push(json!({"role": "user", "content": content_of(&text, &options.images)?}));
         let mut body = json!({"model": &model, "messages": messages, "response_format": {"type": "json_object"}});
         self.extras(&mut body);
+        if self.0.reports_cost {
+            // The most one request can cost, thinking included; far more than an answer of the engine's needs.
+            body["max_tokens"] = json!(MOST_TOKENS);
+        }
+        if let Some(effort) = options.effort.as_ref().filter(|_| self.0.reports_cost) {
+            body["reasoning"] = json!({"effort": effort});
+        }
         let request = Request {
             url: format!("{}/chat/completions", self.base()),
             headers: self.headers(&key),
@@ -358,8 +370,8 @@ mod tests {
             prices::reset_usage();
             let provider = openrouter::provider();
             assert_eq!(provider.chosen_model().as_deref(), Some("anthropic/claude-sonnet-5.5"));
-            provider.ask_json("x", &json!({}), &AskOptions::default()).unwrap();
-            assert!(server.request(0).contains("\"usage\":{\"include\":true}"));
+            provider.ask_json("x", &json!({}), &AskOptions { effort: Some("low".into()), ..AskOptions::default() }).unwrap();
+            assert!(server.request(0).contains("\"usage\":{\"include\":true}") && server.request(0).contains("\"reasoning\":{\"effort\":\"low\"}"));
             let usage = prices::last_usage().unwrap();
             assert_eq!(usage.cost_usd, Some(0.000123));
             assert_eq!(usage.model.as_deref(), Some("Sonnet 5.5"));

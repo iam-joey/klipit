@@ -43,9 +43,9 @@ impl Rules {
             // key=value, token: value, --api-key value is covered by the first two forms below.
             named_secret: Regex::new(&format!(r#"(?i)\b((?:{words})["']?\s*[=:]\s*["']?)[^\s&"',;]+"#))
                 .expect("named secret rule"),
-            // Things that look like a key wherever they appear: sk-..., GitHub, Google, Slack, JWT, a Deepgram token (40 hex).
+            // Things that look like a key wherever they appear: sk-..., Groq, GitHub, Google, Slack, JWT, a Deepgram token (40 hex).
             shaped_key: Regex::new(
-                r"\b(?:sk-[A-Za-z0-9_-]{8,}|(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|[0-9a-fA-F]{40,})\b",
+                r"\b(?:sk-[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9]{8,}|(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|[0-9a-fA-F]{40,})\b",
             )
             .expect("shaped key rule"),
         }

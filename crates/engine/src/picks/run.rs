@@ -17,11 +17,13 @@ use super::chapters::Chapters;
 use super::checks::{self, Draft, Dropped};
 use super::cold_open;
 use super::finish::{self, Check};
+use super::scout::{self, Final, Scouted};
 use super::usage::Meter;
 use super::windows::{self, Window};
 use super::{prompts, Basis, Candidate, LengthKind, ModelBasis, Picks, Progress, Scores, Settled};
 use crate::export::Cancel;
 use crate::intake::VideoInfo;
+use crate::model::tiers::Tiers;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::moments::Moment;
 use crate::paths;
@@ -47,6 +49,8 @@ pub struct Job<'a> {
     pub scores: &'a [f32],
     pub settled: Settled,
     pub provider: &'a dyn ModelProvider,
+    /// The cheap and the strong model, when the work is split between two (see [`scout`]).
+    pub tiers: Option<Tiers>,
     pub meter: &'a Meter,
     /// The switch of the job the picking is part of: the steps of a gaming video after the reading stop when it is set.
     pub cancel: &'a Cancel,
@@ -59,6 +63,14 @@ impl Job<'_> {
     /// when none were made. The file is read and the windows ranked once, not for every request.
     pub fn gaming(&self) -> Option<&(crate::gaming::Signals, Vec<crate::gaming::Window>)> {
         self.gaming.get_or_init(|| crate::gaming::context(self.folder, &self.settled.content_type)).as_ref()
+    }
+
+    /// `options` for a request that judges: the strong model, when there are two.
+    fn judging(&self, options: AskOptions) -> AskOptions {
+        match &self.tiers {
+            Some(tiers) => tiers.strong.options(options),
+            None => options,
+        }
     }
 
     /// The options of a request of a gaming video's own steps: it is stopped when the job is.
@@ -94,9 +106,17 @@ struct Ranking {
 
 /// Everything the model has said about this video so far, saved as it arrives.
 #[derive(Debug, Serialize, Deserialize)]
-struct Answers {
+pub(super) struct Answers {
     made_from: ModelBasis,
     windows: Vec<Answered>,
+    /// With two models: what the first pass found in each window, and what the strong one picked from it.
+    #[serde(default)]
+    pub(super) scouted: Vec<Scouted>,
+    #[serde(default)]
+    pub(super) finals: Vec<Final>,
+    /// The windows the strong model was asked about because the cheap one could not answer.
+    #[serde(default)]
+    pub(super) fallbacks: usize,
     ranking: Option<Ranking>,
     /// What the model said about whether the clips end where the thought is finished.
     #[serde(default)]
@@ -111,13 +131,16 @@ impl Answers {
             _ => Self {
                 made_from: made_from.clone(),
                 windows: Vec::new(),
+                scouted: Vec::new(),
+                finals: Vec::new(),
+                fallbacks: 0,
                 ranking: None,
                 finish: None,
             },
         }
     }
 
-    fn save(&self, folder: &Path) -> Result<()> {
+    pub(super) fn save(&self, folder: &Path) -> Result<()> {
         paths::write_atomic(&folder.join(ANSWERS_FILE), &serde_json::to_string(self)?)
     }
 }
@@ -136,27 +159,34 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         .into());
     }
     let answers = Mutex::new(Answers::load(job.folder, &basis.model));
-    read_windows(job, &basis, &plan, &answers, on_progress)?;
-    let mut answers = answers.into_inner().unwrap();
-
-    answers.windows.sort_by_key(|answered| answered.index);
     let mut dropped = Dropped::default();
-    let mut drafts = Vec::new();
     // Who says each sentence, when the speech service told the voices apart.
     let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(job.folder), sentences);
-    for answered in &answers.windows {
-        drafts.extend(checks::refine_with(
-            &answered.clips,
-            plan[answered.index].numbers.clone(),
-            sentences,
-            &job.transcript.words,
-            &talkers,
-            &job.settled,
-            basis.opening.as_ref(),
-            job.chapters,
-            &mut dropped,
-        ));
-    }
+    // How many separate requests scored the drafts: the scores of more than one are not on one scale.
+    let (mut drafts, scored_by) = match &job.tiers {
+        Some(tiers) => scout::drafts(job, &basis, &plan, &answers, tiers, &talkers, &mut dropped, on_progress)?,
+        None => {
+            read_windows(job, &basis, &plan, &answers, on_progress)?;
+            let mut answers = answers.lock().unwrap();
+            answers.windows.sort_by_key(|answered| answered.index);
+            let mut drafts = Vec::new();
+            for answered in &answers.windows {
+                drafts.extend(checks::refine_with(
+                    &answered.clips,
+                    plan[answered.index].numbers.clone(),
+                    sentences,
+                    &job.transcript.words,
+                    &talkers,
+                    &job.settled,
+                    basis.opening.as_ref(),
+                    job.chapters,
+                    &mut dropped,
+                ));
+            }
+            (drafts, plan.len())
+        }
+    };
+    let mut answers = answers.into_inner().unwrap();
     // The show's own teaser at the start has captions and music of its own, and the moment is later in the video.
     if let Some(teaser) = cold_open::last_sentence(sentences) {
         let before = drafts.len();
@@ -170,7 +200,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
     let drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
-    if plan.len() > 1 && !drafts.is_empty() && !model::heuristic::is_offline(job.provider) {
+    if scored_by > 1 && !drafts.is_empty() && !model::heuristic::is_offline(job.provider) {
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
@@ -427,7 +457,7 @@ fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, c
 
 /// The video as a request names it (its title and channel), and whether its streamer speaks Hindi or Hinglish.
 fn stream_hint(job: &Job) -> (String, bool) {
-    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    let hint = crate::model::untrusted::named_video(&job.info.title, job.info.channel.as_deref());
     (hint, job.transcript.language == crate::speech::hindi::HINDI)
 }
 
@@ -520,33 +550,59 @@ fn read_windows(
             })
             .collect()
     };
+    let span = plan[plan.len() - 1].until - plan[0].from;
+    let mut read = plan.len() - todo.len();
+    on_progress(Progress::Read(read, plan.len()));
+    a_few_at_a_time(
+        &todo,
+        AT_ONCE,
+        |index| {
+            let window = &plan[index];
+            let step = format!("window {} of {}", index + 1, plan.len());
+            let wanted = prompts::asked_for(&job.settled, window.until - window.from, span);
+            ask_window(job, &basis.model.prompt, window, &step, &wanted)
+        },
+        |index, clips| {
+            let mut answers = answers.lock().unwrap();
+            answers.windows.push(Answered { index, clips });
+            answers.save(job.folder)
+        },
+        // The window that asked is told here, as each answer arrives.
+        &mut || {
+            read += 1;
+            on_progress(Progress::Read(read, plan.len()));
+        },
+    )
+    .map_err(|error| stopped(job.provider, error, answers.lock().unwrap().windows.len(), plan.len()))
+}
+
+/// Asks about each of `todo`, `at_once` at a time. Each answer is kept (on the thread that got it) as soon as it arrives, and
+/// `on_done` is told on this thread. When one fails, no new one is started, those already running are finished and kept, and
+/// the failure is returned.
+pub(super) fn a_few_at_a_time<T>(
+    todo: &[usize],
+    at_once: usize,
+    ask: impl Fn(usize) -> Result<T> + Sync,
+    keep: impl Fn(usize, T) -> Result<()> + Sync,
+    on_done: &mut dyn FnMut(),
+) -> Result<()> {
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let failure: Mutex<Option<anyhow::Error>> = Mutex::new(None);
-    let span = plan[plan.len() - 1].until - plan[0].from;
-    let already = plan.len() - todo.len();
-    on_progress(Progress::Read(already, plan.len()));
-
+    // The threads work for the job the caller works for (what they use is charged to it, see `credits`).
+    let job = crate::credits::current();
     std::thread::scope(|scope| {
         let (answered_tx, answered_rx) = mpsc::channel::<()>();
-        for _ in 0..AT_ONCE.min(todo.len()) {
+        for _ in 0..at_once.min(todo.len()) {
             let answered_tx = answered_tx.clone();
-            let (todo, next, stop, failure) = (&todo, &next, &stop, &failure);
+            let (next, stop, failure, ask, keep, job) = (&next, &stop, &failure, &ask, &keep, job.clone());
             scope.spawn(move || {
+                let _credits = crate::credits::enter_as(job);
                 while !stop.load(Ordering::SeqCst) {
                     let Some(&index) = todo.get(next.fetch_add(1, Ordering::SeqCst)) else {
                         break;
                     };
-                    let window = &plan[index];
-                    let step = format!("window {} of {}", index + 1, plan.len());
-                    let wanted = prompts::asked_for(&job.settled, window.until - window.from, span);
-                    let done = ask_window(job, &basis.model.prompt, window, &step, &wanted)
-                        .and_then(|clips| {
-                            let mut answers = answers.lock().unwrap();
-                            answers.windows.push(Answered { index, clips });
-                            answers.save(job.folder)
-                        });
-                    match done {
+                    match ask(index).and_then(|answer| keep(index, answer)) {
                         Ok(()) => {
                             let _ = answered_tx.send(());
                         }
@@ -558,26 +614,20 @@ fn read_windows(
                 }
             });
         }
-        // The window that asked is told here, as each answer arrives; the loop ends when every worker has finished.
+        // The loop ends when every worker has finished.
         drop(answered_tx);
-        for read in (already + 1..).take_while(|_| answered_rx.recv().is_ok()) {
-            on_progress(Progress::Read(read, plan.len()));
+        while answered_rx.recv().is_ok() {
+            on_done();
         }
     });
-
     match failure.into_inner().unwrap() {
-        Some(error) => Err(stopped(
-            job.provider,
-            error,
-            answers.lock().unwrap().windows.len(),
-            plan.len(),
-        )),
+        Some(error) => Err(error),
         None => Ok(()),
     }
 }
 
 /// The failure to show when a run stops part-way. A usage limit says what is kept.
-fn stopped(
+pub(super) fn stopped(
     provider: &dyn ModelProvider,
     error: anyhow::Error,
     read: usize,
@@ -643,7 +693,7 @@ fn ask_window(
 }
 
 /// The clips in a reply that already matches the schema.
-fn reply_clips<T: DeserializeOwned>(
+pub(super) fn reply_clips<T: DeserializeOwned>(
     provider: &dyn ModelProvider,
     reply: &Value,
 ) -> Result<Vec<T>, Problem> {
@@ -687,7 +737,7 @@ fn finish_endings(
                 &job.meter.step(job.provider, "endings"),
                 &check.prompt(&chosen),
                 &finish::schema(chosen.len()),
-                &AskOptions::default(),
+                &job.judging(AskOptions::default()),
             );
             let verdicts = match reply {
                 Ok(reply) => finish::verdicts(&reply, chosen.len()),
@@ -748,10 +798,10 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
         #[serde(default)]
         on_topic: Option<u8>,
     }
-    let options = AskOptions {
+    let options = job.judging(AskOptions {
         system: Some(system.to_string()),
         ..AskOptions::default()
-    };
+    });
     let mut prompt = prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref(), job.chapters);
     if let Some((signals, _)) = job.gaming() {
         let spans: Vec<(usize, usize)> = drafts.iter().map(|draft| (draft.first, draft.last)).collect();
@@ -944,13 +994,13 @@ mod tests {
         let info = info();
         let settled = Settled { content_type: content_type.into(), ..settled() };
         let basis = Basis {
-            model: ModelBasis { method: 1, video: Identity::new(&info, &transcript), moments: Vec::new(), settled: settled.clone(), prompt: String::new(), chapters: Vec::new() },
+            model: ModelBasis { method: 1, video: Identity::new(&info, &transcript), moments: Vec::new(), settled: settled.clone(), prompt: String::new(), chapters: Vec::new(), recipe: String::new() },
             weights: Weights { hook: 1.0, moment: 1.0, stands_alone: 1.0, energy: 1.0, share: 1.0 },
             lean: Lean::default(),
             opening: Some(rules()),
         };
         let meter = Meter::default();
-        let job = Job { folder, home: folder, info: &info, chapters: &Chapters::default(), transcript: &transcript, moments: &[], scores: &[], settled, provider: judge, meter: &meter, cancel: &Cancel::default(), gaming: Default::default() };
+        let job = Job { folder, home: folder, info: &info, chapters: &Chapters::default(), transcript: &transcript, moments: &[], scores: &[], settled, provider: judge, tiers: None, meter: &meter, cancel: &Cancel::default(), gaming: Default::default() };
         let mut answers = Answers::load(folder, &basis.model);
         let mut dropped = Dropped::default();
         let kept = finish_endings(&job, &basis, &mut answers, &[], vec![draft(1, 8)], &mut dropped);

@@ -179,12 +179,13 @@ mod tests {
     fn a_source_that_is_not_ready_says_why() {
         let sources = list_with(|_| false, |_| false);
         let service = &sources[0];
-        assert_eq!((service.id, service.kind), ("deepgram", Kind::Cloud));
+        assert_eq!((service.id, service.kind), ("groq", Kind::Cloud));
         let problem = service.problem.as_ref().unwrap();
         assert_eq!(
             (problem.code, problem.subject.as_deref()),
-            (Code::NoKey, Some("deepgram"))
+            (Code::NoKey, Some("groq"))
         );
+        assert_eq!((sources[1].id, sources[1].kind), ("deepgram", Kind::Cloud));
         let model = sources.last().unwrap();
         let problem = model.problem.as_ref().unwrap();
         assert_eq!(
@@ -201,14 +202,15 @@ mod tests {
     #[test]
     fn goes_to_the_app_as_plain_fields() {
         let json = serde_json::to_value(list_with(|_| true, |_| false)).unwrap();
-        assert_eq!(json[0]["id"], "deepgram");
+        assert_eq!(json[0]["id"], "groq");
         assert_eq!(json[0]["kind"], "cloud");
         assert_eq!(json[0]["ready"], true);
         assert_eq!(json[0]["is_default"], true);
         assert!(json[0]["problem"].is_null());
-        assert_eq!(json[1]["kind"], "local");
-        assert_eq!(json[1]["ready"], false);
-        assert_eq!(json[1]["is_default"], false);
-        assert_eq!(json[1]["problem"]["code"], "not_downloaded");
+        assert_eq!(json[1]["id"], "deepgram");
+        assert_eq!(json[2]["kind"], "local");
+        assert_eq!(json[2]["ready"], false);
+        assert_eq!(json[2]["is_default"], false);
+        assert_eq!(json[2]["problem"]["code"], "not_downloaded");
     }
 }

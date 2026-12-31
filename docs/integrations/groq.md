@@ -1,0 +1,52 @@
+# Groq speech-to-text
+
+Read on 2026-12-31. Used for English (and other non-Hindi) speech. Code: `crates/engine/src/speech/groq.rs`.
+
+Sources:
+- https://console.groq.com/docs/speech-to-text
+- https://console.groq.com/docs/model/whisper-large-v3-turbo
+- https://console.groq.com/docs/rate-limits
+- https://console.groq.com/docs/errors
+
+## API
+
+- `POST https://api.groq.com/openai/v1/audio/transcriptions` (OpenAI-compatible, multipart form), `Authorization: Bearer <key>`.
+- Fields: `file` (or `url`), `model`, `language` (ISO-639-1, optional), `prompt` (up to 224 tokens, spelling and style only),
+  `response_format` (`verbose_json` for times), `temperature`, `timestamp_granularities[]` (`word`, `segment`).
+- Formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm. Audio is downsampled to 16 kHz mono.
+
+## Models and price
+
+| Model | Price per hour of audio | Speed factor | Word error rate (their figure) |
+|---|---|---|---|
+| `whisper-large-v3-turbo` (default) | $0.04 | 216x | 12% |
+| `whisper-large-v3` | $0.111 | 189x | 10.3% |
+
+Each request is billed at least 10 seconds.
+
+## Limits
+
+- File upload: 25 MB on the free tier, 100 MB on the Developer tier; attachments at most 25 MB (larger files go by `url`).
+  Our pieces are about 3.6 MB (15 minutes of 32 kbit/s Opus).
+- Rate limits as the public page lists them (it calls them the base Developer limits), for both Whisper models:
+  **10 requests a minute, 100 a day, 1,800 audio seconds an hour, 7,200 a day**. A 2-hour podcast is 7,200 audio seconds.
+  **Higher limits have to be asked of Groq (or checked at console.groq.com/settings/limits) before launch.**
+- 429 carries `retry-after` (seconds). Other errors: 400, 401, 403, 413, 422, 498 (flex tier full), 5xx (not billed).
+
+## What it means for us
+
+- Word entries have only `word`, `start`, `end`: **no punctuation and no confidence** can be relied on. The engine takes the
+  punctuation from the segment text, and takes a word's confidence from its segment's `avg_logprob`.
+- **No speaker labels** (no diarization). Clips made from a Groq transcript have no `speakers.json`; the checks that use voices
+  (host cutting in, a clip ending on the other person's line) then have nothing to go by.
+- The audio is cut at quiet moments into pieces of about 15 minutes, sent in parallel, and put back on the video's clock.
+- When Groq is rate limited or down and a Deepgram key is set, that piece is sent to Deepgram instead.
+
+## Settings
+
+| Environment variable | What |
+|---|---|
+| `CLIPKIT_GROQ_API_KEY` (or `GROQ_API_KEY`) | The key. Also saved like other keys (`clipkit keys set groq`). |
+| `CLIPKIT_GROQ_BASE_URL` | Another address (tests use a fake server). |
+| `CLIPKIT_GROQ_MODEL` | Default `whisper-large-v3-turbo`. |
+| `CLIPKIT_GROQ_PIECE_SECONDS` | Length of a piece, default 900. |

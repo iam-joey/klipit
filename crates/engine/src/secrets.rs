@@ -148,7 +148,7 @@ pub fn scrub(command: &mut Command) {
         .chain(
             crate::speech::services::CATALOGUE
                 .iter()
-                .map(|spec| spec.key_env.to_string()),
+                .flat_map(|spec| [spec.key_env.to_string()].into_iter().chain(variables_for(spec.id))),
         )
         .chain(
             crate::model::api::configured()

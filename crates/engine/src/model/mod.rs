@@ -7,6 +7,7 @@
 
 pub mod anthropic;
 pub mod api;
+pub mod cache;
 pub mod claude;
 pub mod codex;
 pub mod compat;
@@ -17,7 +18,9 @@ pub mod http;
 pub mod openrouter;
 pub mod prices;
 pub mod schema;
+pub mod tiers;
 pub mod turn;
+pub mod untrusted;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -264,6 +267,8 @@ pub struct AskOptions {
     pub system: Option<String>,
     /// Provider-specific model name; when not set, the one chosen in the settings.
     pub model: Option<String>,
+    /// How hard the model is to think ("low", "medium", "high"). Only OpenRouter is told; its own default when not set.
+    pub effort: Option<String>,
     pub timeout: Duration,
     /// JPEG or PNG files the model is shown with the request (only for a provider that [`ModelProvider::sees_pictures`]; the others
     /// are never given any). Nothing else about the request changes: no tools, no files read by the model.
@@ -278,6 +283,7 @@ impl Default for AskOptions {
         Self {
             system: None,
             model: None,
+            effort: None,
             timeout: Duration::from_secs(600),
             images: Vec::new(),
             stop: None,

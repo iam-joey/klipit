@@ -20,6 +20,8 @@ use crate::clips::{self, ClipFile, POST_MOST};
 use crate::intake::{Kind, VideoInfo};
 use crate::layouts::run::clip_files;
 use crate::model::{self, AskOptions, ModelProvider};
+use crate::model::tiers::Tiers;
+use crate::model::untrusted;
 use crate::picks::usage::Meter;
 use crate::problem::Problem;
 
@@ -64,17 +66,16 @@ fn prompt(info: &VideoInfo, clips: &[&ClipFile], gaming: bool) -> String {
          {credit_rule}\
          6. A blank line, then about 7 hashtags on one line, lowercase, each one word with no spaces: four or five for the topic, one for the guest's name or the show's, and #podcastclips.\n\
          No hashtags or emoji anywhere else, no quotation marks around the whole caption, nothing before or after it. Never promise what the clip does not deliver. Keep it punchy: a hook line under 100 characters, a call to action under 60.\n\n{examples}\nClips:\n",
-        about(info),
+        untrusted::block(&about(info)),
     );
-    for clip in clips {
-        text.push_str(&format!(
-            "\nid {}\ntitle: {}\nwords: {}\n",
-            clip.id,
-            clip.hook.lines.join(" "),
-            spoken(clip)
-        ));
-    }
+    text.push_str(&of_clips(clips));
     text
+}
+
+/// The clips to write captions for, marked off as the video's words.
+fn of_clips(clips: &[&ClipFile]) -> String {
+    let list: String = clips.iter().map(|clip| format!("\nid {}\ntitle: {}\nwords: {}\n", clip.id, clip.hook.lines.join(" "), spoken(clip))).collect();
+    untrusted::block(&list)
 }
 
 /// Examples of the gaming caption, English and Hinglish.
@@ -106,12 +107,10 @@ fn gaming_prompt(info: &VideoInfo, clips: &[&ClipFile]) -> String {
          2. Optionally, a blank line and one short line (under 80 characters) that adds a detail from the clip. Leave it out when the hype line says it all.\n\
          3. A blank line, then 5 to 7 gaming hashtags on one line, lowercase, each one word with no spaces: the game named in the stream's title (a title that says \"GTA 6\" gives #gta6), the streamer or the channel (#{}), #gaming, #clips, #gamingclips, and one or two for the kind of moment (#reaction, #funny, #fail, #rage).{streamer}\n\
          No credit line, no microphone emoji, no #podcastclips, no call to action, no hashtags or emoji anywhere else, no quotation marks around the whole caption, nothing before or after it.\n\n{examples}\nClips:\n",
-        about(info),
+        untrusted::block(&about(info)),
         streamer_tag(info).unwrap_or_else(|| "streamer".into()),
     );
-    for clip in clips {
-        text.push_str(&format!("\nid {}\ntitle: {}\nwords: {}\n", clip.id, clip.hook.lines.join(" "), spoken(clip)));
-    }
+    text.push_str(&of_clips(clips));
     text
 }
 
@@ -278,6 +277,11 @@ fn ask(
         timeout: TIMEOUT,
         ..AskOptions::default()
     };
+    // With two models the strong one writes the captions, without thinking long about it.
+    let options = match Tiers::for_provider(provider) {
+        Some(tiers) => tiers.strong.options(options),
+        None => options,
+    };
     let reply = model::ask_json(provider, &prompt(info, clips, gaming), &schema(), &options)?;
     let written: Vec<Written> = serde_json::from_value(reply.get("posts").cloned().unwrap_or_default()).map_err(|error| {
         Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string())
@@ -320,7 +324,7 @@ pub fn fill(
         }
     }
     let gaming = for_gaming(folder, &todo.iter().map(|(_, clip)| clip).collect::<Vec<_>>());
-    let meter = Meter::default();
+    let meter = Meter::for_provider(folder, provider);
     let mut made = 0;
     let mut failure = None;
     for group in todo.chunks_mut(AT_ONCE) {
@@ -342,6 +346,7 @@ pub fn fill(
         }
     }
     meter.save(folder)?;
+    crate::costs::record(folder);
     match failure {
         Some(error) if made == 0 => Err(error),
         Some(error) => {

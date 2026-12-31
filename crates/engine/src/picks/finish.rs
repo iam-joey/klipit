@@ -7,6 +7,7 @@
 //! A clip that is not finished and has no such end is thrown out. A reply that is missing or makes no sense leaves the clip as the checks
 //! left it.
 
+use crate::model::untrusted;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -142,33 +143,36 @@ impl Check<'_> {
                 "The speech is Hindi or Hinglish written in Roman letters. A Hindi sentence ends on its verb, and speakers tell a point in long run-on sentences, giving the answer or the conclusion in the sentence after (\"toh\", \"isliye\", \"matlab\", \"yaani\"): a clip that stops before it is not finished.\n",
             );
         }
+        // The clips and the lines round them are the video's words.
+        let mut clips = String::new();
         for (index, draft) in drafts.iter().enumerate() {
             let window = self.window(draft);
             let seconds = sentences[draft.last - 1].end - sentences[draft.first - 1].start;
-            text.push_str(&format!("\n--- id {}: \"{}\" ({:.0} seconds). About: {}\n", index + 1, draft.title, seconds, short(draft.reason.trim(), SENTENCE_CHARS)));
+            clips.push_str(&format!("\n--- id {}: \"{}\" ({:.0} seconds). About: {}\n", index + 1, draft.title, seconds, short(draft.reason.trim(), SENTENCE_CHARS)));
             let opens: Vec<&str> = (draft.first..=draft.last.min(draft.first + 1)).map(|number| sentences[number - 1].text.trim()).collect();
-            text.push_str(&format!("It opens: \"{}\"\n", short(&opens.join(" "), SENTENCE_CHARS)));
+            clips.push_str(&format!("It opens: \"{}\"\n", short(&opens.join(" "), SENTENCE_CHARS)));
             let mut in_chapter = None;
             for number in window.from..=window.to {
                 let sentence = &sentences[number - 1];
                 let now = self.chapters.of_sentence(sentence);
                 if now != in_chapter {
                     // The chapter the end is in, and where the next one begins (a change of topic).
-                    text.extend(self.chapters.heading(now));
+                    clips.extend(self.chapters.heading(now));
                     in_chapter = now;
                 }
                 if number > window.from && sentence.start - sentences[number - 2].end >= SHOWN_PAUSE {
-                    text.push_str(&format!("   (pause of {:.1} seconds)\n", sentence.start - sentences[number - 2].end));
+                    clips.push_str(&format!("   (pause of {:.1} seconds)\n", sentence.start - sentences[number - 2].end));
                 }
                 let mark = if window.ends.contains(&number) { "\u{2713}" } else { " " };
                 let voice = self.talkers.get(number - 1).copied().flatten().map_or(String::from("?"), |id| ((b'A' + (id % 26) as u8) as char).to_string());
                 let cut = if number == draft.last { "   << CLIP ENDS HERE" } else { "" };
-                text.push_str(&format!("{mark} {number} [{voice}] {}{cut}\n", short(sentence.text.trim(), SENTENCE_CHARS)));
+                clips.push_str(&format!("{mark} {number} [{voice}] {}{cut}\n", short(sentence.text.trim(), SENTENCE_CHARS)));
             }
             if window.ends.is_empty() {
-                text.push_str("(no line is marked \u{2713} for this clip)\n");
+                clips.push_str("(no line is marked \u{2713} for this clip)\n");
             }
         }
+        text.push_str(&untrusted::block(&clips));
         text
     }
 

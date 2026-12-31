@@ -259,7 +259,7 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
         frames: &cut,
         words: &transcript.words,
         hinglish,
-        hint: format!(" \"{}\" on channel \"{}\"", manifest.info.title, manifest.info.channel.clone().unwrap_or_default()),
+        hint: crate::model::untrusted::named_video(&manifest.info.title, manifest.info.channel.as_deref()),
         cache: CACHE,
         step: "blind",
         ask: &ask,
