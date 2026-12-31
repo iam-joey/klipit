@@ -51,6 +51,8 @@ export interface Job {
   etaSeconds: number | null;
   steps: JobStep[];
   clips: Clip[];
+  /** Whether these clips can be opened in the editor, as the API says. */
+  editable: boolean;
   /** Why a failed job failed, when the API says. */
   error: { code: string; message: string; fix: string | null } | null;
   title: string | null;
@@ -106,7 +108,9 @@ export class CloudError extends Error {
     readonly code: string,
     message: string,
     fix: string | null = null,
-    requestId: string | null = null,
+    readonly requestId: string | null = null,
+    /** What else the API's answer said (a stale edit's `rev`, the faults of a change). */
+    readonly extra: Readonly<Record<string, unknown>> = {},
   ) {
     super(message);
     this.name = "CloudError";
@@ -160,7 +164,7 @@ const num = (value: unknown): number | null => (typeof value === "number" && Num
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 /** A path on this site, https, or plain http on this machine (development). Read as a browser reads it, so `/\\host` is another host. */
-function webAddress(value: unknown): boolean {
+export function webAddress(value: unknown): boolean {
   if (typeof value !== "string") return false;
   if (value.startsWith("/")) return new URL(value, "https://this.invalid").host === "this.invalid";
   if (!URL.canParse(value)) return false;
@@ -186,6 +190,7 @@ export function readJob(value: unknown): Job {
   const error = isBody(raw.error) ? raw.error : null;
   return {
     status: status(raw.status),
+    editable: raw.editable === true,
     queuePosition: num(raw.queuePosition),
     etaSeconds: num(raw.etaSeconds),
     steps: list(raw.steps).map(step),
@@ -216,8 +221,11 @@ export interface CloudApiConfig {
   timeoutMs?: number;
 }
 
-export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeoutMs = 30_000 }: CloudApiConfig = {}): CloudApi {
-  async function request(method: string, path: string, body?: unknown, options: { session?: boolean } = {}): Promise<Body> {
+/** One request to the API, answered with its JSON; every failure is a `CloudError`. */
+export type ApiRequest = (method: string, path: string, body?: unknown, options?: { session?: boolean }) => Promise<Record<string, unknown>>;
+
+export function createRequest({ baseUrl = "", fetch: send, onSignedOut, timeoutMs = 30_000 }: CloudApiConfig = {}): ApiRequest {
+  return async function request(method: string, path: string, body?: unknown, options: { session?: boolean } = {}): Promise<Body> {
     const session = options.session ?? true;
     let response: Response;
     try {
@@ -241,10 +249,14 @@ export function createCloudApi({ baseUrl = "", fetch: send, onSignedOut, timeout
     if (response.status === 401 && session) onSignedOut?.();
     const header = response.headers.get("x-request-id");
     const requestId = header && /^[\w-]{1,64}$/.test(header) ? header : null;
-    if (isBody(parsed) && text(parsed.code) && text(parsed.message)) throw new CloudError(response.status, String(parsed.code), String(parsed.message), text(parsed.fix), requestId);
+    if (isBody(parsed) && text(parsed.code) && text(parsed.message)) throw new CloudError(response.status, String(parsed.code), String(parsed.message), text(parsed.fix), requestId, parsed);
     throw fallback(response.status, requestId);
-  }
+  };
+}
 
+export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
+  const { baseUrl = "", fetch: send, timeoutMs = 30_000 } = config;
+  const request = createRequest(config);
   const id = encodeURIComponent;
   const nothing = async (promise: Promise<Body>): Promise<void> => void (await promise);
   const open = { session: false };

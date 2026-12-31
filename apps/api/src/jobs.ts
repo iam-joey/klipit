@@ -251,6 +251,7 @@ interface JobRow {
   rowid: number;
   id: string;
   user_id: string;
+  kind: string;
   source_json: string;
   status: "queued" | "starting" | "running" | "done" | "failed" | "cancelled";
   lane: number;
@@ -261,7 +262,7 @@ interface JobRow {
   error_json: string | null;
 }
 
-const JOB_COLUMNS = "rowid, id, user_id, source_json, status, lane, created_at, admitted_at, started_at, estimate_seconds, error_json";
+const JOB_COLUMNS = "rowid, id, user_id, kind, source_json, status, lane, created_at, admitted_at, started_at, estimate_seconds, error_json";
 
 async function own(env: Env, userId: string, id: string): Promise<JobRow> {
   const job = await env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE id = ?1 AND user_id = ?2`).bind(id, userId).first<JobRow>();
@@ -345,6 +346,8 @@ export async function getJob(context: Context): Promise<Response> {
     .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string }>();
   return json({
     ...(await summary(env, job)),
+    // Whether the website offers to edit these clips (not those of a render, which are edits already).
+    editable: env.EDITOR_ENABLED === "true" && job.kind === "clips",
     steps: stepStates(job, events),
     clips: await Promise.all(
       clips.map(async (clip) => ({

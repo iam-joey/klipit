@@ -1,5 +1,5 @@
 // What the editor asks of whoever keeps its documents: the edit endpoints of the API (docs/phase2-editing.md), one method each. A change names the rev it
-// was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. Today only the stand-in (mockEdits.ts) answers.
+// was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. httpEdits.ts asks the API; mockEdits.ts stands in for it.
 
 import type { EditDoc, Patch } from "@editdoc/index.ts";
 
@@ -13,11 +13,13 @@ export interface Edit {
   canRedo: boolean;
 }
 
-/** What the preview shows behind the words. Not in the API yet: a small video of the clip's stretch of the source is still to be made by the engine. */
+/** What the preview shows behind the words (`GET /api/edits/:id/media`): the engine's small video of the clip's stretch of the source, when it made one. */
 export interface EditMedia {
   videoUrl: string | null;
   /** The moment of the source video at the file's time zero. */
   start: number;
+  /** The words said around the clip, in seconds of the source. */
+  words?: { s: number; e: number; text: string }[];
 }
 
 export interface EditsApi {

@@ -58,6 +58,8 @@ export interface Env {
   SUMMARY_HOUR_UTC?: string;
   /** "true": an edited clip can be rendered. Only once the engine does docs/phase2-editing.md, "Engine: render an edit". */
   EDIT_RENDERS?: string;
+  /** "true": the website offers to edit finished clips, and documents can be made. */
+  EDITOR_ENABLED?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */
