@@ -1,0 +1,13 @@
+{
+  "name": "@clipkit/loadtest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Many people at once against the Clipkit Cloud API, with a simulated engine. No dependencies.",
+  "type": "module",
+  "scripts": {
+    "test": "node loadtest.mjs",
+    "mock": "node loadtest.mjs --mock --time-scale 0.02",
+    "engine": "node engine-sim.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

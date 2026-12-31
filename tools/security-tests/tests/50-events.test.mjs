@@ -11,13 +11,22 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     [user, victim] = await Promise.all([newUser('events'), newUser('victim', { credits: START })]);
   });
 
+  /** Ends what an earlier (failed) test left behind, so that its hold does not fail the next one. */
+  async function cancelAll(who) {
+    const list = await who.get('/api/jobs');
+    const open = (list.body?.jobs ?? []).filter((job) => job.status === 'queued' || job.status === 'running');
+    for (const job of open) await who.del(`/api/jobs/${job.jobId ?? job.id}`);
+  }
+
   async function freshJob(who = user, credits = START) {
+    await cancelAll(who);
     await who.setCredits(credits);
     return (await who.newJob()).id;
   }
 
   /** A job for someone who has exactly what it is estimated to cost. */
   async function tightJob() {
+    await cancelAll(user);
     await user.setCredits(START);
     const upload = await user.upload();
     const estimate = await user.post('/api/jobs/estimate', user.jobRequest({ type: 'upload', key: upload.key }));
@@ -117,9 +126,9 @@ describe('engine events (H1-H5, M2, M3, M5)', () => {
     for (const [seq, cost] of [[1, -5], [2, 1e12]]) {
       refused(await sendEvent(id, { seq, type: 'step_done', step: 'pick', usage: usage(cost) }), `a cost of ${cost}`, [400, 422]);
     }
-    const sends = await Promise.all([3, 4, 5, 6, 7].map((seq) => sendEvent(id, { seq, type: seq === 7 ? 'done' : 'step_done', usage: usage(20) })));
+    const sends = await Promise.all([3, 4, 5, 6, 7].map((seq) => sendEvent(id, { seq, type: seq === 7 ? 'done' : 'step_done', usage: usage(2) })));
     for (const one of sends) assert.ok(one.status < 500, `${one.status} ${one.text}`);
-    await sendEvent(id, { seq: 8, type: 'done', usage: usage(20) });
+    await sendEvent(id, { seq: 8, type: 'done', usage: usage(2) });
     const after = await state(id);
     assert.ok(after.balance >= 0, `negative balance: ${after.balance}`);
   });

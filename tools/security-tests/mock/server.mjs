@@ -41,12 +41,6 @@ export async function startMock(options = {}) {
     invite = 'test-invite',
     urlTtl = 3600,
     hooks = true,
-    // The pretend engine, used when there is no modalUrl (the load test).
-    slots = 200,
-    firstClipSeconds = 60,
-    allClipsSeconds = 240,
-    timeScale = 0.01,
-    failRate = 0,
     log = () => {},
   } = options;
   const bug = (name) => bugs.includes(name);
@@ -62,8 +56,6 @@ export async function startMock(options = {}) {
   const jobs = new Map();
   const attempts = new Map();
   const urlKey = randomBytes(32);
-  const queue = [];
-  let running = 0;
   let base = '';
 
   // ---- limits ----
@@ -181,37 +173,9 @@ export async function startMock(options = {}) {
     return { body: applyEvent(job, event) };
   }
 
-  // ---- the pretend engine ----
-  async function engine(job) {
-    queue.push(job);
-    pump();
-  }
-  function pump() {
-    while (running < slots && queue.length) {
-      const job = queue.shift();
-      if (!active(job)) continue;
-      running += 1;
-      (async () => {
-        const jitter = () => 0.8 + Math.random() * 0.4;
-        let seq = 0;
-        applyEvent(job, { seq: seq++, type: 'step_started', step: 'fetch' });
-        const first = firstClipSeconds * jitter() * timeScale * 1000;
-        await sleep(first);
-        if (Math.random() < failRate) applyEvent(job, { seq: seq++, type: 'failed', error: 'pretend failure' });
-        else {
-          applyEvent(job, { seq: seq++, type: 'clip_ready', clip: { n: 1, title: 'One', seconds: 30 }, usage: [{ kind: 'ai', units: 1, costUsd: 0.01 }] });
-          await sleep(Math.max(0, allClipsSeconds * jitter() * timeScale * 1000 - first));
-          for (let n = 2; n <= job.options.maxClips; n++) applyEvent(job, { seq: seq++, type: 'clip_ready', clip: { n, title: `Clip ${n}`, seconds: 30 } });
-          applyEvent(job, { seq: seq++, type: 'done' });
-        }
-        running -= 1;
-        pump();
-      })();
-    }
-  }
-
   async function start(job) {
-    if (!modalUrl) return engine(job);
+    // Without a Modal to call, the job simply waits.
+    if (!modalUrl) return;
     await fetch(modalUrl, {
       method: 'POST',
       headers: { authorization: `Bearer ${modalToken}`, 'content-type': 'application/json' },
@@ -286,9 +250,9 @@ export async function startMock(options = {}) {
     return job && (job.userId === user.id || bug('idor')) ? job : notFound();
   };
   const view = (job) => ({
-    id: job.id,
+    jobId: job.id,
     status: job.status,
-    queuePosition: Math.max(0, queue.indexOf(job) + 1),
+    queuePosition: job.status === 'queued' ? 1 : 0,
     etaSeconds: 0,
     steps: [],
     error: job.error ?? null,
@@ -518,9 +482,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     port: Number(env.PORT || 8787),
     bugs: (env.MOCK_BUGS || '').split(',').filter(Boolean),
     modalUrl: env.MODAL_START_URL || '',
-    slots: Number(env.MOCK_SLOTS || 200),
-    timeScale: Number(env.MOCK_TIME_SCALE || 0.01),
-    failRate: Number(env.MOCK_FAIL_RATE || 0),
   });
   console.log(`mock API on ${mock.url} (events secret: ${mock.eventsSecret})`);
 }

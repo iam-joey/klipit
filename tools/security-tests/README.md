@@ -28,6 +28,9 @@ TURNSTILE_SECRET_KEY=local-made-up
 R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key
 APP_URL=http://127.0.0.1:8787
+TURNSTILE_ON_FORGOT=1
+CHARGE_DELIVERED_ON_FAILURE=1
+DAILY_COST_CAP_USD=100000       # the event tests report made-up costs; the real cap would pause admission
 ```
 
 ```
@@ -50,6 +53,10 @@ SEC_MODAL_TOKEN=local-made-up-modal-token SEC_LOG_FILE=/tmp/api.log node tools/s
 | `SEC_MAX_EXPIRY_WAIT` | 10 | wait for a link to expire when it lasts at most this many seconds (start the API with `UPLOAD_URL_SECONDS` low to check it) |
 | `SEC_LOG_FILE` | none | the API's log, searched for passwords, emails, tokens, signatures |
 | `SEC_EXPECT_NO_HOOKS` | off | on a preview: development routes must be absent (run `95-logs` only) |
+
+Run it on a database you can throw away (`rm -rf apps/api/.wrangler`, then apply the migrations): it leaves jobs
+"running", which count against the global limit for 30 minutes. If a port is taken (another run on this machine), set
+`API_BASE_URL` and `SEC_FAKE_MODAL_PORT` and change the URLs in `.dev.vars` to match.
 
 ## What each file checks
 
