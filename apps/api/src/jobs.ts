@@ -91,7 +91,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
 async function typicalSeconds(env: Env): Promise<number> {
   const row = await env.DB.prepare(
     `SELECT AVG(finished_at - started_at) AS seconds FROM
-     (SELECT finished_at, started_at FROM jobs WHERE status = 'done' AND started_at IS NOT NULL ORDER BY finished_at DESC LIMIT 20)`,
+     (SELECT finished_at, started_at FROM jobs WHERE status = 'done' AND kind = 'clips' AND started_at IS NOT NULL ORDER BY finished_at DESC LIMIT 20)`,
   ).first<{ seconds: number | null }>();
   return Math.round(row?.seconds ?? 180);
 }
@@ -141,15 +141,9 @@ const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
 
-/**
- * `POST /api/jobs {source,options}` → `{jobId}`. The hold, which is the estimate, is taken at once, in the same
- * transaction as the job, and is also the longest video the engine will take on (`maxSeconds`). A balance too small for
- * it is refused here, before anything is started.
- */
-export async function createJob(context: Context): Promise<Response> {
-  const user = await requireUser(context);
-  const { env, request, ctx } = context;
-  const { maxQueuedPerUser, dailyCap, dailyCostCapUsd } = limits(env);
+/** Everything that stops a person getting a new job, whatever it is of: a video's clips or an edited clip's render. */
+export async function mayStartJob(env: Env, userId: string): Promise<void> {
+  const { dailyCostCapUsd } = limits(env);
   if (env.ADMISSION_PAUSED === "1") throw paused();
   if (!secretIsGood(env.MODAL_START_TOKEN) || !secretIsGood(env.ENGINE_EVENTS_SECRET)) {
     console.error("MODAL_START_TOKEN or ENGINE_EVENTS_SECRET is missing or shorter than 32 characters");
@@ -160,16 +154,85 @@ export async function createJob(context: Context): Promise<Response> {
     console.warn("the daily cost cap is reached", JSON.stringify({ usd }));
     throw paused();
   }
-  const unpaid = await env.DB.prepare(UNPAID_SQL).bind(user.id, now() - 24 * 60 * 60).first<{ n: number }>();
+  const unpaid = await env.DB.prepare(UNPAID_SQL).bind(userId, now() - 24 * 60 * 60).first<{ n: number }>();
   if (unpaid!.n >= UNPAID_A_DAY) {
     throw new Problem(429, "busy", "Several of your videos today were cancelled or could not be made into clips.", "Try again tomorrow.");
   }
-  if (await userAtCap(env, user.id)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
-  await collectOwed(env, user.id);
-  const owed = await owedCredits(env, user.id);
+  if (await userAtCap(env, userId)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
+  await collectOwed(env, userId);
+  const owed = await owedCredits(env, userId);
   if (owed > 0) {
     throw new Problem(402, "payment_reversed", "A payment of yours was refunded or disputed after its credits were used.", `${owed} credits are still owed. Write to us if this is a mistake.`, { owed });
   }
+}
+
+export interface NewJob {
+  id: string;
+  kind: "clips" | "edit";
+  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts). */
+  source: object;
+  options: object;
+  credits: number;
+  runSeconds: number;
+}
+
+/**
+ * Puts a job in line and takes its hold, in one transaction. False when the same rev of the same edit is already being
+ * rendered or has been: nothing is made or held then.
+ */
+export async function queueJob(env: Env, userId: string, job: NewJob): Promise<boolean> {
+  const { maxQueuedPerUser, dailyCap } = limits(env);
+  const { id, credits, runSeconds } = job;
+  const source = JSON.stringify(job.source);
+  const at = now();
+  let made: D1Result;
+  try {
+    [made] = (await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, updated_at, estimate_credits, estimate_seconds, kind)
+         SELECT ?2, ?1, ?3, ?4, 'queued', ${LANE_SQL}, ?5, ?5, ?6, ?7, ?10
+         WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
+           AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)
+           AND NOT EXISTS (${sameRenderSql("?3")})`,
+      ).bind(userId, id, source, JSON.stringify(job.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap, job.kind),
+      env.DB.prepare(
+        `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
+         SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
+      ).bind(userId, id, credits, at),
+    ])) as [D1Result];
+  } catch (error) {
+    if (!String(error).includes("insufficient_credits")) throw error;
+    throw outOfCredits((await balances(env, userId)).free, credits);
+  }
+  if (made.meta.changes) return true;
+  if (await sameRender(env, userId, job.source)) return false;
+  const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(userId).first<{ n: number }>();
+  if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
+  throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");
+}
+
+/**
+ * A render of the same edit at the same rev, which is wanted no second time. `?1` is the user; `source` is the parameter
+ * that holds the new job's source.
+ */
+const sameRenderSql = (source: string) => `SELECT id FROM jobs WHERE user_id = ?1 AND kind = 'edit' AND status IN ('queued', 'starting', 'running', 'done')
+  AND purged_at IS NULL AND json_extract(source_json, '$.edit.id') = json_extract(${source}, '$.edit.id')
+  AND json_extract(source_json, '$.edit.rev') = json_extract(${source}, '$.edit.rev')`;
+
+export async function sameRender(env: Env, userId: string, source: object): Promise<string | null> {
+  const row = await env.DB.prepare(sameRenderSql("?2")).bind(userId, JSON.stringify(source)).first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+/**
+ * `POST /api/jobs {source,options}` → `{jobId}`. The hold, which is the estimate, is taken at once, in the same
+ * transaction as the job, and is also the longest video the engine will take on (`maxSeconds`). A balance too small for
+ * it is refused here, before anything is started.
+ */
+export async function createJob(context: Context): Promise<Response> {
+  const user = await requireUser(context);
+  const { env, request, ctx } = context;
+  await mayStartJob(env, user.id);
 
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = price(env, asked.minutes);
@@ -177,30 +240,7 @@ export async function createJob(context: Context): Promise<Response> {
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
   const id = randomHex(16);
-  const at = now();
-  let made: D1Result;
-  try {
-    [made] = (await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, updated_at, estimate_credits, estimate_seconds)
-         SELECT ?2, ?1, ?3, ?4, 'queued', ${LANE_SQL}, ?5, ?5, ?6, ?7
-         WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
-           AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)`,
-      ).bind(user.id, id, JSON.stringify(asked.source), JSON.stringify(asked.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap),
-      env.DB.prepare(
-        `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
-         SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
-      ).bind(user.id, id, credits, at),
-    ])) as [D1Result];
-  } catch (error) {
-    if (!String(error).includes("insufficient_credits")) throw error;
-    throw outOfCredits((await balances(env, user.id)).free, credits);
-  }
-  if (!made.meta.changes) {
-    const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(user.id).first<{ n: number }>();
-    if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
-    throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");
-  }
+  await queueJob(env, user.id, { id, kind: "clips", source: asked.source, options: asked.options, credits, runSeconds });
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }
@@ -283,7 +323,7 @@ function failure(job: JobRow) {
 /** `GET /api/jobs`: the newest 50. */
 export async function listJobs(context: Context): Promise<Response> {
   const user = await requireUser(context);
-  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 50`)
+  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind = 'clips' ORDER BY created_at DESC, rowid DESC LIMIT 50`)
     .bind(user.id)
     .all<JobRow>();
   return json({ jobs: await Promise.all(results.map((job) => summary(context.env, job))) });

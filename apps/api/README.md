@@ -40,7 +40,9 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 `POST /api/uploads`, `GET /api/uploads/:id` (fresh part links, to resume), `POST /api/uploads/:id/complete`,
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
 `POST /internal/jobs/:id/events`, `GET /api/health`, `GET /api/admin/metrics`, `POST /api/payments/checkout`,
-`POST /internal/payments/dodo` (the last two answer 404 until set up: `docs/integrations/dodo.md`).
+`POST /internal/payments/dodo` (the last two answer 404 until set up: `docs/integrations/dodo.md`),
+`POST /api/edits`, `GET|PATCH|DELETE /api/edits/:id`, `POST /api/edits/:id/{undo,redo,render}` (`docs/phase2-editing.md`;
+`render` answers 503 until `EDIT_RENDERS = "true"`, which needs the engine's part first).
 
 The session cookie is `__Host-clipkit_session`: the browser takes it from this host only, over https (or on
 `localhost` in Chrome and Firefox; Safari keeps no `Secure` cookie over plain http).
@@ -118,6 +120,7 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
+| `EDIT_RENDERS` | `false` | export of edited clips; only once the engine can (`docs/phase2-editing.md`) |
 | `NEW_USER_DAILY_COST_CAP_USD`, `USER_DAILY_COST_CAP_USD` | 1, 10 | cost cap of one account, see Money |
 | `SIGNUP_CREDITS_DAILY_CAP` | 5000 | welcome credits handed out in 24 hours; over it an account gets none |
 | `MAIL_DAILY_CAP` | 500 | emails in 24 hours (alerts aside); keep it under Resend's allowance |

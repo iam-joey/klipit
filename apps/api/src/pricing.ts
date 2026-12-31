@@ -21,6 +21,15 @@ export function price(env: Env, minutes: number): { credits: number; runSeconds:
   };
 }
 
+/**
+ * A render of an edited clip: no speech and no AI, one machine for the clip's stretch of the source and, for a link, its
+ * download through the proxy. `seconds` is how long the finished video is.
+ */
+export function renderPrice(env: Env, seconds: number): { credits: number; runSeconds: number } {
+  const usd = 0.02 + (seconds / 60) * 0.02;
+  return { credits: Math.max(1, Math.ceil(usd * limits(env).margin * 100 - 1e-9)), runSeconds: Math.min(600, Math.round(60 + seconds)) };
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number): number {
   const hours = (credits / (limits(env).margin * 100) - USD_A_JOB) / USD_AN_HOUR;

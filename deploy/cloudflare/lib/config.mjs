@@ -71,6 +71,7 @@ const DEFAULTS = {
   SIGNUP_CREDITS_DAILY_CAP: '5000',
   MAX_RUNNING_GLOBAL: '200',
   PAYMENTS_ENABLED: 'false',
+  EDIT_RENDERS: 'false',
 };
 const DODO_LIVE = 'https://live.dodopayments.com';
 const DODO_SETTINGS = ['DODO_API_URL', 'DODO_API_KEY', 'DODO_WEBHOOK_SECRET', 'DODO_PRODUCT_SMALL', 'DODO_PRODUCT_MEDIUM', 'DODO_PRODUCT_LARGE'];
@@ -127,6 +128,7 @@ export function check(values, environment, have = []) {
   for (const key of ['MODAL_START_URL', 'MODAL_PROBE_URL']) bad(key, (v) => v.startsWith('https://'), 'must be https');
   bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
   for (const key of [...GENERATED, ...PREVIOUS]) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
+  bad('EDIT_RENDERS', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('PAYMENTS_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   if (values.PAYMENTS_ENABLED === 'true') missing.push(...DODO_SETTINGS.filter((key) => !values[key] && !have.includes(key)));
   bad('DODO_API_URL', (v) => [DODO_LIVE, 'https://test.dodopayments.com'].includes(v), `is ${DODO_LIVE} or https://test.dodopayments.com`);
