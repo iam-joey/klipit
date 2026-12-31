@@ -457,7 +457,7 @@ fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, c
 
 /// The video as a request names it (its title and channel), and whether its streamer speaks Hindi or Hinglish.
 fn stream_hint(job: &Job) -> (String, bool) {
-    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    let hint = crate::model::untrusted::named_video(&job.info.title, job.info.channel.as_deref());
     (hint, job.transcript.language == crate::speech::hindi::HINDI)
 }
 
