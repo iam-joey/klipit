@@ -1,0 +1,113 @@
+"""What the tests share: the path to the modules, a stand-in for the API's events address and one for `clipkit-step`."""
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+class Receiver:
+    """Takes events on this computer and answers each with `answer(event) -> (status, body)`."""
+
+    def __init__(self, answer=lambda event: (200, {"ok": True})):
+        seen = self.events = []
+        raw = self.raw = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                raw.append((dict(self.headers), body))
+                event = json.loads(body)
+                seen.append(event)
+                status, reply = answer(event)
+                data = json.dumps(reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/internal/jobs/j1/events"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+#: A `clipkit-step` that does nothing but answer as the real one would.
+FAKE_STEP = r"""
+import json, sys, time
+step = sys.argv[1]
+payload = json.load(sys.stdin)
+usage = []
+def say(value):
+    print(json.dumps(value))
+if "source" in payload:
+    name = payload["source"].get("key") or payload["source"].get("url")
+    if step == "grant":
+        say({"grant": {name: {"get": "/tmp/x"}}})
+    elif name.endswith("private"):
+        say({"error": {"code": "private", "message": "That video is private.", "fix": None}})
+        sys.exit(1)
+    else:
+        say({"durationSeconds": 600.0, "title": "A talk", "width": None, "height": 1080, "granted": sorted(payload.get("grant") or {}), "usage": usage})
+    sys.exit(0)
+job = payload["job"]
+if step == "grant":
+    say({"grant": {f"{job['r2Prefix']}for-{payload['for']}": {"get": "/tmp/x"}}})
+    sys.exit(0)
+if job["jobId"] == "env":
+    import os
+    say({"env": dict(os.environ), "usage": usage})
+    sys.exit(0)
+if job["jobId"] == "crash":
+    sys.exit(3)
+if job["jobId"] == "error":
+    say({"error": {"code": "private", "message": "That video is private.", "fix": None}})
+    sys.exit(1)
+if job["jobId"] == "hog":
+    data = bytearray(300 * 1024 * 1024)
+    for at in range(0, len(data), 4096):
+        data[at] = 1
+    time.sleep(30)
+if job["jobId"] == "slow" or (step == "render" and job["jobId"] == "slow-renders" and payload["clip"] > 1):
+    time.sleep(30)
+if step == "fetch":
+    say({"video": {"duration": 60, "width": 1920, "height": 1080}, "transcriptCached": False, "usage": usage})
+elif step == "pick":
+    say({"clips": [{"n": n} for n in (1, 2, 3)], "usage": usage})
+elif step == "render":
+    n = payload["clip"]
+    say({"n": n, "title": f"Clip {n}", "seconds": 30, "key": f"k/{n}.mp4", "usage": usage, "timings": {"total_secs": 0.1}})
+else:
+    say({"usage": usage, "timings": {}})
+"""
+
+
+def fake_step() -> str:
+    """The path of the fake, ready to run."""
+    handle, path = tempfile.mkstemp(prefix="fake-clipkit-step-")
+    with os.fdopen(handle, "w") as file:
+        file.write(f"#!{sys.executable}\n{FAKE_STEP}")
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+    return path
+
+
+def job(job_id="j1", **more) -> dict:
+    return {
+        "jobId": job_id,
+        "userId": "u1",
+        "source": {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"},
+        "options": {},
+        "r2Prefix": f"u/u1/j/{job_id}/",
+        **more,
+    }
