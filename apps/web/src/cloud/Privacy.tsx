@@ -14,7 +14,7 @@ const KEPT: [string, string][] = [
   ["Videos you upload", "7 days (longer only while clips are still being made from one). An unfinished upload: 1 day."],
   ["Clips, thumbnails, transcripts and other working files", "30 days after the job ends, then deleted. Download what you want to keep."],
   ["The list of your jobs (link or file name, title, status)", "Until you delete your account."],
-  ["Sound and transcript of a public YouTube video (shared cache)", "30 days."],
+  ["Sound, title, description, transcript and speaker data of a YouTube video, unlisted ones too (shared cache)", "30 days from when they were made."],
   ["Counters that limit repeated tries (hashes made from email or internet address)", "1 day."],
   ["Record of failed sign-ins", "1 year."],
   ["Credit history, job cost records and other security records", "Kept for our accounts and for security, also after deletion, without your email address."],
@@ -50,7 +50,7 @@ export function Privacy() {
         </li>
         <li>
           <strong>Technical data:</strong> your internet (IP) address reaches our hosting provider and the bot check. We use it to limit repeated tries, stored as a hash. Our own
-          logs record random identifiers, status, timings and costs, not email addresses, IP addresses, video links or transcripts.
+          logs are made to record random identifiers, status, timings and costs: email addresses, IP addresses, video links and transcripts are left out or blanked.
         </li>
       </ul>
 
@@ -77,17 +77,19 @@ export function Privacy() {
           <Confirm>the Modal plan and region</Confirm>
         </li>
         <li>
-          <strong>Groq:</strong> turns speech into text; receives the sound. We use its Zero Data Retention setting, so that it does not keep it.{" "}
+          <strong>Groq:</strong> turns speech into text; receives the sound and, for a YouTube link, names taken from the video's page to help with spelling. We use its Zero Data
+          Retention setting, so that it does not keep them.{" "}
           <Confirm>Zero Data Retention is switched on in the Groq account; without it Groq may log audio for up to 30 days</Confirm>
         </li>
         <li>
-          <strong>Deepgram:</strong> turns speech into text for some languages; receives the sound. Our requests opt out of its model improvement programme, so that it keeps the
-          data only as long as needed to answer. <Confirm>the engine version in use sends the opt-out (mip_opt_out)</Confirm>
+          <strong>Deepgram:</strong> turns speech into text for some languages; receives the same as Groq. Our requests opt out of its model improvement programme, so that it keeps
+          the data only as long as needed to answer.
         </li>
         <li>
           <strong>OpenRouter, and the AI model providers it passes requests to</strong> (for example Anthropic models run by Amazon or Google): choose the moments and write titles;
-          receive the transcript and some still pictures. We ask for providers that keep nothing (zero data retention) and do not collect data for training.{" "}
-          <Confirm>the engine version in use sends these settings (zdr, data_collection: deny) and the OpenRouter account is set to "ZDR only" with logging off</Confirm>
+          receive the transcript, some still pictures and, for a YouTube link, the video's title, channel name and chapter titles. The name of a file you upload is not sent to
+          them. We ask for providers that keep nothing (zero data retention) and do not collect data for training.{" "}
+          <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
         </li>
         <li>
           <strong>Resend:</strong> sends our emails; receives your email address and the message, and keeps it for 30 days.
@@ -97,7 +99,7 @@ export function Privacy() {
           applies, and your browser and IP details. No email address, link, file name or title. <Confirm>whether it is switched on, its region, its retention period and IP discarding</Confirm>
         </li>
         <li>
-          <strong>Sentry:</strong> error reports from the website and server, with email addresses, links, tokens and video names taken out; the website's reports reach it from your
+          <strong>Sentry:</strong> error reports from the website and server, with email addresses, links, tokens, file names and quoted text blanked out; the website's reports reach it from your
           IP address. It keeps them for 30 to 90 days. <Confirm>whether it is switched on, the plan, and IP storage off</Confirm>
         </li>
         <li>
@@ -105,12 +107,13 @@ export function Privacy() {
         </li>
       </ul>
       <p>
-        For a public YouTube video, the fetched sound and its transcript are stored for 30 days and may be reused when another person asks for clips of the same video. That copy
-        records nothing about who asked.
+        For a YouTube link, public or unlisted, we store what was fetched (the sound, title, description and other details of its page) and what was made from the sound (the
+        transcript and who speaks when) for 30 days, and may reuse it when another person pastes the same link. That copy records nothing about who asked. Uploaded files are never
+        shared: if a video should not be handled this way, upload it instead.
       </p>
       <p>
-        Our staff can see your account, the list of your jobs (including video titles) and your credit history, to support you and to stop abuse. We may also disclose data where
-        the law requires it.
+        Our staff can see your account, the list of your jobs (including video titles) and your credit history, and can, where needed to support you, stop abuse or run the service,
+        open stored videos, transcripts and clips. We may also disclose data where the law requires it.
       </p>
       <p>
         Most of these companies are in the United States, so your data is processed outside the country you may live in.{" "}
@@ -139,8 +142,8 @@ export function Privacy() {
 
       <h2>Deleting your account</h2>
       <p>
-        You can delete your account on the Account page at any time. Your account, sessions, uploads, jobs and clips are removed from our database and file storage straight away,
-        and the storage is swept again for a day. What stays: your credit history, job cost records and security records under a random account number without your email address; a
+        You can delete your account on the Account page at any time. Your account, sessions, uploads, jobs, clips and any notes our staff wrote about your credits are removed from
+        our database and file storage straight away, and the storage is swept again for a day. What stays: your credit history, job cost records and security records under a random account number without your email address; a
         keyed hash of your email address, so that welcome credits are given only once; database backups for up to 30 days; and copies held by the companies above for the periods
         given there. Unused credits are lost.
       </p>
@@ -173,7 +176,11 @@ export function Privacy() {
           <strong>Analytics</strong> (PostHog) is off unless you allow it. Then it keeps a random identifier and notes of what was counted in browser storage, not in a cookie.
         </li>
       </ul>
-      {analytics === "off" ? null : (
+      {analytics === "off" ? null : analytics === "blocked" ? (
+        <p>
+          Your browser sends a Global Privacy Control or Do Not Track signal, so analytics <strong>stays off</strong> here.
+        </p>
+      ) : (
         <p>
           Analytics is <strong>{analytics === "yes" ? "allowed" : "not allowed"}</strong> in this browser.{" "}
           <Button onClick={() => chooseAnalytics(analytics === "yes" ? "no" : "yes")}>{analytics === "yes" ? "Turn analytics off" : "Allow analytics"}</Button>

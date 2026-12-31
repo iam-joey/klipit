@@ -3,11 +3,12 @@
 import { useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "../ui";
-import { analyticsAvailable, analyticsChoice, chooseAnalytics, onAnalyticsChange } from "./analytics";
+import { analyticsAvailable, analyticsBlocked, analyticsChoice, chooseAnalytics, onAnalyticsChange } from "./analytics";
 import { paths } from "./paths";
 
-/** The answer so far; "off" in a build without analytics. */
-export const useAnalyticsChoice = () => useSyncExternalStore(onAnalyticsChange, () => (analyticsAvailable() ? analyticsChoice() : "off"));
+/** The answer so far; "off" in a build without analytics, "blocked" when the browser's signal keeps it off. */
+export const useAnalyticsChoice = () =>
+  useSyncExternalStore(onAnalyticsChange, () => (!analyticsAvailable() ? "off" : analyticsBlocked() ? "blocked" : analyticsChoice()));
 
 export function AnalyticsBanner() {
   if (useAnalyticsChoice() !== null) return null;

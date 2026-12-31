@@ -42,6 +42,10 @@ async function lived(): Promise<Account & { job: string; files: string[] }> {
   const files = [upload, `u/${who.id}/j/${job}/transcript.json`, `u/${who.id}/j/${job}/clips/1.mp4`, `u/${who.id}/other.txt`];
   for (const key of files) await env.FILES.put(key, "bytes");
   await grant(who.id, 50);
+  await env.DB.prepare(`INSERT INTO credit_ledger (user_id, delta, kind, key, detail_json, created_at) VALUES (?1, 1, 'grant', ?2, ?3, unixepoch())`)
+    .bind(who.id, `note:${who.id}`, JSON.stringify({ by: "admin", reason: `Note about ${who.id}` }))
+    .run();
+  await env.DB.prepare("UPDATE invites SET note = ?2 WHERE code = ?1").bind(`code-${who.email}`, `Note about ${who.id}`).run();
   const sql = (text: string, ...values: unknown[]) => env.DB.prepare(text).bind(...values);
   await env.DB.batch([
     sql(
@@ -89,6 +93,14 @@ describe("account deletion", () => {
       expect(await rowsOf(table, who), table).toBe(0);
       expect(await rowsOf(table, other), table).toBeGreaterThan(0);
     }
+    // Staff notes about them are gone; the money stays.
+    const { results: kept } = await env.DB.prepare("SELECT delta, detail_json FROM credit_ledger WHERE user_id = ?1 ORDER BY id").bind(who.id).all();
+    expect(kept.map((row) => row.delta)).toEqual([100, 50, 1]);
+    expect(JSON.stringify(kept)).not.toContain("Note about");
+    const notes = await env.DB.prepare("SELECT code, note FROM invites WHERE note IS NOT NULL").all<{ code: string; note: string }>();
+    expect(notes.results.map((row) => row.note)).not.toContain(`Note about ${who.id}`);
+    expect(notes.results.map((row) => row.note)).toContain(`Note about ${other.id}`);
+
     expect(await keys(who)).toEqual([]);
     expect(await keys(other)).toEqual([...other.files].sort());
     // Not `invites`: the tests' helper names each code after the address; real codes are random.
@@ -113,8 +125,9 @@ describe("data export", () => {
     expect(data.account).toMatchObject({ id: who.id, email: who.email, inviteCode: `code-${who.email}` });
     expect(data.signedInSessions).toHaveLength(1);
     expect(data.emailedLinks.map((link: { kind: string }) => link.kind).sort()).toEqual(["reset", "verify"]);
-    expect(data.credits).toMatchObject({ balance: 150, held: 0 });
-    expect(data.credits.entries.map((entry: { credits: number }) => entry.credits)).toEqual([100, 50]);
+    expect(data.credits).toMatchObject({ balance: 151, held: 0 });
+    expect(data.credits.entries.map((entry: { credits: number }) => entry.credits)).toEqual([100, 50, 1]);
+    expect(data.credits.entries[2].reason).toBe(`Note about ${who.id}`);
     expect(data.uploads).toMatchObject([{ name: "talk.mp4", bytes: 5 }]);
     expect(data.jobs).toMatchObject([
       { id: who.job, status: "done", source: { type: "upload", file: `uploads/up-${who.id}/talk.mp4`, title: `Title of ${who.id}` }, clips: [{ n: 1, title: `Clip of ${who.id}` }] },

@@ -29,8 +29,8 @@ export function Terms() {
       <p>
         You give us a non-exclusive, worldwide, royalty-free licence to store, copy, fetch, transcribe, analyse, edit and reformat your content, and to let the companies named in
         the Privacy Policy do so for us, only as far as needed to provide and protect the service. The licence ends when the content is deleted, apart from backups and the copies
-        described in the Privacy Policy. For a public YouTube video, the fetched sound and transcript may be reused for another person who asks for the same video. We do not use your
-        content to train AI models.
+        described in the Privacy Policy. For a YouTube link, public or unlisted, what was fetched and transcribed may be reused for another person who pastes the same link, for up to
+        30 days. We do not use your content to train AI models.
       </p>
 
       <h2>What the service makes</h2>

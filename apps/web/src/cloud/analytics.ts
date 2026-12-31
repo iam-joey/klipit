@@ -23,6 +23,9 @@ const listeners = new Set<() => void>();
 /** Global Privacy Control, or the older Do Not Track: taken as "no", and the person is not asked. */
 const asksNotToBeTracked = () => (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true || navigator.doNotTrack === "1";
 
+/** Whether the browser's signal keeps analytics off, whatever was answered. */
+export const analyticsBlocked = () => asksNotToBeTracked();
+
 /** null: not asked yet. */
 export function analyticsChoice(): AnalyticsChoice | null {
   if (asksNotToBeTracked()) return "no";
@@ -43,14 +46,32 @@ export function onAnalyticsChange(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
+let listening = false;
+
+/** An answer given in another tab counts in this one at once. */
+function followOtherTabs(): void {
+  if (listening) return;
+  listening = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key !== CHOICE && event.key !== null) return;
+    chosen = null;
+    if (analyticsChoice() === "yes") load();
+    else stop();
+    listeners.forEach((listener) => listener());
+  });
+}
+
 /** Nothing of PostHog is loaded, stored or sent until the person has said yes. */
 export function startAnalytics(env: Settings = import.meta.env): void {
   settings = env;
+  followOtherTabs();
   if (analyticsChoice() === "yes") load();
   listeners.forEach((listener) => listener());
 }
 
 export function chooseAnalytics(choice: AnalyticsChoice): void {
+  // The browser's signal wins: a yes is neither acted on nor kept.
+  if (choice === "yes" && asksNotToBeTracked()) return;
   chosen = choice;
   try {
     localStorage.setItem(CHOICE, choice);
@@ -64,7 +85,7 @@ export function chooseAnalytics(choice: AnalyticsChoice): void {
 
 function load(): void {
   const { VITE_POSTHOG_KEY: key, VITE_POSTHOG_HOST: host } = settings;
-  if (!key || client) return;
+  if (!key || client || asksNotToBeTracked()) return;
   // Loaded only when there is a key. A blocked or failed load must never break the site.
   client = import("posthog-js").then(
     ({ default: posthog }) => {

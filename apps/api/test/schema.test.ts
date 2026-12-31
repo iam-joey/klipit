@@ -17,6 +17,9 @@ describe("the ledger", () => {
     await entry("ledger", -10, "b");
     await expect(entry("ledger", 5, "a")).rejects.toThrow(/UNIQUE/);
     await expect(env.DB.prepare("UPDATE credit_ledger SET delta = 99").run()).rejects.toThrow("append_only");
+    // Only a note's `reason` can be taken away (account deletion); not rewritten, and nothing along with it.
+    await expect(env.DB.prepare(`UPDATE credit_ledger SET detail_json = '{"reason":"other"}'`).run()).rejects.toThrow("append_only");
+    await expect(env.DB.prepare("UPDATE credit_ledger SET user_id = 'x', detail_json = json_remove(detail_json, '$.reason')").run()).rejects.toThrow("append_only");
   });
 
   it("a batch that would overdraw leaves nothing behind", async () => {
