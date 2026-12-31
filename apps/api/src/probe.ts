@@ -45,7 +45,7 @@ const unreachable = () =>
 async function ask(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
   const answered = () => env.DB.prepare("DELETE FROM probe_failures").run();
   try {
-    const found = await call(env, source);
+    const found = await call(env, userId, source);
     await answered();
     return found;
   } catch (error) {
@@ -58,7 +58,7 @@ async function ask(env: Env, userId: string, source: ProbeSource): Promise<Probe
   }
 }
 
-async function call(env: Env, source: ProbeSource): Promise<Probed> {
+async function call(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
   if (!env.MODAL_PROBE_URL || !secretIsGood(env.MODAL_START_TOKEN)) {
     console.error("MODAL_PROBE_URL or a MODAL_START_TOKEN of at least 32 characters is missing");
     throw unreachable();
@@ -69,7 +69,8 @@ async function call(env: Env, source: ProbeSource): Promise<Probed> {
     const response = await fetch(env.MODAL_PROBE_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${env.MODAL_START_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ source }),
+      // With an upload, who asks: the engine then also checks that the file is theirs.
+      body: JSON.stringify(source.type === "upload" ? { source, userId } : { source }),
       signal: AbortSignal.timeout(CALL_MS),
     });
     status = response.status;

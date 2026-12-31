@@ -58,7 +58,8 @@ For the website:
 For the engine:
 
 - `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in (`youtube` with `url`, or `upload` with `key`),
-  `{durationSeconds, title, width, height}` out, or 422 `{code}`. `docs/phase1-plan.md`, "API and engine". A link's answer
+  `{durationSeconds, title, width, height}` out, or 422 `{code}`. An upload is sent with `userId`, so that the engine also
+  checks whose file it is. `docs/phase1-plan.md`, "API and engine". A link's answer
   is kept for an hour (table `probes`), an upload's with the upload.
 - For a link, `start_job` also carries `videoId`, the name of its folder in the shared cache. Uploads have none.
 - `start_job` also carries `maxSeconds`, the longest video the person can pay for. Probe first; if longer, send `failed`
