@@ -48,4 +48,4 @@ ENV CLIPKIT_RESOURCES=/opt/clipkit \
     CLIPKIT_NODE=/usr/local/bin/node \
     CLIPKIT_YTDLP=/usr/local/bin/yt-dlp \
     CLIPKIT_VISION=onnx \
-    CLIPKIT_SECRET_STORE=env
+    CLIPKIT_SECRET_STORE=env CLIPKIT_MODE=cloud

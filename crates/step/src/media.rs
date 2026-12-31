@@ -9,6 +9,7 @@ use anyhow::Result;
 use clipkit_engine::intake::media::{tool, OPEN_ONLY};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::process::run;
+use serde_json::Value;
 
 const LIMIT: Duration = Duration::from_secs(1800);
 
@@ -48,6 +49,57 @@ pub fn extract_audio(file: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What ffmpeg may open to read `source`. Plain http is only for a store on this computer; an R2 address is https.
+fn protocols(source: &str) -> &'static str {
+    if source.starts_with("https://") {
+        "https,tls,tcp,crypto,data"
+    } else if source.starts_with("http://") {
+        "http,tcp,crypto,data"
+    } else {
+        "file,crypto,data"
+    }
+}
+
+/// What ffprobe says of an upload without bringing it here.
+#[derive(Debug, Default, PartialEq)]
+pub struct Look {
+    pub duration: f64,
+    pub streams: u32,
+    pub width: u32,
+    pub height: u32,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+fn parse_look(json: &str) -> Option<Look> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let format = &value["format"];
+    format["format_name"].as_str().and_then(demuxer)?;
+    let streams = value["streams"].as_array()?;
+    let of = |kind: &'static str| streams.iter().filter(move |stream| stream["codec_type"] == kind);
+    // A cover picture is not a video.
+    let picture = of("video").find(|stream| stream["disposition"]["attached_pic"] != 1);
+    let side = |name: &str| picture.and_then(|stream| stream[name].as_u64()).unwrap_or(0) as u32;
+    Some(Look {
+        duration: format["duration"].as_str()?.parse().ok().filter(|seconds| *seconds > 0.0)?,
+        streams: format["nb_streams"].as_u64().map_or(streams.len() as u32, |count| count as u32),
+        width: side("width"),
+        height: side("height"),
+        has_video: picture.is_some(),
+        has_audio: of("audio").next().is_some(),
+    })
+}
+
+/// Looks at the upload at `source` (a signed address or a file): ffprobe reads only the pieces that say what is in it.
+pub fn look(source: &str) -> Result<Look> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(["-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-of", "json"]);
+    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic"]).arg(source);
+    let out = run(&mut command, None, Duration::from_secs(15))?;
+    // Its own words may name the signed address: they are not passed on.
+    out.success.then(|| parse_look(&out.stdout)).flatten().ok_or_else(|| unreadable("ffprobe could not read it"))
+}
+
 /// The picture size a part is made in: the source's, brought down so that its shorter side is at most 1080, in even numbers.
 pub fn part_size(width: u32, height: u32) -> (u32, u32) {
     let scale = (1080.0 / f64::from(width.min(height).max(1))).min(1.0);
@@ -62,10 +114,8 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
     let (wide, high) = part_size(width, height);
-    // Plain http is only for a store on this computer; an R2 address is https.
-    let protocols = if source.starts_with("https://") { "https,tls,tcp,crypto,data" } else if source.starts_with("http://") { "http,tcp,crypto,data" } else { "file,crypto,data" };
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-y", "-v", "error", "-protocol_whitelist", protocols, "-f", format]);
+    command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
     command.args(["-map", "0:v:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
@@ -89,6 +139,15 @@ mod tests {
         assert_eq!(part_size(2160, 3840), (1080, 1920));
         assert_eq!(part_size(1280, 720), (1280, 720));
         assert_eq!(part_size(853, 479), (854, 480));
+    }
+
+    #[test]
+    fn a_cover_picture_is_not_a_video() {
+        let said = r#"{"streams":[{"codec_type":"audio"},{"codec_type":"video","width":600,"height":600,"disposition":{"attached_pic":1}}],
+            "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"61.5","nb_streams":2}}"#;
+        let look = parse_look(said).unwrap();
+        assert_eq!(look, Look { duration: 61.5, streams: 2, has_audio: true, ..Look::default() });
+        assert_eq!(parse_look(&said.replace("mov,mp4,m4a,3gp,3g2,mj2", "hls")), None);
     }
 
     #[test]

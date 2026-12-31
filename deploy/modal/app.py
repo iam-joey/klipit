@@ -1,5 +1,5 @@
 """Clipkit's engine on Modal: one function for each step, `run_job` that puts a job through them, and the `start_job`
-web endpoint the API calls. All the thinking is in `orchestrator.py` and `runner.py`; this only says where each runs.
+and `probe` web endpoints the API calls. All the thinking is in `orchestrator.py` and `runner.py`; this only says where each runs.
 
     modal deploy deploy/modal/app.py
 
@@ -7,6 +7,7 @@ See `deploy/modal/README.md` for the secrets it needs. Read first: docs/integrat
 """
 
 # No `from __future__ import annotations` here: FastAPI must see `Request` itself, not its name.
+import asyncio
 import logging
 import os
 import resource
@@ -44,17 +45,24 @@ def _engine_image() -> modal.Image:
     return modal.Image.from_dockerfile(here / "Dockerfile", context_dir=here.parents[1])
 
 
-engine_image = _engine_image().add_local_python_source(*SOURCE)
-small_image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]==0.170.9").add_local_python_source(*SOURCE)
+WEB = "fastapi[standard]==0.170.9"
+_engine = _engine_image()
+engine_image = _engine.add_local_python_source(*SOURCE)
+#: `probe` is a web endpoint that also runs `clipkit-step grant`.
+probe_image = _engine.pip_install(WEB).add_local_python_source(*SOURCE)
+small_image = modal.Image.debian_slim(python_version="3.12").pip_install(WEB).add_local_python_source(*SOURCE)
+#: The API gives up after 25 s: what is left of it once a container has started.
+PROBE_WAIT = 22
 
 # No step leaves a core file behind: it would hold a stranger's video, or a key.
 resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
 
 
 def _secrets(name: str) -> list:
-    """The secrets `sizes.SECRETS` lists for a function, and a proxy for the fetches when one is named at deploy time."""
+    """The secrets `sizes.SECRETS` lists for a function, and a proxy for what asks a video site, when one is named at
+    deploy time."""
     names = list(sizes.SECRETS[name])
-    if name.startswith("fetch") and os.environ.get("CLIPKIT_PROXY_SECRET"):
+    if (name.startswith("fetch") or name == "probe_video") and os.environ.get("CLIPKIT_PROXY_SECRET"):
         names.append(os.environ["CLIPKIT_PROXY_SECRET"])
     return [modal.Secret.from_name(secret) for secret in names]
 
@@ -133,6 +141,11 @@ def render_big(step: str, payload: dict) -> dict:
     return _run("render_big", step, payload)
 
 
+@app.function(**_on("probe_video"))
+def probe_video(step: str, payload: dict) -> dict:
+    return _run("probe_video", step, payload)
+
+
 class ModalBackend:
     """Runs the steps on the functions above."""
 
@@ -190,6 +203,7 @@ STEP_FUNCTIONS = {
     "transcript_big": transcript_big,
     "pick_big": pick_big,
     "render_big": render_big,
+    "probe_video": probe_video,
 }
 
 
@@ -199,6 +213,16 @@ STEP_FUNCTIONS = {
 def run_job(job: dict, callback_url: str) -> dict:
     secret = os.environ["CLIPKIT_CALLBACK_SECRET"]
     return orchestrator.run_job(job, ModalBackend(STEP_FUNCTIONS), lambda event: events.post(callback_url, secret, event))
+
+
+async def _body(request) -> bytes:
+    """The request's body, no further than one byte past the most taken."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > orchestrator.MOST_BODY:
+            break
+    return bytes(raw)
 
 
 @app.function(image=small_image, secrets=_secrets("start_job"), cpu=0.125, memory=256, max_containers=sizes.WEB_CONTAINERS)
@@ -212,15 +236,11 @@ def start_job():
 
     @web.post("/")
     async def start(request: Request):
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > orchestrator.MOST_BODY:
-                break
+        raw = await _body(request)
         jobs = []
         status, body = orchestrator.handle_start(
             request.headers.get("authorization", ""),
-            bytes(raw),
+            raw,
             os.environ["MODAL_START_TOKEN"],
             lambda job, callback: jobs.append((job, callback)),
             hosts=os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""),
@@ -236,5 +256,29 @@ def start_job():
                 await started.pop.aio(job["jobId"])
                 raise
         return JSONResponse(body, status_code=status)
+
+    return web
+
+
+# Kept a few minutes after a call: the next person who pastes a link does not wait for it to start.
+@app.function(image=probe_image, secrets=_secrets("probe"), cpu=0.25, memory=512, timeout=60, max_containers=sizes.WEB_CONTAINERS, scaledown_window=300)
+@modal.concurrent(max_inputs=50)
+@modal.asgi_app()
+def probe():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @web.post("/")
+    async def look(request: Request):
+        status, value = orchestrator.check_probe(request.headers.get("authorization", ""), await _body(request), os.environ["MODAL_START_TOKEN"])
+        if not status:
+            looking = asyncio.to_thread(orchestrator.probe_video, value, ModalBackend(STEP_FUNCTIONS))
+            try:
+                status, value = orchestrator.probe_answer(await asyncio.wait_for(looking, PROBE_WAIT))
+            except asyncio.TimeoutError:
+                status, value = 503, {"code": "service_down"}
+        return JSONResponse(value, status_code=status)
 
     return web

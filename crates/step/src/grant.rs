@@ -56,7 +56,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend(input.clips.iter().filter_map(|clip| clip["n"].as_u64()).filter(|n| (1..=MOST_CLIPS as u64).contains(n)).map(|n| own(&format!("clips/{n}.mp4"))));
             writes.push(own("result.json"));
         }
-        Step::Grant => return Err(anyhow!("a grant is for one of the other steps")),
+        Step::Probe | Step::Grant => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
     if matches!(step, Step::Transcript | Step::Pick) {
@@ -68,8 +68,21 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     Ok((reads, writes))
 }
 
+/// `probe` reads the upload it is asked about, and writes nothing.
+pub fn probe(source: &Source, store: &Store) -> Result<Value> {
+    let reads = match source {
+        Source::Upload { key } => vec![key.clone()],
+        Source::Youtube { .. } => Vec::new(),
+    };
+    addresses(reads, Vec::new(), store)
+}
+
 pub fn run(step: Step, input: &Input, store: &Store) -> Result<Value> {
     let (reads, writes) = files(step, input)?;
+    addresses(reads, writes, store)
+}
+
+fn addresses(reads: Vec<String>, writes: Vec<String>, store: &Store) -> Result<Value> {
     let mut wanted: BTreeMap<String, (bool, bool)> = BTreeMap::new();
     for key in reads {
         wanted.entry(key).or_default().0 = true;

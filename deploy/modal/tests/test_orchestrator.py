@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -160,8 +161,6 @@ class Orchestrator(unittest.TestCase):
 
 class Start(unittest.TestCase):
     def start(self, body, authorization="Bearer t", local=False):
-        import json
-
         began = []
         answer = orchestrator.handle_start(authorization, json.dumps(body).encode(), "t", lambda *what: began.append(what), hosts="api.example.com", local=local)
         return answer[0], began
@@ -188,10 +187,64 @@ class Start(unittest.TestCase):
         ):
             self.assertEqual(self.start(self.body(**more)), (400, []), more)
 
+    def test_the_video_id_hint_is_taken_and_not_used(self):
+        status, began = self.start(self.body(videoId="AAAAAAAAAAA"))
+        self.assertEqual(status, 202)
+        self.assertNotIn("videoId", began[0][0])
+
     def test_events_go_over_https(self):
         body = self.body(callbackUrl="http://127.0.0.1:8787/x")
         self.assertEqual(self.start(body)[0], 400)
         self.assertEqual(self.start(body, local=True)[0], 202)
+
+
+class Looks:
+    """A backend for `probe`: answers with `result`."""
+
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def grant(self, step, payload):
+        return {payload["source"]["key"]: {"get": "x"}}
+
+    def run(self, function, step, payload):
+        self.calls.append((function, step, payload))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+LINK = {"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+
+
+class Probe(unittest.TestCase):
+    def probe(self, result, source=LINK, authorization="Bearer t", raw=None):
+        backend = Looks(result)
+        raw = json.dumps({"source": source}).encode() if raw is None else raw
+        return (*orchestrator.handle_probe(authorization, raw, "t", backend), backend.calls)
+
+    def test_the_answer_is_the_length_title_and_size(self):
+        said = {"durationSeconds": 600.0, "title": "A talk", "width": None, "height": 1080, "usage": [], "timings": {}}
+        status, body, calls = self.probe(ok(said))
+        self.assertEqual((status, body), (200, {"durationSeconds": 600.0, "title": "A talk", "height": 1080}))
+        # A link needs nothing of the store.
+        self.assertEqual(calls, [("probe_video", "probe", {"source": LINK})])
+        upload = {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}
+        calls = self.probe(ok(said), source={**upload, "extra": "--exec"})[2]
+        self.assertEqual(calls[0][2], {"source": upload, "grant": {upload["key"]: {"get": "x"}}})
+
+    def test_why_a_video_cannot_be_had_is_a_422_and_anything_else_is_ours(self):
+        for code in ("blocked", "private", "live_stream", "not_found"):
+            self.assertEqual(self.probe(no(code))[:2], (422, {"code": code}))
+        for result in (no("took_too_long"), no("crashed"), RuntimeError("lost")):
+            self.assertEqual(self.probe(result)[:2], (503, {"code": "service_down"}))
+        self.assertEqual(self.probe(no("bad_input"))[0], 400)
+
+    def test_nothing_is_looked_at_for_a_bad_request(self):
+        self.assertEqual(self.probe(ok({}), authorization="Bearer x")[::2], (401, []))
+        self.assertEqual(self.probe(ok({}), raw=b" " * (orchestrator.MOST_BODY + 1))[::2], (413, []))
+        for raw in (b"nope", b"[]", b"{}", b'{"source":{"type":"file","url":"x"}}', b'{"source":{"type":"youtube","url":5}}', b'{"source":{"type":["youtube"]}}'):
+            self.assertEqual(self.probe(ok({}), raw=raw)[::2], (400, []), raw)
 
 
 class Cap(unittest.TestCase):
@@ -207,8 +260,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "200"])
-        self.assertEqual(renders("250"), ["250", "150"])
+        self.assertEqual(renders(None), ["300", "179"])
+        self.assertEqual(renders("250"), ["250", "129"])
         self.assertEqual(renders("50"), [])
 
 

@@ -3,7 +3,7 @@
 side, and the same signed events are posted.
 
     python3 deploy/modal/local.py run job.json              # job.json is start_job's body
-    python3 deploy/modal/local.py serve --port 8790         # a stand-in for start_job (bearer MODAL_START_TOKEN)
+    python3 deploy/modal/local.py serve --port 8790         # stands in for start_job and, at /probe, for probe
 
 See `deploy/modal/README.md`.
 """
@@ -14,6 +14,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
 import time
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import events  # noqa: E402
 import orchestrator  # noqa: E402
 import runner  # noqa: E402
+import sizes  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 log = logging.getLogger("clipkit.local")
@@ -41,11 +43,14 @@ class LocalBackend:
 
     def run(self, function: str, step: str, payload: dict, stop=None) -> dict:
         name = step if step != "render" else f"render-{payload.get('clip')}"
+        # As long as on Modal, where a probe is stopped 30 s under its function's timeout.
+        timeout = sizes.SIZES[function].timeout - 30 if step == "probe" else None
         if not self.logs:
-            return runner.run_step(step, payload, env=self.env, stop=stop)
+            return runner.run_step(step, payload, env=self.env, stop=stop, timeout=timeout)
         self.logs.mkdir(parents=True, exist_ok=True)
-        with open(self.logs / f"{payload['job']['jobId']}-{name}.log", "ab") as out:
-            return runner.run_step(step, payload, env=self.env, stderr=out, stop=stop)
+        of = payload["job"]["jobId"] if "job" in payload else "video"
+        with open(self.logs / f"{of}-{name}.log", "ab") as out:
+            return runner.run_step(step, payload, env=self.env, stderr=out, stop=stop, timeout=timeout)
 
     def grant(self, step: str, payload: dict) -> dict:
         result = runner.run_step("grant", {**payload, "for": step})
@@ -78,6 +83,9 @@ def default_environment() -> None:
     os.environ.setdefault("CLIPKIT_CAPTIONS", str(REPO / "packages" / "captions"))
     os.environ.setdefault("CLIPKIT_FAKE_SPEECH", "1")
     os.environ.setdefault("CLIPKIT_FAKE_PICKER", "1")
+    # Each step has a home of its own, so without one named the engine would download yt-dlp again every time.
+    if shutil.which("yt-dlp"):
+        os.environ.setdefault("CLIPKIT_YTDLP", shutil.which("yt-dlp"))
     if os.environ.get("CLIPKIT_STORAGE") != "s3":
         os.environ.setdefault("CLIPKIT_STEP_STORE", f"fs:{REPO / 'runs' / 'bucket'}")
 
@@ -133,6 +141,9 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(min(length, orchestrator.MOST_BODY + 1))
             authorization = self.headers.get("Authorization", "")
+            if self.path.rstrip("/") == "/probe":
+                self.answer(*orchestrator.handle_probe(authorization, raw, token, backend))
+                return
 
             def start(job: dict, callback: str):
                 # Asked twice for one job, it is run once.
@@ -145,7 +156,7 @@ def serve(port: int, backend: LocalBackend, show: bool) -> None:
 
             self.answer(*orchestrator.handle_start(authorization, raw, token, start, os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""), local=True))
 
-    log.info("start_job stand-in on http://127.0.0.1:%s (Authorization: Bearer %s)", port, "MODAL_START_TOKEN" if "MODAL_START_TOKEN" in os.environ else token)
+    log.info("start_job stand-in on http://127.0.0.1:%s, probe at /probe (Authorization: Bearer %s)", port, "MODAL_START_TOKEN" if "MODAL_START_TOKEN" in os.environ else token)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 

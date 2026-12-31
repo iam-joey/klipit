@@ -79,6 +79,62 @@ fn a_step_reaches_only_the_files_it_was_granted() {
 }
 
 #[test]
+fn a_probe_reads_what_is_said_of_a_video_and_downloads_nothing() {
+    let root = folder("probe");
+    let (asked, seen, ytdlp) = (root.join("asked"), root.join("seen"), root.join("yt-dlp"));
+    let said = r#"{"id":"dQw4w9WgXcQ","title":"A talk","duration":3725,"width":1920,"height":1080,"extractor_key":"Youtube"}"#;
+    script(&ytdlp, &format!("echo \"$*\" >> '{}'\nenv > '{}'\necho '{said}'", asked.display(), seen.display()));
+    let ytdlp_path = ytdlp.display().to_string();
+    let mut vars: Vec<(&str, &str)> = SECRETS.iter().map(|name| (*name, "do-not-show-me")).collect();
+    // ffmpeg is only named to yt-dlp, never run.
+    vars.extend([("CLIPKIT_YTDLP", ytdlp_path.as_str()), ("CLIPKIT_FFMPEG", ytdlp_path.as_str()), ("CLIPKIT_MODE", "cloud")]);
+    let link = json!({ "source": { "type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ?si=--exec" } });
+    let answer = step("probe", &link, &vars);
+    assert_eq!((&answer["durationSeconds"], &answer["title"], &answer["width"]), (&json!(3725.0), &json!("A talk"), &json!(1920)), "{answer}");
+    let asked = std::fs::read_to_string(&asked).unwrap();
+    assert!(asked.trim().ends_with("--dump-single-json -- https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "{asked}");
+    assert!(!asked.contains("cookies") && !asked.contains("si="), "{asked}");
+    assert!(!std::fs::read_to_string(&seen).unwrap().contains("do-not-show-me"));
+
+    // Why it cannot be had, in the engine's codes.
+    for (body, code) in [
+        (r#"echo '{"id":"x","is_live":true,"extractor_key":"Youtube"}'"#, "live_stream"),
+        (r#"echo '{"id":"x","duration":0,"extractor_key":"Youtube"}'"#, "live_stream"),
+        ("echo \"ERROR: [youtube] x: Sign in to confirm you're not a bot\" >&2\nexit 1", "blocked"),
+        ("echo 'ERROR: [youtube] x: Private video' >&2\nexit 1", "private"),
+    ] {
+        script(&ytdlp, body);
+        assert_eq!(step("probe", &link, &vars)["error"]["code"], code, "{body}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_probe_of_an_upload_reads_only_that_upload() {
+    let root = folder("probe-upload");
+    let store = format!("fs:{}", root.display());
+    let source = json!({ "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" });
+    let made = step("grant", &json!({ "source": source, "for": "probe" }), &[("CLIPKIT_STEP_STORE", &store)]);
+    let grant = made["grant"].as_object().unwrap();
+    assert_eq!(grant.keys().collect::<Vec<_>>(), ["u/u1/uploads/a1/talk.mp4"]);
+    assert!(grant["u/u1/uploads/a1/talk.mp4"].get("put").is_none());
+
+    let ffprobe = root.join("ffprobe");
+    let said = r#"{"streams":[{"codec_type":"video","width":1280,"height":720},{"codec_type":"audio"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"600.5","nb_streams":2}}"#;
+    script(&ffprobe, &format!("echo '{said}'"));
+    let ffprobe_path = ffprobe.display().to_string();
+    let vars = [("CLIPKIT_FFPROBE", ffprobe_path.as_str())];
+    let input = json!({ "source": source, "grant": grant });
+    assert_eq!(step("probe", &input, &vars)["error"]["code"], "not_found");
+    std::fs::create_dir_all(root.join("u/u1/uploads/a1")).unwrap();
+    std::fs::write(root.join("u/u1/uploads/a1/talk.mp4"), "x").unwrap();
+    let answer = step("probe", &input, &vars);
+    assert_eq!((&answer["durationSeconds"], &answer["title"], &answer["height"]), (&json!(600.5), &json!("talk"), &json!(720)), "{answer}");
+    assert!(step("probe", &json!({ "source": source, "grant": {} }), &vars)["error"]["message"].as_str().unwrap().contains("not given access"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn an_input_with_anything_unknown_is_refused() {
     let mut job = job();
     job["extra"] = json!("--exec=id");

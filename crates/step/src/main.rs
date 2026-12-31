@@ -33,6 +33,8 @@ pub enum Step {
     Render,
     /// The job's result.
     Finish,
+    /// Before a job: a video's length, title and size, without downloading it.
+    Probe,
     /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
     Grant,
 }
@@ -54,7 +56,12 @@ fn run(args: &Args) -> Result<Value> {
     } else {
         std::fs::read_to_string(&args.input).with_context(|| format!("could not read {}", args.input.display()))?
     };
-    let input: job::Input = serde_json::from_str(&text).map_err(|error| Problem::new(Code::BadInput, format!("The step's input is not usable: {error}")))?;
+    let value: Value = usable(serde_json::from_str(&text))?;
+    // `probe` is asked about a video there is no job for yet.
+    if matches!(args.step, Step::Probe) || (matches!(args.step, Step::Grant) && value["for"] == "probe") {
+        return probe(args.step, usable(serde_json::from_value(value))?);
+    }
+    let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
     if matches!(args.step, Step::Grant) {
         let step = input.grant_for.as_deref().and_then(|name| Step::from_str(name, false).ok()).ok_or_else(|| Problem::new(Code::BadInput, "Which step the grant is for was not said."))?;
@@ -71,9 +78,29 @@ fn run(args: &Args) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
-        Step::Grant => unreachable!("answered above"),
+        Step::Probe | Step::Grant => unreachable!("answered above"),
     };
     result.map(|output| work.report(output))
+}
+
+fn usable<T>(read: serde_json::Result<T>) -> Result<T> {
+    read.map_err(|error| Problem::new(Code::BadInput, format!("The step's input is not usable: {error}")).into())
+}
+
+/// `probe`, and the grant for it.
+fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
+    input.source.check(None)?;
+    if matches!(step, Step::Grant) {
+        return grant::probe(&input.source, &store::Store::from_env()?);
+    }
+    // A link needs no store at all. The store is opened before the environment is scrubbed, as for the other steps.
+    let store = match &input.source {
+        job::Source::Upload { .. } => Some(store::Store::open(input.grant.as_ref())?),
+        job::Source::Youtube { .. } => None,
+    };
+    env::scrub(step);
+    let work = work::Work::new()?;
+    steps::probe::run(&input.source, store.as_ref(), &work).map(|output| work.report(output))
 }
 
 /// An error as the API knows it: the engine's `Problem`, and the one code of the API's own.

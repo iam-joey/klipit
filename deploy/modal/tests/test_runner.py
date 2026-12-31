@@ -11,6 +11,7 @@ from unittest import mock
 
 import common
 import local
+import orchestrator
 import runner
 
 FAKE = common.fake_step()
@@ -55,13 +56,16 @@ class Environment(unittest.TestCase):
     }
 
     def given(self, step):
-        return set(runner.step_env(step, self.OURS))
+        env = runner.step_env(step, self.OURS)
+        self.assertEqual(env.pop("CLIPKIT_MODE"), "cloud")
+        return set(env)
 
     def test_each_step_gets_only_what_it_needs(self):
         plain = {"CLIPKIT_VISION", "PATH"}
         for name in ("render", "finish"):
             self.assertEqual(self.given(name), plain, name)
-        self.assertEqual(self.given("fetch"), plain | {"HTTPS_PROXY"})
+        for name in ("fetch", "probe"):
+            self.assertEqual(self.given(name), plain | {"HTTPS_PROXY"}, name)
         for name in ("transcript", "pick"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY"}, name)
         self.assertEqual(self.given("grant"), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"})
@@ -69,6 +73,7 @@ class Environment(unittest.TestCase):
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):
             seen = runner.run_step("render", {"job": common.job("env")}, env={"PATH": os.environ["PATH"]})["output"]["env"]
+        self.assertEqual(seen["CLIPKIT_MODE"], "cloud")
         self.assertFalse([name for name in seen if name.startswith(("CLIPKIT_S3", "MODAL", "AWS")) or "SECRET" in name or "KEY" in name])
 
 
@@ -84,6 +89,16 @@ class Local(unittest.TestCase):
         self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
         self.assertEqual(events[-1]["type"], "done")
         self.assertTrue(all(event["jobId"] == "j1" and event["ts"] > 0 for event in events))
+
+    def test_a_video_is_looked_at_before_there_is_a_job(self):
+        import json
+
+        def probe(source):
+            return orchestrator.handle_probe("Bearer t", json.dumps({"source": source}).encode(), "t", local.LocalBackend(1))
+
+        status, body = probe({"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"})
+        self.assertEqual((status, body), (200, {"durationSeconds": 600.0, "title": "A talk", "height": 1080}))
+        self.assertEqual(probe({"type": "youtube", "url": "https://youtu.be/private"}), (422, {"code": "private"}))
 
     def test_cancel_stops_the_renders_still_going(self):
         began = time.monotonic()
@@ -107,7 +122,7 @@ class Modal(unittest.TestCase):
             found = tuple(repr(secret).split("'")[1] for secret in spec.secrets)
             self.assertEqual(found, sizes.SECRETS[name], name)
         # What opens a stranger's file has no secret at all.
-        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big"})
+        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video"})
         self.assertEqual(app._on("render")["restrict_modal_access"], True)
         self.assertEqual([app._on(name)["single_use_containers"] for name in ("fetch", "render_big", "finish")], [True, True, False])
 
@@ -137,6 +152,24 @@ class Modal(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(client.post("/", json=body, headers={"Authorization": "Bearer tok"}).status_code, 202)
         self.assertEqual([(job["jobId"], job["maxSeconds"], url) for job, url in spawned], [("j1", 100, "https://api.example.com/e")])
+
+    def test_probe_answers_in_time_or_says_it_cannot(self):
+        from fastapi.testclient import TestClient
+
+        import app
+
+        body = {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}}
+        function = mock.Mock()
+        function.remote = lambda step, payload: {"ok": True, "output": {"durationSeconds": 60.0, "title": "t"}}
+        with mock.patch.dict(os.environ, {"MODAL_START_TOKEN": "tok"}), mock.patch.dict(app.STEP_FUNCTIONS, {"probe_video": function}):
+            client = TestClient(app.probe.local())
+            self.assertEqual(client.post("/", json=body).status_code, 401)
+            answer = client.post("/", json=body, headers={"Authorization": "Bearer tok"})
+            self.assertEqual((answer.status_code, answer.json()), (200, {"durationSeconds": 60.0, "title": "t"}))
+            function.remote = lambda step, payload: time.sleep(1)
+            with mock.patch.object(app, "PROBE_WAIT", 0.2):
+                answer = client.post("/", json=body, headers={"Authorization": "Bearer tok"})
+            self.assertEqual((answer.status_code, answer.json()), (503, {"code": "service_down"}))
 
     def test_closing_the_fan_out_cancels_what_has_not_finished(self):
         import app

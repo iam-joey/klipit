@@ -238,7 +238,78 @@ def run_job(job: dict, backend, send: Callable[[dict], object]) -> dict:
     return outcome
 
 
+#: What of `start_job`'s body the job is. `videoId` is accepted and left out: the cache goes by the id in `source.url`,
+#: the one that is downloaded (security I7).
 JOB_FIELDS = ("jobId", "userId", "source", "options", "r2Prefix", "maxSeconds")
+
+
+#: The most a `start_job` or `probe` body may be.
+MOST_BODY = 65536
+
+
+def refused(authorization: str, raw: bytes, token: str) -> Optional[tuple]:
+    """What both web endpoints answer before reading anything: the token is looked at first."""
+    if not token or not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+        return 401, {"code": "unauthorized", "message": "Bad token."}
+    if len(raw) > MOST_BODY:
+        return 413, {"code": "bad_input", "message": "The request is too large."}
+    return None
+
+
+#: Why a video cannot be had, as the API words it: a 422. Anything else that goes wrong is ours, a 503.
+CANNOT_BE_HAD = frozenset(
+    "blocked private subscribers_only age_restricted geo_blocked live_stream not_found not_a_video bad_file no_speech".split()
+)
+#: What `probe` answers with, of what the step says.
+PROBED = ("durationSeconds", "title", "width", "height")
+
+
+def check_probe(authorization: str, raw: bytes, token: str) -> tuple:
+    """(status, body) when the request is refused; (None, source) when the video is to be looked at. The engine checks
+    the link and the key again."""
+    early = refused(authorization, raw, token)
+    if early:
+        return early
+    try:
+        source = json.loads(raw)["source"]
+        field = {"youtube": "url", "upload": "key"}[source["type"]]
+        if not isinstance(source[field], str) or not source[field]:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        return 400, {"code": "bad_input", "message": "source is a YouTube url or an upload key"}
+    return None, {"type": source["type"], field: source[field]}
+
+
+def probe_video(source: dict, backend) -> dict:
+    """Looks at the video, on a machine with no key. Returns the step's result."""
+    payload = {"source": source}
+    try:
+        # A link is read from its site; only an upload is in the store.
+        if source["type"] == "upload":
+            payload["grant"] = backend.grant("probe", payload)
+        return backend.run("probe_video", "probe", payload)
+    except Exception:
+        log.exception("a video could not be looked at")
+        return {"ok": False, "error": {"code": "unexpected", "message": "The video could not be looked at."}}
+
+
+def probe_answer(result: dict) -> tuple:
+    if result["ok"]:
+        output = result["output"]
+        return 200, {name: output[name] for name in PROBED if output.get(name) is not None}
+    code = result["error"]["code"]
+    if code in CANNOT_BE_HAD:
+        return 422, {"code": code}
+    if code == "bad_input":
+        return 400, {"code": code, "message": result["error"]["message"]}
+    log.warning("probe: %s: %s", code, result["error"]["message"])
+    return 503, {"code": "service_down"}
+
+
+def handle_probe(authorization: str, raw: bytes, token: str, backend) -> tuple:
+    """What `probe` answers: (status, body)."""
+    status, value = check_probe(authorization, raw, token)
+    return (status, value) if status else probe_answer(probe_video(value, backend))
 
 
 def check_start(body) -> tuple:
@@ -271,17 +342,11 @@ def check_start(body) -> tuple:
     return job, body["callbackUrl"]
 
 
-#: The most a `start_job` body may be.
-MOST_BODY = 65536
-
-
 def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[dict, str], object], hosts: str = "", local: bool = False) -> tuple:
-    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once. The token
-    is looked at before anything else."""
-    if not token or not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
-        return 401, {"code": "unauthorized", "message": "Bad token."}
-    if len(raw) > MOST_BODY:
-        return 413, {"code": "bad_input", "message": "The request is too large."}
+    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once."""
+    early = refused(authorization, raw, token)
+    if early:
+        return early
     try:
         job, callback = check_start(json.loads(raw))
         if not callback_allowed(callback, hosts, local):

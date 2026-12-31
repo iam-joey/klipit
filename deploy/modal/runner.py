@@ -35,18 +35,19 @@ NEVER = STORE + ("CLIPKIT_CALLBACK",)
 
 
 def step_env(step: str, environ) -> dict:
-    """What `clipkit-step <step>` is started with, of `environ`."""
+    """What `clipkit-step <step>` is started with, of `environ`. Every step runs the engine as the cloud's: no key from
+    anywhere but the environment, one spending limit for a job, quiet logs."""
 
     def wanted(name: str) -> bool:
         if name in BASE:
             return True
         if step == "grant":
             return name.startswith(STORE)
-        if step == "fetch":
+        if step in ("fetch", "probe"):
             return name.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
         return step in AI_STEPS and not name.startswith(NEVER) and (name.startswith("CLIPKIT_") or name.endswith("_API_KEY"))
 
-    return {name: value for name, value in environ.items() if wanted(name)}
+    return {**{name: value for name, value in environ.items() if wanted(name)}, "CLIPKIT_MODE": "cloud"}
 
 
 def binary() -> str:

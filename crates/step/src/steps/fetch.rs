@@ -63,10 +63,14 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<(Video, bool)> {
     let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
     let file = folder.join(&audio);
     let video = Video { info: manifest.info, audio, format: None };
+    let same = is_that_video(&video.info, &id);
     work.time("upload", || {
         store.put(&job.key("audio"), &file)?;
-        store.put(&sound, &file)?;
-        store.put_json(&record, &video, &work.scratch)
+        if same {
+            store.put(&sound, &file)?;
+            store.put_json(&record, &video, &work.scratch)?;
+        }
+        Ok(())
     })?;
     Ok((video, false))
 }
@@ -79,8 +83,28 @@ fn within(job: &Job, seconds: f64) -> Result<()> {
     Ok(())
 }
 
+/// Whether what was downloaded for `youtube_id` says it is that video. Others are given what is filed under the id, so
+/// nothing is filed there otherwise.
+pub(crate) fn is_that_video(info: &VideoInfo, youtube_id: &str) -> bool {
+    info.key == intake::link_key("youtube", youtube_id)
+}
+
+/// Refuses an upload that cannot be clipped, or is like no real video.
+pub(crate) fn acceptable(streams: u32, (has_audio, has_video): (bool, bool), (width, height): (u32, u32)) -> Result<()> {
+    if streams > MOST_STREAMS || width > MOST_SIDE || height > MOST_SIDE {
+        return Err(Problem::new(Code::BadFile, "This file is not a video Clipkit can read.").fix("Upload an MP4 or MOV file.").into());
+    }
+    if !has_audio {
+        return Err(Problem::no_speech("This video has no sound.").into());
+    }
+    if !has_video || width == 0 || height == 0 {
+        return Err(Problem::new(Code::BadFile, "This file has no picture.").fix("Upload a video file.").into());
+    }
+    Ok(())
+}
+
 /// The file's name without its ending, for the title.
-fn stem_of(key: &str) -> (String, String) {
+pub(crate) fn stem_of(key: &str) -> (String, String) {
     let name = Path::new(key);
     let stem = name.file_stem().map_or_else(|| "video".to_string(), |stem| stem.to_string_lossy().into_owned());
     let extension = name.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase()).filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or_else(|| "mp4".into());
@@ -94,15 +118,7 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
     // The container is looked at before anything else is made of the file.
     let (format, streams) = ffmpeg::container(&file)?;
     let probe = media::probe(&file)?;
-    if streams > MOST_STREAMS || probe.width > MOST_SIDE || probe.height > MOST_SIDE {
-        return Err(Problem::new(Code::BadFile, "This file is not a video Clipkit can read.").fix("Upload an MP4 or MOV file.").into());
-    }
-    if !probe.has_audio {
-        return Err(Problem::no_speech("This video has no sound.").into());
-    }
-    if !probe.has_video || probe.width == 0 || probe.height == 0 {
-        return Err(Problem::new(Code::BadFile, "This file has no picture.").fix("Upload a video file.").into());
-    }
+    acceptable(streams, (probe.has_audio, probe.has_video), (probe.width, probe.height))?;
     within(job, probe.duration)?;
     let audio = "audio.m4a".to_string();
     let sound = work.scratch.join(&audio);

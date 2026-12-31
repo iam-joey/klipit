@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn only_the_steps_that_call_a_model_keep_its_keys() {
-        for step in [Step::Fetch, Step::Render, Step::Finish] {
+        for step in [Step::Fetch, Step::Render, Step::Finish, Step::Probe] {
             for name in ["CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY", "CLIPKIT_SECRET_X", "GITHUB_TOKEN"] {
                 assert!(unwanted(step, name), "{step:?} {name}");
             }

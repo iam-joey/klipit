@@ -1,12 +1,12 @@
 # The engine on Modal
 
-`clipkit-step` (`crates/step`) does one step of a job: `fetch`, `transcript`, `pick`, `render` (one clip), `finish`. JSON goes
-in on stdin, JSON comes out on stdout, and files are read and written only in the object store under the keys of
+`clipkit-step` (`crates/step`) does one step of a job: `fetch`, `transcript`, `pick`, `render` (one clip), `finish`, and
+`probe`, which looks at a video before there is a job. JSON goes in on stdin, JSON comes out on stdout, and files are read and written only in the object store under the keys of
 `docs/phase1-plan.md`. This folder puts a job through the steps: on Modal (`app.py`), or on this computer (`local.py`).
 
 | File | What |
 |---|---|
-| `app.py` | the Modal app: one function per step, `run_job`, the `start_job` endpoint |
+| `app.py` | the Modal app: one function per step, `run_job`, the `start_job` and `probe` endpoints |
 | `orchestrator.py` | the order of the steps, the fan-out, second tries, events, cancel |
 | `runner.py` | runs one step, stops it under its memory or time limit |
 | `events.py` | signs and posts events |
@@ -21,7 +21,7 @@ in on stdin, JSON comes out on stdout, and files are read and written only in th
 cargo build --release -p clipkit-step
 (cd packages/captions && npm ci)
 python3 deploy/modal/local.py run job.json       # one job; or `-` for stdin
-python3 deploy/modal/local.py serve --port 8790  # a stand-in for start_job
+python3 deploy/modal/local.py serve --port 8790  # stands in for start_job and probe
 ```
 
 `job.json` is the body of `start_job`; leave `callbackUrl` out to only print the events:
@@ -37,7 +37,8 @@ paid for) and a folder for the store, `runs/bucket/` (`CLIPKIT_STEP_STORE=fs:/so
 under its key. `--parallel` is the number of renders at once, `--logs DIR` keeps each step's engine log, `--quiet` hides the
 events. A timing report is printed at the end. Needs ffmpeg, ffprobe, Node and, for links, yt-dlp.
 
-With `serve`, point the API's `MODAL_START_URL` at `http://127.0.0.1:8790` and give both the same `MODAL_START_TOKEN`; events are
+With `serve`, point the API's `MODAL_START_URL` at `http://127.0.0.1:8790` and `MODAL_PROBE_URL` at
+`http://127.0.0.1:8790/probe`, and give both sides the same `MODAL_START_TOKEN`; events are
 signed with `CLIPKIT_CALLBACK_SECRET` (the API's `ENGINE_EVENTS_SECRET`). `run` signs with the same variable.
 
 ### With an S3 service instead of the folder
@@ -63,14 +64,29 @@ ffprobe and yt-dlp have nothing to leak.
 | `fetch`, `render` | none | the person's file or the YouTube video |
 | `transcript`, `pick` | `clipkit-ai` | the sound, encoded again by `fetch` |
 | `finish` | none | nothing of theirs |
+| `probe_video` | none | what a YouTube page says of a video, or the person's upload |
 | `run_job` | `clipkit-api`, `clipkit-store` | no video |
 | `start_job` | `clipkit-api` | no video |
+| `probe` | `clipkit-api`, `clipkit-store` | no video |
 
 Step functions have `restrict_modal_access`, a timeout and a memory limit, and (but for `finish`) a container of their own for
 each input. Their network is on: Modal can switch a function's network off, not narrow it, and each step needs the store.
 
 Between `transcript` and `pick` the engine's usage files and the models' saved answers go along under the job's prefix, and the
-job's spending limit (`CLIPKIT_JOB_MAX_USD`, 3 USD unless set in `clipkit-ai`) is what is left of it.
+engine counts the job's spending limit from those files, so each step is given the whole of it (`CLIPKIT_JOB_MAX_USD` in
+`clipkit-ai`; 3 USD when not set). Every step runs with `CLIPKIT_MODE=cloud`, on Modal and here.
+
+## Before a job: `probe`
+
+`POST <probe>` with `Authorization: Bearer <MODAL_START_TOKEN>` and `{ "source": { "type": "youtube", "url" } }` (or
+`{ "type": "upload", "key" }`) answers `200 { durationSeconds, title, width, height }` (any but the first may be missing) or
+`422 { code }`: `blocked`, `private`, `subscribers_only`, `age_restricted`, `geo_blocked`, `live_stream`, `not_found`,
+`not_a_video`, and for an upload also `bad_file` and `no_speech`. A request that makes no sense is `400`; anything else that
+goes wrong, or more than 22 s, is `503 { code: "service_down" }`. Nothing is downloaded: yt-dlp reads what is said of a link,
+ffprobe looks at an upload through a signed address. A video over 4 hours is answered with its length, and the API refuses it.
+
+`start_job` also takes `videoId` and leaves it unused: the cache goes by the id in `source.url`, which is the one downloaded,
+and `fetch` files nothing under it unless the download really was that video.
 
 ## Events
 
@@ -93,9 +109,10 @@ longer than `start_job`'s `maxSeconds` fails in `fetch` with `too_long_for_credi
    - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY`).
    - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
      no job is taken).
-3. `modal deploy deploy/modal/app.py`. The `start_job` URL it prints is the API's `MODAL_START_URL`. At deploy time,
+3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and
+   `MODAL_PROBE_URL`. At deploy time,
    `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 300; 250 on the Starter plan), and `CLIPKIT_PROXY_SECRET`
-   names a secret with `HTTPS_PROXY` for the fetches.
+   names a secret with `HTTPS_PROXY` for what asks YouTube (the fetches and `probe_video`).
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
@@ -107,6 +124,8 @@ registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
 - The Starter plan allows 250 containers over the whole workspace, under the default cap of 300. 100 people at once need about
   that; the Team plan allows it.
 - How long a container takes to start, and the sizes in `sizes.py` against what the steps really use.
+- `probe` inside the API's 25 s: it may need two containers to start (`probe`, `probe_video`). If it is too slow, keep one of
+  each warm (`min_containers=1`, which is paid for while idle).
 
 ## Timings (measured on one 8-core Mac, not on Modal)
 

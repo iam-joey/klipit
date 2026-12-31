@@ -1,6 +1,6 @@
 //! What `transcript` and `pick` hand on to each other, each on a machine of its own: what speech and AI were used (the
-//! engine's files, kept under the job), the answers a model has already given, and so how much of the job's spending limit
-//! is left.
+//! engine's files, kept under the job) and the answers a model has already given. The engine counts the job's spending
+//! limit (`CLIPKIT_JOB_MAX_USD`) from those files, so each step is given the whole of it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,8 +17,6 @@ use crate::work::Work;
 pub const FILES: [&str; 3] = ["speech-usage.json", "pick-usage.json", "cost.json"];
 /// The saved answers of the models, all in one file.
 pub const ANSWERS: &str = "answers.json";
-/// The most US dollars the models may be paid for one job, unless `CLIPKIT_JOB_MAX_USD` says otherwise.
-const CEILING: f64 = 3.0;
 
 /// A saved answer's place in the engine's folder: `ab/<64 hex>.json`. Nothing else is written from the bundle.
 fn is_answer(name: &str) -> bool {
@@ -50,10 +48,6 @@ fn spread(folder: &Path, answers: &BTreeMap<String, Value>) -> Result<()> {
     Ok(())
 }
 
-fn left(ceiling: f64, before: &VideoCost) -> f64 {
-    (ceiling - before.ai.as_ref().and_then(|ai| ai.usd).unwrap_or(0.0)).max(0.0)
-}
-
 /// What the run added on top of `before`.
 fn note(work: &Work, before: &VideoCost, after: &VideoCost) {
     let was = before.speech.as_ref().map_or((0.0, 0.0), |speech| (speech.minutes, speech.usd));
@@ -78,15 +72,12 @@ pub fn around<T>(job: &Job, store: &Store, work: &Work, folder: &Path, run: impl
         spread(&answers, &store.get_json(&job.key(ANSWERS), &work.scratch)?)?;
     }
     let before = costs::of_video(folder);
-    let ceiling = std::env::var("CLIPKIT_JOB_MAX_USD").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(CEILING);
-    // The engine counts one run's spending: it is given what the job has left. Answers are shared only with the same person.
-    std::env::set_var("CLIPKIT_JOB_MAX_USD", left(ceiling, &before).to_string());
+    // Answers are shared only with the same person.
     std::env::set_var("CLIPKIT_ANSWER_CACHE", &answers);
     std::env::set_var("CLIPKIT_ANSWER_SCOPE", &job.user_id);
 
     let done = run();
 
-    std::env::set_var("CLIPKIT_JOB_MAX_USD", ceiling.to_string());
     note(work, &before, &costs::of_video(folder));
     for name in FILES {
         let file = folder.join(name);
@@ -103,17 +94,7 @@ pub fn around<T>(job: &Job, store: &Store, work: &Work, folder: &Path, run: impl
 
 #[cfg(test)]
 mod tests {
-    use clipkit_engine::costs::AiCost;
-
     use super::*;
-
-    #[test]
-    fn a_later_step_may_spend_only_what_is_left() {
-        let spent = |usd| VideoCost { ai: Some(AiCost { usd: Some(usd), ..AiCost::default() }), speech: None };
-        assert_eq!(left(3.0, &VideoCost::default()), 3.0);
-        assert_eq!(left(3.0, &spent(1.25)), 1.75);
-        assert_eq!(left(3.0, &spent(5.0)), 0.0);
-    }
 
     #[test]
     fn only_answers_come_out_of_the_bundle() {

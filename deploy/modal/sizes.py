@@ -27,6 +27,8 @@ SIZES = {
     # As many as the global cap leaves (set below).
     "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=0),
     "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
+    # Before a job: somebody is waiting for the price. The step is stopped 30 s under the timeout, so after 18 s.
+    "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=20),
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
     "transcript_big": Size(cpu=2, memory=4096, limit=12288, timeout=1800, containers=2),
     "pick_big": Size(cpu=2, memory=4096, limit=8192, timeout=1800, containers=2),
@@ -36,13 +38,15 @@ SIZES = {
 #: The orchestrator and the web endpoint only wait, so each container takes many jobs at once.
 ORCHESTRATOR_CONTAINERS = 3
 ORCHESTRATOR_JOBS_PER_CONTAINER = 50
+#: The web endpoints, `start_job` and `probe`, and the containers of each.
+WEB_FUNCTIONS = 2
 WEB_CONTAINERS = 1
 
 #: The most containers over the whole app: the sum of every function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
 #: time. 100 people at once needed about 300; the Starter plan allows 250 in a workspace, the Team plan 10,000.
 GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 300)
 
-_others = sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_CONTAINERS
+_others = sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
 if GLOBAL_MAX_CONTAINERS <= _others:
     raise ValueError(f"CLIPKIT_MAX_CONTAINERS must be more than {_others}: that many are not renders")
 SIZES["render"] = replace(SIZES["render"], containers=GLOBAL_MAX_CONTAINERS - _others)
@@ -61,10 +65,13 @@ SECRETS = {
     "render_big": (),
     "run_job": ("clipkit-api", "clipkit-store"),
     "start_job": ("clipkit-api",),
+    "probe_video": (),
+    # The web endpoint makes the address of an upload for `probe_video`, so it holds the bucket's keys.
+    "probe": ("clipkit-api", "clipkit-store"),
 }
 #: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
 #: next: every one that reads something of theirs.
-SINGLE_USE = ("fetch", "transcript", "pick", "render")
+SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131
@@ -72,7 +79,7 @@ USD_PER_GIB_SECOND = 0.00000222
 
 
 def total_containers() -> int:
-    return sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_CONTAINERS
+    return sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
 
 
 def compute_cost(name: str, seconds: float) -> float:

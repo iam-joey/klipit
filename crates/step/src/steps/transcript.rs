@@ -5,7 +5,7 @@ use clipkit_engine::speech::{self, sources};
 use clipkit_engine::intake;
 use serde_json::{json, Value};
 
-use super::fetch::cache_key;
+use super::fetch::{cache_key, is_that_video};
 use crate::carry;
 use crate::job::Job;
 use crate::store::Store;
@@ -35,7 +35,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
             store.put(&job.key(speech::speakers::SPEAKERS_FILE), &voices)?;
         }
         // Shared only when the language was found, not asked for: another user's choice must not become this video's words.
-        if let Some(id) = job.youtube_id().filter(|_| job.language().is_none()) {
+        if let Some(id) = job.youtube_id().filter(|id| job.language().is_none() && is_that_video(&video.info, id)) {
             store.put(&cache_key(&id, speech::TRANSCRIPT_FILE), &file)?;
             if voices.is_file() {
                 store.put(&cache_key(&id, speech::speakers::SPEAKERS_FILE), &voices)?;

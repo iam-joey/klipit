@@ -61,6 +61,18 @@ pub struct Options {
     pub max_clips: Option<usize>,
 }
 
+/// What `probe` is told: a video nobody has made a job of yet.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeInput {
+    pub source: Source,
+    #[serde(default)]
+    pub grant: Option<BTreeMap<String, Access>>,
+    /// `grant`: "probe". Read before this is, and named here only so that it is allowed.
+    #[serde(default, rename = "for")]
+    pub _for: Option<String>,
+}
+
 /// The most clips a job may ask for.
 pub const MOST_CLIPS: usize = 60;
 
@@ -73,6 +85,30 @@ fn is_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 100 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+impl Source {
+    /// One YouTube video, or one upload's key: of `user` when one is named, of some user otherwise.
+    pub fn check(&self, user: Option<&str>) -> anyhow::Result<()> {
+        match self {
+            Source::Youtube { url } => {
+                youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video.").fix("Paste the link of one video."))?;
+            }
+            Source::Upload { key } => {
+                let pieces: Vec<&str> = key.split('/').collect();
+                let ["u", owner, "uploads", upload, name] = pieces[..] else {
+                    return Err(bad("That upload's key is not one."));
+                };
+                if !is_id(owner) || user.is_some_and(|user| user != owner) {
+                    return Err(bad("That upload is not this user's."));
+                }
+                if [upload, name].iter().any(|piece| piece.is_empty() || *piece == "." || *piece == "..") {
+                    return Err(bad("That upload's key is not one."));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Job {
     pub fn check(&self) -> anyhow::Result<()> {
         if !is_id(&self.job_id) || !is_id(&self.user_id) {
@@ -81,18 +117,7 @@ impl Job {
         if self.r2_prefix.trim_end_matches('/') != self.prefix() {
             return Err(bad("The storage prefix is not this user's job."));
         }
-        match &self.source {
-            Source::Youtube { url } => {
-                youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video.").fix("Paste the link of one video."))?;
-            }
-            Source::Upload { key } => {
-                let own = format!("u/{}/uploads/", self.user_id);
-                let rest = key.strip_prefix(&own).ok_or_else(|| bad("That upload is not this user's."))?;
-                if rest.split('/').count() != 2 || rest.split('/').any(|piece| piece.is_empty() || piece == "." || piece == "..") {
-                    return Err(bad("That upload's key is not one."));
-                }
-            }
-        }
+        self.source.check(Some(&self.user_id))?;
         if let Some(kind) = self.content_type() {
             if kind != "podcast" && kind != "gaming" {
                 return Err(bad("The kind of video is auto, podcast or gaming."));
@@ -202,6 +227,16 @@ mod tests {
         other.r2_prefix = "u/u1/j/j1".into();
         other.job_id = "../x".into();
         assert!(other.check().is_err());
+    }
+
+    #[test]
+    fn a_probe_takes_only_one_video_or_one_upload() {
+        let upload = |key: &str| Source::Upload { key: key.into() }.check(None).is_ok();
+        assert!(upload("u/u9/uploads/a1/talk.mp4"));
+        for key in ["u/u9/j/j1/audio", "cache/yt/x/audio", "u/../uploads/a1/x", "u/u9/uploads/../x", "u/u9/uploads/a1/b/c", ""] {
+            assert!(!upload(key), "{key}");
+        }
+        assert!(Source::Youtube { url: "https://evil.com/watch?v=dQw4w9WgXcQ".into() }.check(None).is_err());
     }
 
     #[test]

@@ -48,10 +48,20 @@ FAKE_STEP = r"""
 import json, sys, time
 step = sys.argv[1]
 payload = json.load(sys.stdin)
-job = payload["job"]
 usage = []
 def say(value):
     print(json.dumps(value))
+if "source" in payload:
+    name = payload["source"].get("key") or payload["source"].get("url")
+    if step == "grant":
+        say({"grant": {name: {"get": "/tmp/x"}}})
+    elif name.endswith("private"):
+        say({"error": {"code": "private", "message": "That video is private.", "fix": None}})
+        sys.exit(1)
+    else:
+        say({"durationSeconds": 600.0, "title": "A talk", "width": None, "height": 1080, "granted": sorted(payload.get("grant") or {}), "usage": usage})
+    sys.exit(0)
+job = payload["job"]
 if step == "grant":
     say({"grant": {f"{job['r2Prefix']}for-{payload['for']}": {"get": "/tmp/x"}}})
     sys.exit(0)
