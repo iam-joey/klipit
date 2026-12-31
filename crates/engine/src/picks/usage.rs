@@ -186,7 +186,9 @@ impl Meter {
 
 /// Whether requests to the provider called `id` are paid for by the request.
 fn paid(id: &str) -> bool {
-    id != model::claude::ID && id != model::codex::ID && id != model::heuristic::ID && (budget::ceiling().is_some() || model::keyed(id).is_some())
+    // The test model (`CLIPKIT_FAKE_PICKER`) costs nothing: a question it refuses is not money that may have been billed.
+    let test_model = id == model::fake::ID && model::fake::enabled();
+    !test_model && id != model::claude::ID && id != model::codex::ID && id != model::heuristic::ID && (budget::ceiling().is_some() || model::keyed(id).is_some())
 }
 
 /// Whether a request that failed like this may have been billed all the same.
