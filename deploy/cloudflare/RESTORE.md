@@ -15,16 +15,23 @@ The daily copy is made by the `clipkit-backup` Worker: SQL, gzipped, encrypted w
 overwritten for 29 days. **Without the private key (`node backup/keygen.mjs`) the copies are useless: keep it in the
 password manager and one offline place.** Rows of sessions, one-time links and rate limits are left out.
 
+The lock guards against a bug or the files' R2 key, **not** against a stolen Cloudflare login or deploy token: those can
+remove the lock and the copies, or put a file under a coming day's name so that that night counts as done (age does not
+say who wrote a file). Now and then keep a copy outside Cloudflare.
+
 ## Before either
 
 ```sh
 cd <the repository>
-export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...      # as in deploy/cloudflare/env/production.env
-alias wrangler=$PWD/apps/api/node_modules/.bin/wrangler
+REPO=$PWD
+setting() { sed -n "s/^$1=//p" "$REPO/deploy/cloudflare/env/production.env"; }
+# The token goes to wrangler alone. Do not `export` it: npm and everything else started from this shell would get it.
+wrangler() { CLOUDFLARE_ACCOUNT_ID="$(setting CLOUDFLARE_ACCOUNT_ID)" CLOUDFLARE_API_TOKEN="$(setting CLOUDFLARE_API_TOKEN)" "$REPO/apps/api/node_modules/.bin/wrangler" "$@"; }
+R=$HOME/clipkit-restore; mkdir -p -m 700 "$R"                   # outside the checkout: what lands here holds people's data
 wrangler secret put ADMISSION_PAUSED --name clipkit-api        # type 1: no new jobs
 ```
 
-Note the time, and keep a log of what you run.
+Note the time, and keep a log of what you run. When all is done, `rm -r "$R"`.
 
 ## A. Time Travel (same database)
 
@@ -32,39 +39,54 @@ Note the time, and keep a log of what you run.
 
 1. **Save what a restore would undo** (the restore overwrites the database):
    ```sh
-   wrangler d1 execute clipkit --remote --json --command "SELECT action, user_id, at FROM audit WHERE at > T AND action IN ('account_delete', 'admin_disable', 'password_reset')" > since-audit.json
-   wrangler d1 execute clipkit --remote --json --command "SELECT * FROM credit_ledger WHERE created_at > T" > since-ledger.json
+   wrangler d1 execute clipkit --remote --json --command "SELECT action, user_id, at FROM audit WHERE at > T AND action IN ('account_delete', 'admin_disable', 'admin_enable', 'password_reset')" > "$R/since-audit.json"
+   wrangler d1 execute clipkit --remote --json --command "SELECT * FROM credit_ledger WHERE created_at > T" > "$R/since-ledger.json"
    ```
 2. Look, then restore. The command prints a bookmark of the state before: keep it, it undoes the restore.
    ```sh
    wrangler d1 time-travel info clipkit --timestamp=T
    wrangler d1 time-travel restore clipkit --timestamp=T
    ```
-3. **Delete again the accounts deleted since T** (the law, and the privacy text, say they are gone). For each
+3. **Sign everyone out, at once.** The restore brought back sessions and emailed links that had been ended (sign-out,
+   password reset, disabling):
+   ```sh
+   wrangler d1 execute clipkit --remote --command "DELETE FROM sessions; DELETE FROM email_tokens"
+   ```
+4. **End the old passwords.** Who changed a password after T has the old one back, perhaps the one they changed it to be
+   rid of. For each `password_reset` id in `since-audit.json`, then ask that person to use "Forgot password":
+   ```sh
+   for ID in ...; do wrangler d1 execute clipkit --remote --command "UPDATE users SET password_hash = 'none' WHERE id = '$ID'"; done
+   ```
+5. **Delete again the accounts deleted since T** (the law, and the privacy text, say they are gone). For each
    `account_delete` id in `since-audit.json`:
    ```sh
    ID=...; for table in clips jobs uploads email_tokens sessions; do
      wrangler d1 execute clipkit --remote --command "DELETE FROM $table WHERE user_id = '$ID'"; done
    wrangler d1 execute clipkit --remote --command "DELETE FROM users WHERE id = '$ID'"
    ```
-   Disable again those disabled since T (`node tools/admin/admin.mjs production disable <id> --reason restore`), and give again the
-   grants and refunds listed in `since-ledger.json`, if they were right.
-4. Check and resume (below).
+   Disable again those disabled since T (`node tools/admin/admin.mjs production disable <id> --reason restore`), enable
+   those enabled since, and give again the grants and refunds listed in `since-ledger.json`, if they were right.
+6. Check and resume (below).
 
 ## B. From the daily copy (into a new database)
 
-1. Fetch, decrypt and load. `npm ci` in `deploy/cloudflare/backup` once.
+1. Fetch, decrypt and load. `npm ci --ignore-scripts` in `deploy/cloudflare/backup` once.
    ```sh
-   wrangler r2 object get clipkit-backups/d1/clipkit-2027-01-05.sql.gz.age --remote --file copy.sql.gz.age
-   node deploy/cloudflare/backup/decrypt.mjs ~/clipkit-backup.key copy.sql.gz.age restored.sql
+   wrangler r2 object get clipkit-backups/d1/clipkit-2027-01-05.sql.gz.age --remote --file "$R/copy.sql.gz.age"
+   node deploy/cloudflare/backup/decrypt.mjs ~/clipkit-backup.key "$R/copy.sql.gz.age" "$R/restored.sql"
    wrangler d1 create clipkit-restored
-   wrangler d1 execute clipkit-restored --remote --file restored.sql
+   wrangler d1 execute clipkit-restored --remote --file "$R/restored.sql"
    ```
 2. Point the product at it: in `deploy/cloudflare/env/production.env` set `D1_NAME=clipkit-restored`, then
    `./deploy/cloudflare/deploy.sh production --apply` (both Workers are deployed with the new database).
-3. If the old database can still be read, do step 3 of A against the new one for what happened after the copy.
-   If it cannot, the deletions made after the copy are lost with it: look for the requests in mail and repeat them.
-4. **Delete `restored.sql` and `copy.sql.gz.age`** (addresses and password hashes).
+3. Everyone is signed out already (the copy holds no sessions or links). **Old passwords:** if the old database can
+   still be read, take step 1 of A from it (`T` is the time of the copy) and do steps 4 and 5 of A against the new one.
+   If it cannot, or this follows a break-in, end every password and ask everyone to use "Forgot password":
+   ```sh
+   wrangler d1 execute clipkit-restored --remote --command "UPDATE users SET password_hash = 'none'"
+   ```
+   The deletions made after the copy are then lost with the old database: look for the requests in mail and repeat them.
+4. **Delete `$R`** (addresses and password hashes).
 5. Check and resume.
 
 ## Check and resume

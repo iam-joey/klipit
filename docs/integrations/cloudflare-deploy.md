@@ -12,8 +12,11 @@ allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloud
    `setup.sh`, which needs only the four Cloudflare settings; make the token after its first `--apply`, then go on.
 3. A Turnstile widget for the site's host. Resend with the sending domain verified (tracking off). Modal (`pip install
    modal`, `modal token new`). Groq, Deepgram and OpenRouter keys, each with a spend limit.
-4. The backup key: `cd deploy/cloudflare/backup && npm ci && node keygen.mjs ~/clipkit-backup.key`. Keep the file in the
-   password manager and one offline place, not on a server.
+4. The backup key: `cd deploy/cloudflare/backup && npm ci --ignore-scripts && node keygen.mjs` (writes
+   `~/clipkit-backup.key`; it refuses a place inside a git checkout). Keep the file in the password manager and one
+   offline place, not on a server.
+5. By hand on GitHub and Cloudflare: branch protection on `main` with the CI's checks required, and an expiry date on the
+   Cloudflare token.
 
 ### Then
 
@@ -47,6 +50,17 @@ secrets, the backup Worker, the website, then a look from outside.
 | `MAX_RUNNING_GLOBAL` | jobs on Modal at once | 200 |
 | `DAILY_COST_CAP_USD` | no new jobs past this in 24 hours | 100 |
 | `SIGNUPS`, `SIGNUP_CREDITS`, `CREDIT_MARGIN` | | invite, 100, 3 |
+
+### Who is given which key
+
+Settings are read from the env file only, never from the shell. `wrangler` and the scripts' own calls to Cloudflare's API
+get the Cloudflare token; `modal` gets its own sign-in and the engine's secrets in a file that is removed at once; `npm`
+and the website build get no key at all, and packages are installed with `--ignore-scripts`. Packages are installed and
+the website built before anything on the account is touched.
+
+This does not wall off the disk: the build still runs as you and could read the env file. Deploy only from a computer you
+trust, and from lock files you have reviewed. If GitHub is ever to deploy, build in a job with no secrets and deploy its
+output in a second job with a protected environment that holds the Cloudflare token and nothing else.
 
 ### After the first deploy
 

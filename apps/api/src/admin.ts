@@ -1,5 +1,7 @@
 // For whoever runs the service: `GET /api/admin/metrics` with `Authorization: Bearer <ADMIN_SECRET>`. Counts and money
-// only: no address, id, title or link. Without the right secret there is nothing here, like any other unknown path.
+// only: no address, id, title or link. `requireAdmin` is the one door, also for the actions of adminActions.ts: without
+// the right secret there is nothing there, like any other unknown path.
+import { audit } from "./audit";
 import { spentToday } from "./costcap";
 import { sameSecret } from "./crypto";
 import { limits, now, secretIsGood } from "./env";
@@ -24,7 +26,11 @@ function mayAsk(list: string | undefined, ip: string): boolean {
   return addresses.length === 0 || addresses.includes(canonical(ip));
 }
 
-export async function metrics({ env, request }: Context): Promise<Response> {
+/**
+ * Lets the founder through, and nobody else. A request without a secret is not counted, so that no one else (a web page
+ * open in the founder's browser) can use up his tries. A secret that is refused leaves an audit row.
+ */
+export async function requireAdmin({ env, request }: Context): Promise<void> {
   const given = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!given || !secretIsGood(env.ADMIN_SECRET)) throw notFound();
   // Counted before it is looked at, so that guesses sent at once cannot all get through; a right one is taken back.
@@ -37,13 +43,20 @@ export async function metrics({ env, request }: Context): Promise<Response> {
   }
   if (!(await sameSecret(given, env.ADMIN_SECRET))) {
     console.warn("admin: a wrong secret was sent");
+    await audit(env, "admin_denied", null);
     throw notFound();
   }
   await unattempt(env.DB, tried.id);
   if (!mayAsk(env.ADMIN_ALLOWED_IPS, ip)) {
     console.warn("admin: the right secret from an address that is not in ADMIN_ALLOWED_IPS");
+    await audit(env, "admin_denied", null);
     throw notFound();
   }
+}
+
+export async function metrics(context: Context): Promise<Response> {
+  await requireAdmin(context);
+  const { env } = context;
   const jobs = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM jobs WHERE created_at > ?1) AS jobsToday,

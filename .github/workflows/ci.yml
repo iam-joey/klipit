@@ -63,7 +63,7 @@ jobs:
         working-directory: deploy/cloudflare/backup
       - run: npm run check
         working-directory: deploy/cloudflare/backup
-      - run: node --test deploy/cloudflare/test/golive.test.mjs tools/admin/admin.test.mjs
+      - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs tools/admin/admin.test.mjs
       - run: node deploy/cloudflare/backup/drill.mjs
 
   web:
@@ -130,6 +130,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: No backup, backup key or opened database
+        # gitleaks does not know the newer kind of age key.
+        run: |
+          if git ls-files | grep -E '\.key$|\.sql\.gz\.age$|(^|/)restored\.sql$|(^|/)since-[^/]*\.json$'; then exit 1; fi
+          if git grep -lE 'AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{20}'; then exit 1; fi
       - name: gitleaks
         # The program itself, checked against its release's checksum (the action needs a licence for organisations).
         # Made-up values of tests that it takes for keys are listed in .gitleaksignore.

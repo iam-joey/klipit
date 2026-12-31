@@ -73,7 +73,10 @@ const script = async (file, args, env = {}) => {
     MODAL_BIN: join(dir, 'fake-modal'),
     // Any file that is there stands for lane 2's deploy/modal/app.py.
     MODAL_APP: join(here, 'fake-tool.mjs'),
-    FAKE_DIR: dir,
+    // Left in the shell by someone: no program may get these, and no setting is read from them.
+    CLOUDFLARE_API_TOKEN: 'left-in-the-shell',
+    GROQ_API_KEY: 'left-in-the-shell',
+    DOMAIN: 'left.in.the.shell',
     WEB_DIST: join(dir, 'dist'),
     CLOUDFLARE_API_BASE: base,
     SMOKE_BASE: base,
@@ -208,6 +211,15 @@ test('setup and deploy make everything once, in order, and print no secret', asy
   assert.match(config, /^DAILY_COST_CAP_USD = "100"$/m);
   assert.match(readFileSync(join(HERE, '.generated/staging/wrangler.api.toml'), 'utf8'), /MODAL_PROBE_URL = "https:\/\/acme--clipkit-engine-probe\.modal\.run"/);
   assert.equal(all.find((c) => c.name === 'npm' && c.args[1] === 'build:cloud').vite.VITE_FILES_ORIGIN, `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`);
+
+  // Only wrangler is given the Cloudflare token; the website is built before anything on the account changes.
+  for (const call of all) {
+    const expected = call.name === 'wrangler' ? ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] : [];
+    assert.deepEqual(call.keys.sort(), expected, `${call.name} ${call.args.join(' ')}`);
+  }
+  assert.ok(at((c) => c.args[1] === 'build:cloud') < bookmark);
+  assert.ok(at((c) => c.args[1] === 'build:cloud') < at((c) => c.name === 'modal'));
+  assert.equal(engine['clipkit-ai'].CLIPKIT_GROQ_API_KEY, 'groq-made-up');
 
   for (const out of [first.out, again.out, deployed.out]) {
     for (const key of ['ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET', 'MODAL_START_TOKEN', 'R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_API_TOKEN', 'GROQ_API_KEY']) {
