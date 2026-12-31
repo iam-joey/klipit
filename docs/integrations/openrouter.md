@@ -51,4 +51,5 @@ Sources:
 | `CLIPKIT_PICK_STRONG_EFFORT` | `medium` |
 | `CLIPKIT_ANSWER_CACHE` | a folder for saved answers, default `<home>/cache/answers`; `off` turns it off |
 | `CLIPKIT_ANSWER_SCOPE` | who saved answers are shared among: the user's id, or `shared` for a public video with the usual options. In Cloud nothing is saved without it |
-| `CLIPKIT_JOB_MAX_USD` | one run asks nothing more once it has spent this; Cloud default 3, none on a Mac |
+| `CLIPKIT_JOB_MAX_USD` | the most a whole job may spend on AI; 3 on a server, none on a Mac. Counted from `pick-usage.json`, so pass each step the full figure, not what is left |
+| `CLIPKIT_MODE` | set `cloud` on the worker: no provider error text in logs. A process with `CLIPKIT_ANSWER_SCOPE` set is treated the same |

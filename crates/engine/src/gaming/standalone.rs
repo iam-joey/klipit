@@ -31,6 +31,7 @@
 //! rewritten from what the viewer saw. Everything is fail-soft (a request that fails leaves the clip as it was) and cached, so that a
 //! second run pays nothing.
 
+use crate::model::untrusted;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,7 +130,7 @@ impl<'a> Job<'a> {
             duration: info.duration,
             transcript,
             signals: Some(signals),
-            hint: format!(" \"{}\" on channel \"{}\"", info.title, info.channel.clone().unwrap_or_default()),
+            hint: untrusted::named_video(&info.title, info.channel.as_deref()),
             hinglish: transcript.language == crate::speech::hindi::HINDI,
             frames: None,
             ask,
@@ -432,6 +433,8 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
         limits.longest,
         if job.hinglish { " The streamer speaks Hindi or Hinglish; the words are written in Roman letters." } else { "" }
     );
+    // What follows is the video's own words, marked off.
+    let said = text.len();
     for subject in subjects {
         let pick = subject.pick;
         let _ = std::fmt::Write::write_fmt(
@@ -485,6 +488,8 @@ fn prompt(job: &Job, limits: &Limits, subjects: &[Subject]) -> String {
             let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  E{} = {:.1} s: {}{picture}\n", number + 1, cut.at, cut.say));
         }
     }
+    let clips = text.split_off(said);
+    text.push_str(&untrusted::block(&clips));
     text
 }
 
@@ -1055,9 +1060,12 @@ fn recut(
     }
     let batches: Vec<&[&(usize, Option<String>)]> = asked.chunks(limits.clips_per_request.max(1)).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
+    // The threads work for the job this one works for: what they ask is counted against it.
+    let for_job = crate::credits::current();
     std::thread::scope(|scope| {
         for _ in 0..3.min(batches.len()) {
             scope.spawn(|| loop {
+                let _credits = crate::credits::enter_as(for_job.clone());
                 let at = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let Some(batch) = batches.get(at) else { break };
                 let out = job.folder.join(format!("standalone-frames-{at}"));

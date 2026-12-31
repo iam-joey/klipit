@@ -16,6 +16,7 @@ use super::{
     age_restricted, blocked, download_failed, geo_blocked, gone, link_key, media, no_internet,
     kick, not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
+use crate::model::untrusted;
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_cancellable, run_watched, stall, Output};
 use crate::tools;
@@ -756,8 +757,9 @@ const DESCRIPTION_MOST: usize = 3000;
 
 /// Turns yt-dlp's description of a video into ours.
 pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
-    let text = |name: &str| value[name].as_str().map(str::to_owned);
-    // What a site says about a video is its own words, of any length: kept to what a title, a name or a language can be.
+    let text = |name: &str| value[name].as_str().map(untrusted::visible);
+    // What a site says about a video is its own words, of any length: kept to what a title, a name or a language can be,
+    // without the characters that cannot be seen.
     let short = |name: &str, most: usize| {
         text(name).map(|said| said.chars().take(most).collect::<String>())
     };
@@ -770,9 +772,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
                     Some(Chapter {
                         start: chapter["start_time"].as_f64()?,
                         end: chapter["end_time"].as_f64()?,
-                        title: chapter["title"]
-                            .as_str()
-                            .unwrap_or_default()
+                        title: untrusted::visible(chapter["title"].as_str().unwrap_or_default())
                             .chars()
                             .take(200)
                             .collect(),
@@ -785,7 +785,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     // Timestamps typed into the description by the creator are chapters too, when the site did not read them as such.
     let duration = value["duration"].as_f64().unwrap_or(0.0);
     let chapters = if chapters.is_empty() {
-        value["description"].as_str().map_or_else(Vec::new, |said| super::chapters::from_description(said, duration))
+        text("description").map_or_else(Vec::new, |said| super::chapters::from_description(&said, duration))
     } else {
         chapters
     };

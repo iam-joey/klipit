@@ -16,5 +16,7 @@ RESEND_API_KEY=local
 # Errors to Sentry, and alerts by email (docs/monitoring.md); both off when not set.
 # SENTRY_DSN=
 # ALERT_EMAIL=
+# For tools/admin against this machine (any made-up value of 32 characters or more):
+# ADMIN_SECRET=local-made-up-admin-secret-000000000000
 # For the security suite only (see README): test routes and no real mail.
 # TEST_HOOKS=1

@@ -36,6 +36,12 @@ pub fn is_cloud() -> bool {
     mode() == Mode::Cloud
 }
 
+/// Whether this process works for other people on a server: Clipkit Cloud, or a job step, which names who its saved answers
+/// are shared with. There a service's own error words are not logged or passed on, and there is a limit on what a job spends.
+pub fn on_a_server() -> bool {
+    is_cloud() || std::env::var_os("CLIPKIT_ANSWER_SCOPE").is_some()
+}
+
 /// The answer for a command that cannot work in the cloud (a folder of the server's disk, a native dialog, the operator's own keys).
 pub fn refused(what: &str) -> Problem {
     Problem::new(Code::BadInput, format!("{what} is not available in Clipkit Cloud."))

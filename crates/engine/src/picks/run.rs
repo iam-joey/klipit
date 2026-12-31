@@ -114,6 +114,9 @@ pub(super) struct Answers {
     pub(super) scouted: Vec<Scouted>,
     #[serde(default)]
     pub(super) finals: Vec<Final>,
+    /// The windows the strong model was asked about because the cheap one could not answer.
+    #[serde(default)]
+    pub(super) fallbacks: usize,
     ranking: Option<Ranking>,
     /// What the model said about whether the clips end where the thought is finished.
     #[serde(default)]
@@ -130,6 +133,7 @@ impl Answers {
                 windows: Vec::new(),
                 scouted: Vec::new(),
                 finals: Vec::new(),
+                fallbacks: 0,
                 ranking: None,
                 finish: None,
             },
@@ -453,7 +457,7 @@ fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, c
 
 /// The video as a request names it (its title and channel), and whether its streamer speaks Hindi or Hinglish.
 fn stream_hint(job: &Job) -> (String, bool) {
-    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    let hint = crate::model::untrusted::named_video(&job.info.title, job.info.channel.as_deref());
     (hint, job.transcript.language == crate::speech::hindi::HINDI)
 }
 

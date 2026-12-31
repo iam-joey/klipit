@@ -7,6 +7,7 @@ use super::endings;
 use super::settings::{Lean, Opening, Weights};
 use super::tags::{best_words_in, joke_in, keywords_in, punchlines_in, story_in, BestWords, Joke, Punchline, Story};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
+use crate::model::untrusted;
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
 
@@ -285,7 +286,7 @@ pub fn refine_with(
                 scores: clip.scores,
                 title: plain(&clip.title),
                 short_title: short_title(&clip.short_title),
-                reason: clip.reason.trim().to_string(),
+                reason: plain(&clip.reason),
                 // The model named the type of the sentence it chose; a start that was moved is named again from its words.
                 hook_type: match opening.filter(|_| moved) {
                     Some(rules) => strong_hook(rules, &starts.text).or(Some(HookType::Other)),
@@ -294,7 +295,7 @@ pub fn refine_with(
                 length_kind: clip
                     .length_kind
                     .filter(|kind| settled.lengths.contains(kind)),
-                share_reason: clip.share_reason.trim().to_string(),
+                share_reason: plain(&clip.share_reason),
                 mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
                 best_moment: best_words_in(clip.best_moment.as_deref(), said),
@@ -1224,8 +1225,7 @@ fn start_that_fits(first: usize, last: usize, payoff: Option<usize>, sentences: 
 /// The model's words as they are shown: one line, with none of the characters that are not seen but change how text reads
 /// (controls, and the ones that turn its direction).
 fn plain(given: &str) -> String {
-    let unseen = |c: char| c.is_control() || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-    given.split_whitespace().map(|word| word.chars().filter(|c| !unseen(*c)).collect::<String>()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    given.split_whitespace().map(untrusted::visible).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// The most letters and words a short title may have: it is one small line above the picture.

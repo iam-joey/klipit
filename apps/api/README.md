@@ -83,6 +83,15 @@ and nothing charged, no new job until the next day.
 limit of 5 stops one account, not many (`SECURITY-REVIEW-lane3.md`, N1): cap each account's unpaid spend, or charge the
 cost so far on cancel.
 
+## Admin actions
+
+`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable}` (`src/adminActions.ts`), for `tools/admin`: invite
+codes, credits, looking a person up, disabling an account. It is behind the same door as `GET /api/admin/metrics`
+(`requireAdmin`, `src/admin.ts`): `Authorization: Bearer <ADMIN_SECRET>`, and everything refused is a 404. That is so
+while the secret is not set, without a secret (not counted), with a wrong one (ten from an address stop it for 15
+minutes) and from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Every action and every
+refused secret is in the `audit` table. A grant is capped per call, not per day.
+
 ## Settings
 
 Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):

@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::model::untrusted;
 use crate::model::prices::SpeechUsage;
 use crate::problem::{Code, Problem};
 use crate::{intake, paths};
@@ -469,8 +470,15 @@ fn save(
     file: PathBuf,
     language: String,
     model: &str,
-    words: Vec<Word>,
+    mut words: Vec<Word>,
 ) -> Result<(PathBuf, Transcript)> {
+    // Words from a service or a site's captions are a stranger's text: what cannot be seen in them is not kept.
+    for word in &mut words {
+        if word.text.chars().any(untrusted::unseen) {
+            word.text = untrusted::visible(&word.text);
+        }
+    }
+    words.retain(|word| !word.text.trim().is_empty());
     let transcript = Transcript {
         language,
         model: model.to_string(),

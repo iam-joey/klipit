@@ -189,7 +189,7 @@ impl Groq {
                 Err(ureq::Error::Status(status, response)) => {
                     let asked = response.header("retry-after").and_then(|text| text.trim().parse::<f64>().ok()).map(|seconds| seconds.max(0.0));
                     // On a server the service's own words are neither logged nor passed on.
-                    let said = response.into_json::<Value>().ok().and_then(|body| body["error"]["message"].as_str().map(str::to_owned)).filter(|_| !crate::mode::is_cloud());
+                    let said = response.into_json::<Value>().ok().and_then(|body| body["error"]["message"].as_str().map(str::to_owned)).filter(|_| !crate::mode::on_a_server());
                     tracing::warn!(host, status, attempt, said = said.as_deref().unwrap_or_default(), "speech service request refused");
                     // 498 is Groq's own "no room just now".
                     let passes = matches!(status, 429 | 498 | 500..=599);
@@ -304,7 +304,8 @@ impl Groq {
         if reply.words.is_none() && !reply.text.trim().is_empty() {
             return Err(bad().detail("no times for the words in the reply").into());
         }
-        let language = asked.map(str::to_string).or_else(|| reply.language.as_deref().map(code_of)).ok_or_else(|| bad().detail("no language in the reply"))?;
+        // A name that has no code is left empty: it is never sent back as a language, nor saved as one.
+        let language = asked.map(str::to_string).or_else(|| reply.language.as_deref().map(|heard| code_of(heard).unwrap_or_default().to_string())).ok_or_else(|| bad().detail("no language in the reply"))?;
         Ok(Heard { language, words: words_of(&reply) })
     }
 }
@@ -352,6 +353,17 @@ impl SpeechModel for Groq {
                 return other.hear(audio, language, on_progress);
             }
         }
+        // A language Groq has no code for would be refused after the sound is sent: it goes to the other service, or nowhere.
+        let language = match language {
+            Some(asked) => match (code_of(asked), &self.other) {
+                (Some(code), _) => Some(code),
+                (None, Some(other)) => return other.hear(audio, language, on_progress),
+                (None, None) => {
+                    return Err(Problem::new(Code::BadInput, format!("{} cannot transcribe the language \"{asked}\".", self.spec.label)).fix("Choose another language, or let it be detected.").into());
+                }
+            },
+            None => None,
+        };
         let key = self.spec.need_key()?;
         let duration = media::probe(audio)?.duration;
         let pieces = plan(duration, self.piece_seconds, &mut |at, within| quietest_near(audio, at, within));
@@ -412,7 +424,9 @@ fn multipart(boundary: &str, fields: &[(&str, &str)], file_name: &str, file_type
 fn main_language<'a>(heard: impl Iterator<Item = &'a Heard>) -> Option<(String, f64)> {
     let mut words: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for heard in heard {
-        *words.entry(heard.language.as_str()).or_default() += heard.words.len();
+        if !heard.language.is_empty() {
+            *words.entry(heard.language.as_str()).or_default() += heard.words.len();
+        }
     }
     let total: usize = words.values().sum();
     words.into_iter().max_by_key(|(_, count)| *count).filter(|(_, count)| *count > 0).map(|(language, count)| (language.to_string(), count as f64 / total as f64))
@@ -430,17 +444,37 @@ fn stitch(words: impl Iterator<Item = Word>) -> Vec<Word> {
     all
 }
 
-/// The two-letter code of a language Whisper names in words.
-fn code_of(language: &str) -> String {
-    const NAMES: [(&str, &str); 30] = [
-        ("english", "en"), ("hindi", "hi"), ("urdu", "ur"), ("spanish", "es"), ("french", "fr"), ("german", "de"), ("portuguese", "pt"),
-        ("russian", "ru"), ("japanese", "ja"), ("italian", "it"), ("dutch", "nl"), ("chinese", "zh"), ("korean", "ko"), ("arabic", "ar"),
-        ("bengali", "bn"), ("tamil", "ta"), ("telugu", "te"), ("marathi", "mr"), ("gujarati", "gu"), ("punjabi", "pa"), ("kannada", "kn"),
-        ("malayalam", "ml"), ("turkish", "tr"), ("indonesian", "id"), ("polish", "pl"), ("vietnamese", "vi"), ("thai", "th"),
-        ("persian", "fa"), ("ukrainian", "uk"), ("nepali", "ne"),
-    ];
+/// Every language Whisper knows, by the name it answers with and the code it is asked for by.
+const LANGUAGES: [(&str, &str); 100] = [
+    ("english", "en"), ("chinese", "zh"), ("german", "de"), ("spanish", "es"), ("russian", "ru"), ("korean", "ko"), ("french", "fr"), ("japanese", "ja"),
+    ("portuguese", "pt"), ("turkish", "tr"), ("polish", "pl"), ("catalan", "ca"), ("dutch", "nl"), ("arabic", "ar"), ("swedish", "sv"), ("italian", "it"),
+    ("indonesian", "id"), ("hindi", "hi"), ("finnish", "fi"), ("vietnamese", "vi"), ("hebrew", "he"), ("ukrainian", "uk"), ("greek", "el"), ("malay", "ms"),
+    ("czech", "cs"), ("romanian", "ro"), ("danish", "da"), ("hungarian", "hu"), ("tamil", "ta"), ("norwegian", "no"), ("thai", "th"), ("urdu", "ur"),
+    ("croatian", "hr"), ("bulgarian", "bg"), ("lithuanian", "lt"), ("latin", "la"), ("maori", "mi"), ("malayalam", "ml"), ("welsh", "cy"), ("slovak", "sk"),
+    ("telugu", "te"), ("persian", "fa"), ("latvian", "lv"), ("bengali", "bn"), ("serbian", "sr"), ("azerbaijani", "az"), ("slovenian", "sl"), ("kannada", "kn"),
+    ("estonian", "et"), ("macedonian", "mk"), ("breton", "br"), ("basque", "eu"), ("icelandic", "is"), ("armenian", "hy"), ("nepali", "ne"), ("mongolian", "mn"),
+    ("bosnian", "bs"), ("kazakh", "kk"), ("albanian", "sq"), ("swahili", "sw"), ("galician", "gl"), ("marathi", "mr"), ("punjabi", "pa"), ("sinhala", "si"),
+    ("khmer", "km"), ("shona", "sn"), ("yoruba", "yo"), ("somali", "so"), ("afrikaans", "af"), ("occitan", "oc"), ("georgian", "ka"), ("belarusian", "be"),
+    ("tajik", "tg"), ("sindhi", "sd"), ("gujarati", "gu"), ("amharic", "am"), ("yiddish", "yi"), ("lao", "lo"), ("uzbek", "uz"), ("faroese", "fo"),
+    ("haitian creole", "ht"), ("pashto", "ps"), ("turkmen", "tk"), ("nynorsk", "nn"), ("maltese", "mt"), ("sanskrit", "sa"), ("luxembourgish", "lb"), ("myanmar", "my"),
+    ("tibetan", "bo"), ("tagalog", "tl"), ("malagasy", "mg"), ("assamese", "as"), ("tatar", "tt"), ("hawaiian", "haw"), ("lingala", "ln"), ("hausa", "ha"),
+    ("bashkir", "ba"), ("javanese", "jw"), ("sundanese", "su"), ("cantonese", "yue"),
+];
+
+/// Other names the same languages go by.
+const ALSO_CALLED: [(&str, &str); 12] = [
+    ("burmese", "my"), ("valencian", "ca"), ("flemish", "nl"), ("haitian", "ht"), ("letzeburgesch", "lb"), ("pushto", "ps"), ("panjabi", "pa"),
+    ("moldavian", "ro"), ("moldovan", "ro"), ("sinhalese", "si"), ("castilian", "es"), ("mandarin", "zh"),
+];
+
+/// The code Whisper is asked for `language` by, given as a code or a name; `None` for one it does not know.
+fn code_of(language: &str) -> Option<&'static str> {
     let language = language.trim().to_lowercase();
-    NAMES.iter().find(|(name, _)| *name == language).map_or(language, |(_, code)| (*code).to_string())
+    LANGUAGES
+        .iter()
+        .find(|(name, code)| *name == language || *code == language)
+        .or_else(|| ALSO_CALLED.iter().find(|(name, _)| *name == language))
+        .map(|(_, code)| *code)
 }
 
 /// The words of a reply. Whisper's word list has no punctuation, which sentences are made from, so each word is written as it is

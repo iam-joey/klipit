@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use super::hindi::{has_devanagari, is_devanagari};
 use super::{sentences, Transcript};
 use crate::model::tiers::Tiers;
+use crate::model::untrusted;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::parallel;
 use crate::paths;
@@ -309,11 +310,11 @@ fn schema() -> Value {
 }
 
 fn prompt(batch: &[(usize, Vec<&str>)]) -> String {
-    let mut text = format!("{INSTRUCTIONS}\n\nSentences:\n");
+    let mut video = String::from("Sentences:\n");
     for (id, words) in batch {
-        text.push_str(&format!("\nid {id}\nwords: {}\n", json!(words)));
+        video.push_str(&format!("\nid {id}\nwords: {}\n", json!(words)));
     }
-    text
+    format!("{INSTRUCTIONS}\n\n{}", untrusted::block(&video))
 }
 
 /// Asks the model for the Roman words of the sentences in `batch`, as `(id, words)`.
@@ -375,7 +376,7 @@ pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transc
     }
     let mut wrote = Vec::<(usize, Vec<String>)>::new();
     if let Some(provider) = provider.filter(|_| !batches.is_empty()) {
-        let meter = Meter::for_provider(provider);
+        let meter = Meter::for_provider(folder, provider);
         for answered in parallel::map_parallel(&batches, AT_ONCE, |batch| ask(&meter.step(provider, "romanising"), batch)) {
             match answered {
                 Ok(answers) => wrote.extend(answers),

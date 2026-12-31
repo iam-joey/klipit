@@ -154,13 +154,13 @@ fn the_same_video_brought_in_again_costs_nothing() {
 }
 
 #[test]
-fn a_window_the_cheap_model_cannot_answer_is_asked_of_the_strong_one() {
+fn a_window_the_cheap_model_cannot_answer_is_asked_of_the_strong_one_but_only_a_few() {
     with_home("tiered-home-useless", || {
         let provider = Recording { cheap_is_useless: true, ..Recording::default() };
         // The kind of video is given, so that only the windows go to the cheap model.
         let options = Options { count: Some(8), content_type: Some("podcast".into()), ..Options::default() };
         let finished = pick_by(&work("tiered-useless"), &info(), &talk(), &provider, &options, recipe(None), &Cancel::default(), &mut |_| {}).unwrap();
-        assert_eq!(provider.to("strong", "This is a quick first pass"), finished.picks.windows);
+        assert_eq!(provider.to("strong", "This is a quick first pass"), finished.picks.windows.min(scout::MOST_FALLBACKS));
         assert!(!finished.picks.picks.is_empty());
     });
 }
@@ -193,5 +193,44 @@ fn a_run_stops_asking_at_its_spending_ceiling() {
         let asked: Vec<bool> = (0..3).map(|_| metered.ask_json("q", &Value::Null, &AskOptions::default()).is_ok()).collect();
         std::env::remove_var("CLIPKIT_JOB_MAX_USD");
         assert_eq!(asked, [true, true, false]);
+    });
+}
+
+#[test]
+fn a_later_step_counts_what_the_log_says_was_spent_and_a_request_that_timed_out() {
+    use crate::problem::{Code, Problem};
+
+    /// A request that may be billed and never says what it used.
+    struct Silent;
+    impl ModelProvider for Silent {
+        fn id(&self) -> &str {
+            "openrouter"
+        }
+        fn label(&self) -> &str {
+            "Silent"
+        }
+        fn status(&self) -> ProviderStatus {
+            ProviderStatus::missing(self)
+        }
+        fn model_for(&self, _: &AskOptions) -> Option<String> {
+            Some("anthropic/claude-sonnet-5.5".into())
+        }
+        fn ask_json(&self, _: &str, _: &Value, _: &AskOptions) -> Result<Value> {
+            Err(Problem::new(Code::TookTooLong, "too long").into())
+        }
+    }
+
+    with_home("ceiling-log-home", || {
+        std::env::set_var("CLIPKIT_JOB_MAX_USD", "0.5");
+        let folder = scratch("ceiling-log");
+        let ask = |folder: &Path| usage::Meter::for_job(folder, None).step(&Silent, "window").ask_json("q", &Value::Null, &AskOptions::default());
+        // Each step is a meter of its own, as on a machine of its own: what the ones before spent is read from the log.
+        let codes: Vec<Code> = (0..8).map(|_| Problem::of(&ask(&folder).unwrap_err()).code).collect();
+        std::env::remove_var("CLIPKIT_JOB_MAX_USD");
+        let log = usage::saved(&folder);
+        let spent: f64 = log.calls.iter().filter_map(|call| call.usage.as_ref()?.cost_usd).sum();
+        // $0.08 each (8,000 tokens written at Sonnet's price): seven fit before the eighth is refused.
+        assert_eq!((log.calls.len(), codes[6], codes[7]), (7, Code::TookTooLong, Code::Refused), "{codes:?}");
+        assert!(spent > 0.5 && spent < 0.6, "{spent}");
     });
 }

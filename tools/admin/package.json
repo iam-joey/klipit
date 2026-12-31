@@ -1,0 +1,9 @@
+{
+  "name": "@clipkit/admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The founder's tools for Clipkit Cloud: invite codes, credits, accounts. No dependencies.",
+  "type": "module",
+  "scripts": { "test": "node --test admin.test.mjs" },
+  "engines": { "node": ">=22" }
+}

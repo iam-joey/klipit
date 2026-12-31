@@ -1,0 +1,22 @@
+{
+  "rules": [
+    {
+      "id": "abandoned-uploads",
+      "enabled": true,
+      "conditions": { "prefix": "" },
+      "abortMultipartUploadsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+    },
+    {
+      "id": "old-user-files",
+      "enabled": true,
+      "conditions": { "prefix": "u/" },
+      "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 2678400 } }
+    },
+    {
+      "id": "old-shared-cache",
+      "enabled": true,
+      "conditions": { "prefix": "cache/" },
+      "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 2592000 } }
+    }
+  ]
+}
