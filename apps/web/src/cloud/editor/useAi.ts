@@ -12,7 +12,8 @@ export type AiState =
   | { at: "working" }
   /** `doc` is the clip as it would be, for the screen to show. */
   | { at: "suggested" | "applying"; suggestion: AiSuggestion; doc: EditDoc; instruction: string }
-  | { at: "applied"; summary: string; on: number };
+  /** `of` is the edit and `on` the version it was applied on: the note, and its Undo, are for the version that made. */
+  | { at: "applied"; summary: string; of: string; on: number };
 
 const CHANGED = "The clip changed while the AI was working. Ask again.";
 
@@ -27,14 +28,25 @@ export function useAi({
   rev: number | undefined;
   /** The clip once everything on its way is saved; throws when something cannot be. */
   settled: () => Promise<Edit>;
-  /** Sends a suggestion as a change, in its turn, and answers the version there is after. */
-  send: (label: string, suggestion: AiSuggestion) => Promise<number>;
+  /** Sends a suggestion as a change, in its turn, and answers whether that very change was accepted. */
+  send: (label: string, suggestion: AiSuggestion) => Promise<boolean>;
 }) {
   const [state, setState] = useState<AiState>({ at: "idle" });
   const control = useRef<AbortController | null>(null);
   const editId = useRef("");
-  // Leaving the page stops what is being worked on: its answer would have nowhere to be shown.
-  useEffect(() => () => control.current?.abort(), []);
+  // Leaving the editor, closing the tab or reloading it stops what is being worked on: its answer would have nowhere to be shown.
+  useEffect(() => {
+    const leave = () => {
+      control.current?.abort();
+      // (A page kept for the Back button comes back as it was: not working any more.)
+      setState((now) => (now.at === "working" ? { at: "idle" } : now));
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      control.current?.abort();
+    };
+  }, []);
 
   const drop = (suggestion: AiSuggestion) => {
     if (suggestion.jobId) void api.discardAi?.(editId.current, suggestion.jobId).catch(() => {});
@@ -46,6 +58,8 @@ export function useAi({
     setState({ at: "working" });
     try {
       const before = await settled();
+      // Stopped while the last change was still being saved: nothing is asked.
+      if (stop.signal.aborted) return;
       editId.current = before.id;
       const suggestion = await api.aiEdit!(before.id, instruction, stop.signal);
       const now = await settled();
@@ -72,9 +86,9 @@ export function useAi({
     if (state.at !== "suggested") return;
     const { suggestion, instruction } = state;
     setState({ ...state, at: "applying" });
-    const after = await send(`AI: ${instruction}`.slice(0, 80), suggestion);
+    const saved = await send(`AI: ${instruction}`.slice(0, 80), suggestion);
     // Not saved: what went wrong is said at the top of the page.
-    setState(after === suggestion.rev + 1 ? { at: "applied", summary: suggestion.summary, on: suggestion.rev } : { at: "idle" });
+    setState(saved ? { at: "applied", summary: suggestion.summary, of: editId.current, on: suggestion.rev } : { at: "idle" });
   }
 
   function discard() {

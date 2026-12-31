@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Button, Card, Spinner } from "../../ui";
 import type { AiState } from "./useAi";
 
-export function AiBox({ state, rev, onAsk, onStop, onApply, onDiscard, onUndo }: { state: AiState; rev: number; onAsk: (instruction: string) => void; onStop: () => void; onApply: () => void; onDiscard: () => void; onUndo: () => void }) {
+export function AiBox({ state, editId, rev, onAsk, onStop, onApply, onDiscard, onUndo }: { state: AiState; editId: string; rev: number; onAsk: (instruction: string) => void; onStop: () => void; onApply: () => void; onDiscard: () => void; /** Takes back the change that made version `rev`, and no other. */ onUndo: (rev: number) => void }) {
   const [instruction, setInstruction] = useState("");
   const reviewing = state.at === "suggested" || state.at === "applying";
   const free = !reviewing && state.at !== "working";
@@ -71,10 +71,10 @@ export function AiBox({ state, rev, onAsk, onStop, onApply, onDiscard, onUndo }:
           </div>
         ) : null}
         {state.at === "idle" && state.fault ? <p role="alert">{state.fault}</p> : null}
-        {state.at === "applied" && rev === state.on + 1 ? (
+        {state.at === "applied" && editId === state.of && rev === state.on + 1 ? (
           <div className="notice row spread" role="status">
             <span>Applied: {state.summary}</span>
-            <Button type="button" onClick={onUndo}>
+            <Button type="button" onClick={() => onUndo(state.on + 1)}>
               Undo this
             </Button>
           </div>

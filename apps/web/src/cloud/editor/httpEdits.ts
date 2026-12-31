@@ -49,40 +49,46 @@ export function createHttpEdits(
   request: ApiRequest,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
 ): EditsApi {
-  const call = (method: string, path: string, body?: unknown) =>
-    request(method, path, body).catch((error) => {
+  const call = (method: string, path: string, body?: unknown, options?: Parameters<ApiRequest>[3]) =>
+    request(method, path, body, options).catch((error) => {
       throw explained(error);
     });
   // The rev each edit was last answered with: what this page shows, and so what "start over" is said about.
   const seen = new Map<string, number>();
   const one = (editId: string) => `/api/edits/${id(editId)}`;
-  const discardAi = async (editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/ai/${id(jobId)}`));
+  // With `keepalive`: a job is also stopped by a tab that is being closed.
+  const discardAi = async (editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/ai/${id(jobId)}`, undefined, { keepalive: true }));
   /** Asks the server, and waits for the job that answers. */
   async function aiEdit(editId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion> {
+    if (stop?.aborted) throw stopped();
     const rev = seen.get(editId)!;
     const started = await call("POST", `${one(editId)}/ai`, { instruction, rev });
     // What needs no model is answered at once.
     if (started.patch !== undefined) return readSuggestion(started, rev, null);
     const { jobId } = started;
     if (typeof jobId !== "string" || !jobId) throw unknownAnswer();
-    // Stop is heard at once, not at the next look: the job is stopped before anything else is asked for.
+    // Stop is acted on in the very turn it is said (a closing tab has no later one): the job is stopped, so that it costs no more and the next request is
+    // not refused.
+    const cancel = () => void discardAi(editId, jobId).catch(() => {});
+    if (stop?.aborted) cancel();
+    else stop?.addEventListener("abort", cancel, { once: true });
     const aborted = new Promise<void>((done) => stop?.addEventListener("abort", () => done(), { once: true }));
-    for (let look = 0; look < AI_LOOKS; look++) {
-      if (!stop?.aborted) await Promise.race([wait(AI_EVERY_MS), aborted]);
-      // Stopped, or given up below: the job is stopped, so that it costs no more and the next request is not refused.
-      if (stop?.aborted) {
-        await discardAi(editId, jobId);
-        throw stopped();
+    try {
+      for (let look = 0; look < AI_LOOKS; look++) {
+        if (!stop?.aborted) await Promise.race([wait(AI_EVERY_MS), aborted]);
+        if (stop?.aborted) throw stopped();
+        const body = await call("GET", `${one(editId)}/ai/${id(jobId)}`);
+        if (body.status === "ready") return readSuggestion(body, rev, jobId);
+        if (body.status === "working") continue;
+        const error = isBody(body.error) ? body.error : {};
+        if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
+        throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
       }
-      const body = await call("GET", `${one(editId)}/ai/${id(jobId)}`);
-      if (body.status === "ready") return readSuggestion(body, rev, jobId);
-      if (body.status === "working") continue;
-      const error = isBody(body.error) ? body.error : {};
-      if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
-      throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
+      await discardAi(editId, jobId);
+      throw new CloudError(504, "took_too_long", "The AI took too long.", "Try again in a few minutes.");
+    } finally {
+      stop?.removeEventListener("abort", cancel);
     }
-    await discardAi(editId, jobId);
-    throw new CloudError(504, "took_too_long", "The AI took too long.", "Try again in a few minutes.");
   }
 
   const api: EditsApi = {

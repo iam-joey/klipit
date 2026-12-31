@@ -119,6 +119,29 @@ describe("the adapter's AI edit", () => {
     expect(asked.at(-1)).toBe("DELETE /api/edits/e1/ai/j2");
   });
 
+  it("stops a job with a request that outlives the page, and sends nothing when stopped before asking", async () => {
+    const inits: RequestInit[] = [];
+    const send = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      inits.push(init!);
+      return init!.method === "POST" ? ok({ jobId: "j1" }) : ok(WITH_AI);
+    });
+    let looked!: () => void;
+    const waiting = new Promise<void>((resolve) => (looked = resolve));
+    const edits = createHttpEdits(createRequest({ fetch: send as typeof fetch, onSignedOut: vi.fn() }), () => (looked(), new Promise(() => {})));
+    await edits.get("e1");
+    const stop = new AbortController();
+    const asking = edits.aiEdit!("e1", "do it", stop.signal).catch((error) => error.code);
+    await waiting;
+    stop.abort();
+    // In the same turn as the abort: a closing tab has no later one.
+    expect(inits.at(-1)).toMatchObject({ method: "DELETE", keepalive: true });
+    expect(await asking).toBe("stopped");
+    expect(inits.filter((init) => init.method === "DELETE")).toHaveLength(1);
+    const sent = inits.length;
+    await expect(edits.aiEdit!("e1", "again", stop.signal)).rejects.toMatchObject({ code: "stopped" });
+    expect(inits).toHaveLength(sent);
+  });
+
   it("gives up after a while and stops the job", async () => {
     const answers = [ok(WITH_AI), ok({ jobId: "j1" }), ...Array.from({ length: 150 }, () => ok({ status: "working" })), ok({ ok: true })];
     const { edits, asked } = await open(...answers);

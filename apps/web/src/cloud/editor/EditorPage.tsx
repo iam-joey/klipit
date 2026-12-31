@@ -194,6 +194,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     });
   }
   const undo = () => inTurn({ label: "Undo", again: false, work: async (now) => (now.canUndo ? api.undo(now.id, now.rev) : null) });
+  /** Takes back the change that made version `rev`: nothing when something else has been done since. */
+  const undoAt = (rev: number) => inTurn({ label: "Undo", again: false, work: async (now) => (now.rev === rev && now.canUndo ? api.undo(now.id, now.rev) : null) });
   const redo = () => inTurn({ label: "Redo", again: false, work: async (now) => (now.canRedo ? api.redo(now.id, now.rev) : null) });
 
   const rev = edit?.rev;
@@ -207,13 +209,19 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     },
     // On the version it was made on and on no other, so it is not made again over somebody else's.
     send: async (label: string, suggestion: AiSuggestion) => {
+      let saved = false;
       inTurn({
         label,
         again: false,
-        work: async (now) => (now.rev === suggestion.rev ? api.patch(now.id, suggestion.rev, suggestion.patch, label) : null),
+        work: async (now) => {
+          if (now.rev !== suggestion.rev) return null;
+          const next = await api.patch(now.id, suggestion.rev, suggestion.patch, label);
+          saved = true;
+          return next;
+        },
       });
       await line.current;
-      return latest.current!.rev;
+      return saved;
     },
   });
   // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
@@ -317,6 +325,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
 
   function startOver() {
     setDialog(null);
+    // What the AI was asked or has done is about the version that is thrown away.
+    ai.stop();
     inTurn({
       label: "Start over",
       again: false,
@@ -457,7 +467,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             <p className="muted small">On a phone you can trim the clip and fix caption words. Open it on a bigger screen for the rest.</p>
           ) : (
             <>
-              {api.aiEdit ? <AiBox state={ai.state} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undo} /> : null}
+              {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
               <div className="row spread">
                 <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
                   Start over
