@@ -43,6 +43,8 @@ test('each command is the call the API expects, with the secret', async () => {
   assert.deepEqual(calls.at(-1).body, { maxUses: 5, note: 'friends' });
   await admin('credits', 'grant', 'a@b.test', '--reason', 'undo', '--', '-5');
   assert.equal(calls.at(-1).body.credits, -5);
+  await admin('unpaid', 'reset', 'u1', '--reason', 'one late cancel', '--ref', 'r2');
+  assert.deepEqual([calls.at(-1).path, calls.at(-1).body], ['/internal/admin/unpaid', { user: 'u1', reason: 'one late cancel', ref: 'r2' }]);
   await admin('delete', 'u1', '--confirm', 'a@b.test');
   assert.deepEqual([calls.at(-1).path, calls.at(-1).body], ['/internal/admin/delete', { user: 'u1', confirm: 'a@b.test' }]);
   await assert.rejects(admin('delete', 'a@b.test'), /--confirm is needed/);

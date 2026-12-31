@@ -26,7 +26,7 @@ export async function getCredits(context: Context): Promise<Response> {
   // Not `detail_json`: what a job cost us is ours to know.
   const { results: history } = await env.DB.prepare(
     `SELECT id, delta, kind, job_id, created_at FROM credit_ledger
-     WHERE user_id = ?1 AND kind NOT IN ('hold', 'release') ORDER BY id DESC LIMIT 50`,
+     WHERE user_id = ?1 AND kind NOT IN ('hold', 'release') AND delta <> 0 ORDER BY id DESC LIMIT 50`,
   )
     .bind(user.id)
     .all();

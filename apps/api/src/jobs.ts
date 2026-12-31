@@ -146,37 +146,48 @@ const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
   AND (j.kind = 'ai_edit' OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`;
 
-/** Of what was bought, this share may be lost to jobs that are never charged, on top of `UNPAID_BUDGET_USD`. */
-const UNPAID_BOUGHT_SHARE = 0.1;
+/** Of the last purchase, this share may be lost to jobs that are never charged, on top of `UNPAID_BUDGET_USD`. */
+const UNPAID_PURCHASE_SHARE = 0.1;
 
 /**
- * Whether the account has cost us, in jobs that failed or were cancelled and it did not pay for, all it ever may
- * (SECURITY review round 2, M4). Unlike the daily counts, this does not renew by itself: only credits bought (or given by
- * us) add to it. An account that never bought any has its waiting and running jobs counted too, so that it cannot line
- * them up and cancel them together; a cancelled one the engine has not yet answered for counts as its estimate.
+ * Whether the account has cost us, in jobs that failed or were cancelled and it did not pay for, all it may (SECURITY
+ * review round 2, M4 and L5). Unlike the daily counts, this does not renew by itself: it starts again only with credits
+ * bought (or given by us), or when the founder resets it (adminActions.ts, `unpaid`). What counts is what ended after
+ * that row of the ledger. A purchase that was given back in full starts nothing. An account that never bought any has its
+ * waiting and running jobs counted too, so that it cannot line them up and cancel them together; a cancelled one the
+ * engine has not yet answered for counts as its estimate.
  */
 async function lostTooMuch(env: Env, userId: string): Promise<boolean> {
   const { margin, unpaidBudgetUsd } = limits(env);
   const microPerCredit = Math.round(10_000 / (margin || 1));
   const row = (await env.DB.prepare(
-    `SELECT
+    `WITH grants AS (SELECT id, key, delta, detail_json AS detail FROM credit_ledger
+         WHERE user_id = ?1 AND kind = 'grant' AND json_extract(detail_json, '$.refund') IS NULL),
+       total AS (SELECT COALESCE(SUM(delta), 0) AS credits FROM grants),
+       -- The last purchase that still stands: a payment (all its rows) or what the founder added by hand.
+       purchase AS (SELECT MIN(id) AS id, SUM(delta) AS credits FROM grants WHERE (SELECT credits FROM total) > 0
+         GROUP BY COALESCE(json_extract(detail, '$.payment'), key) HAVING SUM(delta) > 0 ORDER BY 1 DESC LIMIT 1),
+       since AS (SELECT MAX(COALESCE((SELECT id FROM purchase), 0),
+         COALESCE((SELECT MAX(id) FROM grants WHERE json_extract(detail, '$.unpaidReset') IS NOT NULL), 0)) AS id)
+     SELECT
        (SELECT COALESCE(SUM(MAX(0,
            MAX(MIN(COALESCE((SELECT SUM(cost_microusd) FROM job_events WHERE job_id = j.id), 0), ${MAX_JOB_MICRO_USD}),
                CASE WHEN j.stopping_until > ?3 THEN j.estimate_credits * ?2 ELSE 0 END)
            - (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = j.id AND kind = 'charge') * ?2)), 0)
          FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled')
-           AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})) AS lost,
+           AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
+           -- It ended, and gave back its hold, after that row.
+           AND COALESCE((SELECT MAX(id) FROM credit_ledger WHERE job_id = j.id AND kind IN ('release', 'charge')), 0) > (SELECT id FROM since)) AS lost,
        (SELECT COALESCE(SUM(estimate_credits), 0) * ?2 FROM jobs WHERE user_id = ?1 AND status IN ${ACTIVE}) AS waiting,
-       (SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'grant' AND json_extract(detail_json, '$.refund') IS NULL) AS bought`,
+       (SELECT credits FROM total) AS bought,
+       COALESCE((SELECT credits FROM purchase), 0) AS last`,
   )
     .bind(userId, microPerCredit, now())
-    .first<{ lost: number; waiting: number; bought: number }>())!;
-  const bought = Math.max(0, row.bought);
+    .first<{ lost: number; waiting: number; bought: number; last: number }>())!;
   // A credit is a cent: 10,000 millionths of a dollar.
-  const budget = unpaidBudgetUsd * 1_000_000 + bought * 10_000 * UNPAID_BOUGHT_SHARE;
-  return row.lost > 0 && row.lost + (bought ? 0 : row.waiting) >= budget;
+  const budget = unpaidBudgetUsd * 1_000_000 + Math.max(0, Math.min(row.last, row.bought)) * 10_000 * UNPAID_PURCHASE_SHARE;
+  return row.lost > 0 && row.lost + (row.bought > 0 ? 0 : row.waiting) >= budget;
 }
-
 /** The credits this person has used or set aside in the day since `since` (SQL). `?1` is the user. */
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;

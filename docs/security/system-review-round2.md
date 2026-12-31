@@ -120,14 +120,15 @@ All four medium and four low are fixed; the findings above are as they were foun
 - **M2:** alerts for signed messages that fail, repeated refused signatures, and checkouts with no webhook at all.
 - **M3:** the settings check wants the proxy secret and flag together; `start_job` carries `proxy: {on, usdPerGb}`; an
   engine told `off` uses and bills none. An engine deployed before this change ignores the field.
-- **M4:** uncharged cost of failed and cancelled jobs is counted for good (our own faults aside).
+- **M4:** uncharged cost of failed and cancelled jobs is counted without renewal (our own faults aside); since L5, from
+  the last purchase or reset.
 - **Lows:** the check refuses a flag the engine cannot serve; legal pages say what the AI gets, and the instruction is
   removed with the old files; no credits, no link look or upload, and a storage alert; a refund cancels what waits, is
   told of each time, and the incident plan has the `DODO_API_KEY` row.
 
 What an attacker can make us pay now (from the code's limits, not measured):
 
-| Who | Cancelled work, in all (not per day) | Each day besides |
+| Who | Cancelled work, in all between purchases (not per day) | Each day besides |
 |---|---|---|
 | Free account | about $1, plus what the job that reaches it overruns its estimate | $0 |
 | Account that bought the $5 pack | $1.50, plus the jobs already started or in line when it is reached (at most 7, within the $10 daily cap) | $0 |
@@ -175,3 +176,8 @@ Test: `apps/api/test/review/system3.test.ts`, "L5" (fails today).
 
 Checks run: API 317 pass and the L5 test fails; web 743 pass; deploy 14 pass; security suite against `wrangler dev` all
 pass; secret scan clean.
+
+**L5 fixed:** the count starts at the last purchase that still stands (one given back starts nothing), so buying always
+lets the person go on; the allowance is $1 plus a tenth of that purchase, so each $5 pack buys at most $1.50 of unpaid
+work. `admin.mjs <env> unpaid reset <email> --reason "..."` starts it again (a ledger row of 0 credits). Where the tables
+above say "bought the $5 pack ... $1.50", read "for each purchase of it".

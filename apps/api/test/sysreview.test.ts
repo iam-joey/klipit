@@ -75,6 +75,43 @@ describe("M4: what is cancelled is counted for good", () => {
   });
 });
 
+describe("L5: the limit can be left", () => {
+  const secret = "test-admin-secret-0123456789abcdef";
+  const admin = (body: object) => call("POST", "/internal/admin/unpaid", body, { headers: { authorization: `Bearer ${secret}` }, env: { ADMIN_SECRET: secret } });
+
+  it("by the founder's reset, once for a reference", async () => {
+    const who = await account();
+    await cancelled(who, 0.6);
+    await cancelled(who, 0.5);
+    await aWeekLater();
+    expect((await make(who)).status).toBe(402);
+    const body = { user: who.id, reason: "one late cancel", ref: `reset-${who.id}` };
+    expect((await read(await admin(body))).already).toBe(false);
+    expect((await read(await admin(body))).already).toBe(true);
+    expect((await make(who)).status).toBe(200);
+    // The history a person sees holds no row for it.
+    const { history } = await read(await call("GET", "/api/credits", undefined, { cookie: who.cookie }));
+    expect(history.every((row: { delta: number }) => row.delta !== 0)).toBe(true);
+  });
+
+  it("but not by a purchase that was then given back", async () => {
+    const who = await account();
+    await grant(who.id, 500);
+    await cancelled(who, 2);
+    await grant(who.id, 500);
+    // As a refund through Dodo writes it: a negative row of the same purchase.
+    await env.DB.prepare(
+      `INSERT INTO credit_ledger (user_id, delta, kind, key, detail_json, created_at)
+       SELECT user_id, -delta, 'grant', key || ':back', json_object('payment', key), created_at FROM credit_ledger WHERE user_id = ?1 AND kind = 'grant' ORDER BY id DESC LIMIT 1`,
+    )
+      .bind(who.id)
+      .run();
+    await env.DB.prepare("UPDATE jobs SET finished_at = finished_at - 604800, admitted_at = admitted_at - 604800").run();
+    await env.DB.prepare("UPDATE job_events SET created_at = created_at - 604800").run();
+    expect((await make(who)).status).toBe(402);
+  });
+});
+
 describe("the lows", () => {
   it("L3: an account with nothing to spend gets no look at a link and no upload", async () => {
     const who = await account();
