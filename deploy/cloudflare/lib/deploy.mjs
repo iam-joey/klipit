@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { API_SECRETS, arguments_, check, load, names, renderAll, ROOT, save } from './config.mjs';
+import { API_SECRETS, arguments_, check, isMain, load, names, renderAll, ROOT, save } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
 /** Secret values go to programs in a file only this user can read, gone right after. */
@@ -192,4 +192,4 @@ export async function deploy(argv, log = console.log) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main(() => deploy(process.argv.slice(2)));
+if (isMain(import.meta.url)) await main(() => deploy(process.argv.slice(2)));

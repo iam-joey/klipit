@@ -1,13 +1,16 @@
 // The settings of one environment: env/<environment>.env, what is missing from it, the names of its resources and the
 // files rendered from the templates. Values in the process environment win over the file.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const ROOT = resolve(HERE, '../..');
 export const ENVIRONMENTS = ['staging', 'production'];
+
+/** Whether this module is the program that was started, also when its path goes through a link. */
+export const isMain = (url) => Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(url);
 
 export function names(environment, values = {}) {
   const end = environment === 'production' ? '' : `-${environment}`;

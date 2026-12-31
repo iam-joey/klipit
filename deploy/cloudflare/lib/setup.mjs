@@ -1,7 +1,7 @@
 // setup.sh: the database, the buckets with their rules, the queue, the website's project with its domain and DNS record, and
 // the secrets. Safe to run again: what is there is left as it is. A dry run unless --apply.
 import { join } from 'node:path';
-import { API_SECRETS, arguments_, check, GENERATED, load, names, newSecret, renderAll, save } from './config.mjs';
+import { API_SECRETS, arguments_, check, GENERATED, isMain, load, names, newSecret, renderAll, save } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
 export async function setup(argv, log = console.log) {
@@ -89,4 +89,4 @@ export async function setup(argv, log = console.log) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main(() => setup(process.argv.slice(2)));
+if (isMain(import.meta.url)) await main(() => setup(process.argv.slice(2)));

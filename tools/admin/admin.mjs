@@ -4,7 +4,7 @@
 //   node tools/admin/admin.mjs production <command> ...     address and secret from deploy/cloudflare/env/production.env
 //   CLIPKIT_ADMIN_URL=... CLIPKIT_ADMIN_SECRET=... node tools/admin/admin.mjs - <command> ...
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -136,7 +136,8 @@ export async function run(argv, { processEnv = process.env, log = console.log, f
   if (body?.ref) log(`reference: ${body.ref}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// The entry point, also when its path goes through a link.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   run(process.argv.slice(2)).catch((error) => {
     console.error(error instanceof Usage ? error.message : `Failed: ${error.message}`);
     process.exitCode = 1;
