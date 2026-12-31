@@ -72,3 +72,37 @@ Tests, each failing until fixed: `crates/engine/tests/security_retention.rs`
 - **Names and values** match the providers' pages: `provider.zdr`, `provider.data_collection: "deny"`, `mip_opt_out=true`,
   and no Groq request field.
 - **No secrets** in the diff; the new tests use stand-in servers (see L3).
+
+## Re-check, 2027-01-01 (head 7c51159)
+
+**Merge gate: not passed until R1 is fixed** (one line). M1, L1 and L3 are fixed. L2 by documentation is accepted.
+1 new medium (R1), which breaks a setup path and leaks nothing.
+
+Run here: engine unit tests 1515 pass, 6 ignored, 1 fails only because `packages/captions` is not installed in this
+worktree; `security_retention` (M1, L1 as first written) and `security_lane1` pass; deploy and review tests 10 pass;
+`sh -n` on both changed scripts. No paid service was called.
+
+- **M1, fixed.** Gemini is offered only with `CLIPKIT_OPENROUTER_ALLOW_RETAINING` saying yes; a saved choice of it falls
+  back to Sonnet. Every non-Claude model is sent `ignore`, on all three request paths, so a model named by hand or by an
+  environment variable is refused, not served with retention. In OpenRouter's public list today the Safety Retention
+  endpoints are exactly `openai`, `google-vertex` and `azure` (all covered) and no Claude model has one; a base slug in
+  `ignore` covers its regions. The list is fixed in the code, so "ZDR only" in the account still matters: it is a go-live step.
+- **L1, fixed.** In the go-live steps and printed by `go-live.sh`.
+- **L2, accepted as documentation.** No person using the product can cause it. The Cloudflare/Modal deploy writes its
+  secrets with `--force` from a fixed list with no Anthropic or Gemini key. Refusing to start in cloud mode is not needed
+  for this merge, and as a rule in the engine it would leave `docker/cloud-compose.yaml` (which passes only an Anthropic key)
+  with no model. If a guard in code is wanted, the small one is in the engine lane: add the Anthropic and Gemini key names
+  to what `deploy/modal/runner.py` `step_env` never passes (its `*_API_KEY` rule would pass a key added by hand).
+- **L3, fixed.** Own home, Keychain service and fake key.
+- **Docker's default model** (`anthropic/claude-sonnet-5.5`): fine, it has two endpoints with no retention and a known price.
+
+### R1 (medium). Setup's OpenRouter preset can no longer be answered
+- Where: `crates/engine/src/setup.rs:374` (`model: "openai/gpt-4o"`); `apps/web/src/screens/setup/ThinkingCard.tsx:238`
+  adds a preset with no model.
+- What happens: the entry goes to `providers.json`, replaces the built-in OpenRouter, and every request carries
+  `ignore: [..., "openai", "azure"]`. Both of `gpt-4o`'s endpoints are those, so every pick fails. Before 7c51159 Azure's
+  answered. The same holds, with no test, for a `providers.json` already written with this model (by Setup, or by Docker's
+  old default in `/data`, which is not rewritten) and for `CLIPKIT_OPENROUTER_MODEL=openai/...`.
+- Fix: make the preset `anthropic/claude-sonnet-5.5`, as Docker's now is (and `apps/web/src/bridge/mock.ts:202` to match).
+  Say in `retention.md` that an older entry with an OpenAI or Google model has to be changed.
+- Test, failing until fixed: `the_openrouter_preset_names_a_model_that_can_answer_with_the_default_switches`.

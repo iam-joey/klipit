@@ -20,3 +20,11 @@ fn a_model_that_is_only_served_with_retention_is_not_offered_unless_go_live_says
 fn go_live_says_to_turn_on_zero_data_retention_at_groq() {
     assert!(GO_LIVE.contains("Zero Data Retention") && GO_LIVE.contains("Data Controls"), "no go-live step turns on Groq's Zero Data Retention");
 }
+
+/// R1. The OpenRouter preset of Setup takes no model name from the screen. Every endpoint of an OpenAI or Google model is
+/// one the engine now leaves out (or Azure's, left out with them), so such a preset could never be answered.
+#[test]
+fn the_openrouter_preset_names_a_model_that_can_answer_with_the_default_switches() {
+    let preset = clipkit_engine::setup::API_PRESETS.iter().find(|preset| preset.id == model::openrouter::ID).unwrap();
+    assert!(!["openai/", "google/"].iter().any(|maker| preset.model.starts_with(maker)), "the OpenRouter preset is {}, which no endpoint may serve", preset.model);
+}
