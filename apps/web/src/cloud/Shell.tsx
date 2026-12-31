@@ -3,6 +3,7 @@ import { creditsText } from "../lib/credits";
 import { APP_NAME } from "../lib/steps";
 import { Brand } from "./Brand";
 import { useCreditBalance } from "./credits";
+import { LegalLinks } from "./LegalLinks";
 import { paths } from "./paths";
 import { useUser } from "./session";
 
@@ -37,6 +38,7 @@ export function Shell() {
       </nav>
       <main className="main">
         <Outlet />
+        <LegalLinks />
       </main>
     </div>
   );

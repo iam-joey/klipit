@@ -251,6 +251,11 @@ export function createMockCloud(options: MockOptions = {}) {
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
     if (route === "GET /api/me") return ok(who(user));
+    if (route === "POST /api/me/export") {
+      const mine = [...jobs.values()].filter((j) => j.userId === user.id).map((j) => ({ id: j.id, status: view(j).status, title: j.title }));
+      const files = [...uploads.values()].filter((u) => u.userId === user.id && u.completed).map((u) => ({ path: u.key, bytes: u.size }));
+      return ok({ account: { id: user.id, email: user.email }, jobs: mine, files });
+    }
     if (route === "DELETE /api/me") {
       if (data.password !== (user.password as never)) return fail(403, "bad_input", "That password is not right.", "Type it again.");
       users.delete(user.email);

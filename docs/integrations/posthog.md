@@ -36,7 +36,10 @@ No per-seat price. Free plan keeps data 1 year. Five events per video is far ins
 | `person_profiles` | `identified_only` | |
 | `before_send` | strips query and fragment from every URL property | tokens never leave the page |
 
-`identify` is called with our user id only, never the email address. `reset` is called on sign out and account deletion.
+`identify` is not called. `reset` is called on sign out and account deletion.
+
+PostHog is not loaded until the person allows it (the question at the foot of the page, `AnalyticsBanner.tsx`; the answer is
+kept in `localStorage`, can be changed on `/privacy`, and Global Privacy Control or Do Not Track counts as no).
 If the founder later wants no storage at all: `cookieless_mode: "always"` (has to be enabled in the project's settings first). IP discarding is a project setting.
 
 ## Events

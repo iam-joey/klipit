@@ -9,4 +9,6 @@ export const paths = {
   verify: "/verify",
   forgot: "/forgot",
   reset: "/reset",
+  privacy: "/privacy",
+  terms: "/terms",
 } as const;

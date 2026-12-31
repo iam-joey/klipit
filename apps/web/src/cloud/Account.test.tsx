@@ -135,6 +135,26 @@ describe("accounts on the Cloud website", () => {
     await expect(services.api.me()).resolves.toBeNull();
   });
 
+  it("downloads the account's data as a file", async () => {
+    const saved: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => (saved.push(blob), "blob:data"));
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe("clipkit-data.json");
+    });
+    await renderCloud("/account", { signedIn: true });
+    await heading("Account");
+    await userEvent.click(screen.getByRole("button", { name: "Download my data" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    const text = await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.readAsText(saved[0]);
+    });
+    expect(JSON.parse(text)).toMatchObject({ account: { email: MOCK_USER.email } });
+    click.mockRestore();
+  });
+
   it("goes back to sign in when the session ends", async () => {
     const { mock, services } = await renderCloud("/account", { signedIn: true });
     await heading("Account");

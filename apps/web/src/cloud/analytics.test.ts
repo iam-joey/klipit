@@ -1,8 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanAddress } from "./scrub";
 
 const posthog = vi.hoisted(() => ({ init: vi.fn(), capture: vi.fn(), reset: vi.fn() }));
 vi.mock("posthog-js", () => ({ default: posthog }));
+
+const settled = () => new Promise((done) => setTimeout(done, 10));
+const KEY = { VITE_POSTHOG_KEY: "phc_test", VITE_POSTHOG_HOST: "https://eu.i.posthog.com" };
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  try {
+    localStorage.clear();
+  } catch {
+    /* Node's own localStorage may stand in for jsdom's */
+  }
+});
 
 describe("analytics", () => {
   it("does nothing without a key", async () => {
@@ -14,9 +28,41 @@ describe("analytics", () => {
     expect(posthog.capture).not.toHaveBeenCalled();
   });
 
+  it("loads and sends nothing until the person says yes, and stops when they say no", async () => {
+    const { startAnalytics, chooseAnalytics, analyticsChoice, track, trackOnce } = await import("./analytics");
+    startAnalytics(KEY);
+    expect(analyticsChoice()).toBeNull();
+    track("signed_up");
+    trackOnce("job0", "first_clip_seen");
+    await settled();
+    expect(posthog.init).not.toHaveBeenCalled();
+    expect(posthog.capture).not.toHaveBeenCalled();
+
+    chooseAnalytics("yes");
+    track("verified");
+    await vi.waitFor(() => expect(posthog.capture).toHaveBeenCalledTimes(1));
+    chooseAnalytics("no");
+    track("signed_up");
+    await vi.waitFor(() => expect(posthog.reset).toHaveBeenCalled());
+    await settled();
+    expect(posthog.capture).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes Global Privacy Control as no", async () => {
+    vi.stubGlobal("navigator", { globalPrivacyControl: true });
+    const { startAnalytics, chooseAnalytics, analyticsChoice, track } = await import("./analytics");
+    chooseAnalytics("yes");
+    startAnalytics(KEY);
+    expect(analyticsChoice()).toBe("no");
+    track("signed_up");
+    await settled();
+    expect(posthog.init).not.toHaveBeenCalled();
+  });
+
   it("sends named events only, with cleaned addresses", async () => {
-    const { startAnalytics, track, trackOnce } = await import("./analytics");
-    startAnalytics({ VITE_POSTHOG_KEY: "phc_test", VITE_POSTHOG_HOST: "https://eu.i.posthog.com" });
+    const { startAnalytics, chooseAnalytics, track, trackOnce } = await import("./analytics");
+    startAnalytics(KEY);
+    chooseAnalytics("yes");
     track("job_started", { source: "youtube" });
     trackOnce("job1", "first_clip_seen");
     trackOnce("job1", "first_clip_seen");

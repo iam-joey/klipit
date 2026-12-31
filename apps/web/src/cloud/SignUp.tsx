@@ -51,6 +51,18 @@ export function SignUp() {
         <Button variant="primary" large type="submit" busy={form.busy}>
           Create account
         </Button>
+        {/* A new tab: what has been typed stays. */}
+        <p className="muted small">
+          By signing up you agree to the{" "}
+          <Link to={paths.terms} target="_blank" rel="noopener">
+            Terms of Service
+          </Link>{" "}
+          and confirm that you have read the{" "}
+          <Link to={paths.privacy} target="_blank" rel="noopener">
+            Privacy Policy
+          </Link>
+          .
+        </p>
       </form>
     </AuthCard>
   );
