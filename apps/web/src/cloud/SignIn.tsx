@@ -58,11 +58,11 @@ export function SignIn() {
         {/* The API answers an unconfirmed address like a wrong password, so both are told what to do about it. */}
         {form.problem?.code === "not_signed_in" ? (
           <p className="small">
-            Confirm your email first. No message, or its link has run out?{" "}
+            New here and haven't confirmed your email yet? Or forgot your password?{" "}
             <Link to={paths.forgot} state={{ email: email.trim() }}>
               Get a new link
             </Link>
-            : choosing a password with it confirms your address too.
+            : setting a password with it also confirms your email.
           </p>
         ) : null}
         <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" autoCapitalize="none" spellCheck={false} autoFocus />
