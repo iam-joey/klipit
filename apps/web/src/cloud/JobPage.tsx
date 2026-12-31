@@ -1,0 +1,138 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import type { Job } from "../bridge/cloudApi";
+import { ordinal } from "../lib/format";
+import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tick, type TickState } from "../ui";
+import { Dialog } from "../ui/Dialog";
+import { ClipCard } from "./ClipCard";
+import { creditsChanged } from "./credits";
+import { FormError, useSubmit } from "./form";
+import { paths } from "./paths";
+import { useServices } from "./services";
+import { active, useJob } from "./useJob";
+import { timeLeft } from "./words";
+
+const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", render: "Make the clips", finish: "Finish up" };
+const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
+
+function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
+  const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
+  const queued = job.status === "queued";
+  return (
+    <Card>
+      <div className="stack">
+        <div className="row spread">
+          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : "Making your clips"}</h2>
+          <span className="muted">{timeLeft(job.etaSeconds)}</span>
+        </div>
+        <ProgressBar value={job.steps.length ? (share / job.steps.length) * 100 : 0} tone={queued ? "paused" : "accent"} label="Progress" />
+        <ol className="steps" aria-label="Steps">
+          {job.steps.map((step) => (
+            <li key={step.name} data-state={step.state}>
+              <Tick state={TICKS[step.state]} />
+              <span className={step.state === "waiting" ? "muted" : undefined}>{STEPS[step.name] ?? step.name}</span>
+            </li>
+          ))}
+        </ol>
+        {reconnecting ? (
+          <p className="notice" role="status">
+            Reconnecting… The work goes on meanwhile.
+          </p>
+        ) : null}
+        <div className="row spread">
+          <span className="muted small">You can close this page. It will be here when you come back.</span>
+          <Button onClick={onCancel}>Cancel</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function JobView({ jobId }: { jobId: string }) {
+  const { api } = useServices();
+  const { job, problem, reconnecting, refresh } = useJob(jobId);
+  const [asking, setAsking] = useState(false);
+  const cancel = useSubmit(async () => {
+    await api.cancelJob(jobId);
+    setAsking(false);
+    creditsChanged();
+    refresh();
+  });
+
+  if (!job) {
+    return (
+      <div className="page wide">
+        <PageHeader title="Your video" />
+        {problem ? (
+          <>
+            <FormError problem={problem} />
+            <Link to={paths.home}>Go to Home</Link>
+          </>
+        ) : (
+          <>
+            <Spinner />
+            {reconnecting ? <p role="status">Reconnecting…</p> : null}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const running = active(job.status);
+  return (
+    <div className="page wide">
+      <PageHeader title={job.title ?? "Your video"} />
+      {problem ? <ErrorNotice problem={problem} /> : null}
+      {running ? <Progress job={job} reconnecting={reconnecting} onCancel={() => setAsking(true)} /> : null}
+      {job.status === "failed" ? (
+        <>
+          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? "This video could not be made into clips.", fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
+          <Link to={paths.home}>Try another video</Link>
+        </>
+      ) : null}
+      {job.status === "canceled" ? (
+        <>
+          <div className="notice" role="status">
+            You canceled this video.
+          </div>
+          <Link to={paths.home}>Make another</Link>
+        </>
+      ) : null}
+      {job.clips.length > 0 ? (
+        <section className="stack">
+          <h2>
+            {job.clips.length} {job.clips.length === 1 ? "clip" : "clips"}
+            {running ? " so far" : ""}
+          </h2>
+          <ul className="clip-grid">
+            {job.clips.map((clip) => (
+              <ClipCard key={clip.n} clip={clip} onStale={refresh} />
+            ))}
+          </ul>
+        </section>
+      ) : job.status === "done" ? (
+        <p>
+          No clips were found in this video. <Link to={paths.home}>Try another one</Link>.
+        </p>
+      ) : null}
+      {asking && running ? (
+        <Dialog title="Stop making clips?" onClose={() => setAsking(false)}>
+          <p>The work on this video stops.</p>
+          <FormError problem={cancel.problem} />
+          <div className="dialog-actions">
+            <Button onClick={() => setAsking(false)}>Keep going</Button>
+            <Button variant="danger" busy={cancel.busy} onClick={() => void cancel.submit()}>
+              Stop
+            </Button>
+          </div>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+export function JobPage() {
+  const { id = "" } = useParams();
+  // Another job is another page, with nothing kept from this one.
+  return <JobView key={id} jobId={id} />;
+}

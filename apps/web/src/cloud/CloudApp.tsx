@@ -5,12 +5,15 @@ import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { Account } from "./Account";
 import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
+import { Home } from "./Home";
+import { JobPage } from "./JobPage";
 import { paths } from "./paths";
 import { Reset } from "./Reset";
 import { useSession } from "./session";
 import { Shell } from "./Shell";
 import { SignIn } from "./SignIn";
 import { SignUp } from "./SignUp";
+import { UploadProvider } from "./uploads";
 import { Verify } from "./Verify";
 
 const Waiting = () => (
@@ -51,9 +54,9 @@ function SignedInOnly() {
   if (state.kind === "out") return <Navigate to={paths.signin} replace state={state.returnTo ? { from: `${location.pathname}${location.search}` } : null} />;
   // Keyed by the account, so one person's screens are never kept for the next.
   return (
-    <div key={state.user.id} style={{ display: "contents" }}>
+    <UploadProvider key={state.user.id}>
       <Outlet />
-    </div>
+    </UploadProvider>
   );
 }
 
@@ -70,7 +73,8 @@ export function CloudApp() {
       </Route>
       <Route element={<SignedInOnly />}>
         <Route element={<Shell />}>
-          <Route index element={<PageHeader title="Home" />} />
+          <Route index element={<Home />} />
+          <Route path="jobs/:id" element={<JobPage />} />
           <Route path="account" element={<Account />} />
           <Route
             path="*"

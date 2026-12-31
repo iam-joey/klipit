@@ -73,3 +73,57 @@ body {
     padding: 20px 16px 32px;
   }
 }
+
+/* ---- A new video ---- */
+
+.price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.upload-name,
+.job-title {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Clips ---- */
+
+.clip-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.clip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.clip-card video {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-s);
+  background: #000;
+}
+
+@media (max-width: 640px) {
+  .cloud-app .drop {
+    flex-direction: column;
+  }
+}
