@@ -26,7 +26,7 @@ use crate::intake::{Kind as SourceKind, Manifest};
 use crate::music::{self, Bed};
 use crate::paths;
 use crate::problem::{Code, Problem};
-use crate::process::run;
+use crate::process::{fit_graph, run};
 
 /// The loudness every clip ends at.
 pub const TARGET_LUFS: f64 = -14.0;
@@ -111,10 +111,11 @@ fn ffmpeg(args: &[&str]) -> Result<String> {
 
 /// Runs ffmpeg with `level` of log, which is what it reports its measurements at ("info").
 fn ffmpeg_saying(level: &str, args: &[&str]) -> Result<String> {
+    let graph = fit_graph(&guard_inputs(args))?;
     let mut command = Command::new(tool("ffmpeg")?);
     command
         .args(["-v", level, "-nostats", "-nostdin", "-y"])
-        .args(guard_inputs(args));
+        .args(&graph.args);
     let output = run(&mut command, None, LIMIT)?;
     if !output.success {
         return Err(

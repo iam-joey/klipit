@@ -10,7 +10,7 @@ use super::plan::{Encoders, Plan};
 use super::Cancel;
 use crate::intake::media::tool;
 use crate::problem::{Code, Problem};
-use crate::process::{run, run_cancellable};
+use crate::process::{fit_graph, run, run_cancellable};
 
 /// Rendering a minute of video takes well under a minute; this is only for an ffmpeg that hangs.
 const LIMIT: Duration = Duration::from_secs(3600);
@@ -48,8 +48,10 @@ fn with_threads(args: &[String], threads: Option<u32>) -> Vec<String> {
 
 /// Runs the job. `on_frame` hears how many frames have been written, as ffmpeg reports them.
 pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> Result<()> {
+    // (A clip of very many cuts has a graph too long for a command line.)
+    let graph = fit_graph(&with_threads(&plan.args, threads()))?;
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(with_threads(&plan.args, threads()));
+    command.args(&graph.args);
     let out = run_cancellable(&mut command, LIMIT, cancel.flag(), |line| {
         if let Some(frames) = line
             .strip_prefix("frame=")
