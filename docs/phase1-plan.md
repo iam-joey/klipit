@@ -64,16 +64,22 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
 
 ## API ↔ engine
 
-- Before a link is priced, the Worker asks Modal `probe`: `POST <MODAL_PROBE_URL>` `{ source: { type: "youtube", url } }`
-  with `Authorization: Bearer <MODAL_START_TOKEN>`. `url` is always `https://www.youtube.com/watch?v=<id>`.
-  - `200` `{ durationSeconds, title, width, height }`. `durationSeconds` is above 0; the rest may be left out.
-  - `422` `{ code }` when the video cannot be had: `blocked`, `private`, `subscribers_only`, `age_restricted`,
-    `geo_blocked`, `live_stream` (never a length of 0), `not_found`, `not_a_video`.
+- How long a video is comes from Modal `probe`, never from the browser: `POST <MODAL_PROBE_URL>` `{ source }` with
+  `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is one of
+  - `{ type: "youtube", url }`: asked before a link is priced. `url` is always `https://www.youtube.com/watch?v=<id>`.
+  - `{ type: "upload", key }`: asked when an upload is completed. `key` is `u/<userId>/uploads/<uploadId>/<name>`; the
+    engine refuses any other shape, and reads the file as it does in `fetch` (security E1, U4).
+  - `200` `{ durationSeconds, title, width, height }`. `durationSeconds` is above 0; the rest may be left out (the title
+    of an upload is not used).
+  - `422` `{ code }` when the video cannot be had. Link: `blocked`, `private`, `subscribers_only`, `age_restricted`,
+    `geo_blocked`, `live_stream` (never a length of 0), `not_found`, `not_a_video`. Upload: `bad_file`, `not_a_video`,
+    for which the Worker throws the file away, so send them only when the file itself cannot be used.
   - Anything else, or no answer in 25 s, is `service_down` to the person: nothing is held and no job is made.
-  - It reads what is known of the video and downloads nothing. The rules for `yt-dlp` (no cookies, the URL after `--`)
-    and for the token are those of `fetch` and `start_job`. `fetch` still enforces `maxSeconds`.
-  - The Worker keeps each answer for an hour by video id (D1), and one person gets 30 new ones an hour, 100 a day.
-    Uploads are not probed. While `ADMISSION_PAUSED` is `1` the engine is not asked (503 `busy`; a kept answer still counts).
+  - It reads what is known of the video and downloads nothing of a link. The rules for `yt-dlp` (no cookies, the URL
+    after `--`) and for the token are those of `fetch` and `start_job`. `fetch` still enforces `maxSeconds`.
+  - The Worker keeps the answer for a link for an hour by video id, and for an upload with the upload (D1). An upload the
+    engine could not be asked about is asked again when it is priced. One person gets 30 answers that were not kept an
+    hour, 100 a day. While `ADMISSION_PAUSED` is `1` the engine is not asked (503 `busy`; a kept answer still counts).
 - Worker admits a job (fair share: max running jobs per user; global cap) and calls Modal `start_job`
   `{ jobId, userId, source, options, videoId?, maxSeconds, r2Prefix, callbackUrl }` with
   `Authorization: Bearer <MODAL_START_TOKEN>`. `source` is `{ type: "youtube", url }` or `{ type: "upload", key }`.
@@ -84,9 +90,8 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   `ts` is unix seconds, at most 5 minutes off; `clip_ready` has `clip: { n, title, seconds }` and its files are already at
   `<r2Prefix>clips/<n>.mp4` and `<n>.jpg`. Events are idempotent by `(jobId, seq)`. An answer of `{"cancel":true}` or a 404
   means stop; there is no cancel call.
-- Credits: when the job is created, hold the most it may cost (the estimate, from the probed length of a link; for an
-  upload of unknown length up to the longest video's price, as far as the free balance goes), and tell the engine the longest video that hold pays for
-  (`maxSeconds`). Each clip is charged when it becomes ready and downloadable: the real cost so far × margin (3) not yet
+- Credits: when the job is created, hold the estimate (from the probed length), and tell the engine the longest video that
+  hold pays for (`maxSeconds`). Each clip is charged when it becomes ready and downloadable: the real cost so far × margin (3) not yet
   charged, out of the hold. On `done` charge what is left of the real cost and release the rest; on `failed` or cancel
   release only what no delivered clip was charged (no clip delivered: everything). Ledger can never go negative or charge
   twice (unique key per job and clip). `usage` comes on each step and clip, so that what was spent is known even if the
@@ -109,17 +114,17 @@ Accounts:
 Uploads:
 - `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` (R2 multipart, presigned, links last 1 hour)
 - `GET /api/uploads/:id` → the same shape with fresh links, to resume an unfinished upload
-- `POST /api/uploads/:id/complete {parts:[{n,etag}]}` → `{uploadId,key,size}` · `DELETE /api/uploads/:id`
+- `POST /api/uploads/:id/complete {parts:[{n,etag}]}` → `{uploadId,key,size}` · `DELETE /api/uploads/:id`. Completing also
+  probes the file, so it can take 25 s; 400 `bad_file` or `not_a_video` when the engine cannot read it.
 
 Jobs and credits:
-- `source` is `{type:"youtube",url}` or `{type:"upload",key,durationSeconds?}`; `options` is
+- `source` is `{type:"youtube",url}` or `{type:"upload",key}`; `options` is
   `{contentType:"auto"|"podcast"|"gaming", language:"auto"|code, maxClips: 1..60}`. A link is one video, as `watch?v=`,
   `youtu.be/` or `shorts/`; anything else is refused.
-- `durationSeconds` counts for uploads only (the browser reads it from the file); a link's length is probed. An upload
-  without it is priced from its size.
-- `POST /api/jobs/estimate` → `{credits, etaSeconds, approximate}`; `approximate` is true when the length is a guess.
+- The length is always the engine's (`probe`); a `durationSeconds` sent by a client is ignored.
+- `POST /api/jobs/estimate` → `{credits, etaSeconds}`.
 - `POST /api/jobs` → `{jobId}`. Too few credits: 402 `out_of_credits` with `needed` and `balance`, before any work starts.
-- Both can answer for a link: 422 with why the video cannot be had, 503 `service_down`, 429 `busy`.
+- Both can answer: 422 with why the video cannot be had, 503 `service_down` or `busy`, 429 `busy`.
 - `GET /api/jobs` → `{jobs:[{jobId,status,title,createdAt,queuePosition,etaSeconds}]}` (newest 50) ·
   `GET /api/jobs/:id` → the same fields and `{steps:[{name,state}], clips:[{n,title,seconds,previewUrl,downloadUrl,thumbnailUrl}], error}`.
   `status` is `queued`, `running`, `done`, `failed` or `cancelled`.

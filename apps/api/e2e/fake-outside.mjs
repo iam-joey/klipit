@@ -15,7 +15,7 @@ export const DEV = {
 };
 
 export const USAGE_USD = 0.05;
-/** What the fake `probe` says of every link. */
+/** What the fake `probe` says of every video. */
 export const VIDEO = { durationSeconds: 600, title: "A video from the fake engine", width: 1920, height: 1080 };
 const used = (costUsd) => [{ kind: "llm", provider: "fake", units: 1, costUsd }];
 

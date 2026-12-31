@@ -24,15 +24,6 @@ async function create(who: Account, over: Partial<Env> = {}): Promise<string> {
   return (await read(response)).jobId;
 }
 
-/** A finished upload of 450 MB, as the upload routes would leave it. */
-async function uploaded(who: Account) {
-  const key = `u/${who.id}/uploads/${crypto.randomUUID()}/a.mp4`;
-  await env.DB.prepare("INSERT INTO uploads VALUES (?1, ?2, ?1, 'r', 'a.mp4', 450000000, 'video/mp4', 450000000, 'complete', unixepoch())")
-    .bind(key, who.id)
-    .run();
-  return { type: "upload", key };
-}
-
 const job = async (who: Account, id: string) => read(await call("GET", `/api/jobs/${id}`, undefined, { cookie: who.cookie }));
 const credits = async (who: Account) => read(await call("GET", "/api/credits", undefined, { cookie: who.cookie }));
 
@@ -69,7 +60,7 @@ describe("jobs", () => {
   it("estimates, holds the estimate, and starts the engine with the token", async () => {
     const who = await account();
     const estimate = await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }));
-    expect(estimate).toMatchObject({ credits: HELD, etaSeconds: 135, approximate: false });
+    expect(estimate).toEqual({ credits: HELD, etaSeconds: 135 });
 
     const id = await create(who);
     expect(await credits(who)).toMatchObject({ balance: 100, held: HELD });
@@ -90,26 +81,6 @@ describe("jobs", () => {
     const second = await call("POST", "/api/jobs", LINK, { cookie: who.cookie });
     expect(second.status).toBe(402);
     expect(await read(second)).toMatchObject({ code: "out_of_credits", balance: 100 - HELD, needed: HELD });
-  });
-
-  it("holds as much as the balance covers for an upload of unknown length", async () => {
-    // 450 MB: taken to be half an hour.
-    const who = await account();
-    const response = await call("POST", "/api/jobs", { source: await uploaded(who) }, { cookie: who.cookie });
-    expect(response.status).toBe(200);
-    expect(await credits(who)).toMatchObject({ balance: 100, held: 100 });
-    expect(outside.started[0]!.body).toMatchObject({ maxSeconds: 2758 });
-    expect(outside.started[0]!.body).not.toHaveProperty("videoId");
-    expect(outside.probed).toEqual([]);
-    // With plenty, what the longest video costs: (4 h x 0.45 + 0.02) x 3.
-    const rich = await account();
-    await grant(rich.id, 1000);
-    await call("POST", "/api/jobs", { source: await uploaded(rich) }, { cookie: rich.cookie });
-    expect(await credits(rich)).toMatchObject({ held: 546 });
-    // Never past the daily cap.
-    const capped = await account();
-    await call("POST", "/api/jobs", { source: await uploaded(capped) }, { cookie: capped.cookie, env: { DAILY_CREDIT_CAP: "80" } });
-    expect(await credits(capped)).toMatchObject({ held: 80 });
   });
 
   it("charges the real cost times the margin once, and gives back the rest", async () => {
@@ -387,7 +358,7 @@ describe("jobs", () => {
     const source = `u/${who.id}/uploads/x/a.mp4`;
     await env.FILES.put(clip, "clip");
     await env.FILES.put(source, "video");
-    await env.DB.prepare("INSERT INTO uploads VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
+    await env.DB.prepare("INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at) VALUES ('x', ?1, ?2, 'r', 'a.mp4', 5, 'video/mp4', 5, 'complete', unixepoch() - 8 * 86400)")
       .bind(who.id, source)
       .run();
     await maintain(env);
@@ -417,7 +388,7 @@ describe("the length of a link", () => {
   it("is asked of the engine, with the token, and the browser's word is not taken", async () => {
     const who = await account();
     const response = await estimate(who, { ...URL_ONLY, durationSeconds: 5 });
-    expect(await read(response)).toMatchObject({ credits: HELD, approximate: false });
+    expect(await read(response)).toMatchObject({ credits: HELD });
     expect(outside.probed).toEqual([
       { authorization: `Bearer ${env.MODAL_START_TOKEN}`, body: { source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" } } },
     ]);

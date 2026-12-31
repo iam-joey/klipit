@@ -47,18 +47,18 @@ For the website:
   `/verify#token=` and `/reset#token=`. Neither `verify` nor `reset` signs in.
 - `signin` takes `turnstile` too and needs it after 3 failures for an address (`turnstile_failed`). An unconfirmed account
   answers like a wrong password. `signup` answers the same for a taken address.
-- For an upload, send `source.durationSeconds` when the browser can read it. Without it the hold is as much as the longest
-  video costs, as far as the balance goes (the estimate shown stays the estimate).
-- A link is one video: `watch?v=`, `youtu.be/` or `shorts/` (`/live/` and `/embed/` are refused). Its length is asked of
-  the engine, so `estimate` and a new job can answer 422 with why the video cannot be had (`private`, `not_found`, ...),
-  503 `service_down`, or 429 after 30 new links an hour (100 a day). A balance too small is 402 `out_of_credits` with
-  `needed` and `balance`, before anything is started.
+- A link is one video: `watch?v=`, `youtu.be/` or `shorts/` (`/live/` and `/embed/` are refused).
+- How long a video is, a link or an upload, is asked of the engine; what a client says is ignored. So `estimate` and a new
+  job can answer 422 with why the video cannot be had (`private`, `not_found`, ...), 503 `service_down`, or 429 after 30
+  new videos an hour (100 a day). A balance too small is 402 `out_of_credits` with `needed` and `balance`, before anything
+  is started. Completing an upload asks too, and answers 400 `bad_file` for a file the engine cannot read.
 - Upload links last one hour. A clip also has `thumbnailUrl`.
 
 For the engine:
 
-- `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in, `{durationSeconds, title, width, height}` out, or 422
-  `{code}`. `docs/phase1-plan.md`, "API and engine". Answers are kept for an hour for each video (table `probes`).
+- `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in (`youtube` with `url`, or `upload` with `key`),
+  `{durationSeconds, title, width, height}` out, or 422 `{code}`. `docs/phase1-plan.md`, "API and engine". A link's answer
+  is kept for an hour (table `probes`), an upload's with the upload.
 - For a link, `start_job` also carries `videoId`, the name of its folder in the shared cache. Uploads have none.
 - `start_job` also carries `maxSeconds`, the longest video the person can pay for. Probe first; if longer, send `failed`
   with `error.code` `too_long_for_credits`.
@@ -92,7 +92,7 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `SIGNUPS` | `invite` | `invite` or `open` |
 | `MAIL_FROM`, `MAIL_MODE` | | sender; `MAIL_MODE=log` prints mail instead of sending |
 | `MODAL_START_URL` | | the engine's `start_job` |
-| `MODAL_PROBE_URL` | | the engine's `probe`; without it no link is taken |
+| `MODAL_PROBE_URL` | | the engine's `probe`; without it no video is priced |
 | `R2_BUCKET_NAME`, `R2_S3_ENDPOINT` | | for presigned links: `https://<account id>.r2.cloudflarestorage.com` |
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
