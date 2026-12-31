@@ -189,6 +189,9 @@ test('setup and deploy make everything once, in order, and print no secret', asy
   assert.doesNotMatch(config, /<missing|\$\{[A-Z0-9_]+\}/);
   assert.match(config, /database_id = "id-of-clipkit-staging"/);
   assert.match(config, /pattern = "app\.clipkit\.test\/api\/\*"/);
+  assert.match(config, /^MAX_RUNNING_GLOBAL = "200"$/m);
+  assert.match(config, /^DAILY_COST_CAP_USD = "100"$/m);
+  assert.match(readFileSync(join(HERE, '.generated/staging/wrangler.api.toml'), 'utf8'), /MODAL_PROBE_URL = "https:\/\/acme--clipkit-engine-probe\.modal\.run"/);
   assert.equal(all.find((c) => c.name === 'npm' && c.args[1] === 'build:cloud').vite.VITE_FILES_ORIGIN, `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`);
 
   for (const out of [first.out, again.out, deployed.out]) {

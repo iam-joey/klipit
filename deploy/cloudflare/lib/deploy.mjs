@@ -22,7 +22,7 @@ function withSecretFile(values, work) {
 /** Lane 2's Modal app; the tests point elsewhere. */
 const modalApp = () => process.env.MODAL_APP ?? 'deploy/modal/app.py';
 
-/** The engine: its three secrets, then `modal deploy`, whose start_job address the API is told. */
+/** The engine: its three secrets, then `modal deploy`, whose start_job and probe addresses the API is told. */
 function deployEngine(tools, { environment, values, envFile }) {
   const n = names(environment, values);
   const modalEnv = environment === 'production' ? 'main' : environment;
@@ -66,11 +66,14 @@ function deployEngine(tools, { environment, values, envFile }) {
   });
   if (!tools.apply) return;
   tools.log(done.out);
-  const url = /https:\/\/[\w.-]*start-job[\w.-]*\.modal\.run/.exec(done.out)?.[0];
-  if (url && url !== values.MODAL_START_URL) {
-    values.MODAL_START_URL = url;
-    save(envFile, { MODAL_START_URL: url });
-    tools.log(`  MODAL_START_URL saved: ${url}`);
+  for (const [key, word] of [['MODAL_START_URL', 'start-job'], ['MODAL_PROBE_URL', 'probe']]) {
+    const url = new RegExp(`https://[\\w.-]*-${word}[\\w.-]*\\.modal\\.run`).exec(done.out)?.[0];
+    if (url && url !== values[key]) {
+      values[key] = url;
+      save(envFile, { [key]: url });
+      tools.log(`  ${key} saved: ${url}`);
+    }
+    if (!values[key]) throw new Stop(`modal deploy printed no ${word} address: set ${key} in ${envFile}`);
   }
 }
 
@@ -122,7 +125,7 @@ export async function deploy(argv, log = console.log) {
   const have = values.CLOUDFLARE_API_TOKEN ? tools.secretsOn(n.API_WORKER) : [];
   const engine = !skipModal && existsSync(resolve(ROOT, modalApp()));
   const state = check(values, have);
-  if (!values.MODAL_START_URL && !engine) state.missing.push('MODAL_START_URL');
+  if (!engine) state.missing.push(...['MODAL_START_URL', 'MODAL_PROBE_URL'].filter((key) => !values[key]));
   state.missing.push(...['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'].filter((key) => !values[key] && !have.includes(key)).map((key) => `${key} (setup.sh makes it)`));
   const complete = report(log, envFile, state);
   if (apply && !complete) return 1;
@@ -132,7 +135,7 @@ export async function deploy(argv, log = console.log) {
 
   log('\nThe engine (Modal)');
   if (engine) deployEngine(tools, { environment, values, envFile });
-  else log(skipModal ? '  skipped' : '  deploy/modal is not in this checkout: deploy the engine where it is, and set MODAL_START_URL');
+  else log(skipModal ? '  skipped' : '  deploy/modal is not in this checkout: deploy the engine where it is, and set MODAL_START_URL and MODAL_PROBE_URL');
 
   const d1 = tools.databaseId(n.D1_NAME);
   if (apply && !d1) throw new Stop(`the database ${n.D1_NAME} does not exist: run setup.sh ${environment} --apply first`);

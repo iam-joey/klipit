@@ -23,6 +23,8 @@ API_URL = "https://${DOMAIN}"
 SIGNUPS = "${SIGNUPS}"
 MAIL_FROM = "${MAIL_FROM}"
 MODAL_START_URL = "${MODAL_START_URL}"
+# How long a link is, asked before any credits are held; the same token as start_job.
+MODAL_PROBE_URL = "${MODAL_PROBE_URL}"
 R2_BUCKET_NAME = "${FILES_BUCKET}"
 R2_S3_ENDPOINT = "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
 SIGNUP_CREDITS = "${SIGNUP_CREDITS}"

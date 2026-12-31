@@ -36,5 +36,5 @@ if (name === 'wrangler') {
     state.secrets = [...new Set([...state.secrets, ...Object.keys(files[given])])];
   }
 }
-if (name === 'modal' && args[0] === 'deploy') say('Created web endpoint => https://acme--clipkit-engine-start-job.modal.run\n');
+if (name === 'modal' && args[0] === 'deploy') say('Created web endpoint => https://acme--clipkit-engine-start-job.modal.run\nCreated web endpoint => https://acme--clipkit-engine-probe.modal.run\n');
 writeFileSync(stateFile, JSON.stringify(state));

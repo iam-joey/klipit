@@ -102,7 +102,7 @@ export function check(values, have = []) {
   bad('TURNSTILE_SECRET_KEY', (v) => !/^[123]x0{20}/.test(v), "is one of Cloudflare's test secrets, which check nothing");
   bad('TURNSTILE_SITEKEY', (v) => !/^[123]x0{20}/.test(v), "is one of Cloudflare's test keys");
   bad('MAIL_FROM', (v) => v.includes('@') && !v.includes('@example.com'), 'needs a sender on your own verified domain');
-  bad('MODAL_START_URL', (v) => v.startsWith('https://'), 'must be https');
+  for (const key of ['MODAL_START_URL', 'MODAL_PROBE_URL']) bad(key, (v) => v.startsWith('https://'), 'must be https');
   bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
   for (const key of [...GENERATED, 'ENGINE_EVENTS_SECRET_PREVIOUS']) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
   for (const key of ['SIGNUP_CREDITS', 'CREDIT_MARGIN', 'DAILY_COST_CAP_USD', 'MAX_RUNNING_GLOBAL']) bad(key, (v) => Number(v) >= 0, 'is a number');
