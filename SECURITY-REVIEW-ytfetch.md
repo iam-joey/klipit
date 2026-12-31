@@ -75,3 +75,28 @@ Worktrees sharing one `CARGO_TARGET_DIR` gave one false "no `route` in `intake`"
 `lib.rs` cleared it.
 
 Not checked: any paid proxy, the PO-token server, Modal.
+
+## Re-check of dccbe80, 2027-01-01
+
+**Gate: passed.** M1, L1, L2 and L3 are fixed; no new finding.
+
+- **M1 fixed.** `usable` takes only `http://[login@]host:port`. `#`, `/`, `?`, `\`, a missing or non-numeric port and
+  anything after the port stop the fetch, with a message that quotes nothing. `without` also masks the login in pieces and
+  decoded. Real yt-dlp 2026.12.12 against a local proxy, with accepted passwords holding `[ ] { } " < > ^ | % @ : ! $ & ' ( )
+  * + ; =` and non-ASCII: the only message that quoted the password (a character NFKC rewrites) quotes the whole address,
+  which is masked. ffmpeg printed none.
+- **L1 fixed.** The whole of stderr is masked, then cut.
+- **L2 fixed.** `ensure_link` refuses a link with a name or password in every path to yt-dlp; `site_tag_of` also takes
+  such a link, or one with a non-numeric port, for no site. An `@` in the path or query is still fine. This also refuses
+  basic-auth links on the desktop, which is intended.
+- **L3 fixed.** `secrets::scrub` removes the setting, the two feeding ffmpeg runs in `matte` now start through it, and the
+  chat command removes it. yt-dlp still gets the one address of its try.
+
+Merge into `main` (0321400): no conflict (`ytdlp.rs` and `secrets.rs` merge by themselves). Tried on the merged tree:
+`security_ytfetch` 4/4, `ytfetch_route` 1/1, `security_lane1` 8/8, unit tests 1523 pass, 6 ignored, 1 fails;
+`clipkit-server` and the probe example check. The failure (`the_big_caption_pictures_...`) is this worktree lacking
+`packages/captions/node_modules`. The "passed when run alone" noted above was most likely another tree's binary.
+
+For the merge with `p1-engine` (at 0789293): `crates/engine/src/process.rs` conflicts, both changed `start`. Keep its
+`pass_only` step after `scrub` and this branch's `pub(crate)`. Its runner and child-environment list already cover the
+`HTTPS_PROXY` and inheritance points above.
