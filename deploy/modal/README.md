@@ -1,0 +1,92 @@
+# The engine on Modal
+
+`clipkit-step` (`crates/step`) does one step of a job: `fetch`, `transcript`, `pick`, `render` (one clip), `finish`. JSON goes
+in on stdin, JSON comes out on stdout, and files are read and written only in the object store under the keys of
+`docs/phase1-plan.md`. This folder puts a job through the steps: on Modal (`app.py`), or on this computer (`local.py`).
+
+| File | What |
+|---|---|
+| `app.py` | the Modal app: one function per step, `run_job`, the `start_job` endpoint |
+| `orchestrator.py` | the order of the steps, the fan-out, second tries, events, cancel |
+| `runner.py` | runs one step, stops it under its memory or time limit |
+| `events.py` | signs and posts events |
+| `sizes.py` | the machine for each step, the cap on containers, compute prices |
+| `local.py` | the same job with no Modal account |
+| `Dockerfile` | the image the steps run in |
+
+## Run a job on this computer
+
+```
+cargo build --release -p clipkit-step
+(cd packages/captions && npm ci)
+python3 deploy/modal/local.py run job.json       # one job; or `-` for stdin
+python3 deploy/modal/local.py serve --port 8790  # a stand-in for start_job
+```
+
+`job.json` is the body of `start_job`; leave `callbackUrl` out to only print the events:
+
+```json
+{ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/",
+  "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" },
+  "options": { "contentType": "podcast", "maxClips": 8 } }
+```
+
+Unless told otherwise a local run uses the fake speech and picker (`CLIPKIT_FAKE_SPEECH`, `CLIPKIT_FAKE_PICKER`: nothing is
+paid for) and a folder for the store, `runs/bucket/` (`CLIPKIT_STEP_STORE=fs:/some/folder` for another): put the upload there
+under its key. `--parallel` is the number of renders at once, `--logs DIR` keeps each step's engine log, `--quiet` hides the
+events. A timing report is printed at the end. Needs ffmpeg, ffprobe, Node and, for links, yt-dlp.
+
+With `serve`, point the API's `MODAL_START_URL` at `http://127.0.0.1:8790` and give both the same `MODAL_START_TOKEN`; events are
+signed with `CLIPKIT_CALLBACK_SECRET` (the API's `ENGINE_EVENTS_SECRET`). `run` signs with the same variable.
+
+### With an S3 service instead of the folder
+
+The store the API writes to (R2, MinIO, rustfs, `wrangler dev`'s R2), the same way the cloud does it:
+
+```
+export CLIPKIT_STORAGE=s3 CLIPKIT_S3_ENDPOINT=http://127.0.0.1:9000 CLIPKIT_S3_BUCKET=clipkit-files \
+       CLIPKIT_S3_ACCESS_KEY_ID=... CLIPKIT_S3_SECRET_ACCESS_KEY=... CLIPKIT_S3_PATH_STYLE=1
+```
+
+For `wrangler dev` the endpoint is `http://127.0.0.1:8787/cdn-cgi/local/r2/s3`.
+
+## Events
+
+Posted to `callbackUrl` with `X-Clipkit-Signature` = hex HMAC-SHA256 of the raw body:
+
+```
+{ jobId, ts, seq, type: step_started|step_done|clip_ready|failed|done, step?, clip?, usage?: [{kind,provider,units,costUsd}], error? }
+```
+
+`seq` is fixed by what happened (not by when), so a job started twice repeats numbers the API already has. `usage` is only what
+that event adds: the API sums it. An answer of `{"cancel": true}` or a 404 stops the job and the renders still going. A source
+longer than `start_job`'s `maxSeconds` fails in `fetch` with `too_long_for_credits` (a link before it is downloaded).
+
+## Deploy (needs a Modal account)
+
+1. `pip install modal`, `modal token new`.
+2. Two secrets, so that the machines that open other people's videos never hold the API's:
+   - `clipkit-engine`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
+     `CLIPKIT_S3_SECRET_ACCESS_KEY`, and the speech and AI keys (`CLIPKIT_<NAME>_API_KEY`).
+   - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name: events go
+     nowhere else).
+3. `modal deploy deploy/modal/app.py`. The `start_job` URL it prints is the API's `MODAL_START_URL`.
+
+The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
+registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
+
+## To check on a real account
+
+- The image builds and a job runs end to end.
+- YouTube: it often refuses downloads from data centres. `yt-dlp` follows `HTTPS_PROXY`, so a proxy can be set in
+  `clipkit-engine`; uploads are not affected.
+- The Starter plan allows 250 containers over the whole workspace (`sizes.GLOBAL_MAX_CONTAINERS`). That is not 100 long videos
+  at once: their renders wait in line. The Team plan raises it.
+- How long a container takes to start, and the sizes in `sizes.py` against what the steps really use.
+
+## Tests
+
+```
+python3 -m unittest discover -s deploy/modal/tests     # with `modal` and `fastapi[standard]` installed, app.py is tested too
+cargo test -p clipkit-step
+```

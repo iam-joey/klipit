@@ -1,0 +1,117 @@
+"""The runner, the local runner and (when the `modal` package is installed) the Modal fan-out, with a fake
+`clipkit-step`."""
+
+import importlib.util
+import os
+import threading
+import time
+import unittest
+from unittest import mock
+
+import common
+import local
+import runner
+
+FAKE = common.fake_step()
+
+
+def setUpModule():
+    os.environ["CLIPKIT_STEP_BIN"] = FAKE
+
+
+def tearDownModule():
+    os.environ.pop("CLIPKIT_STEP_BIN", None)
+    os.unlink(FAKE)
+
+
+def step(job_id, **more):
+    return runner.run_step("fetch", {"job": common.job(job_id)}, **more)
+
+
+class Runner(unittest.TestCase):
+    def test_an_answer_an_error_and_a_crash(self):
+        self.assertTrue(step("j1")["ok"])
+        self.assertEqual(step("error")["error"]["code"], "private")
+        self.assertEqual(step("crash")["error"]["code"], "crashed")
+
+    def test_a_step_over_its_memory_is_stopped(self):
+        result = step("hog", memory_limit_mb=200, timeout=20)
+        self.assertEqual((result["oom"], result["error"]["code"]), (True, "out_of_memory"))
+
+    def test_a_step_over_its_time_or_cancelled_is_stopped(self):
+        self.assertEqual(step("slow", timeout=1)["error"]["code"], "took_too_long")
+        stop = threading.Event()
+        threading.Timer(0.5, stop.set).start()
+        self.assertEqual(step("slow", stop=stop)["error"]["code"], "cancelled")
+
+
+class Local(unittest.TestCase):
+    def run_job(self, job_id, answer):
+        receiver = common.Receiver(answer)
+        self.addCleanup(receiver.close)
+        outcome = local.run({**common.job(job_id), "callbackUrl": receiver.url}, local.LocalBackend(2), False)
+        return outcome, receiver.events
+
+    def test_a_whole_job_posts_its_events(self):
+        outcome, events = self.run_job("j1", lambda event: (200, {"ok": True}))
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertTrue(all(event["jobId"] == "j1" and event["ts"] > 0 for event in events))
+
+    def test_cancel_stops_the_renders_still_going(self):
+        began = time.monotonic()
+        outcome, events = self.run_job("slow-renders", lambda event: (200, {"ok": True, "cancel": event["type"] == "clip_ready"}))
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertEqual(events[-1]["type"], "clip_ready")
+        self.assertLess(time.monotonic() - began, 15)
+
+
+@unittest.skipUnless(importlib.util.find_spec("modal"), "the modal package is not installed")
+class Modal(unittest.TestCase):
+    def test_start_job_takes_a_request_and_spawns_the_job(self):
+        from fastapi.testclient import TestClient
+
+        import app
+
+        spawned = []
+
+        async def spawn(*what):
+            spawned.append(what)
+
+        body = {**common.job(maxSeconds=100), "callbackUrl": "https://api.example.com/e"}
+        with mock.patch.dict(os.environ, {"MODAL_START_TOKEN": "tok"}), mock.patch.object(app, "run_job") as run_job:
+            run_job.spawn.aio = spawn
+            client = TestClient(app.start_job.local())
+            self.assertEqual(client.post("/", json=body).status_code, 401)
+            self.assertEqual(client.post("/", json=body, headers={"Authorization": "Bearer tok"}).status_code, 202)
+        self.assertEqual([(job["jobId"], job["maxSeconds"], url) for job, url in spawned], [("j1", 100, "https://api.example.com/e")])
+
+    def test_closing_the_fan_out_cancels_what_has_not_finished(self):
+        import app
+
+        release, cancelled = threading.Event(), []
+
+        class Call:
+            def __init__(self, n):
+                self.n = n
+
+            def get(self):
+                if self.n > 1:
+                    release.wait(5)
+                return {"ok": True, "output": {"n": self.n}}
+
+            def cancel(self):
+                cancelled.append(self.n)
+                release.set()
+
+        function = mock.Mock()
+        function.spawn = lambda step, payload: Call(payload["clip"])
+        stream = app.ModalBackend({"render": function}).fan_out("render", "render", [{"clip": 1}, {"clip": 2}, {"clip": 3}])
+        index, result = next(stream)
+        self.assertEqual((index, result["output"]["n"]), (0, 1))
+        stream.close()
+        self.assertEqual(sorted(cancelled), [2, 3])
+
+
+if __name__ == "__main__":
+    unittest.main()

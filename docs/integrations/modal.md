@@ -40,8 +40,9 @@ What a job costs in compute (26 clips of about a minute, renders of 2 cores and 
 ## What matters for the code
 
 - **Fan-out.** `fn.map(inputs, order_outputs=False, return_exceptions=True)` runs the renders at once and hands back each
-  result as it finishes (that is how the first clips reach the user early). One function has a hard limit of 4,000
-  containers.
+  result as it finishes. A `.map` cannot be called off (in the SDK, 1.7.1, leaving its loop does not cancel its inputs),
+  and a deleted job must stop, so `app.py` uses one `fn.spawn` per clip and `FunctionCall.cancel()` for the ones not
+  finished. One function has a hard limit of 4,000 containers.
 - **Caps.** `max_containers` on a function limits it. There is no single cap over all functions in the docs: we set one on
   each step (`deploy/modal/sizes.py`) so that their sum is the global cap. The plan's container limit is the real ceiling.
 - **Sizes.** `@app.function(cpu=..., memory=(request, limit))`. The limit is a hard one: a container over it is killed.

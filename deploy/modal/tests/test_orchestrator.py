@@ -1,0 +1,178 @@
+import time
+import unittest
+
+import common
+import orchestrator
+import sizes
+from events import Cancelled
+
+
+def ok(output, seconds=2.0):
+    return {"ok": True, "output": output, "error": None, "oom": False, "seconds": seconds}
+
+
+def no(code, oom=False):
+    return {"ok": False, "output": None, "error": {"code": code, "message": f"it was {code}", "fix": None}, "oom": oom, "seconds": 1.0}
+
+
+class Backend:
+    """Answers each step from a script: `fail[(function, clip or step)]` is what goes wrong there."""
+
+    def __init__(self, fail=None, clips=3, width=1920, cached=False):
+        self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
+        self.calls, self.closed, self.payloads = [], False, []
+
+    def run(self, function, step, payload):
+        which = payload.get("clip") or step
+        self.calls.append((function, which))
+        self.payloads.append(payload)
+        if (function, which) in self.fail:
+            return self.fail[(function, which)]
+        usage = [{"kind": "llm", "provider": "fake", "units": 1, "costUsd": 0.01}]
+        if step == "fetch":
+            return ok({"video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": self.cached, "usage": []})
+        if step == "pick":
+            return ok({"clips": [{"n": n} for n in range(1, self.clips + 1)], "usage": usage})
+        if step == "render":
+            return ok({"n": which, "title": "t" * 400, "seconds": 30.0, "key": f"{which}.mp4", "usage": []})
+        return ok({"usage": []})
+
+    def fan_out(self, function, step, payloads):
+        try:
+            for index, payload in enumerate(payloads):
+                yield index, self.run(function, step, payload)
+        finally:
+            self.closed = True
+
+
+def run(backend, send=None, **more):
+    events = []
+
+    def keep(event):
+        events.append(event)
+        if send:
+            send(event)
+
+    return orchestrator.run_job(common.job(**more), backend, keep), events
+
+
+def told(events):
+    return [(e["type"], e.get("step")) for e in events]
+
+
+class Orchestrator(unittest.TestCase):
+    def test_a_job_goes_through_the_steps_and_says_so(self):
+        outcome, events = run(Backend())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(
+            told(events),
+            [("step_started", "fetch"), ("step_done", "fetch"), ("step_started", "transcript"), ("step_done", "transcript"),
+             ("step_started", "pick"), ("step_done", "pick"), ("step_started", "render"), ("clip_ready", "render"),
+             ("clip_ready", "render"), ("clip_ready", "render"), ("step_done", "render"), ("step_started", "finish"),
+             ("step_done", "finish"), ("done", None)],
+        )
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        for event in events:
+            self.assertEqual(event["jobId"], "j1")
+            self.assertLess(abs(event["ts"] - time.time()), 5)
+        ready = [e for e in events if e["type"] == "clip_ready"]
+        self.assertEqual([e["clip"]["n"] for e in ready], [1, 2, 3])
+        self.assertEqual({line["provider"] for line in ready[0]["usage"]}, {"modal"})
+
+    def test_out_of_memory_runs_again_on_the_bigger_machine(self):
+        backend = Backend({("render", 2): no("out_of_memory", oom=True)})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertIn(("render_big", 2), backend.calls)
+        self.assertEqual([e["clip"]["n"] for e in events if e["type"] == "clip_ready"], [1, 3, 2])
+
+    def test_one_clip_that_cannot_be_made_does_not_lose_the_others(self):
+        backend = Backend({("render", 2): no("crashed")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["clips"], outcome["failed"]), ("done", 2, [2]))
+        self.assertEqual(backend.calls.count(("render", 2)), 2)
+        render_done = next(e for e in events if e["type"] == "step_done" and e["step"] == "render")
+        self.assertTrue(render_done["usage"])
+
+    def test_no_clip_at_all_fails_the_job_and_the_event_stays_small(self):
+        backend = Backend({("render", n): no("crashed") for n in range(1, 61)}, clips=60)
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "render"))
+        self.assertEqual(events[-1]["type"], "failed")
+        self.assertEqual(events[-1]["error"]["code"], "crashed")
+        self.assertEqual(len(events[-1]["usage"]), 1)
+
+    def test_a_final_failure_is_not_tried_again(self):
+        backend = Backend({("fetch", "fetch"): no("too_long_for_credits")})
+        outcome, events = run(backend, maxSeconds=60)
+        self.assertEqual(outcome["status"], "failed")
+        self.assertEqual(backend.calls, [("fetch", "fetch")])
+        self.assertEqual(backend.payloads[0]["job"]["maxSeconds"], 60)
+        self.assertEqual((events[-1]["type"], events[-1]["step"], events[-1]["error"]["code"]), ("failed", "fetch", "too_long_for_credits"))
+        # What the refused fetch cost is still told.
+        self.assertGreater(events[-1]["usage"][0]["costUsd"], 0)
+
+    def test_cancelled_while_rendering_stops_the_renders_and_says_nothing_more(self):
+        backend = Backend()
+
+        def send(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        outcome, events = run(backend, send)
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertTrue(backend.closed)
+        self.assertEqual(events[-1]["type"], "clip_ready")
+        self.assertNotIn(("finish", "finish"), backend.calls)
+
+    def test_cancelled_at_a_step_runs_nothing_after_it(self):
+        backend = Backend()
+
+        def send(event):
+            if event.get("step") == "pick":
+                raise Cancelled()
+
+        self.assertEqual(run(backend, send)[0]["status"], "cancelled")
+        self.assertNotIn(("pick", "pick"), backend.calls)
+
+    def test_a_shared_transcript_needs_no_machine_and_4k_takes_the_big_one(self):
+        backend = Backend(cached=True, width=3840)
+        run(backend)
+        self.assertNotIn(("transcript", "transcript"), backend.calls)
+        self.assertIn(("render_big", 1), backend.calls)
+
+
+class Start(unittest.TestCase):
+    def start(self, body, authorization="Bearer t", local=False):
+        import json
+
+        began = []
+        answer = orchestrator.handle_start(authorization, json.dumps(body).encode(), "t", lambda *what: began.append(what), local=local)
+        return answer[0], began
+
+    def body(self, **more):
+        return {**common.job(), "callbackUrl": "https://api.example.com/internal/jobs/j1/events", **more}
+
+    def test_the_token_is_needed(self):
+        self.assertEqual(self.start(self.body(), authorization="Bearer x"), (401, []))
+
+    def test_the_job_keeps_max_seconds(self):
+        status, began = self.start(self.body(maxSeconds=900))
+        self.assertEqual((status, began[0][0]["maxSeconds"]), (202, 900))
+        for bad in ("900", 0, -1, True):
+            self.assertEqual(self.start(self.body(maxSeconds=bad))[0], 400, bad)
+
+    def test_events_go_over_https(self):
+        body = self.body(callbackUrl="http://127.0.0.1:8787/x")
+        self.assertEqual(self.start(body)[0], 400)
+        self.assertEqual(self.start(body, local=True)[0], 202)
+
+
+class Cap(unittest.TestCase):
+    def test_every_function_together_stays_under_the_global_cap(self):
+        self.assertLessEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
+
+
+if __name__ == "__main__":
+    unittest.main()

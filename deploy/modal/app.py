@@ -1,0 +1,205 @@
+"""Clipkit's engine on Modal: one function for each step, `run_job` that puts a job through them, and the `start_job`
+web endpoint the API calls. All the thinking is in `orchestrator.py` and `runner.py`; this only says where each runs.
+
+    modal deploy deploy/modal/app.py
+
+See `deploy/modal/README.md` for the secrets it needs. Read first: docs/integrations/modal.md.
+"""
+
+# No `from __future__ import annotations` here: FastAPI must see `Request` itself, not its name.
+import logging
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import modal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import events  # noqa: E402
+import orchestrator  # noqa: E402
+import runner  # noqa: E402
+import sizes  # noqa: E402
+
+app = modal.App("clipkit-engine")
+log = logging.getLogger("clipkit.app")
+
+#: The modules of this folder, which every container imports.
+SOURCE = ("events", "orchestrator", "runner", "sizes")
+
+
+def _engine_image() -> modal.Image:
+    """clipkit-step, ffmpeg, yt-dlp, Node and the caption program. `CLIPKIT_ENGINE_IMAGE` names one already built and
+    pushed to a registry; otherwise it is built from `Dockerfile` with the repository as its context."""
+    built = os.environ.get("CLIPKIT_ENGINE_IMAGE")
+    if built:
+        return modal.Image.from_registry(built)
+    here = Path(__file__).resolve().parent
+    # Inside a container the repository is not there, and the image is already chosen.
+    if not modal.is_local():
+        return modal.Image.debian_slim()
+    return modal.Image.from_dockerfile(here / "Dockerfile", context_dir=here.parents[1])
+
+
+engine_image = _engine_image().add_local_python_source(*SOURCE)
+small_image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]").add_local_python_source(*SOURCE)
+
+#: The store (CLIPKIT_STORAGE=s3, CLIPKIT_S3_*) and the AI and speech keys: only the steps get these.
+engine_secret = modal.Secret.from_name("clipkit-engine")
+#: MODAL_START_TOKEN, CLIPKIT_CALLBACK_SECRET, CLIPKIT_CALLBACK_HOSTS: only the endpoint and the orchestrator.
+api_secret = modal.Secret.from_name("clipkit-api")
+
+
+def _on(name: str) -> dict:
+    size = sizes.SIZES[name]
+    return dict(image=engine_image, secrets=[engine_secret], cpu=size.cpu, memory=(size.memory, size.limit), timeout=size.timeout, max_containers=size.containers)
+
+
+def _run(function: str, step: str, payload: dict) -> dict:
+    size = sizes.SIZES[function]
+    return runner.run_step(
+        step,
+        payload,
+        memory_limit_mb=size.limit,
+        # A little under Modal's own, so that we are the ones to say it took too long.
+        timeout=size.timeout - 30,
+        # ffmpeg would count the cores of the whole host.
+        env={"CLIPKIT_FFMPEG_THREADS": str(max(2, round(size.cpu * 1.5)))},
+    )
+
+
+@app.function(**_on("fetch"))
+def fetch(step: str, payload: dict) -> dict:
+    return _run("fetch", step, payload)
+
+
+@app.function(**_on("transcript"))
+def transcript(step: str, payload: dict) -> dict:
+    return _run("transcript", step, payload)
+
+
+@app.function(**_on("pick"))
+def pick(step: str, payload: dict) -> dict:
+    return _run("pick", step, payload)
+
+
+@app.function(**_on("render"))
+def render(step: str, payload: dict) -> dict:
+    return _run("render", step, payload)
+
+
+@app.function(**_on("finish"))
+def finish(step: str, payload: dict) -> dict:
+    return _run("finish", step, payload)
+
+
+@app.function(**_on("fetch_big"))
+def fetch_big(step: str, payload: dict) -> dict:
+    return _run("fetch_big", step, payload)
+
+
+@app.function(**_on("transcript_big"))
+def transcript_big(step: str, payload: dict) -> dict:
+    return _run("transcript_big", step, payload)
+
+
+@app.function(**_on("pick_big"))
+def pick_big(step: str, payload: dict) -> dict:
+    return _run("pick_big", step, payload)
+
+
+@app.function(**_on("render_big"))
+def render_big(step: str, payload: dict) -> dict:
+    return _run("render_big", step, payload)
+
+
+class ModalBackend:
+    """Runs the steps on the functions above."""
+
+    def __init__(self, functions: dict):
+        self.functions = functions
+
+    @staticmethod
+    def lost(error: BaseException) -> dict:
+        """A step Modal itself gave up on: a timeout or a container that kept crashing."""
+        return runner.failed("crashed", f"The machine running this step stopped ({type(error).__name__}).")
+
+    def run(self, function: str, step: str, payload: dict) -> dict:
+        try:
+            return self.functions[function].remote(step, payload)
+        except Exception as error:  # noqa: BLE001 - whatever it was, the orchestrator decides what is next
+            return self.lost(error)
+
+    def fan_out(self, function: str, step: str, payloads: list):
+        """Every payload at once; results as they finish, each with the index of its payload. A call of its own for
+        each (not `.map`), so that the ones not finished can be cancelled when the job is."""
+        calls = [self.functions[function].spawn(step, payload) for payload in payloads]
+        waiters = ThreadPoolExecutor(max_workers=max(1, len(calls)))
+        waiting = {waiters.submit(call.get): index for index, call in enumerate(calls)}
+        try:
+            for future in as_completed(waiting):
+                try:
+                    result = future.result()
+                except Exception as error:  # noqa: BLE001 - as in `run`
+                    result = self.lost(error)
+                yield waiting[future], result
+        finally:
+            for future, index in waiting.items():
+                if not future.done():
+                    try:
+                        calls[index].cancel()
+                    except Exception:  # noqa: BLE001 - it finishes on its own; the others are still to be cancelled
+                        log.warning("a render could not be cancelled", exc_info=True)
+            waiters.shutdown(wait=False)
+
+
+STEP_FUNCTIONS = {
+    "fetch": fetch,
+    "transcript": transcript,
+    "pick": pick,
+    "render": render,
+    "finish": finish,
+    "fetch_big": fetch_big,
+    "transcript_big": transcript_big,
+    "pick_big": pick_big,
+    "render_big": render_big,
+}
+
+
+@app.function(image=small_image, secrets=[api_secret], cpu=0.25, memory=512, timeout=3600, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
+@modal.concurrent(max_inputs=sizes.ORCHESTRATOR_JOBS_PER_CONTAINER)
+def run_job(job: dict, callback_url: str) -> dict:
+    secret = os.environ["CLIPKIT_CALLBACK_SECRET"]
+    return orchestrator.run_job(job, ModalBackend(STEP_FUNCTIONS), lambda event: events.post(callback_url, secret, event))
+
+
+@app.function(image=small_image, secrets=[api_secret], cpu=0.125, memory=256, max_containers=sizes.WEB_CONTAINERS)
+@modal.concurrent(max_inputs=100)
+@modal.asgi_app()
+def start_job():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @web.post("/")
+    async def start(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > orchestrator.MOST_BODY:
+                break
+        jobs = []
+        status, body = orchestrator.handle_start(
+            request.headers.get("authorization", ""),
+            bytes(raw),
+            os.environ["MODAL_START_TOKEN"],
+            lambda job, callback: jobs.append((job, callback)),
+            hosts=os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""),
+        )
+        for job, callback in jobs:
+            await run_job.spawn.aio(job, callback)
+        return JSONResponse(body, status_code=status)
+
+    return web
