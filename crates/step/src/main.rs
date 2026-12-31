@@ -49,6 +49,8 @@ pub enum Step {
     Spent,
     /// How much the job has in the store, held to what its paid length can need: run after each step. Opens no media.
     Sweep,
+    /// How much work an edit's render is, for the choice of its machine. Opens no media.
+    Weigh,
     /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
     Grant,
 }
@@ -83,13 +85,14 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
     }
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
-    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep) {
+    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep | Step::Weigh) {
         let store = store::Store::from_env()?;
         env::scrub(args.step);
         let work = work::Work::new()?;
         let result = match args.step {
             Step::Cache => cache::run(&input, &store, &work),
             Step::Sweep => sweep::run(&input.job, &store),
+            Step::Weigh => edit::weigh(&input.job, &store, &work),
             _ => carry::spent(&input.job, &store, &work),
         };
         return result.map(|output| work.report(output));
@@ -110,7 +113,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
         Step::AiEdit => steps::aiedit::run(&input, &store, &work),
-        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => unreachable!("answered above"),
     };
     if result.is_err() {
         *spent = work.used("proxy");

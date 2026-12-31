@@ -119,9 +119,15 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     })?;
     // The clip is made: a preview that cannot be is only said.
     if job.edit.is_none() {
-        let made = work.time("preview", || preview::write(job, n, store, work, &video, &folder, window));
-        if let Err(error) = made {
-            tracing::warn!("no preview of clip {n}: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+        let budget = std::env::var("CLIPKIT_STEP_SECONDS").ok();
+        match preview::time_for(budget.as_deref(), work.used_so_far()) {
+            Some(limit) => {
+                let made = work.time("preview", || preview::write(job, n, store, work, &video, &folder, window, limit));
+                if let Err(error) = made {
+                    tracing::warn!("no preview of clip {n}: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+                }
+            }
+            None => tracing::warn!("no preview of clip {n}: the step has no time left for it"),
         }
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written

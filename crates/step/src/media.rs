@@ -240,8 +240,6 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
 
 /// The tallest the editor's preview is.
 const PREVIEW_HEIGHT: u32 = 480;
-/// The longest it may take to make: far under the render's own time, which it must not use up.
-const PREVIEW_LIMIT: Duration = Duration::from_secs(180);
 
 /// What came out of `preview`.
 pub struct Preview {
@@ -251,15 +249,15 @@ pub struct Preview {
 }
 
 /// Seconds `start` to `start + length` of `file`, a part of the video that was fetched, made small for the editor: the whole
-/// picture, at most 480 high, a key frame every second so that it can be moved about in.
-pub fn preview(file: &Path, (start, length): (f64, f64), dest: &Path) -> Result<Preview> {
+/// picture, at most 480 high, a key frame every second so that it can be moved about in. It is stopped after `limit`.
+pub fn preview(file: &Path, (start, length): (f64, f64), dest: &Path, limit: Duration) -> Result<Preview> {
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error"]).args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm"]);
     command.args(["-ss", &format!("{:.3}", start.max(0.0)), "-t", &format!("{length:.3}"), "-i"]).arg(file);
     command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale=-2:trunc(min({PREVIEW_HEIGHT}\\,ih)/2)*2")]);
     command.args(["-c:v", "libx264", "-preset", "veryfast", "-b:v", "600k", "-maxrate", "900k", "-bufsize", "1800k", "-pix_fmt", "yuv420p"]);
     command.args(["-force_key_frames", "expr:gte(t,n_forced)", "-c:a", "aac", "-ac", "1", "-b:a", "64k", "-movflags", "+faststart"]).arg(dest);
-    let out = run(&mut command, None, PREVIEW_LIMIT)?;
+    let out = run(&mut command, None, limit)?;
     if !out.success {
         return Err(Problem::new(Code::Unexpected, "The preview could not be made.").detail(out.last_error_line()).into());
     }

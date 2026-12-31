@@ -29,6 +29,8 @@ class Backend:
         self.calls, self.closed, self.payloads, self.asked = [], False, [], []
         #: What each look at the job's files finds: (bytes, removed), or None when the look fails; the last one for all after it.
         self.sweeps, self.swept = [(0, 0)], 0
+        #: What `weigh` finds of an edit, over a small one of this video.
+        self.weighed = {}
 
     def trusted(self, step, payload):
         if step == "sweep":
@@ -37,6 +39,10 @@ class Backend:
             if found is None:
                 return no("service_down")
             return ok({"bytes": found[0], "removed": found[1]})
+        if step == "weigh":
+            if self.weighed is None:
+                return no("service_down")
+            return ok({"span": 30, "jumps": 0, "width": self.width, "height": self.width * 9 // 16, "replan": False, **self.weighed})
         self.asked.append((step, payload.get("mode")))
         if payload.get("mode") == "take":
             return ok({"hit": True, "video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": True} if self.cached else {"hit": False})
@@ -188,6 +194,92 @@ class Edits(unittest.TestCase):
         ):
             with self.assertRaises(ValueError, msg=str(bad)):
                 orchestrator.check_start({**body, **bad}, need_max=False)
+
+
+    def test_an_edits_machine_goes_by_the_work_not_only_the_finished_length(self):
+        def first(weighed, **more):
+            backend = Backend(**more)
+            backend.weighed = weighed
+            run(backend, **edit_job(maxSeconds=30))
+            return backend.calls[0][0]
+
+        self.assertEqual(first({}), "render")
+        self.assertEqual(first({"replan": True}), "render")
+        for heavy in ({"span": 900}, {"jumps": 1}, {"replan": True, "span": 120}, {"width": 3840, "height": 2160}, {"span": "x"}, None):
+            self.assertEqual(first(heavy), "render_big", heavy)
+
+
+def ai_job(**more):
+    return {"kind": "ai_edit", "ai": {"instruction": "make it punchier"}, "maxSeconds": 41, **more}
+
+
+class AiEdits(unittest.TestCase):
+    """An `ai_edit` job is one step, never a new video."""
+
+    def usage(self, events, kind):
+        return [line for event in events for line in event.get("usage") or [] if line["kind"] == kind]
+
+    def test_an_ai_edit_is_one_step_that_is_told_and_paid_for(self):
+        class Asked(Backend):
+            def run(self, function, step, payload):
+                answer = super().run(function, step, payload)
+                answer["output"]["usage"] = [{"kind": "ai", "provider": "openrouter", "units": 900, "costUsd": 0.01}]
+                return answer
+
+        backend = Asked()
+        outcome, events = run(backend, **ai_job())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls, [("aiedit", "aiedit")])
+        payload = backend.payloads[0]
+        self.assertEqual(payload["instruction"], "make it punchier")
+        self.assertFalse({"kind", "ai"} & set(payload["job"]))
+        self.assertEqual(told(events), [("step_started", "aiedit"), ("step_done", "aiedit"), ("done", None)])
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        self.assertEqual([line["costUsd"] for line in self.usage(events, "ai")], [0.01])
+        self.assertTrue(self.usage(events, "compute"))
+
+    def test_an_ai_edit_that_fails_still_says_what_it_cost(self):
+        for code, tries in (("bad_reply", 1), ("took_too_long", 2)):
+            backend = Backend({("aiedit", "aiedit"): no(code)})
+            outcome, events = run(backend, **ai_job())
+            self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "aiedit", code))
+            self.assertEqual(len(backend.calls), tries)
+            self.assertIn(("spent", None), backend.asked)
+            self.assertEqual(events[-1]["type"], "failed")
+            self.assertEqual({line["kind"] for line in events[-1]["usage"]} & {"speech", "compute"}, {"speech", "compute"})
+
+    def test_an_ai_edit_cancelled_while_it_runs_still_says_what_it_cost(self):
+        class Paid(Backend):
+            def run(self, function, step, payload):
+                answer = super().run(function, step, payload)
+                answer["output"]["usage"] = [{"kind": "ai", "provider": "openrouter", "units": 900, "costUsd": 0.01}]
+                return answer
+
+        def cancel(event):
+            if event["type"] == "step_done":
+                raise Cancelled()
+
+        outcome, events = run(Paid(), cancel, **ai_job())
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertEqual([line["costUsd"] for line in self.usage(events, "ai")], [0.01])
+
+    def test_start_job_takes_an_instruction_and_nothing_else_for_an_ai_edit(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **ai_job()}
+        job, _ = orchestrator.check_start(body)
+        self.assertEqual((job["kind"], job["ai"]), ("ai_edit", {"instruction": "make it punchier"}))
+        self.assertNotIn("edit", job)
+        for bad in (
+            {"ai": None},
+            {"ai": {"instruction": ""}},
+            {"ai": {"instruction": "x" * 501}},
+            {"ai": {"instruction": 3}},
+            {"kind": None},
+            {"kind": "clips"},
+            {"edit": {"clip": 1}},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                orchestrator.check_start({**body, **bad})
 
 
 class Orchestrator(unittest.TestCase):
@@ -613,8 +705,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "179"])
-        self.assertEqual(renders("250"), ["250", "129"])
+        self.assertEqual(renders(None), ["300", "169"])
+        self.assertEqual(renders("250"), ["250", "119"])
         self.assertEqual(renders("50"), [])
 
 

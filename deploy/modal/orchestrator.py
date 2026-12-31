@@ -7,7 +7,8 @@ What a step says is not believed: a step that reads a stranger's media may have 
 A backend has:
 
 * ``run(function, step, payload) -> result`` (see `runner.py`), on the machine `sizes.SIZES[function]`;
-* ``trusted(step, payload) -> result``, a step that opens no media (`cache`, `spent`), run here with the bucket's keys;
+* ``trusted(step, payload) -> result``, a step that opens no media (`cache`, `spent`, `weigh`), run here with the
+  bucket's keys;
 * ``grant(step, payload) -> {key: {get?, put?}}``, the addresses that step of this job may use (`clipkit-step grant`),
   made here, where the bucket's keys are, since the steps have none;
 * ``running() -> Running``, or something like it: steps started side by side, what each tells and ends with as it comes.
@@ -44,6 +45,8 @@ SEQ = {
     ("step_done", "render"): 5000,
     ("step_started", "finish"): 5010,
     ("step_done", "finish"): 5011,
+    ("step_started", "aiedit"): 60,
+    ("step_done", "aiedit"): 61,
     ("done", None): 9000,
     ("failed", None): 9999,
 }
@@ -59,8 +62,9 @@ FINAL = {
 
 #: A source with more pixels than this is rendered on the big machine.
 BIG_PICTURE = 1920 * 1080 * 1.5
-#: An edit that may be longer than this, in seconds, is rendered on the big machine: the small one's time would run out.
-LONG_EDIT = 180
+#: An edit that may be longer than this, or whose parts lie further apart in the source, in seconds, is rendered on the
+#: big machine: the small one's time would run out. Shorter for one whose framing is still to be planned from the picture.
+LONG_EDIT, LONG_PLAN = 180, 90
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
@@ -70,7 +74,7 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "spent")
+MODEL_STEPS = ("transcript", "pick", "aiedit", "spent")
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
@@ -250,15 +254,21 @@ class Job:
                 event[name] = value
         self.send(event)
 
+    def given(self) -> dict:
+        """The job as the steps are told it. What an AI edit is asked goes to its one step beside it."""
+        if self.job.get("kind") != "ai_edit":
+            return self.job
+        return {name: value for name, value in self.job.items() if name not in ("kind", "ai")}
+
     def payload(self, step: str, **more) -> dict:
         """A step's input: the job, and the files it may use."""
-        payload = {"job": self.job, **more}
+        payload = {"job": self.given(), **more}
         payload["grant"] = self.backend.grant(step, payload)
         return payload
 
     def second(self, function: str, step: str, result: dict) -> Optional[str]:
-        """The machine for a failed step's second try: a bigger one after running out of memory, the same one for a
-        passing fault. None when trying again is of no use."""
+        """The machine for a failed step's second try: a bigger one after running out of memory, and for an edit's render
+        whatever stopped it, the same one for a passing fault. None when trying again is of no use."""
         big = f"{step}_big"
         if result["oom"]:
             if function == big or big not in SIZES:
@@ -266,6 +276,11 @@ class Job:
             function = big
         elif result["error"]["code"] in FINAL:
             return None
+        elif step == "aiedit" and result["error"]["code"] == "bad_reply":
+            # The step asked twice already, and its answers are saved: another try would hear the same.
+            return None
+        elif step == "render" and self.job.get("kind") == "edit" and big in SIZES:
+            function = big
         log.info("running %s again on %s: %s", step, function, result["error"]["code"])
         return function
 
@@ -280,7 +295,7 @@ class Job:
     def trusted(self, step: str, **more) -> Optional[dict]:
         """A step that opens no media and is run here, where the bucket's keys are. None when it could not be run."""
         try:
-            return self.backend.trusted(step, {"job": self.job, **more})
+            return self.backend.trusted(step, {"job": self.given(), **more})
         except Exception:
             log.exception("%s could not be run", step)
             return None
@@ -354,12 +369,12 @@ class Job:
         """A step after its last try: its time is noted, and a failure is raised with what it had paid for."""
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
-            if step in ("transcript", "pick"):
+            if step in ("transcript", "pick", "aiedit"):
                 self.spent()
             raise StepFailed(step, result["error"])
 
     def spent(self) -> None:
-        """What `transcript` or `pick` paid for in tries that failed, were killed or were stopped."""
+        """What `transcript`, `pick` or `aiedit` paid for in tries that failed, were killed or were stopped."""
         told = self.trusted("spent")
         if told and told["ok"]:
             self.unsaid += model_usage(told)
@@ -520,12 +535,36 @@ class Job:
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": len(done), "failed": failed}
 
+    def edit_machine(self) -> str:
+        """The machine an edit is rendered on. The work goes with the source and what is planned from it, not only with
+        the finished length. An edit that cannot be weighed goes to the big one."""
+        result = self.trusted("weigh")
+        found = result["output"] if result and result["ok"] else {}
+        span, jumps, width, height = (number(found.get(name), 0, 1e7) for name in ("span", "jumps", "width", "height"))
+        if None in (span, jumps, width, height):
+            return "render_big"
+        heavy = (
+            max(number(self.job.get("maxSeconds")) or 0, span) > LONG_EDIT
+            or width * height > BIG_PICTURE
+            or jumps > 0
+            or (found.get("replan") is not False and span > LONG_PLAN)
+        )
+        return "render_big" if heavy else "render"
+
+    def ai_edit(self) -> dict:
+        """One change of a clip's edit document, from the person's instruction: one step, which opens no media. The
+        change is in the job's `patch.json` by the time `done` is told."""
+        self.emit("step_started", "aiedit")
+        self.step("aiedit", self.payload("aiedit", instruction=self.job["ai"]["instruction"]))
+        self.emit("step_done", "aiedit", usage=self.told())
+        self.emit("done", usage=self.stored_usage() or None)
+        return {"status": "done", "clips": 0, "failed": []}
+
     def export(self) -> dict:
         """An edit of an earlier job's clip: one render, of clip 1, and the result. Nothing is fetched whole, listened to,
         picked or shared."""
         self.emit("step_started", "render")
-        function = "render_big" if (number(self.job.get("maxSeconds")) or 0) > LONG_EDIT else "render"
-        clip = self.clip(1, self.step("render", self.payload("render", clip=1), function)["output"])
+        clip = self.clip(1, self.step("render", self.payload("render", clip=1), self.edit_machine())["output"])
         self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
         self.emit("step_done", "render", usage=[])
         return self.finish([clip], [])
@@ -538,6 +577,9 @@ class Job:
             if self.job.get("kind") == "edit":
                 step = "render"
                 return self.export()
+            if self.job.get("kind") == "ai_edit":
+                step = "aiedit"
+                return self.ai_edit()
             shared = self.taken()
             if shared:
                 self.skip("fetch")
@@ -765,6 +807,15 @@ def check_edit(body: dict) -> dict:
     return {"sourcePrefix": prefix, "clip": clip, "clipKey": edit["clipKey"]}
 
 
+def check_ai(body: dict) -> dict:
+    """What an AI edit job is asked."""
+    ai = body.get("ai")
+    instruction = ai.get("instruction") if isinstance(ai, dict) else None
+    if not isinstance(instruction, str) or not 1 <= len(instruction) <= 500 or body.get("edit") is not None:
+        raise ValueError("an ai_edit job has ai.instruction, of 1 to 500 characters")
+    return {"instruction": instruction}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -795,7 +846,9 @@ def check_start(body, need_max: bool = True) -> tuple:
     job = {name: body.get(name) for name in JOB_FIELDS}
     job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
     job["options"] = options
-    if body.get("kind") is not None or body.get("edit") is not None:
+    if body.get("kind") == "ai_edit":
+        job.update(ai=check_ai(body), kind="ai_edit")
+    elif any(body.get(name) is not None for name in ("kind", "edit", "ai")):
         job.update(edit=check_edit(body), kind="edit")
     return job, body["callbackUrl"]
 

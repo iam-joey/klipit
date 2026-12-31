@@ -96,6 +96,11 @@ impl Work {
         result
     }
 
+    /// How long the step has run.
+    pub fn used_so_far(&self) -> std::time::Duration {
+        self.began.elapsed()
+    }
+
     pub fn took(&self, name: &str, secs: f64) {
         tracing::info!(part = name, secs = (secs * 100.0).round() / 100.0, "timing");
         self.timings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((name.to_string(), secs));

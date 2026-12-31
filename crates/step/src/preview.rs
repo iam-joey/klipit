@@ -2,6 +2,7 @@
 //! the words said round it. Made by `render` from the part of the video it has already fetched.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use clipkit_engine::intake::{self, Section, SECTION_PADDING};
@@ -13,6 +14,22 @@ use crate::media;
 use crate::store::Store;
 use crate::work::{Video, Work};
 
+// The preview is made only with time the step has to spare: a clip that is made is never lost for it.
+const LONGEST_TAKEN: Duration = Duration::from_secs(180);
+const LEAST_WORTH: Duration = Duration::from_secs(20);
+/// Kept for what comes after it: the clip file and the answer.
+const KEPT_BACK: Duration = Duration::from_secs(60);
+
+/// How long the preview may take in a step that is stopped after `budget` seconds (`CLIPKIT_STEP_SECONDS`, when the
+/// runner says) and has used `used`. None when there is too little left to try.
+pub fn time_for(budget: Option<&str>, used: Duration) -> Option<Duration> {
+    let Some(budget) = budget.and_then(|seconds| seconds.parse::<u64>().ok()) else {
+        return Some(LONGEST_TAKEN);
+    };
+    let left = Duration::from_secs(budget).checked_sub(used + KEPT_BACK)?;
+    (left >= LEAST_WORTH).then(|| left.min(LONGEST_TAKEN))
+}
+
 /// How far before and after the clip the words go.
 const WORDS_AROUND: f64 = 30.0;
 // What the API takes of the words file.
@@ -20,8 +37,10 @@ const MOST_WORDS: usize = 5000;
 const MOST_LETTERS: usize = 100;
 const MOST_BYTES: usize = 1_000_000;
 
-/// Writes `preview/<n>.mp4` and `preview/<n>.json` for the clip that keeps the source from `clip.0` to `clip.1`.
-pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64)) -> Result<()> {
+/// Writes `preview/<n>.mp4` and `preview/<n>.json` for the clip that keeps the source from `clip.0` to `clip.1`, taking
+/// no longer than `limit` to encode.
+#[allow(clippy::too_many_arguments)]
+pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), limit: Duration) -> Result<()> {
     let manifest = intake::open(folder)?;
     let held = |section: &Section| section.end.min(clip.1) - section.start.max(clip.0);
     let section = manifest
@@ -34,7 +53,7 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
     let from = (clip.0 - SECTION_PADDING).max(section.start).max(section.source_start).max(0.0);
     let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration);
     let small = work.scratch.join("preview.mp4");
-    let made = media::preview(&folder.join(&section.file), (from - section.source_start, to - from), &small)?;
+    let made = media::preview(&folder.join(&section.file), (from - section.source_start, to - from), &small, limit)?;
 
     work.bring(job, store, speech::TRANSCRIPT_FILE, folder)?;
     let said = speech::saved(folder).map(|transcript| transcript.words).unwrap_or_default();
@@ -81,6 +100,16 @@ fn about_with(mut about: Value, words: impl Iterator<Item = (f64, f64, String)>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_takes_only_the_time_the_step_has_to_spare() {
+        let secs = Duration::from_secs;
+        assert_eq!(time_for(None, secs(800)), Some(secs(180)));
+        assert_eq!(time_for(Some("870"), secs(100)), Some(secs(180)));
+        assert_eq!(time_for(Some("870"), secs(700)), Some(secs(110)));
+        assert_eq!(time_for(Some("870"), secs(791)), None);
+        assert_eq!(time_for(Some("870"), secs(1000)), None);
+    }
 
     #[test]
     fn the_words_file_stays_within_what_the_api_reads() {

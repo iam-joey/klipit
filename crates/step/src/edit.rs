@@ -47,6 +47,33 @@ fn bad(what: &str) -> anyhow::Error {
     Problem::new(Code::BadInput, "This edit cannot be exported.").detail(what).into()
 }
 
+/// What an edit's render has to do, for the orchestrator to choose its machine by: how much of the source is fetched, how
+/// often it goes back in it, how large its picture is and whether framing is left to plan. No media is opened.
+pub fn weigh(job: &Job, store: &Store, work: &Work) -> Result<Value> {
+    let edit = job.edit.as_ref().ok_or_else(|| bad("the job is not an edit"))?;
+    let video = work.video(job, store)?;
+    let file = work.scratch.join("edit.json");
+    store.get(&edit.clip_key, &file)?;
+    if std::fs::metadata(&file)?.len() > MOST_FILE {
+        return Err(bad("the clip file is too large"));
+    }
+    let clip: Value = serde_json::from_slice(&std::fs::read(&file)?).map_err(|_| bad("the clip file is not JSON"))?;
+    Ok(load(&clip, &video))
+}
+
+fn load(clip: &Value, video: &Video) -> Value {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let kept: Vec<(f64, f64)> = list(&clip["kept"]).iter().filter_map(|span| Some((span["start"].as_f64()?, span["end"].as_f64()?))).collect();
+    let first = kept.iter().map(|span| span.0).fold(f64::INFINITY, f64::min);
+    let last = kept.iter().map(|span| span.1).fold(f64::NEG_INFINITY, f64::max);
+    let jumps = kept.windows(2).filter(|pair| pair[1].0 < pair[0].0).count();
+    let replan = list(&clip["parts"]).iter().any(|part| {
+        let layout = part["layout"].as_str().unwrap_or_default();
+        layout == "auto" || part["crop"].as_object().is_none_or(|crop| crop.is_empty()) || clip["layout_settings"][layout].as_object().is_none_or(|settings| settings.is_empty())
+    });
+    json!({ "span": (last - first).max(0.0), "jumps": jumps, "width": video.info.width, "height": video.info.height, "replan": replan })
+}
+
 /// The clip to render for `edit`: the edited file, checked, with the rest of the clip it is an edit of.
 pub fn clip(job: &Job, edit: &Edit, store: &Store, work: &Work, video: &Video) -> Result<ClipFile> {
     let fetched = work.scratch.join("original.json");
@@ -338,6 +365,17 @@ mod tests {
         let mut clip = lowered();
         change(&mut clip);
         taken(&clip)
+    }
+
+    #[test]
+    fn an_edit_is_weighed_by_what_its_render_has_to_do() {
+        let mut clip = lowered();
+        let found = load(&clip, &video());
+        assert_eq!((found["span"].as_f64().map(f64::round), &found["jumps"], &found["width"], &found["replan"]), (Some(20.0), &json!(0), &json!(1920), &json!(false)));
+        clip["kept"] = json!([{ "start": 40, "end": 45 }, { "start": 4, "end": 12 }]);
+        clip["parts"][0]["layout"] = json!("auto");
+        let found = load(&clip, &video());
+        assert_eq!((&found["span"], &found["jumps"], &found["replan"]), (&json!(41.0), &json!(1), &json!(true)));
     }
 
     #[test]
