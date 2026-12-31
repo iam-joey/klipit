@@ -13,7 +13,7 @@ beforeEach(async () => {
   outside.reset();
   forgetHealth();
   forgetSent();
-  await env.DB.batch(["clips", "job_events", "jobs", "probes", "probe_failures", "alerts", "checks"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  await env.DB.batch(["clips", "job_events", "jobs", "probes", "probe_failures", "alerts", "checks", "rate_events"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
   await env.DB.prepare("INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES ('w', 'watched@example.com', '!', 0)").run();
 });
 
@@ -48,7 +48,7 @@ describe("alerts", () => {
   it("jobs that stopped answering are failed, their credits given back, and counted in one email an hour", async () => {
     const who = await account();
     await grant(who.id, 100);
-    const old = at() - 31 * 60;
+    const old = at() - 66 * 60;
     await env.DB.batch([
       job("running", { user: who.id, updated: old }),
       job("running", { user: who.id, updated: at() - 11 * 60 }),
@@ -58,7 +58,7 @@ describe("alerts", () => {
     await maintain(founder);
     await maintain(founder);
     expect(alarms()).toEqual(["Clipkit: jobs stopped answering"]);
-    expect(mails()[0]!.text).toContain("1 job(s) said nothing for 30 minutes");
+    expect(mails()[0]!.text).toContain("1 job(s) said nothing for 65 minutes");
     const { results } = await env.DB.prepare("SELECT status FROM jobs ORDER BY rowid").all<{ status: string }>();
     expect(results.map((row) => row.status)).toEqual(["failed", "running"]);
     expect(await read(await call("GET", "/api/credits", undefined, { cookie: who.cookie }))).toMatchObject({ held: 0 });

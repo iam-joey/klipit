@@ -36,7 +36,7 @@ const MIB: u64 = 1024 * 1024;
 
 /// The most bytes read from a file of this name, so that one made too large (by a step taken over, or an upload past the
 /// API's limit) cannot fill the disk. An upload's limit is the API's `MAX_UPLOAD_BYTES`.
-fn most_bytes(key: &str) -> u64 {
+pub(crate) fn most_bytes(key: &str) -> u64 {
     if key.contains("/uploads/") {
         std::env::var("CLIPKIT_MAX_UPLOAD_BYTES").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(5 * 1024 * MIB)
     } else if key.ends_with(".mp4") {
@@ -172,6 +172,44 @@ impl Store {
             }
             Store::Granted(_) => bail!("a grant cannot make another"),
         })
+    }
+
+    /// Every file under `prefix` (which ends in `/`) with its size. Only where the bucket's keys are.
+    pub fn sizes(&self, prefix: &str) -> Result<Vec<(String, u64)>> {
+        Store::check(prefix.trim_end_matches('/'))?;
+        match self {
+            Store::Folder(root) => {
+                let (mut found, mut folders) = (Vec::new(), vec![root.join(prefix)]);
+                while let Some(folder) = folders.pop() {
+                    let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+                    for entry in entries {
+                        let entry = entry?;
+                        let kind = entry.file_type()?;
+                        if kind.is_dir() {
+                            folders.push(entry.path());
+                        } else if let Ok(key) = entry.path().strip_prefix(root) {
+                            found.push((key.display().to_string(), entry.metadata()?.len()));
+                        }
+                    }
+                }
+                Ok(found)
+            }
+            Store::Bucket { inner, prefix: bucket } => {
+                let listed = inner.list(&format!("{bucket}{prefix}"))?;
+                Ok(listed.into_iter().filter_map(|object| Some((object.key.strip_prefix(bucket.as_str())?.to_string(), object.size))).collect())
+            }
+            Store::Granted(_) => bail!("a grant cannot list"),
+        }
+    }
+
+    /// Only where the bucket's keys are.
+    pub fn remove(&self, key: &str) -> Result<()> {
+        Store::check(key)?;
+        match self {
+            Store::Folder(root) => Ok(std::fs::remove_file(root.join(key))?),
+            Store::Bucket { inner, prefix } => inner.delete(&format!("{prefix}{key}")),
+            Store::Granted(_) => bail!("a grant cannot remove"),
+        }
     }
 
     pub fn exists(&self, key: &str) -> Result<bool> {

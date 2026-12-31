@@ -25,8 +25,14 @@ class Backend:
     def __init__(self, fail=None, clips=3, width=1920, cached=False):
         self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
         self.calls, self.closed, self.payloads, self.asked = [], False, [], []
+        #: What each look at the job's files finds: (bytes, removed), the last one for all after it.
+        self.sweeps, self.swept = [(0, 0)], 0
 
     def trusted(self, step, payload):
+        if step == "sweep":
+            found = self.sweeps[min(self.swept, len(self.sweeps) - 1)]
+            self.swept += 1
+            return ok({"bytes": found[0], "removed": found[1]})
         self.asked.append((step, payload.get("mode")))
         if payload.get("mode") == "take":
             return ok({"hit": True, "video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": True} if self.cached else {"hit": False})
@@ -176,6 +182,22 @@ class Orchestrator(unittest.TestCase):
         backend = Backend()
         run(backend)
         self.assertEqual(backend.asked, [])
+
+    def test_the_jobs_files_are_looked_at_after_each_step_and_their_size_is_told_once(self):
+        backend = Backend()
+        backend.sweeps = [(10**9, 0), (2 * 10**9, 0)]
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], backend.swept), ("done", 5))
+        stored = [(e["type"], line["units"], line["costUsd"]) for e in events for line in e.get("usage") or [] if line["kind"] == "storage"]
+        self.assertEqual(stored, [("done", 2.0, 2 * sizes.USD_PER_STORED_GB)])
+
+    def test_a_job_whose_files_grow_too_large_fails(self):
+        backend = Backend()
+        backend.sweeps = [(10**6, 0), (10**11, 1), (10**6, 0)]
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "transcript"))
+        self.assertNotIn(("pick", "pick"), backend.calls)
+        self.assertIn(("storage", 100.0), [(line["kind"], line["units"]) for line in events[-1]["usage"]])
 
     def test_what_a_failed_step_paid_for_is_still_told(self):
         backend = Backend({("transcript", "transcript"): no("out_of_memory", oom=True), ("transcript_big", "transcript"): no("crashed")})

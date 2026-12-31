@@ -32,7 +32,7 @@ All have defaults; set only to change them.
 |---|---|---|
 | `ALERT_EMAIL` | off | where alerts and the daily summary go |
 | `SENTRY_DSN` (secret) | off | where the API's errors go |
-| `STUCK_JOB_MINUTES` | 30 | a running job silent this long is failed (at least 5) |
+| `STUCK_JOB_MINUTES` | 65 | a running job silent this long is failed (at least 5) |
 | `QUEUE_ALERT_MINUTES` | 10 | a video waiting this long raises `queue_wait` |
 | `ENGINE_CHECK_MINUTES` | 15 | how often the engine's address is called; `0`: never |
 | `SUMMARY_HOUR_UTC` | 3 | the daily summary is sent after this hour (08:30 in India) |

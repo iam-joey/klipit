@@ -44,6 +44,8 @@ Sources:
 |---|---|
 | `CLIPKIT_OPENROUTER_API_KEY` (Cloud also `OPENROUTER_API_KEY`) | |
 | `CLIPKIT_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `CLIPKIT_OPENROUTER_ZDR`, `CLIPKIT_OPENROUTER_DENY_DATA_COLLECTION` | on; see [retention.md](retention.md) |
+| `CLIPKIT_OPENROUTER_ALLOW_RETAINING` | off; `on` allows endpoints that keep prompts for abuse checks |
 | `CLIPKIT_PICK_RECIPE` | `tiered` on OpenRouter; `single` goes back to the one-model way |
 | `CLIPKIT_PICK_CHEAP_MODEL` | `anthropic/claude-haiku-5.5` |
 | `CLIPKIT_PICK_STRONG_MODEL` | the model chosen in Settings, else `anthropic/claude-sonnet-5.5` |

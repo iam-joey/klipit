@@ -152,7 +152,7 @@ describe("W: the watchdog", () => {
   });
 
   it("W4: a job that speaks while the stuck ones are being failed is left running", async () => {
-    await job("running", { updated: at() - 31 * 60 }).run();
+    await job("running", { updated: at() - 66 * 60 }).run();
     const id = `review${count}`;
     // The engine's event lands between the look for silent jobs and the marking of them.
     const late = {

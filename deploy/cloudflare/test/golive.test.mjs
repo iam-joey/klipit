@@ -237,6 +237,48 @@ test('setup and deploy make everything once, in order, and print no secret', asy
   forget();
 });
 
+test('while a key is being changed the API goes first; the old one is deleted once the file drops it', async () => {
+  const envFile = join(dir, 'staging.env');
+  const old = parseEnv(readFileSync(envFile, 'utf8'));
+  const workerAndEngine = () => {
+    const all = calls();
+    return [all.findIndex((c) => c.name === 'wrangler' && c.args[0] === 'deploy' && c.args.includes('--secrets-file')), all.findIndex((c) => c.name === 'modal'), all];
+  };
+  save(envFile, {
+    MODAL_START_TOKEN: 'b'.repeat(64),
+    MODAL_START_TOKEN_PREVIOUS: old.MODAL_START_TOKEN,
+    ENGINE_EVENTS_SECRET: 'c'.repeat(64),
+    ENGINE_EVENTS_SECRET_PREVIOUS: old.ENGINE_EVENTS_SECRET,
+    SIGNUP_HASH_SECRET: 'd'.repeat(64),
+  });
+  const changing = await script('deploy.mjs', ['staging', '--apply', '--settings', envFile]);
+  assert.equal(changing.code, 0, changing.out);
+  let [worker, engine, all] = workerAndEngine();
+  assert.ok(worker >= 0 && worker < engine, JSON.stringify([worker, engine]));
+  const sent = Object.values(all[worker].files)[0];
+  assert.equal(sent.ENGINE_EVENTS_SECRET_PREVIOUS, old.ENGINE_EVENTS_SECRET);
+  assert.equal(sent.MODAL_START_TOKEN_PREVIOUS, old.MODAL_START_TOKEN);
+  assert.equal(asked('secret', 'delete').length, 0);
+  assert.ok(!changing.out.includes(old.ENGINE_EVENTS_SECRET));
+  forget();
+
+  save(envFile, { MODAL_START_TOKEN_PREVIOUS: '', ENGINE_EVENTS_SECRET_PREVIOUS: '' });
+  const changed = await script('deploy.mjs', ['staging', '--apply', '--settings', envFile]);
+  assert.equal(changed.code, 0, changed.out);
+  [worker, engine] = workerAndEngine();
+  assert.ok(engine >= 0 && engine < worker, JSON.stringify([worker, engine]));
+  assert.deepEqual(asked('secret', 'delete').map((c) => c.args[2]).sort(), ['ENGINE_EVENTS_SECRET_PREVIOUS', 'MODAL_START_TOKEN_PREVIOUS']);
+  forget();
+});
+
+test('production is not deployed without somebody to alert', async () => {
+  const envFile = join(dir, 'production.env');
+  save(envFile, filled());
+  const { out } = await script('deploy.mjs', ['production', '--settings', envFile]);
+  assert.match(out, /- ALERT_EMAIL/);
+  forget();
+});
+
 test('the template keeps up with apps/api/wrangler.toml', () => {
   const local = readFileSync(join(ROOT, 'apps/api/wrangler.toml'), 'utf8');
   const template = readFileSync(join(HERE, 'wrangler.api.toml'), 'utf8');

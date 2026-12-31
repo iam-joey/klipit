@@ -28,7 +28,7 @@ import time
 from typing import Callable, List, Optional
 
 from events import Cancelled, callback_allowed
-from sizes import USD_PER_PROXY_GB, compute_cost
+from sizes import USD_PER_PROXY_GB, USD_PER_STORED_GB, compute_cost
 
 log = logging.getLogger("clipkit.job")
 
@@ -134,6 +134,8 @@ class Job:
         #: Each step's time and result, for the report printed at the end.
         self.timings: dict = {}
         self.proxy_gb = 0.0
+        #: The most the job was seen to have in the store, in bytes.
+        self.stored = 0.0
 
     def usage_of(self, step: str, function: str, result: dict) -> List[dict]:
         """What a step used: the machine's time, and what it says itself as far as a step of its kind may say it."""
@@ -186,6 +188,25 @@ class Job:
             log.exception("%s could not be run", step)
             return None
 
+    def sweep(self) -> bool:
+        """Looks at what the job has in the store: a signed address cannot limit what is put there. False when
+        something was larger than the job can need; it has been removed. A look that could not be had fails nothing."""
+        result = self.trusted("sweep")
+        if not result or not result["ok"]:
+            log.warning("the job's files could not be looked at")
+            return True
+        self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
+        return not result["output"].get("removed")
+
+    def swept(self, step: str, usage: list) -> None:
+        if not self.sweep():
+            raise StepFailed(step, {"code": "unexpected", "message": "This job's files grew larger than they can be.", "fix": "Try again."}, usage)
+
+    def stored_usage(self) -> list:
+        """Told once, when the job ends."""
+        gb = self.stored / 1e9
+        return [{"kind": "storage", "provider": "r2", "units": round(gb, 6), "costUsd": round(min(gb * USD_PER_STORED_GB, MOST_USD), 6)}] if gb else []
+
     def taken(self) -> Optional[dict]:
         """What `fetch` would answer, when what many people share already has this video."""
         if (self.job.get("source") or {}).get("type") != "youtube":
@@ -226,6 +247,7 @@ class Job:
                 if told and told["ok"]:
                     usage += model_usage(told)
             raise StepFailed(step, result["error"], usage)
+        self.swept(step, usage)
         return result, usage
 
     def simple(self, step: str) -> dict:
@@ -330,15 +352,17 @@ class Job:
             if not done:
                 error = failed[0][1] if failed else {"code": "no_picks", "message": "There was no clip to make."}
                 raise StepFailed(step, error, unsaid)
+            self.swept(step, unsaid)
             self.emit("step_done", step, usage=unsaid)
             step = "finish"
             self.emit("step_started", step)
             result, usage = self.step("finish", self.payload("finish", clips=done, failed=[n for n, _ in failed]))
             self.emit("step_done", step, usage=usage)
-            self.emit("done")
+            self.emit("done", usage=self.stored_usage() or None)
             return {"status": "done", "clips": len(done), "failed": [n for n, _ in failed]}
         except Cancelled:
             log.info("the API says this job is over: stopping")
+            self.sweep()
             return {"status": "cancelled"}
         except StepFailed as error:
             return self.fail(error.step, error.error, error.usage)
@@ -347,6 +371,8 @@ class Job:
             return self.fail(step, {"code": "unexpected", "message": "Something went wrong while making the clips.", "fix": "Try again."})
 
     def fail(self, step: str, error: dict, usage=None) -> dict:
+        self.sweep()
+        usage = (usage or []) + self.stored_usage() or None
         try:
             self.emit("failed", step=step, error=public_error(error), usage=usage)
         except Cancelled:
@@ -549,8 +575,3 @@ def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[di
         return 400, {"code": "bad_input", "message": str(error)}
     start(job, callback)
     return 202, {"jobId": job["jobId"]}
-
-
-#: What of `start_job`'s body the job is. `videoId` is accepted and left out: the cache goes by the id in `source.url`,
-#: the one that is downloaded (security I7).
-JOB_FIELDS = ("jobId", "userId", "source", "options", "r2Prefix", "maxSeconds")

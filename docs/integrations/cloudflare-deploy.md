@@ -17,6 +17,11 @@ allows is in `cloudflare.md`. The scripts that use all this are in `deploy/cloud
    offline place, not on a server.
 5. By hand on GitHub and Cloudflare: branch protection on `main` with the CI's checks required, and an expiry date on the
    Cloudflare token.
+6. **Before anyone's video is taken**, so that the services keep nothing (why: [retention.md](retention.md)):
+   - Groq, Console > Settings > Data Controls: turn on **Zero Data Retention**.
+   - OpenRouter, [privacy settings](https://openrouter.ai/settings/privacy): choose **"ZDR only"**, and leave input/output
+     logging and "use of inputs/outputs" off.
+   - Give the engine no Anthropic or Gemini key: those follow their own account's terms.
 
 ### Then
 
@@ -46,9 +51,13 @@ secrets, the backup Worker, the website, then a look from outside.
 | `MODAL_START_URL`, `MODAL_PROBE_URL` | `modal deploy` (filled by `deploy.sh`; the same token) | needed |
 | `MODAL_START_TOKEN`, `ENGINE_EVENTS_SECRET`, `SIGNUP_HASH_SECRET`, `ADMIN_SECRET` | `setup.sh` makes them | |
 | `ADMIN_ALLOWED_IPS` | the founder's addresses, comma-separated | any |
-| `ALERT_EMAIL` | where alerts and the daily summary go (`docs/monitoring.md`) | off |
+| `ALERT_EMAIL` | where alerts and the daily summary go (`docs/monitoring.md`) | needed in production |
 | `MAX_RUNNING_GLOBAL` | jobs on Modal at once | 200 |
-| `DAILY_COST_CAP_USD` | no new jobs past this in 24 hours | 100 |
+| `DAILY_COST_CAP_USD` | no new jobs past this in 24 hours (the security requirements say 25: the founder picks) | 100 |
+| `NEW_USER_DAILY_COST_CAP_USD`, `USER_DAILY_COST_CAP_USD` | the same for one account: welcome credits only, or more | 1, 10 |
+| `MAIL_DAILY_CAP`, `SIGNUP_CREDITS_DAILY_CAP` | emails and welcome credits in 24 hours, everybody | 500, 5000 |
+| `DAILY_CREDIT_CAP` | credits one account may use in 24 hours | off |
+| `MODAL_START_TOKEN_PREVIOUS`, `ENGINE_EVENTS_SECRET_PREVIOUS` | only while rotating (`docs/security/incident-plan.md`) | empty |
 | `SIGNUPS`, `SIGNUP_CREDITS`, `CREDIT_MARGIN` | | invite, 100, 3 |
 
 ### Who is given which key

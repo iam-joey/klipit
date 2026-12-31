@@ -38,6 +38,7 @@ if (name === 'wrangler') {
     }
     say(JSON.stringify(state.secrets.map((secret) => ({ name: secret }))));
   }
+  if (a === 'secret' && b === 'delete') state.secrets = state.secrets.filter((secret) => secret !== c);
   if (a === 'deploy' && after('--secrets-file')) {
     state.worker = true;
     state.secrets = [...new Set([...state.secrets, ...Object.keys(files[given])])];

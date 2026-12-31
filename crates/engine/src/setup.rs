@@ -371,7 +371,7 @@ pub const API_PRESETS: &[ApiPreset] = &[
         id: "openrouter",
         label: "OpenRouter",
         base_url: "https://openrouter.ai/api/v1",
-        model: "openai/gpt-4o",
+        model: "anthropic/claude-sonnet-5.5",
         keys_at: "https://openrouter.ai/keys",
     },
 ];

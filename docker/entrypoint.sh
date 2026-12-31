@@ -14,7 +14,7 @@ if [ ! -e "$file" ]; then
   [ -n "${CLIPKIT_ANTHROPIC_API_KEY:-}" ] && add anthropic "Claude (Anthropic API)" "https://api.anthropic.com/v1" "${CLIPKIT_ANTHROPIC_MODEL:-claude-sonnet-5-5}"
   [ -n "${CLIPKIT_OPENAI_API_KEY:-}" ] && add openai "OpenAI" "https://api.openai.com/v1" "${CLIPKIT_OPENAI_MODEL:-gpt-4o}"
   [ -n "${CLIPKIT_DEEPSEEK_API_KEY:-}" ] && add deepseek "DeepSeek" "https://api.deepseek.com/v1" "${CLIPKIT_DEEPSEEK_MODEL:-deepseek-chat}"
-  [ -n "${CLIPKIT_OPENROUTER_API_KEY:-}" ] && add openrouter "OpenRouter" "https://openrouter.ai/api/v1" "${CLIPKIT_OPENROUTER_MODEL:-openai/gpt-4o}"
+  [ -n "${CLIPKIT_OPENROUTER_API_KEY:-}" ] && add openrouter "OpenRouter" "https://openrouter.ai/api/v1" "${CLIPKIT_OPENROUTER_MODEL:-anthropic/claude-sonnet-5.5}"
   [ -n "$entries" ] && printf '[%s]\n' "$entries" > "$file"
 fi
 exec "$@"

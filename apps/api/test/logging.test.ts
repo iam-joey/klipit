@@ -32,7 +32,7 @@ describe("scrubbing", () => {
         "cannot read: My Birthday Video.mp4",
         "cannot read: दिवाली.mov",
         "token 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "cookie: clipkit_session=sess-SECRETVALUE; a=1",
+        "cookie: __Host-clipkit_session=sess-SECRETVALUE; a=1",
         "fetch https://www.youtube.com/watch?v=dQw4w9WgXcQ failed",
         "at https://acc.r2.cloudflarestorage.com/clipkit-files/u/abc/x?X-Amz-Signature=feedface",
       ].join("\n"),
@@ -137,7 +137,7 @@ describe("the request log", () => {
         throw new Error("D1 broke for joey@example.com");
       },
     } as unknown as D1Database;
-    const response = await call("GET", "/api/me", undefined, { cookie: "clipkit_session=abc", env: { DB: broken, SENTRY_DSN: DSN } });
+    const response = await call("GET", "/api/me", undefined, { cookie: "__Host-clipkit_session=abc", env: { DB: broken, SENTRY_DSN: DSN } });
     const written = lines(error).join("\n");
     error.mockRestore();
 

@@ -20,7 +20,7 @@ const PROTECTED = [
 
 describe('sign-in is needed (A3)', () => {
   it('refuses a stranger on every protected endpoint', async () => {
-    for (const cookie of ['', 'clipkit_session=forged-0000000000000000000000000000000000000000']) {
+    for (const cookie of ['', '__Host-clipkit_session=forged-0000000000000000000000000000000000000000']) {
       for (const [method, path] of PROTECTED) {
         const response = await new Client().request(method, path, { json: method === 'GET' ? undefined : {}, cookie });
         refused(response, `${method} ${path} with ${cookie ? 'a made-up cookie' : 'no cookie'}`, [401]);
@@ -111,14 +111,14 @@ describe('sessions (A3, A4, A5)', () => {
     const client = new Client();
     const response = await client.signin(user.email, user.password);
     accepted(response, 'sign-in');
-    const set = response.headers.getSetCookie().find((line) => line.startsWith('clipkit_session='));
-    assert.ok(set, 'no clipkit_session cookie');
+    const set = response.headers.getSetCookie().find((line) => line.startsWith('__Host-clipkit_session='));
+    assert.ok(set, 'no __Host-clipkit_session cookie');
     const attributes = set.split(';').slice(1).map((one) => one.trim().toLowerCase());
     for (const wanted of ['httponly', 'secure', 'samesite=lax', 'path=/']) assert.ok(attributes.includes(wanted), `the cookie lacks ${wanted}: ${attributes.join('; ')}`);
     assert.ok(!attributes.some((one) => one.startsWith('domain=')), 'the cookie must have no Domain');
     const age = attributes.find((one) => one.startsWith('max-age='));
     if (age) assert.ok(Number(age.slice(8)) <= 30 * 86400, 'the session lasts more than 30 days');
-    assert.ok(client.cookie.length - 'clipkit_session='.length >= 32, 'the session token is short');
+    assert.ok(client.cookie.length - '__Host-clipkit_session='.length >= 32, 'the session token is short');
     assert.notEqual(client.cookie, user.cookie, 'two sign-ins must give different tokens');
     assert.ok(!response.text.includes(client.cookie.split('=')[1]), 'the token must not also be in the body');
   });

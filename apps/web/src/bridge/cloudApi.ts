@@ -1,5 +1,5 @@
 // The client of Clipkit Cloud's API (apps/api), one method per endpoint of docs/phase1-plan.md ("Website ↔ API"). JSON over HTTPS with the
-// `clipkit_session` cookie. Every failure is thrown as a `CloudError`, which has the contract's `{ code, message, fix }` and so shows in
+// `__Host-clipkit_session` cookie. Every failure is thrown as a `CloudError`, which has the contract's `{ code, message, fix }` and so shows in
 // `ErrorNotice` like any other Problem. Not the self-hosted server's API: that is `http.ts`.
 
 export interface Me {

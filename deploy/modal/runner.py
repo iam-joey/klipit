@@ -30,8 +30,12 @@ BASE = frozenset(
 )
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
 AI_STEPS = ("transcript", "pick")
+#: The only services whose keys a step is handed, under the names the engine reads them by. Another key of the operator's
+#: in the environment (Anthropic's, Gemini's) goes to no step.
+KEYS = frozenset(form.format(service) for service in ("GROQ", "DEEPGRAM", "OPENROUTER") for form in ("{}_API_KEY", "CLIPKIT_{}_API_KEY", "CLIPKIT_SECRET_{}"))
+SECRET_LOOKING = ("_API_KEY", "CLIPKIT_SECRET", "TOKEN", "PASSWORD", "PASSPHRASE")
 #: The steps that open no media and are handed the bucket's keys.
-TRUSTED = ("grant", "cache", "spent")
+TRUSTED = ("grant", "cache", "spent", "sweep")
 #: The steps that ask YouTube for something, and so need the proxy (`CLIPKIT_YTDLP_*`), for a link.
 ASKING = ("fetch", "probe", "render")
 #: The bucket's keys, which only the trusted steps are handed; and the API's, which no step is.
@@ -53,7 +57,9 @@ def step_env(step: str, environ, link: bool = True) -> dict:
             return name.startswith(STORE)
         if step in ASKING:
             return link and name.startswith("CLIPKIT_YTDLP_")
-        return step in AI_STEPS and not name.startswith(NEVER) and (name.startswith("CLIPKIT_") or name.endswith("_API_KEY"))
+        if step not in AI_STEPS or name.startswith(NEVER):
+            return False
+        return name in KEYS or (name.startswith("CLIPKIT_") and not any(word in name for word in SECRET_LOOKING))
 
     return {**{name: value for name, value in environ.items() if wanted(name)}, "CLIPKIT_MODE": "cloud"}
 
@@ -85,7 +91,8 @@ def _processes() -> List[tuple]:
             except (OSError, KeyError, ValueError):
                 continue
     else:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+        # Named in full: whatever PATH this process was given.
+        out = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
         for line in out.splitlines():
             parts = line.split()
             if len(parts) == 3:

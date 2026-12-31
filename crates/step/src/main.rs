@@ -11,6 +11,7 @@ mod job;
 mod media;
 mod steps;
 mod store;
+mod sweep;
 mod work;
 
 use std::io::{Read, Write};
@@ -41,6 +42,8 @@ pub enum Step {
     Cache,
     /// What a `transcript` or `pick` that failed or was killed had used and not said. Opens no media.
     Spent,
+    /// How much the job has in the store, held to what its paid length can need: run after each step. Opens no media.
+    Sweep,
     /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
     Grant,
 }
@@ -70,12 +73,13 @@ fn run(args: &Args) -> Result<Value> {
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
-    if matches!(args.step, Step::Cache | Step::Spent) {
+    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep) {
         let store = store::Store::from_env()?;
         env::scrub(args.step);
         let work = work::Work::new()?;
         let result = match args.step {
             Step::Cache => cache::run(&input, &store, &work),
+            Step::Sweep => sweep::run(&input.job, &store),
             _ => carry::spent(&input.job, &store, &work),
         };
         return result.map(|output| work.report(output));
@@ -95,7 +99,7 @@ fn run(args: &Args) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
-        Step::Probe | Step::Grant | Step::Cache | Step::Spent => unreachable!("answered above"),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
     };
     result.map(|output| work.report(output))
 }
@@ -162,6 +166,7 @@ fn close_to_others() {
 
 fn main() {
     close_to_others();
+    clipkit_engine::process::pass_only(env::PASSED_ON);
     // However it is started, a step is the cloud's engine, and its yt-dlp is the image's, for YouTube and nothing else.
     std::env::set_var("CLIPKIT_MODE", "cloud");
     std::env::set_var("CLIPKIT_YTDLP_EXTRACTORS", "youtube");

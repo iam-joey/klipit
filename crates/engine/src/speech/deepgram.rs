@@ -18,6 +18,7 @@ use super::speakers::{self, Voice};
 use super::{ms, Heard, SpeechModel, Word};
 use crate::intake::media;
 use crate::model::prices::{self, SpeechUsage};
+use crate::model::privacy;
 use crate::problem::{Code, Problem};
 
 const ADDRESS: &str = "https://api.deepgram.com";
@@ -36,6 +37,8 @@ const LARGEST_REPLY: u64 = 200 * 1024 * 1024;
 pub struct Deepgram {
     spec: &'static ServiceSpec,
     address: String,
+    /// Whether it is told not to keep the sound or learn from it (`mip_opt_out`).
+    opt_out: bool,
     /// Names and subjects of the video, which it is told to listen for (nova-3's key terms).
     terms: Mutex<Vec<String>>,
     /// The requests answered since they were last asked for (see [`SpeechModel::take_usage`]).
@@ -52,7 +55,7 @@ impl Deepgram {
     }
 
     pub(super) fn at(spec: &'static ServiceSpec, address: String) -> Self {
-        Self { spec, address, terms: Mutex::new(Vec::new()), used: Mutex::new(Vec::new()) }
+        Self { spec, address, opt_out: privacy::on(privacy::DEEPGRAM_OPT_OUT), terms: Mutex::new(Vec::new()), used: Mutex::new(Vec::new()) }
     }
 
     /// Notes what a request that was answered is billed for: the seconds the reply says it heard.
@@ -128,6 +131,9 @@ impl Deepgram {
             .query("punctuate", "true")
             // Which voice says each word, for the layouts to tell who is talking.
             .query("diarize", "true");
+        if self.opt_out {
+            request = request.query("mip_opt_out", "true");
+        }
         request = match language {
             Some(hindi::HINDI) => request.query("language", MIXED),
             Some(language) => request.query("language", language),
@@ -481,7 +487,7 @@ mod tests {
         let request = server.join().unwrap();
         assert!(
             request
-                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&detect_language=true "),
+                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&detect_language=true "),
             "{request}"
         );
         assert!(
@@ -492,6 +498,14 @@ mod tests {
         );
         assert!(request.ends_with("pretend sound"), "{request}");
         assert!(progress.contains(&SENDING), "{progress:?}");
+    }
+
+    #[test]
+    fn the_opt_out_can_be_turned_off() {
+        let (deepgram, server) = stand_in("200 OK", REPLY);
+        let deepgram = Deepgram { opt_out: false, ..deepgram };
+        deepgram.listen("test-key", &sound("deepgram-no-opt-out"), Some("en"), &mut |_| {}).unwrap();
+        assert!(!server.join().unwrap().contains("mip_opt_out"));
     }
 
     #[test]
@@ -508,7 +522,7 @@ mod tests {
         assert!(server
             .join()
             .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=multi "));
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=multi "));
     }
 
     #[test]
@@ -520,7 +534,7 @@ mod tests {
         assert!(server
             .join()
             .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=en "));
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en "));
     }
 
     #[test]
@@ -655,7 +669,7 @@ mod tests {
         deepgram.listen("test-key", &sound("deepgram-terms"), Some("en"), &mut |_| {}).unwrap();
         let request = server.join().unwrap();
         assert!(
-            request.starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=en&keyterm=Jensen+Huang&keyterm=Nvidia "),
+            request.starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en&keyterm=Jensen+Huang&keyterm=Nvidia "),
             "{request}"
         );
         // Hindi is still asked for as the mix of languages, with the terms.

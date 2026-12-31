@@ -7,8 +7,8 @@ import { pathToFileURL } from "node:url";
 import { AwsClient } from "aws4fetch";
 
 export const DEV = {
-  token: "local-modal-start-token-000000000000",
-  secret: "local-engine-events-secret-000000000",
+  token: "local-made-up-modal-start-token-0000",
+  secret: "local-made-up-events-secret-000000",
   accessKeyId: "local-access-key-id",
   secretAccessKey: "local-secret-access-key",
   bucket: "clipkit-files",

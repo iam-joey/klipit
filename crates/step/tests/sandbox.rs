@@ -273,3 +273,21 @@ fn what_a_killed_step_used_is_told_once() {
     assert_eq!(spent()["usage"], json!([]));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn what_a_job_stores_is_held_to_what_it_can_need() {
+    let root = folder("sweep");
+    let audio = root.join("u/u1/j/j1/audio");
+    put(&root, "u/u1/j/j1/audio", "");
+    put(&root, "u/u1/j/j1/clips/1.mp4", "clip");
+    put(&root, "u/u1/uploads/a1/talk.mp4", "theirs");
+    // Longer than ten minutes of sound can be, without writing the bytes.
+    std::fs::File::options().write(true).open(&audio).unwrap().set_len(900 << 20).unwrap();
+    let store = format!("fs:{}", root.display());
+    let mut job = job();
+    job["maxSeconds"] = json!(600);
+    let found = step("sweep", &json!({ "job": job }), &[("CLIPKIT_STEP_STORE", &store)]);
+    assert_eq!((found["removed"].as_u64(), found["bytes"].as_u64()), (Some(1), Some((900 << 20) + 4)), "{found}");
+    assert!(!audio.exists() && root.join("u/u1/j/j1/clips/1.mp4").exists() && root.join("u/u1/uploads/a1/talk.mp4").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}

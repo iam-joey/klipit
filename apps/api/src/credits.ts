@@ -1,6 +1,7 @@
 // The money. 1 credit = 1 US cent of what the person is charged. The ledger is the only record: what can be spent is
 // SUM(delta), a job's hold is a negative row that its release cancels out, and a trigger keeps the sum from going below zero.
 import { hmacHex } from "./crypto";
+import { isDisposable, mailbox } from "./disposable";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { json, Problem, type Context } from "./http";
 import { requireUser } from "./session";
@@ -34,19 +35,26 @@ export async function getCredits(context: Context): Promise<Response> {
 export const outOfCredits = (balance: number, needed: number) =>
   new Problem(402, "out_of_credits", "Out of credits.", `This video needs about ${needed} credits; you have ${balance}.`, { balance, needed });
 
+/** Welcome credits handed out to everybody in the day since `since` (SQL). */
+export const signupGivenSql = (since: string) =>
+  `(SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE kind = 'signup' AND created_at > ${since})`;
+
 /**
- * The welcome credits of a confirmed account, once ever for an address: the ledger row outlives a deleted account, and
- * its key is a hash of the address. To be put in the same batch as the statement that confirms the address.
+ * The welcome credits of a confirmed account, once ever for a mailbox: the ledger row outlives a deleted account, and
+ * its key is a hash of the address. None for a throwaway address, or once the day's total for everybody is handed out.
+ * To be put in the same batch as the statement that confirms the address.
  */
 export async function signupGrant(env: Env, user: { id: string; email: string }): Promise<D1PreparedStatement> {
   if (!secretIsGood(env.SIGNUP_HASH_SECRET)) {
     console.error("SIGNUP_HASH_SECRET is missing or shorter than 32 characters: no address can be confirmed");
     throw new Problem(503, "service_down", "Clipkit cannot confirm addresses right now.", "Try again later.");
   }
-  const address = await hmacHex(env.SIGNUP_HASH_SECRET, user.email);
+  const address = await hmacHex(env.SIGNUP_HASH_SECRET, mailbox(user.email));
+  const { signupCredits, signupCreditsDailyCap } = limits(env);
   return env.DB.prepare(
     `INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
      SELECT id, ?2, 'signup', ?3, ?4 FROM users WHERE id = ?1 AND verified_at IS NOT NULL AND CAST(?2 AS INTEGER) > 0
+       AND ${signupGivenSql("?4 - 86400")} + ?2 <= ?5
      ON CONFLICT(key) DO NOTHING`,
-  ).bind(user.id, limits(env).signupCredits, `signup:${address}`, now());
+  ).bind(user.id, isDisposable(user.email) ? 0 : signupCredits, `signup:${address}`, now(), signupCreditsDailyCap);
 }

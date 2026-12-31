@@ -92,8 +92,20 @@ class Environment(unittest.TestCase):
             self.assertEqual(self.given(name, link=False), plain, name)
         for name in ("transcript", "pick"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY"}, name)
-        for name in ("grant", "cache", "spent"):
+        for name in ("grant", "cache", "spent", "sweep"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"}, name)
+
+    def test_only_groq_deepgram_and_openrouter_keys_reach_a_step(self):
+        others = {
+            name: "operator's" for name in (
+                "ANTHROPIC_API_KEY", "CLIPKIT_ANTHROPIC_API_KEY", "CLIPKIT_SECRET_ANTHROPIC", "GEMINI_API_KEY", "CLIPKIT_GEMINI_API_KEY",
+                "CLIPKIT_SECRET_GEMINI", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLIPKIT_TOKEN", "CLIPKIT_SECRETS_PASSPHRASE")
+        }
+        ours = {name: "ours" for name in ("GROQ_API_KEY", "CLIPKIT_GROQ_API_KEY", "CLIPKIT_SECRET_DEEPGRAM", "CLIPKIT_OPENROUTER_API_KEY")}
+        switches = {name: "on" for name in ("CLIPKIT_OPENROUTER_ZDR", "CLIPKIT_DEEPGRAM_MIP_OPT_OUT", "CLIPKIT_JOB_MAX_USD")}
+        for step in ("fetch", "probe", "transcript", "pick", "render", "finish", "grant", "cache", "spent", "sweep"):
+            given = set(runner.step_env(step, {**others, **ours, **switches})) - {"CLIPKIT_MODE"}
+            self.assertEqual(given, set(ours) | set(switches) if step in ("transcript", "pick") else set(), step)
 
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):
