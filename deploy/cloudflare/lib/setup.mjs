@@ -1,4 +1,4 @@
-// setup.sh: the database, the bucket with its rules, the queue, the website's project with its domain and DNS record, and
+// setup.sh: the database, the buckets with their rules, the queue, the website's project with its domain and DNS record, and
 // the secrets. Safe to run again: what is there is left as it is. A dry run unless --apply.
 import { join } from 'node:path';
 import { API_SECRETS, arguments_, check, GENERATED, load, names, newSecret, renderAll, save } from './config.mjs';
@@ -7,7 +7,7 @@ import { main, report, runner, Stop } from './run.mjs';
 export async function setup(argv, log = console.log) {
   const { environment, apply, envFile } = arguments_(argv);
   const values = load(envFile);
-  const n = names(environment);
+  const n = names(environment, values);
   const tools = runner({ apply, values, log });
   log(`Clipkit Cloud, ${environment}: ${apply ? 'setting up' : 'dry run (nothing is changed; add --apply)'}`);
 
@@ -39,6 +39,11 @@ export async function setup(argv, log = console.log) {
   bucket(n.FILES_BUCKET);
   tools.wrangler(['r2', 'bucket', 'cors', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-cors.json'), '--force'], { cwd: folder });
   tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-lifecycle.json'), '--force'], { cwd: folder });
+
+  log('\nBackups (R2, a bucket of their own: copies cannot be deleted for 29 days, and go after 30)');
+  bucket(n.BACKUP_BUCKET);
+  tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lifecycle.json'), '--force'], { cwd: folder });
+  tools.wrangler(['r2', 'bucket', 'lock', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lock.json'), '--force'], { cwd: folder });
 
   log('\nQueue');
   if (!apply || !tools.wrangler(['queues', 'info', n.QUEUE], { cwd: folder, quiet: true, allowFail: true }).ok) {

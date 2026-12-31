@@ -148,6 +148,8 @@ test('setup and deploy make everything once, in order, and print no secret', asy
   assert.equal(asked('r2', 'bucket', 'cors', 'set', 'clipkit-files-staging').length, 1);
   assert.equal(asked('r2', 'bucket', 'lifecycle', 'set', 'clipkit-files-staging').length, 1);
   assert.equal(asked('queues', 'create', 'clipkit-admit-staging').length, 1);
+  assert.equal(asked('r2', 'bucket', 'create', 'clipkit-backups-staging').length, 1);
+  assert.equal(asked('r2', 'bucket', 'lock', 'set', 'clipkit-backups-staging').length, 1);
   assert.deepEqual(made.domains, [{ name: 'app.clipkit.test' }]);
   assert.deepEqual(made.records, [{ type: 'CNAME', name: 'app.clipkit.test', content: 'clipkit-web-staging.pages.dev', proxied: true }]);
   forget();
@@ -168,6 +170,8 @@ test('setup and deploy make everything once, in order, and print no secret', asy
   const worker = at((c) => c.name === 'wrangler' && c.args[0] === 'deploy');
   const pages = at((c) => c.args[0] === 'pages');
   assert.ok(bookmark >= 0 && bookmark < migrate && migrate < worker && worker < pages, JSON.stringify([bookmark, migrate, worker, pages]));
+  assert.ok(all.some((c) => c.args[0] === 'deploy' && c.args[2].endsWith('wrangler.backup.toml')), 'the backup Worker is deployed');
+  assert.match(readFileSync(join(HERE, '.generated/staging/wrangler.backup.toml'), 'utf8'), /bucket_name = "clipkit-backups-staging"/);
   const sent = Object.values(all[worker].files)[0];
   assert.equal(sent.ENGINE_EVENTS_SECRET, values.ENGINE_EVENTS_SECRET);
   assert.equal(sent.ADMIN_SECRET, values.ADMIN_SECRET);
@@ -226,5 +230,10 @@ test('rendered rules are the shapes wrangler takes, and a value cannot break a f
   const lifecycle = JSON.parse(readFileSync(join(HERE, 'r2-lifecycle.json'), 'utf8'));
   for (const rule of lifecycle.rules) assert.ok(rule.id && rule.enabled && typeof rule.conditions.prefix === 'string');
   assert.ok(lifecycle.rules.some((rule) => rule.abortMultipartUploadsTransition?.condition.maxAge === 86400));
+  // A copy cannot be deleted before the lifecycle rule would, and is kept 30 days.
+  const lock = JSON.parse(readFileSync(join(HERE, 'backup-lock.json'), 'utf8')).rules[0].condition.maxAgeSeconds;
+  const keep = JSON.parse(readFileSync(join(HERE, 'backup-lifecycle.json'), 'utf8')).rules.find((rule) => rule.id === 'thirty-days');
+  assert.equal(keep.deleteObjectsTransition.condition.maxAge, 30 * 86400);
+  assert.ok(lock < 30 * 86400);
   assert.throws(() => render('x = "${A}"', { A: 'b"\n[vars]' }), /may not contain/);
 });

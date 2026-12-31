@@ -9,14 +9,17 @@ export const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const ROOT = resolve(HERE, '../..');
 export const ENVIRONMENTS = ['staging', 'production'];
 
-export function names(environment) {
+export function names(environment, values = {}) {
   const end = environment === 'production' ? '' : `-${environment}`;
   return {
     API_WORKER: `clipkit-api${end}`,
-    D1_NAME: `clipkit${end}`,
+    // Another name only after a restore into a new database (RESTORE.md).
+    D1_NAME: values.D1_NAME || `clipkit${end}`,
     FILES_BUCKET: `clipkit-files${end}`,
     QUEUE: `clipkit-admit${end}`,
     PAGES_PROJECT: `clipkit-web${end}`,
+    BACKUP_WORKER: `clipkit-backup${end}`,
+    BACKUP_BUCKET: `clipkit-backups${end}`,
   };
 }
 
@@ -31,6 +34,7 @@ const REQUIRED = [
   'TURNSTILE_SECRET_KEY',
   'RESEND_API_KEY',
   'MAIL_FROM',
+  'BACKUP_AGE_RECIPIENT',
 ];
 export const GENERATED = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'];
 /** The API Worker's secrets. */
@@ -137,10 +141,18 @@ export function render(template, vars) {
 export function renderAll(environment, values, extra = {}) {
   const folder = join(HERE, '.generated', environment);
   mkdirSync(folder, { recursive: true });
-  const vars = { ...names(environment), ...extra };
+  const vars = { ...names(environment, values), ...extra };
   for (const [key, value] of Object.entries(values)) if (value || ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS'].includes(key)) vars[key] ??= value;
-  for (const file of ['wrangler.api.toml', 'r2-cors.json', 'r2-lifecycle.json']) {
-    writeFileSync(join(folder, file), render(readFileSync(join(HERE, file), 'utf8'), vars));
+  const files = {
+    'wrangler.api.toml': 'wrangler.api.toml',
+    'backup/wrangler.template.toml': 'wrangler.backup.toml',
+    'r2-cors.json': 'r2-cors.json',
+    'r2-lifecycle.json': 'r2-lifecycle.json',
+    'backup-lifecycle.json': 'backup-lifecycle.json',
+    'backup-lock.json': 'backup-lock.json',
+  };
+  for (const [template, file] of Object.entries(files)) {
+    writeFileSync(join(folder, file), render(readFileSync(join(HERE, template), 'utf8'), vars));
   }
   return folder;
 }

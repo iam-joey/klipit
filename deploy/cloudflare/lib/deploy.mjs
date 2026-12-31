@@ -1,5 +1,5 @@
 // deploy.sh: the engine on Modal (when deploy/modal is there), the database migrations, the API Worker with its secrets,
-// and the website, then a look from outside. A dry run unless --apply.
+// the daily backup and the website, then a look from outside. A dry run unless --apply.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,7 +24,7 @@ const modalApp = () => process.env.MODAL_APP ?? 'deploy/modal/app.py';
 
 /** The engine: its three secrets, then `modal deploy`, whose start_job address the API is told. */
 function deployEngine(tools, { environment, values, envFile }) {
-  const n = names(environment);
+  const n = names(environment, values);
   const modalEnv = environment === 'production' ? 'main' : environment;
   const modal = process.env.MODAL_BIN ?? 'modal';
   const need = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'GROQ_API_KEY', 'DEEPGRAM_API_KEY', 'OPENROUTER_API_KEY'];
@@ -114,7 +114,7 @@ async function smoke(tools, domain) {
 export async function deploy(argv, log = console.log) {
   const { environment, apply, envFile, skipModal, allowDirty } = arguments_(argv);
   const values = load(envFile);
-  const n = names(environment);
+  const n = names(environment, values);
   const tools = runner({ apply, values, log });
   log(`Clipkit Cloud, ${environment}: ${apply ? 'deploying' : 'dry run (nothing is changed; add --apply)'}`);
 
@@ -153,6 +153,10 @@ export async function deploy(argv, log = console.log) {
       show: `wrangler deploy -c ${config} --secrets-file (${Object.keys(secrets).join(', ')})`,
     }),
   );
+
+  log('\nDaily backup (Worker)');
+  tools.install('deploy/cloudflare/backup');
+  tools.wrangler(['deploy', '-c', join(folder, 'wrangler.backup.toml')], { cwd: folder });
 
   log('\nWebsite (Pages)');
   tools.install('apps/web');
