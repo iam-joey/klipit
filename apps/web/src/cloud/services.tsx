@@ -45,7 +45,7 @@ export async function detectServices(): Promise<Services> {
     // `?mock&video=/some.webm` gives the editor's preview a video to show.
     const video = new URLSearchParams(window.location.search).get("video");
     const services: Services = createServices({ fetch: mock.fetch, transport: mockTransport(mock) });
-    services.edits = createMockEdits(services.api, { storage: window.localStorage, videoUrl: video?.startsWith("/") ? video : null });
+    services.edits = createMockEdits(services.api, { storage: window.localStorage, videoUrl: video?.startsWith("/") ? video : null, aiDelayMs: 1500 });
     return services;
   }
   return createServices();

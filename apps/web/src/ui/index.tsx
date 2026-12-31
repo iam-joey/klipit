@@ -25,8 +25,12 @@ export function Button({ variant = "secondary", large, busy, className, children
   );
 }
 
-export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={`card ${className ?? ""}`}>{children}</section>;
+export function Card({ children, className, inert }: { children: ReactNode; className?: string; /** Shown, and nothing in it can be used. */ inert?: boolean }) {
+  return (
+    <section className={`card ${className ?? ""}`} inert={inert}>
+      {children}
+    </section>
+  );
 }
 
 export function ProgressBar({ value, tone = "accent", label }: { value: number; tone?: "accent" | "paused" | "stuck"; label?: string }) {

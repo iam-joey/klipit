@@ -25,8 +25,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let folder = work.scratch.join("aiedit");
     std::fs::create_dir_all(&folder)?;
     let request = Request { doc: &doc, instruction, language: job.language() };
-    let edited = carry::around(job, store, work, &folder, || work.time("model", || aiedit::edit(&folder, &request, model::default_provider)))?;
-    store.put_json(&job.key(PATCH_FILE), &json!({ "patch": edited.patch, "summary": edited.summary }), &work.scratch)?;
+    // The patch is saved in here: a step whose patch is lost has told nothing, so what the model cost is told later.
+    let edited = carry::around(job, store, work, &folder, || {
+        let edited = work.time("model", || aiedit::edit(&folder, &request, model::default_provider))?;
+        store.put_json(&job.key(PATCH_FILE), &json!({ "patch": &edited.patch, "summary": &edited.summary }), &work.scratch)?;
+        Ok(edited)
+    })?;
     let changed = edited.patch.as_object().is_some_and(|patch| !patch.is_empty());
     Ok(json!({ "summary": edited.summary, "changed": changed, "modelCalls": edited.asked }))
 }

@@ -91,13 +91,13 @@ describe("the adapter's AI edit", () => {
 
   it("waits for the job and gives its patch", async () => {
     const { edits, asked } = await open(ok(WITH_AI), ok({ jobId: "j1", credits: 15, rev: 0 }), ok({ status: "working" }), ok({ status: "ready", patch, summary: "Wrote a new title." }));
-    expect(await edits.aiEdit!("e1", "a new title")).toEqual({ patch, summary: "Wrote a new title." });
+    expect(await edits.aiEdit!("e1", "a new title")).toEqual({ patch, summary: "Wrote a new title.", rev: EDIT.rev, jobId: "j1" });
     expect(asked).toEqual(["POST /api/edits/e1/ai", "GET /api/edits/e1/ai/j1", "GET /api/edits/e1/ai/j1"]);
   });
 
   it("takes an answer at once when no model was needed", async () => {
     const { edits, asked } = await open(ok(WITH_AI), ok({ patch, summary: "Removed 2 filler words.", credits: 0, rev: 0 }));
-    expect(await edits.aiEdit!("e1", "remove the ums")).toEqual({ patch, summary: "Removed 2 filler words." });
+    expect(await edits.aiEdit!("e1", "remove the ums")).toEqual({ patch, summary: "Removed 2 filler words.", rev: 0, jobId: null });
     expect(asked).toEqual(["POST /api/edits/e1/ai"]);
   });
 
@@ -106,6 +106,40 @@ describe("the adapter's AI edit", () => {
     await expect(nothing.edits.aiEdit!("e1", "remove the ums")).rejects.toMatchObject({ code: "ai_unsure", message: "There were no filler words or pauses to remove." });
     const failed = await open(ok(WITH_AI), ok({ jobId: "j1" }), ok({ status: "failed", error: { code: "bad_reply", message: "The AI could not make that change.", fix: "Try again." } }));
     await expect(failed.edits.aiEdit!("e1", "do it")).rejects.toMatchObject({ code: "bad_reply", fix: "Try again." });
+  });
+
+  it("stops the job when told to, and discards a suggestion", async () => {
+    const { edits, asked } = await open(ok(WITH_AI), ok({ jobId: "j1" }), ok({ ok: true }));
+    const stop = new AbortController();
+    const asking = edits.aiEdit!("e1", "do it", stop.signal);
+    stop.abort();
+    await expect(asking).rejects.toMatchObject({ code: "stopped" });
+    expect(asked).toEqual(["POST /api/edits/e1/ai", "DELETE /api/edits/e1/ai/j1"]);
+    await edits.discardAi!("e1", "j2");
+    expect(asked.at(-1)).toBe("DELETE /api/edits/e1/ai/j2");
+  });
+
+  it("stops a job with a request that outlives the page, and sends nothing when stopped before asking", async () => {
+    const inits: RequestInit[] = [];
+    const send = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      inits.push(init!);
+      return init!.method === "POST" ? ok({ jobId: "j1" }) : ok(WITH_AI);
+    });
+    let looked!: () => void;
+    const waiting = new Promise<void>((resolve) => (looked = resolve));
+    const edits = createHttpEdits(createRequest({ fetch: send as typeof fetch, onSignedOut: vi.fn() }), () => (looked(), new Promise(() => {})));
+    await edits.get("e1");
+    const stop = new AbortController();
+    const asking = edits.aiEdit!("e1", "do it", stop.signal).catch((error) => error.code);
+    await waiting;
+    stop.abort();
+    // In the same turn as the abort: a closing tab has no later one.
+    expect(inits.at(-1)).toMatchObject({ method: "DELETE", keepalive: true });
+    expect(await asking).toBe("stopped");
+    expect(inits.filter((init) => init.method === "DELETE")).toHaveLength(1);
+    const sent = inits.length;
+    await expect(edits.aiEdit!("e1", "again", stop.signal)).rejects.toMatchObject({ code: "stopped" });
+    expect(inits).toHaveLength(sent);
   });
 
   it("gives up after a while and stops the job", async () => {

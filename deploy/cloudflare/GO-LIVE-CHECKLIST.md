@@ -172,7 +172,7 @@ wrangler d1 migrations list clipkit-staging --remote -c deploy/cloudflare/.gener
 
 ## Editor flags, each on its own, later [C+F]
 
-Off until the engine that does the work is deployed (the engine branch merged to `main`); the settings check refuses a
+Off until the engine that does the work is deployed; the settings check refuses a
 flag the engine in the checkout cannot serve. For each: set it in the env file, `go-live.sh <env> --apply` **without**
 `--skip-modal`, then try it on staging before production.
 

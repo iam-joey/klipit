@@ -4,6 +4,7 @@
 import { commit, history, parseEditDoc, redo, toClipFile, undo, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
 import { CloudError, type CloudApi } from "../../bridge/cloudApi";
 import type { Edit, EditMedia, EditsApi } from "./edits";
+import { parts, remove, setTitle } from "./model";
 import { sampleDoc } from "./sample";
 
 export interface MockEditsOptions {
@@ -12,6 +13,8 @@ export interface MockEditsOptions {
   videoUrl?: string | null;
   /** The document a clip starts as. */
   seed?: (id: string) => EditDoc;
+  /** How long the stand-in's AI is "working". */
+  aiDelayMs?: number;
 }
 
 interface Stored {
@@ -115,6 +118,19 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     async media(): Promise<EditMedia> {
       return { videoUrl: options.videoUrl ?? null, start: 0 };
     },
+    // The stand-in for the AI: a few sentences it knows, so that the box can be tried. No model is asked.
+    async aiEdit(id, instruction, stop) {
+      const { doc } = load(id).history;
+      await new Promise((done) => setTimeout(done, options.aiDelayMs ?? 0));
+      if (stop?.aborted) throw new CloudError(499, "stopped", "Stopped.");
+      const said = instruction.trim();
+      const title = /^(?:title|call it)\b:?\s*(.+)$/i.exec(said)?.[1];
+      const captions = /\bcaptions (on|off)\b/i.exec(said)?.[1]?.toLowerCase();
+      const patch = title ? setTitle(doc, title) : captions ? { captions: { off: captions === "off" ? true : null } } : /\bremove the last part\b/i.test(said) ? remove(doc, parts(doc).at(-1)!.id) : null;
+      if (!patch) throw new CloudError(422, "ai_unsure", "The stand-in AI did not understand that.", 'Try "captions off", "title: My title" or "remove the last part".');
+      return { patch, summary: title ? `Changed the title to "${title}".` : captions ? `Turned the captions ${captions}.` : "Removed the last part.", rev: doc.rev, jobId: `ai-${doc.rev}` };
+    },
+    async discardAi() {},
   };
 }
 

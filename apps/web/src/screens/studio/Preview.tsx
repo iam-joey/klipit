@@ -173,7 +173,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
   // `inLead`: the best moment is what the player is showing (the video element is at the moment, not at the clip's start).
-  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
+  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, unframed: false, heldFor: null as number | null });
   const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
   const latest = useRef(given);
   latest.current = given;
@@ -337,7 +337,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const opens = !!opening && t < (opening.lead ?? 0.033) + opening.seconds;
       const moving = moves(motion) || motion.flash > 0;
       // The picture is drawn again when the video has a new frame, when something changed, or while it moves by itself; the captions only when they change.
-      if (player.dirty || player.frames !== player.painted || opens || moving || (!hasVideo && player.playing)) {
+      if (player.dirty || player.frames !== player.painted || opens || moving || player.unframed || (!hasVideo && player.playing)) {
         player.dirty = false;
         player.painted = player.frames;
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? { image: element, width: element.videoWidth } : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
@@ -383,7 +383,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.sinceKey = "none";
         oc.clearRect(0, 0, over.width, over.height);
       }
-      return player.playing && (!hasVideo || !VIDEO_FRAMES || opens || moving || ticker || slides.some((from) => t >= from - 0.05 && t < from + BADGE_SLIDE));
+      return player.playing && (!hasVideo || !VIDEO_FRAMES || player.unframed || opens || moving || ticker || slides.some((from) => t >= from - 0.05 && t < from + BADGE_SLIDE));
     };
     const tick = () => {
       cancelAnimationFrame(frameRequest);
@@ -431,6 +431,24 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     request = element.requestVideoFrameCallback(onFrame);
     return () => element.cancelVideoFrameCallback(request);
   }, [videoUrl]);
+
+  // A web view may tell of no frames for a video it does not show (Safari's engine, now and then). When the video's clock goes on in silence, the picture is
+  // drawn at every animation frame instead.
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !videoUrl || !VIDEO_FRAMES || !playing) return;
+    const player = live.current;
+    let [frames, at] = [player.frames, element.currentTime];
+    const timer = window.setInterval(() => {
+      player.unframed = player.frames === frames && element.currentTime !== at;
+      [frames, at] = [player.frames, element.currentTime];
+      if (player.unframed) driver.current.request();
+    }, 250);
+    return () => {
+      window.clearInterval(timer);
+      player.unframed = false;
+    };
+  }, [playing, videoUrl]);
 
   // Drawn again when what it is drawn from changes: the clip (the choice), the captions, the fonts, the room, the size.
   useEffect(() => {

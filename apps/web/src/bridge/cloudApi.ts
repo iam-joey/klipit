@@ -222,10 +222,10 @@ export interface CloudApiConfig {
 }
 
 /** One request to the API, answered with its JSON; every failure is a `CloudError`. */
-export type ApiRequest = (method: string, path: string, body?: unknown, options?: { session?: boolean }) => Promise<Record<string, unknown>>;
+export type ApiRequest = (method: string, path: string, body?: unknown, options?: { session?: boolean; /** Sent even when the page is closed on it. */ keepalive?: boolean }) => Promise<Record<string, unknown>>;
 
 export function createRequest({ baseUrl = "", fetch: send, onSignedOut, timeoutMs = 30_000 }: CloudApiConfig = {}): ApiRequest {
-  return async function request(method: string, path: string, body?: unknown, options: { session?: boolean } = {}): Promise<Body> {
+  return async function request(method: string, path: string, body?: unknown, options: { session?: boolean; keepalive?: boolean } = {}): Promise<Body> {
     const session = options.session ?? true;
     let response: Response;
     try {
@@ -235,6 +235,7 @@ export function createRequest({ baseUrl = "", fetch: send, onSignedOut, timeoutM
         headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
+        ...(options.keepalive ? { keepalive: true } : {}),
       });
     } catch {
       throw new CloudError(0, "offline", "Cannot reach Clipkit.", "Check your internet connection, then try again.");
