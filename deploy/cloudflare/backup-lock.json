@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "no-early-delete",
+      "enabled": true,
+      "prefix": "d1/",
+      "condition": { "type": "Age", "maxAgeSeconds": 2505600 }
+    }
+  ]
+}

@@ -7,11 +7,13 @@ import { jobEvent } from "./events";
 import { json, notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
+import { adminAction } from "./adminActions";
 import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
 import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
 
 export const router = new Router()
   .on("GET", "/api/health", async () => json({ ok: true }))
+  .on("POST", "/internal/admin/:action", adminAction)
   .on("POST", "/api/auth/signup", signup)
   .on("POST", "/api/auth/verify", verify)
   .on("POST", "/api/auth/signin", signin)
