@@ -1,5 +1,6 @@
 // Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
 
+import { lazy, Suspense } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { Account } from "./Account";
@@ -25,6 +26,9 @@ const Waiting = () => (
     <Spinner />
   </div>
 );
+
+// The editor brings the caption fonts, styles and stickers with it: fetched when somebody opens it.
+const EditorPage = lazy(() => import("./editor/EditorPage").then((made) => ({ default: made.EditorPage })));
 
 function Unreachable() {
   const { state, refresh } = useSession();
@@ -88,6 +92,14 @@ export function CloudApp() {
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="jobs/:id" element={<JobPage />} />
+            <Route
+              path="edit/:jobId/:clip"
+              element={
+                <Suspense fallback={<Waiting />}>
+                  <EditorPage />
+                </Suspense>
+              }
+            />
             <Route path="account" element={<Account />} />
             <Route
               path="*"

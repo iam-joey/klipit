@@ -141,3 +141,16 @@ test('moving segments about is fine up to what an export can have open at once',
   assert.deepEqual(errors(backwards(8)), []);
   assert.deepEqual(errors(backwards(9)), ['video.order: segments are moved about too much']);
 });
+
+test('stickers and overlays are limited by what they cost to draw', () => {
+  const stickers = (n: number, from: number, to: number) =>
+    changed(example('podcast-clip'), (d) => {
+      d.effects = Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, { kind: 'sticker', from: { t: from }, to: { t: to }, params: { emoji: 'fire' } }]));
+      delete d.look;
+    });
+  assert.deepEqual(errors(stickers(4, 0, 10)), []);
+  assert.deepEqual(errors(stickers(5, 0, 1)), ['effects: at most 4 stickers can be on at once']);
+  // Thirty pictures a second: a minute of sticker in all.
+  assert.deepEqual(errors(stickers(4, 0, 15)), []);
+  assert.deepEqual(errors(stickers(4, 0, 16)), ['effects: stickers can be on screen for 60 seconds in all']);
+});

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
@@ -594,6 +594,42 @@ fn stalled(child: &mut Child, command: &Command, quiet: Duration, group: bool) -
     )
 }
 
+/// The longest filter graph given to ffmpeg on its command line: Linux takes 128 KiB for one argument.
+const GRAPH_MOST: usize = 64 * 1024;
+
+/// ffmpeg's arguments as they are to be given to it, and the graph file they name when the graph is in one. The file goes when this does, so keep it
+/// until ffmpeg has finished.
+pub(crate) struct Fitted {
+    pub(crate) args: Vec<String>,
+    files: Vec<PathBuf>,
+}
+
+impl Drop for Fitted {
+    fn drop(&mut self) {
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// `args` for ffmpeg, with a filter graph too long for a command line (a clip of very many cuts) written to a file and read from it (`-/filter_complex`,
+/// ffmpeg 7.0 and later).
+pub(crate) fn fit_graph<S: AsRef<str>>(args: &[S]) -> Result<Fitted> {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let mut fitted = Fitted { args: args.iter().map(|arg| arg.as_ref().to_string()).collect(), files: Vec::new() };
+    for at in 1..fitted.args.len() {
+        if fitted.args[at - 1] != "-filter_complex" || fitted.args[at].len() <= GRAPH_MOST {
+            continue;
+        }
+        let file = std::env::temp_dir().join(format!("clipkit-graph-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
+        fitted.files.push(file.clone());
+        std::fs::write(&file, &fitted.args[at]).with_context(|| format!("writing {}", file.display()))?;
+        fitted.args[at - 1] = "-/filter_complex".into();
+        fitted.args[at] = file.display().to_string();
+    }
+    Ok(fitted)
+}
+
 /// An empty folder for one test.
 #[cfg(test)]
 pub(crate) fn scratch(name: &str) -> PathBuf {
@@ -1035,5 +1071,27 @@ mod tests {
                 && !log.contains("a transcript line"),
             "{log}"
         );
+    }
+
+    #[test]
+    fn a_filter_graph_too_long_for_a_command_line_is_read_from_a_file_that_goes_afterwards() {
+        let short = fit_graph(&["-i", "a.mp4", "-filter_complex", "null[out]"]).unwrap();
+        assert_eq!(short.args, ["-i", "a.mp4", "-filter_complex", "null[out]"]);
+        // Longer than Linux takes for one argument (131,072 bytes). The spaces make it long without making it slow to run.
+        let graph = format!("color=c=black:s=16x16:d=0.1,{}null[out]", " ".repeat(200_000));
+        let fitted = fit_graph(&["-filter_complex", &graph, "-map", "[out]", "-f", "null", "-"]).unwrap();
+        assert_eq!(fitted.args[0], "-/filter_complex");
+        assert!(fitted.args.iter().all(|arg| arg.len() < 4096), "{:?}", fitted.args[1].len());
+        let file = PathBuf::from(&fitted.args[1]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), graph);
+        // ffmpeg takes it from there.
+        if let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") {
+            let mut command = Command::new(ffmpeg);
+            command.args(["-v", "error", "-nostdin"]).args(&fitted.args);
+            let done = run(&mut command, None, Duration::from_secs(60)).unwrap();
+            assert!(done.success, "{}", done.stderr);
+        }
+        drop(fitted);
+        assert!(!file.exists());
     }
 }

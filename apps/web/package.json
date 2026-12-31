@@ -14,6 +14,7 @@
     "test:e2e": "playwright test",
     "test:e2e:cloud": "playwright test -c playwright.cloud.config.ts",
     "test:e2e:phase1": "playwright test -c playwright.phase1.config.ts",
+    "test:e2e:editor": "playwright test -c playwright.editor.config.ts",
     "test:e2e:stack": "playwright test -c playwright.stack.config.ts",
     "test:e2e:full": "playwright test && playwright test -c playwright.full.config.ts"
   },
