@@ -96,7 +96,7 @@ fn recipe(answers: Option<Answers>) -> Recipe {
 /// A work folder ready for picking: the sound is taken as measured already.
 fn work(name: &str) -> std::path::PathBuf {
     let folder = scratch(name);
-    crate::moments::save_empty(&folder, &talk(), "podcast");
+    crate::moments::save_without_sound(&folder, &talk(), "podcast").unwrap();
     folder
 }
 

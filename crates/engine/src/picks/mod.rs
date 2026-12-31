@@ -19,6 +19,7 @@ mod prompts;
 mod replay;
 mod run;
 mod scout;
+pub mod compare;
 #[cfg(test)]
 mod tiered_tests;
 mod settings;
