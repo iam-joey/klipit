@@ -54,7 +54,6 @@ export async function signupGrant(env: Env, user: { id: string; email: string })
   return env.DB.prepare(
     `INSERT INTO credit_ledger (user_id, delta, kind, key, created_at)
      SELECT id, ?2, 'signup', ?3, ?4 FROM users WHERE id = ?1 AND verified_at IS NOT NULL AND CAST(?2 AS INTEGER) > 0
-       AND ${signupGivenSql("?4 - 86400")} + ?2 <= ?5
-     ON CONFLICT(key) DO NOTHING`,
+       AND ${signupGivenSql("?4 - 86400")} + ?2 <= ?5 AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = ?3)`,
   ).bind(user.id, isDisposable(user.email) ? 0 : signupCredits, `signup:${address}`, now(), signupCreditsDailyCap);
 }

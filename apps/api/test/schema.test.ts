@@ -15,7 +15,15 @@ describe("the ledger", () => {
     await entry("ledger", 10, "a");
     await expect(entry("ledger", -11, "b")).rejects.toThrow("insufficient_credits");
     await entry("ledger", -10, "b");
-    await expect(entry("ledger", 5, "a")).rejects.toThrow(/UNIQUE/);
+    await expect(entry("ledger", 5, "a")).rejects.toThrow("append_only");
+    await expect(env.DB.prepare("DELETE FROM credit_ledger").run()).rejects.toThrow("append_only");
+    for (const row of ["'ledger', 99, 'grant', 'a'", "'ledger', 99, 'grant', 'other'"]) {
+      const id = row.endsWith("'other'") ? "(SELECT MIN(id) FROM credit_ledger)" : "NULL";
+      const sql = `INSERT OR REPLACE INTO credit_ledger (id, user_id, delta, kind, key, created_at) VALUES (${id}, ${row}, 0)`;
+      await expect(env.DB.prepare(sql).run()).rejects.toThrow("append_only");
+    }
+    const kept = await env.DB.prepare("SELECT delta FROM credit_ledger WHERE user_id = 'ledger' ORDER BY id").all<{ delta: number }>();
+    expect(kept.results.map((row) => row.delta)).toEqual([10, -10]);
     await expect(env.DB.prepare("UPDATE credit_ledger SET delta = 99").run()).rejects.toThrow("append_only");
     // Only a note's `reason` can be taken away (account deletion); not rewritten, and nothing along with it.
     await expect(env.DB.prepare(`UPDATE credit_ledger SET detail_json = '{"reason":"other"}'`).run()).rejects.toThrow("append_only");
