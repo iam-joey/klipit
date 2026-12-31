@@ -135,3 +135,43 @@ What an attacker can make us pay now (from the code's limits, not measured):
 
 So the cap in all can no longer be kept full by cancelling: it takes new accounts, which the invite code (or the 50 a
 day sign-up total) bounds.
+
+## Re-check of the fixes (2027-01-01, `bee6d3b`)
+
+**Verdict: pass, one new low.** No high or medium.
+
+| Fix | Result |
+|---|---|
+| M1 charges capped at the hold | Holds. Clips arriving at once, a cancel racing the end and costs far over the quote take no more than the price shown. |
+| M2 webhook alerts | Holds. |
+| M3 proxy switch and price sent with each job | Holds, also for edit and AI edit jobs once merged with `main` (tried). |
+| M4 lifetime limit on unpaid cost | Holds. Deleting the account and making it again (also with `+tag`) gives no credits, so no upload, no job. A refunded pack takes its share of the limit back. See L5. |
+| L1 to L4, legal pages | Hold. |
+
+**Merge:** `main` now has the Phase 2 engine, and `git merge` conflicts in `deploy/modal/orchestrator.py`. Keep both
+sides (`check_proxy`, then `check_edit` and `check_ai`). Tried that way: 91 Modal tests pass (8 skipped), deploy tests
+14 of 14.
+
+### L5 (low): "Buy credits to go on" can take the money and still refuse
+
+Where: `apps/api/src/jobs.ts`, `lostTooMuch` and the `unpaid_limit` message in `mayStartJob`.
+What happens: the limit never renews, and a pack adds only a tenth of itself. After the $5 pack, one long video
+cancelled late ($2) is refused; buying the pack again raises the limit to $2.00 and it is still refused. The credits
+just bought cannot be used, and the terms say bought credits are not refunded. Failures that may be ours (`crashed`,
+`unexpected`, `out_of_memory`, `took_too_long`) count the same, and so do jobs our own disabling cancels. "Write to us"
+has no lever either: an admin grant counts only a tenth too, so lifting $2 takes a gift of $20.
+Fix: count the loss since the last purchase (or keep a per-account baseline the founder can reset from the admin tool,
+and set it on a purchase).
+Test: `apps/api/test/review/system3.test.ts`, "L5" (fails today).
+
+### Notes (no change needed to merge)
+
+- One AI edit may spend up to $0.17 on the model (`crates/engine/src/aiedit/mod.rs`, `MOST_USD`) and is charged at most
+  8 credits. The difference is ours, within the account's daily cap; `charge_overrun` reports it.
+- Anyone can raise the `payments_refused` alert (at most hourly) by posting bad signatures, and each such post writes to
+  the database.
+- A charged-back pack leaves us with what its account cancelled before (up to the limit). Cancelling being free makes
+  this unavoidable.
+
+Checks run: API 317 pass and the L5 test fails; web 743 pass; deploy 14 pass; security suite against `wrangler dev` all
+pass; secret scan clean.
