@@ -107,6 +107,15 @@ class Compute(unittest.TestCase):
         self.assertAlmostEqual(told_cost, sum(sizes.compute_cost(f, 10, 100, 4096) for f in functions), places=5)
 
 
+class SecondTries(unittest.TestCase):
+    def test_a_step_with_no_bigger_machine_fails_and_its_usage_is_told(self):
+        backend = Backend({("finish", "finish"): no("out_of_memory", oom=True)})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "finish", "out_of_memory"))
+        self.assertEqual([function for function, which in backend.calls if which == "finish"], ["finish"])
+        self.assertIn("compute", [line["kind"] for line in events[-1]["usage"]])
+
+
 class Orchestrator(unittest.TestCase):
     def test_a_job_goes_through_the_steps_and_says_so(self):
         outcome, events = run(Backend())
@@ -169,7 +178,7 @@ class Orchestrator(unittest.TestCase):
             [["fetch-job"], ["transcript-job"], ["pick-job"], ["render-1"], ["render-2"], ["render-3"], ["finish-job"]],
         )
 
-    def test_cancelled_while_rendering_stops_the_renders_and_says_nothing_more(self):
+    def test_cancelled_while_rendering_stops_the_renders_and_only_tells_what_they_cost(self):
         backend = Backend()
 
         def send(event):
@@ -179,7 +188,8 @@ class Orchestrator(unittest.TestCase):
         outcome, events = run(backend, send)
         self.assertEqual(outcome["status"], "cancelled")
         self.assertTrue(backend.closed)
-        self.assertEqual(events[-1]["type"], "clip_ready")
+        self.assertEqual([e["type"] for e in events[-2:]], ["clip_ready", "failed"])
+        self.assertEqual({line["kind"] for line in events[-1]["usage"]}, {"compute"})
         self.assertNotIn(("finish", "finish"), backend.calls)
 
     def test_cancelled_at_a_step_runs_nothing_after_it(self):

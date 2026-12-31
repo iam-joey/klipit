@@ -151,7 +151,9 @@ class Local(unittest.TestCase):
         began = time.monotonic()
         outcome, events = self.run_job("slow-renders", lambda event: (200, {"ok": True, "cancel": event["type"] == "clip_ready"}))
         self.assertEqual(outcome["status"], "cancelled")
-        self.assertEqual(events[-1]["type"], "clip_ready")
+        # Then only what the renders that were stopped cost.
+        self.assertEqual([event["type"] for event in events[-2:]], ["clip_ready", "failed"])
+        self.assertEqual({line["kind"] for line in events[-1]["usage"]}, {"compute"})
         self.assertLess(time.monotonic() - began, 15)
 
 

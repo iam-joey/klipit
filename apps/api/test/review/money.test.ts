@@ -37,7 +37,7 @@ const balance = async (who: Account) => (await read(await call("GET", "/api/cred
 const clip = { n: 1, title: "A clip", seconds: 40 };
 
 /** What processing `maxSeconds` of video costs the person, by pricing.ts (the tenth of slack taken off). */
-const creditsFor = (maxSeconds: number) => ((maxSeconds / 1.1 / 3600) * 0.45 + 0.02) * 300;
+const creditsFor = (maxSeconds: number) => ((maxSeconds / 1.1 / 3600) * 0.5 + 0.04) * 300;
 
 describe("clips cannot be had for free (X3, M5)", () => {
   it("C1: cancelling after a clip was delivered is paid for, with the settings that ship", async () => {

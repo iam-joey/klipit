@@ -142,6 +142,7 @@ Posted to `callbackUrl` with `X-Clipkit-Signature` = hex HMAC-SHA256 of the raw 
 
 `seq` is fixed by what happened (not by when), so a job started twice repeats numbers the API already has. `usage` is only what
 that event adds: the API sums it. An answer of `{"cancel": true}`, a 404, 401 or 403 stops the job and the renders still going.
+What ran and had not been told of then goes in one last `failed` event (`cancelled`), which the API only counts.
 `start_job` needs `maxSeconds`; a source longer than it fails in `fetch` with `too_long_for_credits` (a link before it is
 downloaded). `usage` of kind `proxy` is in GB, priced at `CLIPKIT_PROXY_USD_PER_GB` (4 when not set).
 
@@ -161,7 +162,7 @@ A CPU-second on Modal is one of a vCPU and its price is for a physical core (two
 twice over: on the safe side for a cap. A step Modal gave up on is charged the time waited, up to its timeout.
 
 Not counted: container start-up and image load, the orchestrator and web containers and the steps it runs itself
-(`cache`, `spent`, `sweep`, `grant`), `probe` (the API counts it on its own), renders still going when a job is cancelled,
+(`cache`, `spent`, `sweep`, `grant`), `probe` (the API counts it on its own), a step still running when a job is cancelled other than a render,
 and the CPU of what a stopped step had started (the machine asked for is still counted).
 
 ### Estimate for a podcast (not yet measured on Modal)

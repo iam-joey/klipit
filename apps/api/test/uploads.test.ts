@@ -115,9 +115,9 @@ describe("the length of an upload", () => {
     expect(outside.probed).toEqual([{ authorization: `Bearer ${env.MODAL_START_TOKEN}`, body: { source: { type: "upload", key }, userId: who.id } }]);
     expect(await kept(key)).toEqual({ seconds: 120 });
 
-    expect(await read(await ask(who, "/estimate", key))).toMatchObject({ credits: 11 });
+    expect(await read(await ask(who, "/estimate", key))).toMatchObject({ credits: 17 });
     expect((await ask(who, "", key)).status).toBe(200);
-    expect(await held(who)).toBe(11);
+    expect(await held(who)).toBe(17);
     expect(outside.started[0]!.body).not.toHaveProperty("videoId");
     expect(outside.probed).toHaveLength(1);
   });
@@ -128,7 +128,7 @@ describe("the length of an upload", () => {
     const { key } = await finished(who);
     const refused = await ask(who, "", key);
     expect(refused.status).toBe(402);
-    expect(await read(refused)).toMatchObject({ code: "out_of_credits", needed: 141 });
+    expect(await read(refused)).toMatchObject({ code: "out_of_credits", needed: 162 });
     expect(await held(who)).toBe(0);
   });
 
@@ -143,7 +143,7 @@ describe("the length of an upload", () => {
     outside.probeStatus = 200;
     outside.probeAnswer = { durationSeconds: 60 };
     expect((await ask(who, "", key)).status).toBe(200);
-    expect(await held(who)).toBe(9);
+    expect(await held(who)).toBe(15);
   });
 
   it("is not asked while paused", async () => {
