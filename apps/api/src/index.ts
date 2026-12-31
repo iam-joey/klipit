@@ -1,8 +1,13 @@
 import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
+import { admit } from "./admission";
 import { getCredits } from "./credits";
 import type { AdmitMessage, Env } from "./env";
+import { jobEvent } from "./events";
 import { json, notFound, Problem, Router } from "./http";
+import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
+import { maintain } from "./maintenance";
 import { hooksAllowed, outbox, setCredits } from "./testhooks";
+import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
 
 export const router = new Router()
   .on("GET", "/api/health", async () => json({ ok: true }))
@@ -15,6 +20,16 @@ export const router = new Router()
   .on("GET", "/api/me", getMe)
   .on("DELETE", "/api/me", deleteMe)
   .on("GET", "/api/credits", getCredits)
+  .on("POST", "/api/uploads", createUpload)
+  .on("GET", "/api/uploads/:id", getUpload)
+  .on("POST", "/api/uploads/:id/complete", completeUpload)
+  .on("DELETE", "/api/uploads/:id", deleteUpload)
+  .on("POST", "/api/jobs/estimate", estimate)
+  .on("POST", "/api/jobs", createJob)
+  .on("GET", "/api/jobs", listJobs)
+  .on("GET", "/api/jobs/:id", getJob)
+  .on("DELETE", "/api/jobs/:id", cancelJob)
+  .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/__test/outbox", outbox)
   .on("POST", "/__test/credits", setCredits);
 
@@ -75,4 +90,12 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
 
 export default {
   fetch: handle,
+  // Retries of start_job; see admission.ts.
+  async queue(batch, env) {
+    await admit(env);
+    batch.ackAll();
+  },
+  async scheduled(_controller, env) {
+    await maintain(env);
+  },
 } satisfies ExportedHandler<Env, AdmitMessage>;
