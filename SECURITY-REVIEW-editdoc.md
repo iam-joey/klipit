@@ -77,3 +77,41 @@ Set `id` and `rev` itself (`id` names the clip's files), never apply a client's 
 `packages/editdoc` 19/19 and check; `packages/captions` 240 pass, 1 skipped, and check; `cargo test -p clipkit-engine
 --lib` 1530 pass, 6 ignored. The 7 new tests fail as intended. `node_modules` was cloned from the main checkout and
 removed again.
+
+## Re-check of be45757 and 2be5fca (2027-01-01)
+
+**Verdict: gate passed.** No critical, high or medium finding open.
+
+| Finding | Now |
+|---|---|
+| M1 amplification | Fixed: at most 2,000 lowered effects and zoom spans (also 2,000 effects in the engine), 8 on at once. |
+| M2 decoders | Fixed: 20 steps back and 8 readings, in the document and in the engine's `check`. |
+| M3 source size | Fixed: `Source` must carry the measured width, height and duration; the clip file takes those, and what reaches past them is refused. |
+| M4 length, placements | Fixed: 10 minutes; placements, safe zones and overlay boxes are whole pixels inside the canvas. |
+| L1 undo order | Fixed: everything drawn goes by id. |
+| L2 CI | Fixed, see below. |
+| Backdrop read at the clip's seconds | Fixed, for the opening copy of the best moment too. |
+
+**Trying to defeat the limits.** The largest document accepted here (500 segments, 2,000 framings, 500 zooms, 12,000
+words, 1.3 MB) is checked in 0.2 s and lowered in 0.06 s to 1.45 MB. Parts in two readings, interleaved or swapped,
+did not make ffmpeg 9.0.2 hold frames (240 to 260 MB peak on 720p; production has 7.1, not tried). Two ways are left to
+waste one export, both ending at the render step's time or argument limit:
+
+- **L3. Stickers are slow to draw.** 8 at once took 1.5 to 2.4 s a picture (this Mac under load about 50; 2 ms with none;
+  size hardly matters, the shadow does). With pop-ins spread over 10 minutes that is hours, so the step stops at its
+  900 s, or 1,800 s on the big machine (`deploy/modal/sizes.py`): one job's compute is the most lost. **Fix:** draw a
+  sticker with its shadow once and reuse that picture.
+- **L4. An accepted document can be too long for ffmpeg's command line.** Starts of framings and zooms have no rate
+  limit, and the filter graph is one argument (`export/plan.rs:1420`). Linux takes 128 KiB per argument; at about 140
+  bytes a stretch that is near 900 stretches, and the document above has about 3,000. The export would fail after the
+  captions are drawn. By arithmetic, not run; the engine did this before this branch. **Fix:** pass the graph as a file.
+
+Also, `doc.look` is not counted: with exactly 2,000 lowered effects it makes 2,001, which the engine refuses.
+
+**CI job.** Pinned actions, read-only token, no secrets, `npm ci` from the lock files, `editdoc` added to the audit: no
+finding. Not checked: that `node --test test/` finds the tests on Node 24 (it does on 26); look at the first run. The
+captions test "a 40 second clip in under 8 s" fails here under load, with the old code too, and may on a shared runner.
+
+**Runs.** `packages/editdoc` 26/26 and check; `packages/captions` 240 pass, 1 skipped, 1 timing failure (above), and
+check. Test merge with main 21b0ca5 (no conflict, aborted afterwards): `cargo test -p clipkit-engine --lib` 1541 pass,
+6 ignored; `security_editdoc` 1/1; `clipkit-step` 42/42.

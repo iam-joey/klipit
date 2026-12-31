@@ -87,6 +87,18 @@ if job["jobId"] == "busy":
     import subprocess
     # CPU and memory of something it started, as ffmpeg's are.
     subprocess.run([sys.executable, "-c", "import time\nheld = b'x' * (100 << 20)\nwhile time.process_time() < 0.6: pass\ntime.sleep(1.5)"])
+if job["jobId"] == "part":
+    import os
+    # Half a download in a work folder, as the engine lays one out, and then nothing more.
+    for name in ("videos/v", "videos/v/sections"):
+        folder = os.path.join(os.environ["CLIPKIT_STEP_WORK"], f"clipkit-step-{os.getpid()}-1", "home", name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "part"), "wb") as out:
+            out.write(bytes(1000000))
+    time.sleep(60)
+if job["jobId"] == "proxied-error":
+    say({"error": {"code": "private", "message": "That video is private.", "fix": None}, "usage": [{"kind": "proxy", "units": 0.2}]})
+    sys.exit(1)
 if job["jobId"] == "hog":
     data = bytearray(300 * 1024 * 1024)
     for at in range(0, len(data), 4096):

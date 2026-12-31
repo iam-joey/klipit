@@ -169,11 +169,37 @@ class Orchestrator(unittest.TestCase):
         # What the refused fetch cost is still told.
         self.assertGreater(events[-1]["usage"][0]["costUsd"], 0)
 
-    # SECURITY-REVIEW-errors.md, E2. Expected to fail while the finding is open: take the mark off with the fix.
-    @unittest.expectedFailure
+    # SECURITY-REVIEW-errors.md, E2.
     def test_a_link_fetch_that_failed_still_bills_what_it_took_through_the_proxy(self):
-        _, events = run(Backend({("fetch", "fetch"): no("blocked")}), source={"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+        _, events = run(Backend({("fetch", "fetch"): no("blocked")}), source=LINK)
         self.assertIn("proxy", [line["kind"] for line in events[-1]["usage"]])
+
+    def proxy_told(self, backend, send=None, **more):
+        _, events = run(backend, send, **more)
+        return sum(line["units"] for event in events for line in event.get("usage") or [] if line["kind"] == "proxy")
+
+    def test_a_failed_link_step_bills_the_most_that_was_seen_of_it_each_try(self):
+        least = orchestrator.PROXY_GB_FAILED
+        # `blocked` is tried twice.
+        self.assertAlmostEqual(self.proxy_told(Backend({("fetch", "fetch"): no("blocked")}), source=LINK), 2 * least)
+        said = {**no("private"), "usage": [{"kind": "proxy", "units": 0.2}]}
+        self.assertAlmostEqual(self.proxy_told(Backend({("fetch", "fetch"): said}), source=LINK), 0.2)
+        stopped = {**no("private"), "proxied": True, "proxyBytes": 3 * 10**8}
+        self.assertAlmostEqual(self.proxy_told(Backend({("fetch", "fetch"): stopped}), source=LINK), 0.3)
+        # No proxy, or an upload: nothing went through one.
+        direct = {**no("private"), "proxied": False}
+        self.assertEqual(self.proxy_told(Backend({("fetch", "fetch"): direct}), source=LINK), 0)
+        self.assertEqual(self.proxy_told(Backend({("fetch", "fetch"): no("blocked")})), 0)
+
+    def test_renders_that_failed_or_were_stopped_by_a_cancel_bill_the_proxy_too(self):
+        least = orchestrator.PROXY_GB_FAILED
+
+        def cancel(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        # One failed before the clip that was ready, and one was still to come when the job was cancelled.
+        self.assertAlmostEqual(self.proxy_told(Backend({("render", 1): no("bad_file")}), cancel, source=LINK), 2 * least)
 
     def test_every_step_is_handed_the_addresses_of_its_own_files(self):
         backend = Backend()

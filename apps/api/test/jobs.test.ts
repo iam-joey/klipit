@@ -518,9 +518,9 @@ describe("the length of a link", () => {
   });
 });
 
-// SECURITY-REVIEW-errors.md, E1. `.fails`: the finding is open; make it a plain `it` with the fix.
+// SECURITY-REVIEW-errors.md, E1.
 describe("unpaid jobs a video can bring about", () => {
-  it.fails("counts a costly job that failed as `unexpected`, which a crafted upload brings about in `render`", async () => {
+  it("counts a costly job that failed as `unexpected`, which a crafted upload brings about in `render`", async () => {
     const who = await account();
     for (let n = 0; n < 5; n++) {
       const id = await create(who);

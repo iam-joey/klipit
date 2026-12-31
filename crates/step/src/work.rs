@@ -105,6 +105,11 @@ impl Work {
         self.usage.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Usage { kind, provider: provider.into(), units, cost_usd });
     }
 
+    /// What was noted of one kind of cost.
+    pub fn used(&self, kind: &str) -> Vec<Usage> {
+        self.usage.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().filter(|line| line.kind == kind).cloned().collect()
+    }
+
     /// The step's output with its timings and usage.
     pub fn report(&self, mut output: Value) -> Value {
         let mut timings = Map::new();

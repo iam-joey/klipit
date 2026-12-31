@@ -55,7 +55,8 @@ const FAILURES: Record<string, [Blame, string, string]> = {
   not_downloaded: OUR_SIDE,
   not_installed: OUR_SIDE,
   cancelled: ["ours", "The work on this video was stopped.", "Start it again if you still want the clips."],
-  unexpected: ["ours", "Something went wrong on our side.", "Try again."],
+  // The catch-all: nothing says that no video brings it about.
+  unexpected: ["either", "Something went wrong on our side.", "Try again."],
 };
 
 const blamed = (blame: Blame) => Object.keys(FAILURES).filter((code) => FAILURES[code]![0] === blame);

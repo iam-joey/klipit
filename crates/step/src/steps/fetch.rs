@@ -3,6 +3,7 @@
 //! length, not the one the file or the site claims, is what the limits are applied to.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use clipkit_engine::intake::{self, media, ytdlp, Kind, VideoInfo};
@@ -27,6 +28,19 @@ pub fn proxied(work: &Work, bytes: u64) {
     if std::env::var_os("CLIPKIT_YTDLP_PROXY").is_some_and(|proxy| !proxy.is_empty()) {
         work.cost("proxy", "proxy", bytes as f64 / 1e9, 0.0);
     }
+}
+
+/// The bytes of every file under `folder`: what a download that broke off had brought.
+pub fn bytes_under(folder: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(found) if found.is_dir() => bytes_under(&entry.path()),
+            Ok(found) => found.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
@@ -74,13 +88,15 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<Video> {
     let claimed = claimed.ok_or_else(|| Problem::new(Code::LiveStream, "This video has no length yet: it is live, or has not started."))?;
     within(job, claimed)?;
     let most = checked::limit(job) + SPARE;
-    let (folder, manifest) = work.time("download", || intake::fetch_within(&url, Some(most), &mut |_| {}))?;
-    if manifest.info.key != checked::video_key(job) {
-        return Err(Problem::new(Code::Unexpected, "What was downloaded is not the video that was asked for.").into());
-    }
+    let fetched = work.time("download", || intake::fetch_within(&url, Some(most), &mut |_| {}));
+    let (folder, manifest) = fetched.inspect_err(|_| proxied(work, bytes_under(&clipkit_engine::paths::videos_dir()) + PAGE_BYTES))?;
+    // Counted before anything is made of it: it is paid for whatever it turns out to be.
     let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
     let file: PathBuf = folder.join(audio);
     proxied(work, std::fs::metadata(&file)?.len() + PAGE_BYTES);
+    if manifest.info.key != checked::video_key(job) {
+        return Err(Problem::new(Code::Unexpected, "What was downloaded is not the video that was asked for.").into());
+    }
     let (format, _) = ffmpeg::container(&file)?;
     let mut info = manifest.info;
     info.duration = sound(job, store, work, &file, format, info.duration)?;
@@ -117,6 +133,7 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
     let (format, streams) = ffmpeg::container(&file)?;
     let probe = media::probe(&file)?;
     acceptable(streams, (probe.has_audio, probe.has_video), (probe.width, probe.height))?;
+    work.time("decode", || ffmpeg::decodes(&file.to_string_lossy(), Duration::from_secs(120)))?;
     // What the file claims is enough to refuse it; only what comes out of it is enough to take it.
     within(job, probe.duration)?;
     let duration = sound(job, store, work, &file, format, probe.duration)?;

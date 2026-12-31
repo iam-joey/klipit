@@ -163,7 +163,11 @@ fn part(
                 1080,
                 &AtomicBool::new(false),
                 &mut |_| {},
-            )?;
+            )
+            .inspect_err(|_| {
+                let arrived = super::fetch::bytes_under(&folder.join("sections"));
+                super::fetch::proxied(work, arrived + super::fetch::PAGE_BYTES);
+            })?;
             let bytes = manifest
                 .sections
                 .iter()

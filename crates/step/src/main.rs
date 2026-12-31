@@ -57,7 +57,8 @@ struct Args {
     input: PathBuf,
 }
 
-fn run(args: &Args) -> Result<Value> {
+/// `spent` is left with what a step that fails had already paid the proxy.
+fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     let text = if args.input.as_os_str() == "-" {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text)?;
@@ -101,6 +102,9 @@ fn run(args: &Args) -> Result<Value> {
         Step::Finish => steps::finish::run(&input, &store, &work),
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
     };
+    if result.is_err() {
+        *spent = work.used("proxy");
+    }
     result.map(|output| work.report(output))
 }
 
@@ -176,10 +180,11 @@ fn main() {
         .with_writer(Redacted::default)
         .with_ansi(false)
         .init();
-    match run(&args) {
+    let mut spent = Vec::new();
+    match run(&args, &mut spent) {
         Ok(output) => println!("{output}"),
         Err(error) => {
-            println!("{}", json!({ "error": describe(&error) }));
+            println!("{}", json!({ "error": describe(&error), "usage": spent }));
             std::process::exit(1);
         }
     }
