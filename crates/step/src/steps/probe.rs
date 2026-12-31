@@ -16,6 +16,8 @@ use crate::work::Work;
 
 /// The longest the packets are read for: `probe` as a whole has under 20 s.
 const SCAN_WITHIN: Duration = Duration::from_secs(10);
+/// The longest one frame is tried for.
+const DECODE_WITHIN: Duration = Duration::from_secs(4);
 
 /// `store` is only there for an upload.
 pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value> {
@@ -36,6 +38,7 @@ pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value>
             let address = store.link(key)?;
             let look = work.time("lookup", || media::look(&address))?;
             fetch::acceptable(look.streams, (look.has_audio, look.has_video), (look.width, look.height))?;
+            work.time("decode", || media::decodes(&address, DECODE_WITHIN))?;
             // The header's length is the uploader's claim: the sound's packets are counted too, and the longer is the price.
             // A file too big to read through in time is priced by its header, and `fetch` refuses it if that was a lie.
             let real = work.time("scan", || Ok(media::scan(&address, SCAN_WITHIN)))?;

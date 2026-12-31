@@ -222,3 +222,59 @@ fn a_broken_upload_is_not_read_as_an_outage_because_of_its_name() {
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(answer["error"]["code"], "bad_file", "{answer}");
 }
+
+/// SECURITY-REVIEW-errors.md, E1. The header of this file says all a real one says; only its codec is one nothing decodes.
+/// It is refused as a bad file before anything is paid for, not as a fault of ours in `render`. Needs ffmpeg and ffprobe.
+#[test]
+fn a_video_in_a_codec_nothing_decodes_is_a_bad_file_to_probe_and_fetch() {
+    let root = folder("codec");
+    let good = root.join("good.mp4");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=s=64x64:r=10:d=3", "-f", "lavfi", "-i", "sine=f=300:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(&good)
+        .status()
+        .expect("ffmpeg is needed for this test");
+    assert!(made.success());
+    let mut bytes = std::fs::read(&good).unwrap();
+    let described = bytes.windows(4).position(|found| found == b"stsd").expect("the sample description");
+    let tag = described + bytes[described..].windows(4).position(|found| found == b"avc1").expect("the codec's tag");
+    put(&root, "u/u1/uploads/a1/good.mp4", &bytes);
+    bytes[tag..tag + 4].copy_from_slice(b"zzzz");
+    put(&root, "u/u1/uploads/a1/talk.mp4", bytes);
+    let ask = |name: &str, file: &str| {
+        let key = format!("u/u1/uploads/a1/{file}");
+        let mut job = upload_job();
+        job["source"]["key"] = json!(key);
+        let input = if name == "probe" { json!({ "source": { "type": "upload", "key": key } }) } else { json!({ "job": job }) };
+        step(&root, name, input, &[])
+    };
+    let answers = [ask("probe", "talk.mp4"), ask("fetch", "talk.mp4"), ask("probe", "good.mp4"), ask("fetch", "good.mp4")];
+    let _ = std::fs::remove_dir_all(&root);
+    for answer in &answers[..2] {
+        assert_eq!(answer["error"]["code"], "bad_file", "{answer}");
+    }
+    for answer in &answers[2..] {
+        assert!(answer.get("error").is_none(), "{answer}");
+    }
+}
+
+/// SECURITY-REVIEW-errors.md, E2. A download that breaks off says what had come through the proxy.
+#[test]
+fn a_fetch_that_fails_says_what_it_took_through_the_proxy() {
+    let root = folder("proxy");
+    let ytdlp = root.join("yt-dlp");
+    let said = format!(r#"{{"id":"{ID}","title":"A talk","duration":60,"extractor_key":"Youtube"}}"#);
+    // Asked to download, it brings 2 MB and then fails.
+    script(
+        &ytdlp,
+        &format!(
+            "while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then head -c 2000000 /dev/zero > \"$(dirname \"$2\")/audio.m4a.part\"; echo 'ERROR: This video is private' >&2; exit 1; fi; shift; done\necho '{said}'"
+        ),
+    );
+    let path = ytdlp.display().to_string();
+    let answer = step(&root, "fetch", json!({ "job": link_job() }), &[("CLIPKIT_YTDLP", &path), ("CLIPKIT_YTDLP_PROXY", "http://127.0.0.1:9")]);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(answer["error"]["code"].is_string(), "{answer}");
+    let taken: f64 = answer["usage"].as_array().into_iter().flatten().filter(|line| line["kind"] == "proxy").filter_map(|line| line["units"].as_f64()).sum();
+    assert!(taken >= 0.0035, "{answer}");
+}

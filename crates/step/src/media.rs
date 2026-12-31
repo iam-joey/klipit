@@ -119,13 +119,51 @@ fn parse_look(json: &str) -> Option<Look> {
     })
 }
 
-/// Whether ffmpeg's words say it could not get the file, rather than that the file is not one. They name `source`, whose
-/// file name is the uploader's: it is taken out first, so that only what ffmpeg itself says is read.
-fn out_of_reach(said: &str, source: &str) -> bool {
+/// What ffmpeg itself said. Its words name `source`, whose file name is the uploader's: that is taken out, and any other
+/// address.
+fn own_words(said: &str, source: &str) -> String {
     let said = said.replace(source, "").to_ascii_lowercase();
-    // And any other address it names.
-    let said = said.split(' ').filter(|word| !word.contains("://")).collect::<Vec<_>>().join(" ");
+    said.split(' ').filter(|word| !word.contains("://")).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether ffmpeg's words say it could not get the file, rather than that the file is not one.
+fn out_of_reach(said: &str, source: &str) -> bool {
+    let said = own_words(said, source);
     ["http error", "server returned", "connection", "timed out", "input/output error", "network", "tls", "resolve"].iter().any(|sign| said.contains(sign))
+}
+
+/// Whether ffmpeg's words say there is something in the file it cannot turn into pictures or sound.
+fn undecodable(said: &str, source: &str) -> bool {
+    let said = own_words(said, source);
+    ["no decoder found", "decoder (codec", "error while decoding", "error while opening decoder", "could not find codec parameters", "invalid data found when processing input", "moov atom not found"]
+        .iter()
+        .any(|sign| said.contains(sign))
+}
+
+fn unknown_codec() -> anyhow::Error {
+    Problem::new(Code::BadFile, "The picture of this video is in a format Clipkit cannot read.").fix("Save it again as an MP4 (H.264) and upload that.").into()
+}
+
+fn store_out_of_reach() -> anyhow::Error {
+    Problem::new(Code::ServiceDown, "The file could not be read from the store just now.").into()
+}
+
+/// Whether a first picture can be made of the video at `source`: a file can name a codec nothing decodes, which its header
+/// does not show, and must not get as far as the steps that are paid for. When that cannot be told within `within`, it is
+/// not refused here.
+pub fn decodes(source: &str, within: Duration) -> Result<()> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-nostdin", "-v", "error", "-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-i", source]);
+    // `V`: a video, not a cover picture. One line for the one frame, after the header's lines.
+    command.args(["-map", "0:V:0", "-frames:v", "1", "-f", "framecrc", "-"]);
+    let Ok(out) = run(&mut command, None, within) else { return Ok(()) };
+    let frame = out.stdout.lines().any(|line| !line.starts_with('#'));
+    match (out.success, frame) {
+        (true, true) => Ok(()),
+        (false, _) if out_of_reach(&out.stderr, source) => Err(store_out_of_reach()),
+        (false, _) if !undecodable(&out.stderr, source) => Ok(()),
+        _ => Err(unknown_codec()),
+    }
 }
 
 /// The length of the sound by the packets that are really there, when they can all be read in `within`: the file is read
@@ -162,7 +200,7 @@ pub fn look(source: &str) -> Result<Look> {
     let out = run(&mut command, None, Duration::from_secs(15))?;
     // A file that could not be got is not a bad file: the API throws a bad file away.
     if !out.success && out_of_reach(&out.stderr, source) {
-        return Err(Problem::new(Code::ServiceDown, "The file could not be read from the store just now.").into());
+        return Err(store_out_of_reach());
     }
     // Its own words may name the signed address: they are not passed on.
     out.success.then(|| parse_look(&out.stdout)).flatten().ok_or_else(|| unreadable("ffprobe could not read it"))
@@ -185,13 +223,17 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
-    command.args(["-map", "0:v:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
+    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
     let out = run(&mut command, None, LIMIT)?;
     if !out.success {
-        // The last line may name the signed address: it is not passed on.
-        return Err(Problem::new(Code::Unexpected, "That part of the video could not be read.").into());
+        // What it said may name the signed address: it is not passed on.
+        return Err(match () {
+            () if out_of_reach(&out.stderr, source) => store_out_of_reach(),
+            () if undecodable(&out.stderr, source) => unknown_codec(),
+            () => Problem::new(Code::Unexpected, "That part of the video could not be read.").into(),
+        });
     }
     Ok(())
 }
@@ -233,6 +275,14 @@ mod tests {
         let said = |words: &str| out_of_reach(&format!("{source}: {words}"), source);
         assert!(said("Server returned 503 Service Unavailable") && said("Connection refused"));
         assert!(!said("moov atom not found") && !said("Invalid data found when processing input"));
+    }
+
+    #[test]
+    fn a_codec_nothing_decodes_is_the_files_fault_whatever_the_file_is_called() {
+        let source = "https://x/u/a/uploads/1/no decoder found.mp4?sig=1";
+        let said = |words: &str| undecodable(&format!("{words}: {source}"), source);
+        assert!(said("Decoding requested, but no decoder found for: none"));
+        assert!(!said("Cannot allocate memory") && !said("No space left on device"));
     }
 
     #[test]

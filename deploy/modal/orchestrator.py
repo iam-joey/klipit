@@ -71,6 +71,9 @@ MODEL_STEPS = ("transcript", "pick", "spent")
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
+#: What a run of a link's `fetch` or `render` that failed or was stopped is taken to have taken at the least, in GB: the
+#: video's page, asked by three routes.
+PROXY_GB_FAILED = 0.005
 
 
 def number(value, least: float = 0.0, most: float = 1e12) -> Optional[float]:
@@ -86,7 +89,8 @@ def text(value, most: int) -> str:
 
 
 def used_lines(result: dict) -> list:
-    usage = (result.get("output") or {}).get("usage")
+    """The usage a step says, in its answer or with its error."""
+    usage = (result.get("output") or result).get("usage")
     return [line for line in usage[:20] if isinstance(line, dict)] if isinstance(usage, list) else []
 
 
@@ -141,6 +145,8 @@ class Job:
         #: Each step's time and result, for the report printed at the end.
         self.timings: dict = {}
         self.proxy_gb = 0.0
+        #: Whether this job's link steps go through a proxy, as far as a runner has said.
+        self.proxied = True
         #: The most the job was seen to have in the store, in bytes.
         self.stored = 0.0
         #: What ran and no event has told of yet: however the job ends, the last event takes it.
@@ -155,15 +161,26 @@ class Job:
         """What a step used: the machine's time, and what it says itself as far as a step of its kind may say it."""
         own = model_usage(result) if step in MODEL_STEPS else []
         if step in PROXY_GB:
-            for line in used_lines(result):
-                gb = number(line.get("units"))
-                if line.get("kind") == "proxy" and gb is not None:
-                    gb = min(gb, PROXY_GB[step], PROXY_GB_PER_JOB - self.proxy_gb)
-                    self.proxy_gb += gb
-                    # The price is ours, not the step's.
-                    own.append({"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)})
+            own += self.proxy_usage(step, result)
         own.append(machine_usage(function, result))
         return own
+
+    def proxy_usage(self, step: str, result: dict) -> List[dict]:
+        """What one run of a step took through the proxy. A run of a link's step that failed or was stopped is billed
+        what was seen of it, and at least the page: it may have said nothing."""
+        said = [number(line.get("units")) for line in used_lines(result) if line.get("kind") == "proxy"]
+        said = [gb for gb in said if gb is not None]
+        self.proxied = result.get("proxied", self.proxied)
+        link = (self.job.get("source") or {}).get("type") == "youtube"
+        if link and not result.get("ok") and self.proxied:
+            seen = (number(result.get("proxyBytes"), 0, 1e15) or 0.0) / 1e9
+            said = [max(sum(said), seen, PROXY_GB_FAILED)]
+        if not said:
+            return []
+        gb = min(sum(said), PROXY_GB[step], PROXY_GB_PER_JOB - self.proxy_gb)
+        self.proxy_gb += gb
+        # The price is ours, not the step's.
+        return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)}]
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
         # The API takes an event only with its job's id and the time it was made.
@@ -339,7 +356,8 @@ class Job:
         except Exception:
             # The renders about to be stopped have had their machines until now.
             ran = {"seconds": min(time.monotonic() - began, SIZES[function].timeout)}
-            self.unsaid += [machine_usage(function, ran) for _ in waiting]
+            for _ in waiting:
+                self.unsaid += self.usage_of("render", function, ran)
             raise
         finally:
             # A job that is cancelled here stops the renders still going and the ones still waiting.
