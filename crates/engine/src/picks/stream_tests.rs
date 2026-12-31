@@ -33,13 +33,17 @@ struct Timed {
     /// The first request for final picks (which is one asked ahead) fails.
     fails_once: AtomicBool,
     began: Instant,
+    /// The job's switch, set as the first window is asked about: what a person who cancels does.
+    cancels: Option<Cancel>,
+    /// How many requests after the kind of video had a switch to be stopped by.
+    stoppable: std::sync::atomic::AtomicUsize,
     /// Each request: its step, when it was sent and answered (simulated seconds), and what it cost.
     asked: Mutex<Vec<(&'static str, f64, f64, f64)>>,
 }
 
 impl Timed {
     fn new(waits: bool) -> Self {
-        Self { waits, standouts: Vec::new(), fails_once: AtomicBool::new(false), began: Instant::now(), asked: Mutex::default() }
+        Self { waits, standouts: Vec::new(), fails_once: AtomicBool::new(false), began: Instant::now(), cancels: None, stoppable: Default::default(), asked: Mutex::default() }
     }
 
     fn requests(&self) -> usize {
@@ -84,6 +88,10 @@ impl ModelProvider for Timed {
     }
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
         let sent = self.now();
+        self.stoppable.fetch_add(usize::from(options.stop.is_some()), Ordering::SeqCst);
+        if let (Some(cancel), true) = (&self.cancels, prompt.contains("This is a quick first pass")) {
+            cancel.cancel();
+        }
         let cheap = options.model.as_deref() == Some("anthropic/claude-haiku-5.5");
         let proposals = prompt.matches("\nProposed: sentences ").count();
         let ids = prompt.matches("\n--- id ").count().max(prompt.matches("\nid ").count());
@@ -242,5 +250,51 @@ fn how_long_picking_takes() {
             }
         }
         std::env::remove_var("CLIPKIT_JOB_MAX_USD");
+    });
+}
+
+// Security review (`SECURITY-REVIEW-fastpick.md`). Each fails while the finding stands.
+
+/// A job stopped while the first windows are being read sends nothing more: the requests on the way are given the switch,
+/// and no new one is made. Every request after the switch is money spent for nothing (the person's own, on their Mac).
+#[test]
+fn a_stopped_job_asks_no_more_of_the_model() {
+    with_home("stream-cancel-home", || {
+        let folder = ready("stream-cancel");
+        let cancel = Cancel::default();
+        let provider = Timed { cancels: Some(cancel.clone()), ..Timed::new(false) };
+        let options = Options { count: Some(12), content_type: Some("podcast".into()), ..Options::default() };
+        let recipe = Recipe { tiers: Some(tiers()), answers: None, early: true };
+        let _ = pick_by(&folder, &long_info(), &long_talk(), &provider, &options, recipe, &cancel, &mut |_| {});
+        // At most the windows read side by side (8) were already on the way when the switch was set.
+        let asked = provider.requests();
+        assert!(asked <= 9, "{asked} requests were made of a job that was stopped");
+        assert!(provider.stoppable.load(Ordering::SeqCst) >= asked, "a request on the way was given no switch");
+    });
+}
+
+/// `pick-answers.json` is brought back on a second try. What it says was handed on goes straight into the picks, past every
+/// check, and a sentence number that is not in the transcript stops the step on every try.
+#[test]
+fn a_saved_clip_that_does_not_fit_the_transcript_is_not_taken() {
+    with_home("stream-poison-home", || {
+        let folder = ready("stream-poison");
+        let provider = Timed { standouts: vec![130, 141], ..Timed::new(false) };
+        let (_, told) = streamed(&folder, &provider, true);
+        assert!(!told.is_empty());
+        std::fs::remove_file(folder.join(PICKS_FILE)).unwrap();
+        let file = folder.join("pick-answers.json");
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        saved["handed_on"][0]["last"] = json!(999_999);
+        saved["handed_on"][0]["end"] = json!(999_999.0);
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let again = Timed { standouts: provider.standouts.clone(), ..Timed::new(false) };
+        let options = Options { count: Some(12), ..Options::default() };
+        let recipe = Recipe { tiers: Some(tiers()), answers: None, early: true };
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pick_by(&folder, &long_info(), &long_talk(), &again, &options, recipe, &Cancel::default(), &mut |_| {})
+        }));
+        let finished = run.expect("the run broke off on a saved sentence number").unwrap();
+        assert!(finished.picks.picks.iter().all(|pick| pick.last <= 1512 && pick.end <= 7560.0), "a clip past the end of the video was picked");
     });
 }
