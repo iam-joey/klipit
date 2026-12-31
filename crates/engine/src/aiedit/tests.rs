@@ -421,3 +421,32 @@ fn review_no_request_that_could_cost_more_than_documented_is_sent() {
         assert!(worst <= 0.17, "a request that may cost ${worst:.2} was sent");
     };
 }
+
+/// Where a few pauses cannot go, the others still do.
+#[test]
+fn pauses_that_would_crowd_sounds_stay_and_the_rest_go() {
+    let mut doc = talk();
+    let sounds: serde_json::Map<String, Value> = [8.7, 8.95, 9.2, 9.8, 10.05].iter().enumerate().map(|(n, src)| (format!("s{n}"), json!({"name": "boom", "at": {"src": src}}))).collect();
+    doc["audio"]["sfx"] = Value::Object(sounds);
+    let edited = free(&doc, "remove the pauses");
+    assert!(edited.patch["video"]["segments"].is_object() && edited.summary.contains("pause"), "{} {}", edited.summary, edited.patch);
+}
+
+#[test]
+fn what_changes_nothing_is_neither_in_the_patch_nor_claimed() {
+    let doc = talk();
+    let read = Doc::read(&doc, None).unwrap();
+    let title = Op { lines: Some(serde_json::from_value(doc["title"]["lines"].clone()).unwrap()), ..Op::of(Kind::Title) };
+    let style = Op { value: Some(doc["captions"]["style"].as_str().unwrap().into()), ..Op::of(Kind::CaptionStyle) };
+    let same = [title, style, Op::of(Kind::CaptionsOff), Op::of(Kind::CaptionsOn), Op::of(Kind::RemoveTitle), Op::of(Kind::CaptionsOn)];
+    let (patch, summary) = ops::compile(&read, &same[..4]).unwrap();
+    assert_eq!((patch, summary), (json!({}), None));
+    let (patch, summary) = ops::compile(&read, &[Op::of(Kind::FadeOut), Op::of(Kind::FadeOut)]).unwrap();
+    accepted(&[(&doc, &patch)]);
+    assert!(summary.is_none_or(|said| said.matches("fade").count() <= 1));
+
+    // Words with a dot in them that are no address.
+    for text in ["e.g. 3.5 times", "the U.S. and i.e. us", "wait... what?", "version 1.2.3"] {
+        assert!(ops::note(text) == text, "{text}");
+    }
+}

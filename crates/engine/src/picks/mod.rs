@@ -18,7 +18,7 @@ pub(crate) mod offline;
 mod prompts;
 mod replay;
 mod run;
-mod budget;
+pub(crate) mod budget;
 mod scout;
 pub mod compare;
 #[cfg(test)]

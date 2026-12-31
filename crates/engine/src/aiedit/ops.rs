@@ -33,6 +33,10 @@ const MOST_ITEMS: usize = 500;
 const AT_ONCE: usize = 8;
 const SEGMENTS_A_SECOND: usize = 5;
 const EFFECTS_A_SECOND: usize = 8;
+const SOUNDS_A_SECOND: usize = 4;
+const STICKERS_AT_ONCE: usize = 4;
+const MOST_STICKER_PICTURES: f64 = 1800.0;
+const OVERLAYS_AT_ONCE: usize = 4;
 const MOST_KEYWORDS: usize = 100;
 /// The most the API takes of a patch.
 const MOST_PATCH_BYTES: usize = 256 * 1024;
@@ -194,9 +198,11 @@ struct Parsed {
     #[serde(default)]
     texts: BTreeMap<String, Value>,
     #[serde(default)]
-    look: Option<Value>,
-    #[serde(default)]
     audio: Option<Value>,
+    #[serde(default)]
+    canvas: Value,
+    #[serde(default)]
+    assets: Value,
 }
 
 /// A word as it is heard in the video, in the order of the video.
@@ -209,6 +215,8 @@ struct Heard {
 }
 
 pub(super) struct Doc {
+    /// The document as it came.
+    raw: Value,
     parsed: Parsed,
     heard: Vec<Heard>,
     language: String,
@@ -247,7 +255,7 @@ impl Doc {
         if heard.len() > MOST_WORDS {
             return Err(Problem::new(Code::TooLong, "This clip has too many words to edit by instruction.").into());
         }
-        Ok(Self { parsed, heard, language: language.unwrap_or("en").to_string() })
+        Ok(Self { raw: doc.clone(), parsed, heard, language: language.unwrap_or("en").to_string() })
     }
 
     /// The words as the model is shown them: numbered, a line for each sentence or dozen words.
@@ -308,16 +316,36 @@ fn ms(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
 }
 
+/// Whether the text holds something that could be followed to a place: a link, a path, a host name with any ending, or a
+/// machine's address.
+fn address(text: &str) -> bool {
+    // The other dots, colons and slashes a link can be written with.
+    let plain: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{3002}' | '\u{ff0e}' | '\u{ff61}' | '\u{2024}' | '\u{fe52}' => '.',
+            '\u{ff1a}' => ':',
+            '\u{ff0f}' | '\u{2044}' | '\u{2215}' => '/',
+            other => other,
+        })
+        .collect::<String>()
+        .to_lowercase();
+    let letters: Vec<char> = plain.chars().collect();
+    // `name.ending`: something before the dot, two letters or more after it ("e.g." and "3.5" are not).
+    let host = letters.windows(4).any(|four| (four[0].is_alphanumeric() || matches!(four[0], '-' | '_')) && four[1] == '.' && four[2].is_alphabetic() && four[3].is_alphabetic());
+    let numbered = plain.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|run| {
+        let parts: Vec<&str> = run.trim_matches('.').split('.').collect();
+        parts.len() == 4 && parts.iter().all(|part| (1..=3).contains(&part.len()))
+    });
+    host || numbered
+        || ["://", "www.", "mailto:", "localhost", "../", "\\"].iter().any(|part| plain.contains(part))
+        || plain.split_whitespace().map(|word| word.trim_start_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '~'))).any(|word| word.starts_with('/') || word.starts_with("~/"))
+}
+
 /// Text that may be shown on the video: one line, and no address of a place, on the web or on a machine.
 fn shown(text: &str, most: usize) -> Result<String, String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = text.to_lowercase();
-    let address = lower.contains("://")
-        || lower.contains("www.")
-        || text.contains('\\')
-        || text.contains("../")
-        || lower.split(' ').any(|word| word.starts_with('/') || word.starts_with("~/") || [".com", ".net", ".org", ".io", ".ly", ".gg", ".app", ".xyz"].iter().any(|end| word.split('/').next().is_some_and(|host| host.trim_end_matches(['.', ',', '!', '?']).ends_with(end) && host.len() > end.len())));
-    if text.is_empty() || text.chars().count() > most || text.chars().any(|c| c.is_control() || untrusted::unseen(c)) || address {
+    if text.is_empty() || text.chars().count() > most || text.chars().any(|c| c.is_control() || untrusted::unseen(c)) || address(&text) {
         return Err(format!("a text to show must be 1 to {most} characters with no web address or path"));
     }
     Ok(text)
@@ -340,82 +368,102 @@ fn plural(count: usize, what: &str) -> String {
 #[derive(Debug, Clone)]
 struct Piece {
     id: String,
+    /// The place in the order of the segment it is of.
+    at: usize,
     segment: Segment,
 }
 
-struct Cutting {
-    pieces: Vec<Piece>,
-    fillers: usize,
-    pauses: usize,
-    words: usize,
-    seconds: f64,
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum What {
+    /// Words asked for by their numbers: cut, or the edit cannot be made.
+    Asked,
+    /// Filler words, or a pause: stays in where cutting it would make more happen at once than a video may hold.
+    Fillers,
+    Pause,
 }
 
-/// The video with the words of `removed` taken out (by their place in `heard`), and the pauses when asked.
-fn cut(doc: &Doc, removed: &BTreeMap<usize, bool>, silences: bool) -> Result<Cutting, String> {
+/// A stretch of one segment (by its place in the order) to take out of the source.
+struct Hole {
+    at: usize,
+    from: f64,
+    to: f64,
+    what: What,
+}
+
+/// The stretches that take out the words of `removed` (by their place in `heard`), and the pauses when asked.
+fn holes(doc: &Doc, removed: &BTreeMap<usize, bool>, silences: bool) -> Vec<Hole> {
+    let Video { order, segments } = &doc.parsed.video;
+    let mut holes = Vec::new();
+    for (at, id) in order.iter().enumerate() {
+        let segment = &segments[id];
+        // Whether each word goes, and as a filler.
+        let words: Vec<(Option<bool>, &Word)> = doc.heard.iter().enumerate().filter(|(_, heard)| heard.segment == at).map(|(number, heard)| (removed.get(&number).copied(), &heard.word)).collect();
+        let mut hole = |from: f64, to: f64, what: What| {
+            let (from, to) = (ms(from.max(segment.from)), ms(to.min(segment.out)));
+            if to - from >= 0.05 {
+                holes.push(Hole { at, from, to, what });
+            }
+        };
+        // Until when the words that stay are heard: two people may speak at once.
+        let mut heard_to: Option<f64> = None;
+        let mut first = 0;
+        while first < words.len() {
+            if words[first].0.is_some() {
+                let mut last = first;
+                while last + 1 < words.len() && words[last + 1].0.is_some() {
+                    last += 1;
+                }
+                let after = words.get(last + 1).map(|(_, word)| *word);
+                let from = heard_to.map_or(segment.from, |end| (end + MARGIN).min(words[first].1.s).max(end));
+                let to = after.map_or(segment.out, |word| (word.s - MARGIN).max(words[last].1.e).min(word.s));
+                let fillers = words[first..=last].iter().all(|(gone, _)| *gone == Some(true));
+                hole(from, to, if fillers { What::Fillers } else { What::Asked });
+                first = last + 1;
+                continue;
+            }
+            // The pause before this word, unless what is before it goes (its cut takes the pause with it).
+            let word = words[first].1;
+            if silences && !(first > 0 && words[first - 1].0.is_some()) && word.s - heard_to.unwrap_or(segment.from) > PAUSE {
+                hole(heard_to.map_or(segment.from, |end| end + MARGIN), word.s - MARGIN, What::Pause);
+            }
+            heard_to = Some(heard_to.map_or(word.e, |end| end.max(word.e)));
+            first += 1;
+        }
+        if let (true, Some((None, _)), Some(end)) = (silences, words.last(), heard_to) {
+            if segment.out - end > PAUSE {
+                hole(end + MARGIN, segment.out, What::Pause);
+            }
+        }
+    }
+    holes
+}
+
+/// The video with the holes marked in `taken` cut out of it.
+fn cut(doc: &Doc, holes: &[Hole], taken: &[bool]) -> Vec<Piece> {
     let Video { order, segments } = &doc.parsed.video;
     // Cuts move as the cuts there already are, so that the export can draw them.
     let joins: Vec<Option<&Value>> = order.iter().skip(1).map(|id| segments[id].transition.as_ref()).collect();
     let moved = joins.first().copied().flatten().filter(|one| joins.iter().all(|join| *join == Some(*one))).cloned();
     let mut used: BTreeSet<String> = segments.keys().cloned().collect();
     let mut next = 0;
-    let mut done = Cutting { pieces: Vec::new(), fillers: 0, pauses: 0, words: 0, seconds: 0.0 };
+    let mut pieces = Vec::new();
     for (at, id) in order.iter().enumerate() {
         let segment = &segments[id];
-        let words: Vec<(bool, &Word)> = doc.heard.iter().enumerate().filter(|(_, heard)| heard.segment == at).map(|(number, heard)| (removed.contains_key(&number), &heard.word)).collect();
-        let mut holes: Vec<(f64, f64)> = Vec::new();
-        let mut hole = |from: f64, to: f64| {
-            let (from, to) = (ms(from.max(segment.from)), ms(to.min(segment.out)));
-            let made = to - from >= 0.05;
-            if made {
-                holes.push((from, to));
-            }
-            made
-        };
-        let mut first = 0;
-        while first < words.len() {
-            let before = first.checked_sub(1).map(|index| words[index].1);
-            if words[first].0 {
-                let mut last = first;
-                while last + 1 < words.len() && words[last + 1].0 {
-                    last += 1;
-                }
-                let after = words.get(last + 1).map(|(_, word)| *word);
-                let from = before.map_or(segment.from, |word| (word.e + MARGIN).min(words[first].1.s).max(word.e));
-                let to = after.map_or(segment.out, |word| (word.s - MARGIN).max(words[last].1.e).min(word.s));
-                hole(from, to);
-                first = last + 1;
-                continue;
-            }
-            // The pause before this word, unless what is before it goes (its cut takes the pause with it).
-            if silences && !(first > 0 && words[first - 1].0) {
-                let from = before.map(|word| word.e);
-                if words[first].1.s - from.unwrap_or(segment.from) > PAUSE && hole(from.map_or(segment.from, |end| end + MARGIN), words[first].1.s - MARGIN) {
-                    done.pauses += 1;
-                }
-            }
-            first += 1;
-        }
-        if let Some((false, word)) = words.last() {
-            if silences && segment.out - word.e > PAUSE && hole(word.e + MARGIN, segment.out) {
-                done.pauses += 1;
-            }
-        }
-        holes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if holes.is_empty() {
-            done.pieces.push(Piece { id: id.clone(), segment: segment.clone() });
+        let mut here: Vec<(f64, f64)> = holes.iter().zip(taken).filter(|(hole, taken)| **taken && hole.at == at).map(|(hole, _)| (hole.from, hole.to)).collect();
+        if here.is_empty() {
+            pieces.push(Piece { id: id.clone(), at, segment: segment.clone() });
             continue;
         }
+        here.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut open = segment.from;
         let mut kept = Vec::new();
-        for (from, to) in holes.iter().copied().chain([(segment.out, segment.out)]) {
-            let holds_a_word = words.iter().any(|(gone, word)| !gone && within((word.s + word.e) / 2.0, open, from));
+        for (from, to) in here.into_iter().chain([(segment.out, segment.out)]) {
+            let holds_a_word = doc.heard.iter().any(|heard| heard.segment == at && within((heard.word.s + heard.word.e) / 2.0, open, from));
             if from - open >= SHORTEST_SEGMENT - 1e-9 && (holds_a_word || from - open >= SLIVER) {
                 kept.push((open, from));
             }
             open = open.max(to);
         }
-        done.seconds += (segment.out - segment.from) - kept.iter().map(|(from, to)| to - from).sum::<f64>();
         for (number, (from, to)) in kept.into_iter().enumerate() {
             let (piece_id, transition) = if number == 0 {
                 (id.clone(), segment.transition.clone())
@@ -429,18 +477,10 @@ fn cut(doc: &Doc, removed: &BTreeMap<usize, bool>, silences: bool) -> Result<Cut
                 };
                 (fresh, moved.clone())
             };
-            done.pieces.push(Piece { id: piece_id, segment: Segment { from: ms(from), out: ms(to), transition, ..segment.clone() } });
+            pieces.push(Piece { id: piece_id, at, segment: Segment { from: ms(from), out: ms(to), transition, ..segment.clone() } });
         }
     }
-    done.fillers = removed.values().filter(|filler| **filler).count();
-    done.words = removed.len() - done.fillers;
-    if done.pieces.is_empty() {
-        return Err("nothing of the video would be left".into());
-    }
-    if done.pieces.len() > MOST_SEGMENTS {
-        return Err(format!("that is more cuts than a video can hold ({MOST_SEGMENTS} parts)"));
-    }
-    Ok(done)
+    pieces
 }
 
 /// Where the parts of the finished video are: (id, start in the source, end in the source, start in the video).
@@ -459,7 +499,7 @@ fn placed(pieces: &[Piece]) -> (Vec<(&str, f64, f64, f64)>, f64) {
 
 /// When an item from one anchor to another is on the finished video (`timeline.ts`, `range`); `None` when nothing is left.
 fn on_screen(video: &(Vec<(&str, f64, f64, f64)>, f64), from: &Value, to: &Value) -> Option<(f64, f64)> {
-    let (segments, duration) = video;
+    let (segments, _) = video;
     let run = |a: f64, b: f64| {
         let mut run: Option<(f64, f64)> = None;
         for (_, start, end, at) in segments {
@@ -479,17 +519,21 @@ fn on_screen(video: &(Vec<(&str, f64, f64, f64)>, f64), from: &Value, to: &Value
     if let (Some(a), Some(b)) = (from["src"].as_f64(), to["src"].as_f64()) {
         return if b > a { run(a, b) } else { None };
     }
-    let at = |anchor: &Value| {
-        if let Some(t) = anchor["t"].as_f64() {
-            Some(t.min(*duration))
-        } else if let Some(end) = anchor["end"].as_f64() {
-            Some((duration - end).max(0.0))
-        } else {
-            anchor["src"].as_f64().and_then(|src| run(src, src)).map(|run| run.0)
-        }
-    };
-    let (start, end) = (at(from)?, at(to)?);
+    let (start, end) = (moment(video, from)?, moment(video, to)?);
     (end > start).then_some((start, end))
+}
+
+/// When one anchor is on the finished video (`timeline.ts`, `at`); `None` when its moment was cut out.
+fn moment(video: &(Vec<(&str, f64, f64, f64)>, f64), anchor: &Value) -> Option<f64> {
+    let (segments, duration) = video;
+    if let Some(t) = anchor["t"].as_f64() {
+        Some(t.min(*duration))
+    } else if let Some(end) = anchor["end"].as_f64() {
+        Some((duration - end).max(0.0))
+    } else {
+        let src = anchor["src"].as_f64()?;
+        segments.iter().find(|(_, from, to, _)| src >= *from && src <= *to).map(|(_, from, _, at)| at + src - from)
+    }
 }
 
 /// Whether more than `most` of these moments lie within one second of each other.
@@ -523,11 +567,9 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     let mut words: Map<String, Value> = Map::new();
     let mut zooms: Map<String, Value> = Map::new();
     let mut effects: Map<String, Value> = Map::new();
-    let mut said: Vec<String> = Vec::new();
     let mut removed: BTreeMap<usize, bool> = BTreeMap::new();
     let mut silences = false;
     let mut keywords = parsed.captions.keywords.clone();
-    let (mut new_zooms, mut new_effects, mut highlighted, mut fixed, mut hidden) = (0, 0, 0, 0, 0);
     let language = doc.language.split('-').next().unwrap_or("en");
     let fillers = Rules::load(&crate::paths::home(), language, "podcast").map_err(|error| format!("{error:#}"))?;
 
@@ -536,21 +578,16 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
         match op.op {
             Kind::RemoveZooms if !parsed.zooms.is_empty() => {
                 zooms.extend(parsed.zooms.keys().map(|id| (id.clone(), Value::Null)));
-                said.push("removed the close-ups".into());
             }
             Kind::RemoveEffects if !parsed.effects.is_empty() => {
                 effects.extend(parsed.effects.keys().map(|id| (id.clone(), Value::Null)));
-                said.push("removed the effects".into());
             }
             Kind::ClearHighlights if !keywords.is_empty() => {
                 keywords.clear();
-                said.push("cleared the highlighted words".into());
             }
             _ => {}
         }
     }
-    let cleared_keywords = keywords.len() != parsed.captions.keywords.len();
-
     for op in ops {
         match op.op {
             Kind::RemoveZooms | Kind::RemoveEffects | Kind::ClearHighlights => {}
@@ -566,31 +603,27 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
             Kind::CaptionStyle => {
                 let names: Vec<&str> = STYLES.iter().map(|(name, _)| *name).collect();
                 let style = choice(op, &names)?;
-                if style != parsed.captions.style {
-                    captions.insert("style".into(), json!(style));
-                    said.push(format!("changed the captions to the {} style", style.replace('_', " ")));
-                }
+                captions.insert("style".into(), json!(style));
             }
             Kind::CaptionAnim => {
                 let anim = choice(op, &[&ANIMATIONS[..], &["default"]].concat())?;
                 captions.insert("anim".into(), if anim == "default" { Value::Null } else { json!(anim) });
-                said.push("changed how the captions come in".into());
             }
             Kind::CaptionPlace => {
                 let place = choice(op, &[&PLACES[..], &["default"]].concat())?;
                 captions.insert("place".into(), if place == "default" { Value::Null } else { json!(place) });
-                said.push("moved the captions".into());
             }
             Kind::CaptionsOn | Kind::CaptionsOff => {
                 let off = op.op == Kind::CaptionsOff;
-                if off != parsed.captions.off {
+                // The last of them holds.
+                if off == parsed.captions.off {
+                    captions.remove("off");
+                } else {
                     captions.insert("off".into(), if off { json!(true) } else { Value::Null });
-                    said.push(format!("turned the captions {}", if off { "off" } else { "on" }));
                 }
             }
             Kind::Swears => {
                 captions.insert("swears".into(), json!(choice(op, &SWEARS)?));
-                said.push("changed how swear words are shown".into());
             }
             Kind::Highlight => {
                 for number in doc.range(op)? {
@@ -598,7 +631,6 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                     let word = heard.show.as_deref().unwrap_or(&heard.text).trim_matches(|c: char| !c.is_alphanumeric()).to_string();
                     if !word.is_empty() && word.chars().count() <= 60 && !keywords.iter().any(|kept| kept.eq_ignore_ascii_case(&word)) && keywords.len() < MOST_KEYWORDS {
                         keywords.push(word);
-                        highlighted += 1;
                     }
                 }
             }
@@ -606,13 +638,11 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 let number = *doc.range(op)?.start();
                 let value = shown(op.value.as_deref().unwrap_or_default(), 60)?;
                 words.insert(doc.heard[number].id.clone(), json!({"show": value, "hidden": null}));
-                fixed += 1;
             }
             Kind::HideCaption => {
                 for number in doc.range(op)? {
                     if !doc.heard[number].word.hidden {
                         words.insert(doc.heard[number].id.clone(), json!({"hidden": true}));
-                        hidden += 1;
                     }
                 }
             }
@@ -620,14 +650,12 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 let lines = op.lines.as_deref().filter(|lines| (1..=3).contains(&lines.len())).ok_or("title needs one to three \"lines\"")?;
                 let lines = lines.iter().map(|line| shown(line, 60)).collect::<Result<Vec<_>, _>>()?;
                 // The old words that stood out, and the old short title, were of the old one.
-                patch.insert("title".into(), json!({"lines": lines, "highlight": [], "short": null}));
-                said.push("wrote a new title".into());
+                if parsed.title.as_ref().is_none_or(|title| title.lines != lines) {
+                    patch.insert("title".into(), json!({"lines": lines, "highlight": [], "short": null}));
+                }
             }
             Kind::RemoveTitle => {
-                if parsed.title.is_some() {
-                    patch.insert("title".into(), Value::Null);
-                    said.push("removed the title".into());
-                }
+                patch.insert("title".into(), Value::Null);
             }
             Kind::Zoom => {
                 let range = doc.range(op)?;
@@ -639,7 +667,6 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 if to > from {
                     let id = fresh("aiz", &parsed.zooms, &zooms);
                     zooms.insert(id, json!({"from": {"src": ms(from)}, "to": {"src": ms(to)}, "keys": [{"at": 0, "scale": scale}]}));
-                    new_zooms += 1;
                 }
             }
             Kind::Flash | Kind::Shake | Kind::Emphasis => {
@@ -657,14 +684,12 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 }
                 let id = fresh("aie", &parsed.effects, &effects);
                 effects.insert(id, effect);
-                new_effects += 1;
             }
             Kind::ProgressBar => {
                 let there = parsed.effects.iter().any(|(id, effect)| effect["kind"] == "progress_bar" && effects.get(id) != Some(&Value::Null));
                 if !there && !effects.values().any(|effect| effect["kind"] == "progress_bar") {
                     let id = fresh("aie", &parsed.effects, &effects);
                     effects.insert(id, json!({"kind": "progress_bar", "from": {"t": 0}, "to": {"end": 0}}));
-                    said.push("added a progress bar".into());
                 }
             }
             Kind::Look => {
@@ -672,29 +697,60 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 // A look over all of it leaves room for no other.
                 let others = parsed.effects.iter().filter(|(_, effect)| effect["kind"] == "look");
                 effects.extend(others.map(|(id, _)| (id.clone(), Value::Null)));
-                if look == "none" {
-                    if parsed.look.is_some() {
-                        patch.insert("look".into(), Value::Null);
-                        said.push("removed the colour look".into());
-                    }
-                } else {
-                    patch.insert("look".into(), json!({"name": look}));
-                    said.push(format!("added the {look} colour look"));
-                }
+                patch.insert("look".into(), if look == "none" { Value::Null } else { json!({"name": look}) });
             }
             Kind::FadeOut => {
                 patch.insert("ending".into(), json!({"fade_out": 0.5, "audio_fade": 0.3}));
-                said.push("added a fade at the end".into());
             }
         }
     }
 
-    // The video itself.
-    let cutting = cut(doc, &removed, silences)?;
+    // The video itself. Where cutting every filler and pause would crowd what is on screen, those that would are left.
+    let holes = holes(doc, &removed, silences);
+    let fits = |taken: &[bool]| {
+        let pieces = cut(doc, &holes, taken);
+        limits(doc, &pieces, &zooms, &effects).map(|()| pieces)
+    };
+    let mut taken = vec![true; holes.len()];
+    let pieces = match fits(&taken) {
+        Ok(pieces) => pieces,
+        Err(_) => {
+            taken = holes.iter().map(|hole| hole.what == What::Asked).collect();
+            let mut pieces = fits(&taken)?;
+            for index in 0..holes.len() {
+                if !taken[index] {
+                    taken[index] = true;
+                    match fits(&taken) {
+                        Ok(more) => pieces = more,
+                        Err(_) => taken[index] = false,
+                    }
+                }
+            }
+            pieces
+        }
+    };
+    // A word is gone when its middle is in no part that stays; one said over another may still be heard.
+    let gone: Vec<bool> = removed
+        .iter()
+        .filter(|(number, _)| {
+            let heard = &doc.heard[**number];
+            let middle = (heard.word.s + heard.word.e) / 2.0;
+            !pieces.iter().any(|piece| piece.at == heard.segment && within(middle, piece.segment.from, piece.segment.out))
+        })
+        .map(|(_, filler)| *filler)
+        .collect();
+    let left = gone.len() < removed.len() || taken.contains(&false);
     let Video { order, segments } = &parsed.video;
-    let ids: Vec<&String> = cutting.pieces.iter().map(|piece| &piece.id).collect();
+    let length = |segment: &Segment| segment.out - segment.from;
+    let cuts = Cuts {
+        fillers: gone.iter().filter(|filler| **filler).count(),
+        words: gone.iter().filter(|filler| !**filler).count(),
+        pauses: holes.iter().zip(&taken).filter(|(hole, taken)| **taken && hole.what == What::Pause).count(),
+        seconds: order.iter().map(|id| length(&segments[id])).sum::<f64>() - pieces.iter().map(|piece| length(&piece.segment)).sum::<f64>(),
+    };
+    let ids: Vec<&String> = pieces.iter().map(|piece| &piece.id).collect();
     let mut changed = Map::new();
-    for piece in &cutting.pieces {
+    for piece in &pieces {
         let now = &piece.segment;
         match segments.get(&piece.id) {
             Some(old) if old.from == now.from && old.out == now.out => {}
@@ -721,16 +777,6 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
             video["order"] = json!(ids);
         }
         patch.insert("video".into(), video);
-        if cutting.fillers > 0 {
-            said.push(format!("removed {}", plural(cutting.fillers, "filler word")));
-        }
-        if cutting.words > 0 {
-            said.push(format!("cut {}", plural(cutting.words, "word")));
-        }
-        if cutting.pauses > 0 {
-            said.push(format!("cut {}", plural(cutting.pauses, "pause")));
-        }
-        said.push(format!("{:.1} seconds shorter", cutting.seconds));
     }
 
     // Things pinned to a part that is gone are pinned to the moment alone.
@@ -757,17 +803,8 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
         patch.insert("audio".into(), json!({"sfx": pinned}));
     }
 
-    if highlighted > 0 {
-        said.push(format!("highlighted {}", plural(highlighted, "word")));
-    }
-    if highlighted > 0 || cleared_keywords {
+    if keywords != parsed.captions.keywords {
         captions.insert("keywords".into(), json!(keywords));
-    }
-    if fixed > 0 {
-        said.push(format!("corrected {}", plural(fixed, "caption word")));
-    }
-    if hidden > 0 {
-        said.push(format!("hid {}", plural(hidden, "caption word")));
     }
     if !words.is_empty() {
         captions.insert("words".into(), Value::Object(words));
@@ -775,35 +812,39 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     if !captions.is_empty() {
         patch.insert("captions".into(), Value::Object(captions));
     }
-    if new_zooms > 0 {
-        said.push(format!("added {}", plural(new_zooms, "close-up")));
-    }
-    if new_effects > 0 {
-        said.push(format!("added {}", plural(new_effects, "effect")));
-    }
-
-    limits(doc, &cutting.pieces, &zooms, &effects)?;
     if !zooms.is_empty() {
         patch.insert("zooms".into(), Value::Object(zooms));
     }
     if !effects.is_empty() {
         patch.insert("effects".into(), Value::Object(effects));
     }
+    prune(&mut patch, &doc.raw);
+    let said = said(doc, &patch, &cuts);
     let patch = Value::Object(patch);
     if patch.to_string().len() > MOST_PATCH_BYTES {
         return Err("that changes too much at once".into());
     }
     let changes = patch.as_object().is_some_and(|patch| !patch.is_empty());
-    let summary = changes.then(|| {
+    let summary = if changes {
         let text = if said.is_empty() { "updated the clip".to_string() } else { said.join(", ") };
         let mut letters = text.chars();
-        letters.next().map(|first| first.to_uppercase().chain(letters).chain(['.']).collect()).unwrap_or_default()
-    });
+        letters.next().map(|first| first.to_uppercase().chain(letters).chain(['.']).collect())
+    } else {
+        left.then(|| "Nothing was cut: it would crowd what is on screen, or clip what someone else is saying.".to_string())
+    };
     Ok((patch, summary))
 }
 
-/// What the document may not go past once the change is made.
+/// What the document may not go past once the change is made (`validate.ts`). Cuts bring what is pinned to the video
+/// closer together, so everything that is on it is looked at, changed by this edit or not.
 fn limits(doc: &Doc, pieces: &[Piece], zooms: &Map<String, Value>, effects: &Map<String, Value>) -> Result<(), String> {
+    let parsed = &doc.parsed;
+    if pieces.is_empty() {
+        return Err("nothing of the video would be left".into());
+    }
+    if pieces.len() > MOST_SEGMENTS {
+        return Err(format!("that is more cuts than a video can hold ({MOST_SEGMENTS} parts)"));
+    }
     let video = placed(pieces);
     if video.1 > MOST_SECONDS + 1e-6 {
         return Err("the video would be over 10 minutes".into());
@@ -811,15 +852,141 @@ fn limits(doc: &Doc, pieces: &[Piece], zooms: &Map<String, Value>, effects: &Map
     if crowded(video.0.iter().map(|segment| segment.3).collect(), SEGMENTS_A_SECOND) {
         return Err("the cuts would come too fast: cut fewer, longer stretches".into());
     }
-    for (name, old, new, a_second) in [("close-ups", &doc.parsed.zooms, zooms, None), ("effects", &doc.parsed.effects, effects, Some(EFFECTS_A_SECOND))] {
-        let items: Vec<&Value> = old.iter().filter(|(id, _)| new.get(*id) != Some(&Value::Null)).map(|(_, item)| item).chain(new.iter().filter(|(id, item)| !old.contains_key(*id) && !item.is_null()).map(|(_, item)| item)).collect();
+    let stretches = |items: &[&Value]| -> Vec<(f64, f64)> { items.iter().filter_map(|item| on_screen(&video, &item["from"], &item["to"])).collect() };
+    let after = |old: &'_ BTreeMap<String, Value>, new: &'_ Map<String, Value>| -> Vec<Value> {
+        old.iter().filter(|(id, _)| new.get(*id) != Some(&Value::Null)).map(|(_, item)| item).chain(new.iter().filter(|(id, item)| !old.contains_key(*id) && !item.is_null()).map(|(_, item)| item)).cloned().collect()
+    };
+    let (zooms, effects) = (after(&parsed.zooms, zooms), after(&parsed.effects, effects));
+    let stickers: Vec<&Value> = effects.iter().filter(|effect| effect["kind"] == "sticker").collect();
+    let lists: [(&str, Vec<&Value>, usize, Option<usize>); 5] = [
+        ("close-ups", zooms.iter().collect(), AT_ONCE, None),
+        ("effects", effects.iter().collect(), AT_ONCE, Some(EFFECTS_A_SECOND)),
+        ("stickers", stickers.clone(), STICKERS_AT_ONCE, None),
+        ("pictures over the video", parsed.overlays.values().collect(), OVERLAYS_AT_ONCE, None),
+        ("texts", parsed.texts.values().collect(), AT_ONCE, None),
+    ];
+    for (name, items, at_once, a_second) in lists {
         if items.len() > MOST_ITEMS {
             return Err(format!("there would be too many {name}"));
         }
-        let shown: Vec<(f64, f64)> = items.iter().filter_map(|item| on_screen(&video, &item["from"], &item["to"])).collect();
-        if most_at_once(&shown) > AT_ONCE || a_second.is_some_and(|most| crowded(shown.iter().map(|run| run.0).collect(), most)) {
+        let shown = stretches(&items);
+        if most_at_once(&shown) > at_once || a_second.is_some_and(|most| crowded(shown.iter().map(|run| run.0).collect(), most)) {
             return Err(format!("too many {name} would be on at once: add fewer, apart from each other"));
         }
     }
+    let seconds = |items: &[&Value]| stretches(items).iter().map(|(from, to)| to - from).sum::<f64>();
+    let asset = &pieces[0].segment.asset;
+    let fps = parsed.canvas["fps"].as_f64().unwrap_or(0.0).max(parsed.assets[asset.as_str()]["fps"].as_f64().unwrap_or(0.0));
+    if seconds(&parsed.overlays.values().collect::<Vec<_>>()) > MOST_SECONDS + 1e-6 || seconds(&stickers) * fps > MOST_STICKER_PICTURES + 1e-6 {
+        return Err("too much would be drawn over the video".into());
+    }
+    let sounds = parsed.audio.as_ref().and_then(|audio| audio["sfx"].as_object());
+    if crowded(sounds.into_iter().flatten().filter_map(|(_, sound)| moment(&video, &sound["at"])).collect(), SOUNDS_A_SECOND) {
+        return Err("sounds would come too close together: cut less around them".into());
+    }
     Ok(())
+}
+
+/// Takes out of a merge patch what would change nothing, so that what is said of it is true.
+fn prune(patch: &mut Map<String, Value>, doc: &Value) {
+    patch.retain(|key, value| {
+        let old = &doc[key.as_str()];
+        match value {
+            Value::Null => !old.is_null(),
+            Value::Object(inner) if old.is_object() => {
+                prune(inner, old);
+                !inner.is_empty()
+            }
+            value => value != old,
+        }
+    });
+}
+
+/// What a video gets shorter by.
+struct Cuts {
+    fillers: usize,
+    words: usize,
+    pauses: usize,
+    seconds: f64,
+}
+
+/// What the patch does, in words for the person: only what it holds is claimed.
+fn said(doc: &Doc, patch: &Map<String, Value>, cuts: &Cuts) -> Vec<String> {
+    let parsed = &doc.parsed;
+    let mut said: Vec<String> = Vec::new();
+    let none = Map::new();
+    let part = |name: &str| patch.get(name).and_then(Value::as_object).unwrap_or(&none);
+    let (captions, zooms, effects) = (part("captions"), part("zooms"), part("effects"));
+    let removed = |items: &Map<String, Value>| items.iter().filter(|(_, item)| item.is_null()).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    let added = |items: &Map<String, Value>, old: &BTreeMap<String, Value>| items.iter().filter(|(id, item)| !old.contains_key(*id) && !item.is_null()).map(|(_, item)| item.clone()).collect::<Vec<_>>();
+    if !removed(zooms).is_empty() {
+        said.push("removed the close-ups".into());
+    }
+    let gone = removed(effects);
+    let looks = gone.iter().filter(|id| parsed.effects.get(*id).is_some_and(|effect| effect["kind"] == "look")).count();
+    if gone.len() > looks {
+        said.push("removed the effects".into());
+    } else if looks > 0 && !patch.contains_key("look") {
+        said.push("removed the colour look".into());
+    }
+    let keywords = captions.get("keywords").and_then(Value::as_array).map(|now| now.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+    if keywords.as_ref().is_some_and(|now| parsed.captions.keywords.iter().any(|old| !now.contains(&old.as_str()))) {
+        said.push("cleared the highlighted words".into());
+    }
+    if let Some(style) = captions.get("style").and_then(Value::as_str) {
+        said.push(format!("changed the captions to the {} style", style.replace('_', " ")));
+    }
+    if captions.contains_key("anim") {
+        said.push("changed how the captions come in".into());
+    }
+    if captions.contains_key("place") {
+        said.push("moved the captions".into());
+    }
+    if let Some(off) = captions.get("off") {
+        said.push(format!("turned the captions {}", if off == &Value::Bool(true) { "off" } else { "on" }));
+    }
+    if captions.contains_key("swears") {
+        said.push("changed how swear words are shown".into());
+    }
+    match patch.get("title") {
+        Some(Value::Null) => said.push("removed the title".into()),
+        Some(title) if !title["lines"].is_null() => said.push("wrote a new title".into()),
+        _ => {}
+    }
+    match patch.get("look") {
+        Some(Value::Null) => said.push("removed the colour look".into()),
+        Some(look) => said.extend(look["name"].as_str().map(|name| format!("added the {name} colour look"))),
+        None => {}
+    }
+    let new = added(effects, &parsed.effects);
+    let bars = new.iter().filter(|effect| effect["kind"] == "progress_bar").count();
+    if bars > 0 {
+        said.push("added a progress bar".into());
+    }
+    if patch.contains_key("ending") {
+        said.push("added a fade at the end".into());
+    }
+    if patch.contains_key("video") {
+        for (count, verb, what) in [(cuts.fillers, "removed", "filler word"), (cuts.words, "cut", "word"), (cuts.pauses, "cut", "pause")] {
+            if count > 0 {
+                said.push(format!("{verb} {}", plural(count, what)));
+            }
+        }
+        said.push(format!("{:.1} seconds shorter", cuts.seconds));
+    }
+    let words = captions.get("words").and_then(Value::as_object).unwrap_or(&none);
+    let count = |of: &dyn Fn(&Value) -> bool| words.values().filter(|word| of(word)).count();
+    let highlighted = keywords.map_or(0, |now| now.iter().filter(|word| !parsed.captions.keywords.iter().any(|old| old == *word)).count());
+    for (count, verb, what) in [
+        (highlighted, "highlighted", "word"),
+        (count(&|word| word.get("show").is_some()), "corrected", "caption word"),
+        (count(&|word| word["hidden"] == true), "hid", "caption word"),
+        (added(zooms, &parsed.zooms).len(), "added", "close-up"),
+        (new.len() - bars, "added", "effect"),
+    ] {
+        if count > 0 {
+            said.push(format!("{verb} {}", plural(count, what)));
+        }
+    }
+    said
 }
