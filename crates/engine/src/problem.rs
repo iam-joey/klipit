@@ -25,6 +25,8 @@ pub enum Code {
     /// The video is not shown in the country this Mac is in.
     GeoBlocked,
     NotAVideo,
+    /// A video longer than is taken.
+    TooLong,
     NotFound,
     NoSpace,
     NoInternet,

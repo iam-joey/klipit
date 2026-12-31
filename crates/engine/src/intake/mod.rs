@@ -9,6 +9,7 @@ pub mod chatlog;
 pub mod kick;
 pub mod media;
 mod pool;
+pub mod route;
 pub mod twitch;
 pub mod ytdlp;
 
@@ -129,7 +130,7 @@ fn not_found(input: &str) -> Problem {
 
 fn too_long(hours: f64) -> Problem {
     Problem::new(
-        Code::NotAVideo,
+        Code::TooLong,
         format!("That video is {hours:.0} hours long, which is more than Clipkit takes (a day)."),
     )
     .fix("Use a shorter video, or drop in a part of it.")
