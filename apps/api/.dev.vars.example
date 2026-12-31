@@ -12,6 +12,5 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 TURNSTILE_VERIFY_URL=http://127.0.0.1:8799/turnstile
 RESEND_API_URL=http://127.0.0.1:8799
 RESEND_API_KEY=local
-# For the security suite only (see README): test routes, no real mail, and clips delivered are paid for.
+# For the security suite only (see README): test routes and no real mail.
 # TEST_HOOKS=1
-# CHARGE_DELIVERED_ON_FAILURE=1

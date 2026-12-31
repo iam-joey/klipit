@@ -1,11 +1,12 @@
-import { admit, secretIsGood } from "./admission";
+import { admit } from "./admission";
 import { randomHex } from "./crypto";
-import { balances, HELD_SQL, outOfCredits } from "./credits";
-import { limits, now, type Env } from "./env";
+import { balances, FREE_SQL, HELD_SQL, outOfCredits } from "./credits";
+import { limits, now, secretIsGood, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { MAX_JOB_MICRO_USD, MAX_SECONDS, price } from "./pricing";
-import { requireUser, requireVerified } from "./session";
+import { limit } from "./ratelimit";
+import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
 
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"] as const;
@@ -61,7 +62,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const options = {
     contentType: text(asked.contentType) || "auto",
     language: text(asked.language) || "auto",
-    maxClips: asked.maxClips === undefined ? 10 : Number(asked.maxClips),
+    maxClips: asked.maxClips === undefined ? 10 : typeof asked.maxClips === "number" ? asked.maxClips : 0,
   };
   if (!["auto", "podcast", "gaming"].includes(options.contentType)) throw badInput("The kind of video is auto, podcast or gaming.");
   if (!/^(auto|[a-z]{2}(-[A-Za-z]{2,4})?)$/.test(options.language)) throw badInput("That is not a language code.");
@@ -69,8 +70,8 @@ async function readRequest(env: Env, userId: string, request: Request) {
 
   // How long the video is: the website may say (it can read an uploaded file); else a guess from the file's size, taken
   // on the long side, or half an hour for a link.
-  const seconds = Number(given.durationSeconds);
-  const known = Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_SECONDS;
+  const seconds = typeof given.durationSeconds === "number" ? given.durationSeconds : 0;
+  const known = seconds > 0 && seconds <= MAX_SECONDS;
   const minutes = known ? seconds / 60 : uploadBytes === null ? 30 : Math.min(MAX_SECONDS / 60, uploadBytes / (15 * 1000 * 1000));
   return { source, options, minutes, approximate: !known };
 }
@@ -114,9 +115,17 @@ const LANE_SQL = `MAX(
     0),
   COALESCE((SELECT MAX(lane) + 1 FROM jobs WHERE user_id = ?1 AND status IN ${ACTIVE}), 0))`;
 
-/** `POST /api/jobs {source,options}` → `{jobId}`. The estimate is held at once, in the same transaction as the job. */
+/** The credits this person has used or set aside in the day since `since` (SQL). `?1` is the user. */
+const todaySql = (since: string) => `(${HELD_SQL} +
+  (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
+
+/**
+ * `POST /api/jobs {source,options}` → `{jobId}`. The hold is taken at once, in the same transaction as the job: the
+ * estimate, and for a video of unknown length as much as the longest one costs, as far as the balance goes. What is held
+ * is also the longest video the engine will take on (`maxSeconds`).
+ */
 export async function createJob(context: Context): Promise<Response> {
-  const user = await requireVerified(context);
+  const user = await requireUser(context);
   const { env, request, ctx } = context;
   const { maxQueuedPerUser, dailyCap, dailyCostCapUsd } = limits(env);
   const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
@@ -138,6 +147,10 @@ export async function createJob(context: Context): Promise<Response> {
 
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = price(env, asked.minutes);
+  // Cancelling gives the hold back, so the holds do not limit how often a job can be made.
+  await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
+  await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
+  const extra = asked.approximate ? price(env, MAX_SECONDS / 60).credits - credits : 0;
   const id = randomHex(16);
   const at = now();
   let made: D1Result;
@@ -147,13 +160,19 @@ export async function createJob(context: Context): Promise<Response> {
         `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, updated_at, estimate_credits, estimate_seconds)
          SELECT ?2, ?1, ?3, ?4, 'queued', ${LANE_SQL}, ?5, ?5, ?6, ?7
          WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
-           AND (?9 IS NULL OR ${HELD_SQL} + ?6 +
-             (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ?5 - 86400) <= ?9)`,
+           AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)`,
       ).bind(user.id, id, JSON.stringify(asked.source), JSON.stringify(asked.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap),
       env.DB.prepare(
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
          SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
       ).bind(user.id, id, credits, at),
+      // More for a video of unknown length: what is free, within the daily cap.
+      env.DB.prepare(
+        `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
+         SELECT ?1, -amount, 'hold', ?3, 'job:' || ?3 || ':hold:more', ?4 FROM
+           (SELECT MIN(?5, ${FREE_SQL}, COALESCE(?6 - ${todaySql("?2")}, ?5)) AS amount)
+         WHERE amount > 0 AND EXISTS (SELECT 1 FROM jobs WHERE id = ?3)`,
+      ).bind(user.id, at - 86400, id, at, extra, dailyCap),
     ])) as [D1Result];
   } catch (error) {
     if (!String(error).includes("insufficient_credits")) throw error;
@@ -281,12 +300,9 @@ export async function getJob(context: Context): Promise<Response> {
   const { results: events } = await env.DB.prepare("SELECT type, step, clip FROM job_events WHERE job_id = ?1 ORDER BY seq")
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
-  // Clips of a job that failed or was cancelled are shown only if they were paid for.
-  const { results: clips } = await env.DB.prepare(
-    `SELECT n, title, seconds, video_key, thumb_key FROM clips WHERE job_id = ?1 AND user_id = ?2
-     AND (?3 = 1 OR EXISTS (SELECT 1 FROM credit_ledger WHERE key = 'job:' || ?1 || ':charge')) ORDER BY n`,
-  )
-    .bind(job.id, user.id, job.status === "failed" || job.status === "cancelled" ? 0 : 1)
+  // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+    .bind(job.id, user.id)
     .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string }>();
   return json({
     ...(await summary(env, job)),

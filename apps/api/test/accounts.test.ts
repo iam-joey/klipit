@@ -10,8 +10,8 @@ const freshIp = () => `192.0.2.${++nextIp}`;
 
 const signup = (body: Record<string, unknown>, ip = freshIp()) =>
   call("POST", "/api/auth/signup", { password: PASSWORD, turnstile: "token", ...body }, { ip });
-const signin = (email: string, password: string, ip = freshIp()) => call("POST", "/api/auth/signin", { email, password }, { ip });
-const verify = (token: string) => call("POST", "/api/auth/verify", { token }, { ip: freshIp() });
+const signin = (email: string, password: string, ip = freshIp()) => call("POST", "/api/auth/signin", { email, password, turnstile: "token" }, { ip });
+const verify = (token: string, password = PASSWORD) => call("POST", "/api/auth/verify", { token, password }, { ip: freshIp() });
 const credits = async (cookie: string) => read(await call("GET", "/api/credits", undefined, { cookie }));
 const uses = async (code: string) => (await env.DB.prepare("SELECT uses FROM invites WHERE code = ?1").bind(code).first<{ uses: number }>())!.uses;
 
@@ -42,10 +42,12 @@ describe("sign-up and confirmation", () => {
     expect(made.headers.get("set-cookie")).toBeNull();
     // The invite is used up.
     expect((await signup({ email: "b@example.com", invite: "once" })).status).toBe(403);
-    // The password is stored as a hash, the link only as a hash.
+    // The account has no password yet; the one typed waits, hashed, with the link, which is itself stored as a hash.
     const row = await env.DB.prepare("SELECT password_hash FROM users WHERE email = 'a@example.com'").first<{ password_hash: string }>();
-    expect(row!.password_hash).toMatch(/^scrypt\$/);
-    const stored = await env.DB.prepare("SELECT token_hash FROM email_tokens").all<{ token_hash: string }>();
+    expect(row!.password_hash).toBe("!");
+    const stored = await env.DB.prepare("SELECT token_hash, password_hash FROM email_tokens").all<{ token_hash: string; password_hash: string }>();
+    expect(stored.results[0]!.password_hash).toMatch(/^scrypt\$/);
+    expect(outside.mails.at(-1)!.text).toContain("https://app.test/verify#token=");
     expect(stored.results.map((r) => r.token_hash)).not.toContain(mailToken("a@example.com", "verify"));
   });
 
@@ -63,13 +65,15 @@ describe("sign-up and confirmation", () => {
     expect((await signin(first.email, PASSWORD)).status).toBe(200);
   });
 
-  it("applies the password of the sign-up whose link is used, and voids older links", async () => {
+  it("confirms only with a password typed at a sign-up, whichever of its links is used", async () => {
     await unconfirmed("squatted@example.com");
     const theirs = mailToken("squatted@example.com", "verify");
     await invite("mine");
     await signup({ email: "squatted@example.com", invite: "mine", password: "the owner's own password" });
-    expect((await verify(theirs)).status).toBe(400);
-    expect((await verify(mailToken("squatted@example.com", "verify"))).status).toBe(200);
+    expect(await read(await verify(theirs, ""))).toMatchObject({ code: "password_needed" });
+    expect((await verify(theirs, "a password nobody chose")).status).toBe(403);
+    // The owner's password works with either link; the other sign-up's password then does not.
+    expect((await verify(theirs, "the owner's own password")).status).toBe(200);
     expect((await signin("squatted@example.com", PASSWORD)).status).toBe(401);
     expect((await signin("squatted@example.com", "the owner's own password")).status).toBe(200);
   });
@@ -77,8 +81,8 @@ describe("sign-up and confirmation", () => {
   it("gives the welcome credits only on confirmation, and only once", async () => {
     await unconfirmed("new@example.com");
     const early = await signin("new@example.com", PASSWORD);
-    expect(early.status).toBe(403);
-    expect(await read(early)).toMatchObject({ code: "not_verified" });
+    expect(early.status).toBe(401);
+    expect(await read(early)).toEqual(await read(await signin("nobody@example.com", PASSWORD)));
     expect(early.headers.get("set-cookie")).toBeNull();
     const token = mailToken("new@example.com", "verify");
     for (let at = 0; at < 2; at++) expect(await read(await verify(token))).toEqual({ ok: true, email: "new@example.com" });
@@ -89,7 +93,24 @@ describe("sign-up and confirmation", () => {
     expect(view).toMatchObject({ balance: 100, held: 0 });
     expect(view.history).toHaveLength(1);
     expect(view.history[0]).toMatchObject({ kind: "signup", delta: 100 });
+    // What things cost us is not told.
+    expect(Object.keys(view.history[0]!).sort()).toEqual(["created_at", "delta", "id", "job_id", "kind"]);
     expect((await verify("0".repeat(64))).status).toBe(400);
+  });
+
+  it("confirms no address without the secret that the welcome credits are remembered by", async () => {
+    await unconfirmed("nosecret@example.com");
+    const body = { token: mailToken("nosecret@example.com", "verify"), password: PASSWORD };
+    const answer = await call("POST", "/api/auth/verify", body, { ip: freshIp(), env: { SIGNUP_HASH_SECRET: "short" } });
+    expect(answer.status).toBe(503);
+    expect((await signin("nosecret@example.com", PASSWORD)).status).toBe(401);
+  });
+
+  it("serves nothing but this machine with settings that are only for it", async () => {
+    for (const over of [{ TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }, { MAIL_MODE: "log" }, { APP_URL: "http://app.test" }]) {
+      expect((await call("GET", "/api/health", undefined, { env: over })).status, JSON.stringify(over)).toBe(503);
+    }
+    expect((await call("GET", "/api/health")).status).toBe(200);
   });
 
   it("an old link does not work", async () => {
@@ -137,20 +158,52 @@ describe("sign-in", () => {
     expect(locked.headers.get("retry-after")).toBe("300");
   });
 
+  it("does not count a try that did not pass the bot check towards the lock", async () => {
+    const person = await account();
+    for (let at = 0; at < 3; at++) await signin(person.email, "wrong password!");
+    outside.turnstileOk = false;
+    for (let at = 0; at < 12; at++) expect((await signin(person.email, "wrong password!")).status).toBe(400);
+    outside.turnstileOk = true;
+    expect((await signin(person.email, PASSWORD)).status).toBe(200);
+  });
+
+  it("gives no session for a password that a reset replaced while it was being checked", async () => {
+    const person = await account();
+    // The reset lands between the check of the password and the writing of the session.
+    const racing = new Proxy(env.DB, {
+      get(db, property) {
+        if (property !== "prepare") return Reflect.get(db, property).bind(db);
+        return (sql: string) => {
+          const statement = db.prepare(sql);
+          if (!sql.startsWith("INSERT INTO sessions")) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                await db.prepare("UPDATE users SET password_hash = 'replaced' WHERE id = ?1").bind(person.id).run();
+                return statement.bind(...values).run();
+              },
+            }),
+          };
+        };
+      },
+    });
+    const answer = await call("POST", "/api/auth/signin", { email: person.email, password: PASSWORD }, { ip: freshIp(), env: { DB: racing } });
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get("set-cookie")).toBeNull();
+  });
+
   it("does not let parallel guesses past the limit", async () => {
     const person = await account();
     const answers = await Promise.all(Array.from({ length: 20 }, () => signin(person.email, "wrong password!", "192.0.2.201")));
     expect(answers.filter((a) => a.status === 401).length).toBeLessThanOrEqual(10);
   });
 
-  it("sends a new confirmation link to an unconfirmed account, not more than every 10 minutes", async () => {
+  it("sends an unconfirmed account a new link when it signs up again", async () => {
     await unconfirmed("slow@example.com");
     outside.reset();
-    await signin("slow@example.com", PASSWORD);
-    expect(outside.mails).toHaveLength(0);
-    await env.DB.prepare("UPDATE email_tokens SET created_at = created_at - 3600").run();
-    await signin("slow@example.com", PASSWORD);
-    expect(outside.mails).toHaveLength(1);
+    await invite("again");
+    await signup({ email: "slow@example.com", invite: "again" });
+    expect((await verify(mailToken("slow@example.com", "verify"))).status).toBe(200);
   });
 
   it("refuses changes asked by another site, and bodies that are not JSON", async () => {

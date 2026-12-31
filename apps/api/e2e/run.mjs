@@ -74,8 +74,8 @@ try {
   const email = "e2e@example.com";
   const password = "correct horse battery";
   await call("POST", "/api/auth/signup", { email, password, invite: "e2e-invite", turnstile: "token" });
-  const token = /verify\?token=([0-9a-f]+)/.exec(fake.seen.mails.at(-1).text)[1];
-  await call("POST", "/api/auth/verify", { token });
+  const token = /verify#token=([0-9a-f]+)/.exec(fake.seen.mails.at(-1).text)[1];
+  await call("POST", "/api/auth/verify", { token, password });
   await call("POST", "/api/auth/signin", { email, password });
   assert.equal((await call("GET", "/api/credits")).balance, 100);
   console.log("ok  sign up, confirm, sign in");

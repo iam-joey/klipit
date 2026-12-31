@@ -36,7 +36,7 @@ CREATE TABLE email_tokens (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   used_at INTEGER,
-  -- 'verify': the password given at that sign-up, applied when the link is used.
+  -- 'verify': the password given at that sign-up; it counts only once typed again with a link.
   password_hash TEXT
 );
 CREATE INDEX email_tokens_user ON email_tokens(user_id, kind, created_at);
@@ -50,8 +50,8 @@ CREATE TABLE rate_events (
 CREATE INDEX rate_events_key ON rate_events(key, at);
 
 -- 1 credit = 1 US cent of what the person is charged. What can be spent = SUM(delta).
--- A job writes: hold (-estimate) when it is made; release (+estimate) when it ends; charge (-real) when it ends well.
--- `key` makes each of these happen at most once.
+-- A job writes: hold (-the most it may cost) when it is made; as each clip is delivered, release and charge of what it has
+-- cost so far; when it ends, release of the rest (and, ending well, the last charge first). `key`: each at most once.
 CREATE TABLE credit_ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   -- No reference to users: the rows stay (without any address) after an account is deleted, for the accounts' books.
@@ -116,16 +116,20 @@ CREATE TABLE jobs (
   estimate_seconds INTEGER NOT NULL,
   -- A random mark written by the one statement that ends the job; the money statements of the same batch look for it.
   finished_by TEXT,
+  -- Cancelled while on a machine: it keeps its place among the running until the engine has heard, or until this time.
+  stopping_until INTEGER,
   -- When the files of an ended job were thrown away (they are kept 30 days).
   purged_at INTEGER,
   error_json TEXT
 );
 CREATE INDEX jobs_queue ON jobs(status, lane, created_at);
 CREATE INDEX jobs_user ON jobs(user_id, status);
+CREATE INDEX jobs_stopping ON jobs(stopping_until) WHERE stopping_until IS NOT NULL;
 
 -- Every event of the engine, once: (job_id, seq) makes a repeat harmless. The job's steps and usage are read from here.
+-- No reference to jobs: what was spent stays counted (ids and amounts only) after an account is deleted.
 CREATE TABLE job_events (
-  job_id TEXT NOT NULL REFERENCES jobs(id),
+  job_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
   type TEXT NOT NULL,
   step TEXT,

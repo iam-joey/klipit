@@ -1,12 +1,11 @@
 // What the engine says about a job: `POST /internal/jobs/:id/events`, signed with HMAC-SHA256 over the body.
-import { admit, secretIsGood } from "./admission";
+import { admit } from "./admission";
 import { hmacMatches } from "./crypto";
-import { now, type Env } from "./env";
-import { badInput, json, notFound, Problem, type Context } from "./http";
-import { ACTIVE, finishStatements, noteShortfall } from "./lifecycle";
+import { now, secretIsGood, type Env } from "./env";
+import { badInput, json, jsonObject, notFound, Problem, readBody, type Context } from "./http";
+import { ACTIVE, chargeStatements, finishStatements, GOING, noteShortfall } from "./lifecycle";
 import { MAX_JOB_USD } from "./pricing";
 
-const MAX_BYTES = 64 * 1024;
 const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done"] as const;
 const MAX_TIME_SKEW = 300;
 
@@ -60,7 +59,7 @@ function readEvent(body: Record<string, unknown>): Event {
   return { seq: body.seq, type: body.type as Event["type"], step, clip, clipNumber, usage, costMicroUsd, errorCode };
 }
 
-async function signed(env: Env, body: string, signature: string): Promise<boolean> {
+async function signed(env: Env, body: Uint8Array, signature: string): Promise<boolean> {
   if (await hmacMatches(env.ENGINE_EVENTS_SECRET, body, signature)) return true;
   const previous = env.ENGINE_EVENTS_SECRET_PREVIOUS;
   return secretIsGood(previous) && hmacMatches(previous, body, signature);
@@ -71,37 +70,39 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     console.error("ENGINE_EVENTS_SECRET is missing or shorter than 32 characters: events are refused");
     throw new Problem(503, "service_down", "Events cannot be taken right now.");
   }
-  const tooBig = new Problem(413, "bad_input", "The event is too big.");
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES) throw tooBig;
-  const raw = await request.text();
-  if (raw.length > MAX_BYTES) throw tooBig;
-  // The signature first: nothing unsigned is even read.
+  // The signature first, over the bytes as they came: nothing unsigned is even read.
+  const raw = await readBody(request);
   if (!(await signed(env, raw, request.headers.get("x-clipkit-signature") ?? ""))) throw new Problem(401, "not_signed_in", "The signature is not right.");
 
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    body = null;
-  }
-  if (!isObject(body)) throw badInput("Send a JSON object.");
+  const body = jsonObject(raw);
+  if (!body) throw badInput("Send a JSON object.");
   // The job and the time are part of what is signed: one job's event cannot be played on another, or much later.
   if (body.jobId !== params.id) throw badInput("The event's jobId is not this job's.");
   if (!(typeof body.ts === "number" && Math.abs(now() - body.ts) <= MAX_TIME_SKEW)) throw badInput("The event's ts is not the time now.");
   const event = readEvent(body);
 
   const job = await env.DB.prepare("SELECT id, user_id, status FROM jobs WHERE id = ?1").bind(params.id!).first<{ id: string; user_id: string; status: string }>();
-  if (!job) throw notFound();
-  // An ended job stays ended. `cancel` tells the engine to stop working on it.
-  if (job.status === "cancelled" || job.status === "failed") return json({ ok: true, cancel: true });
-  if (job.status === "done") return json({ ok: true, ignored: true });
-
   const at = now();
+  const insert = (step: string | null, clip: number | null, conflict = "") =>
+    env.DB.prepare(
+      `INSERT INTO job_events (job_id, seq, type, step, clip, usage_json, cost_microusd, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ${conflict}`,
+    ).bind(params.id!, event.seq, event.type, step, clip, JSON.stringify(event.usage), event.costMicroUsd, at);
+
+  // An ended or deleted job changes no more, but what the engine spent on it still counts towards the daily cap.
+  // `cancel` tells the engine to stop, which also frees the job's place among the running.
+  if (!job || !GOING.includes(job.status)) {
+    await env.DB.batch([
+      insert(null, null, "ON CONFLICT(job_id, seq) DO NOTHING"),
+      env.DB.prepare("UPDATE jobs SET stopping_until = NULL WHERE id = ?1").bind(params.id!),
+    ]);
+    if (!job) throw notFound();
+    ctx.waitUntil(admit(env));
+    return json(job.status === "done" ? { ok: true, ignored: true } : { ok: true, cancel: true });
+  }
+
   const statements = [
     // The key (job, seq) makes a repeat fail here and undo the whole batch.
-    env.DB.prepare(
-      "INSERT INTO job_events (job_id, seq, type, step, clip, usage_json, cost_microusd, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-    ).bind(job.id, event.seq, event.type, event.step, event.clipNumber, JSON.stringify(event.usage), event.costMicroUsd, at),
+    insert(event.step, event.clipNumber),
     env.DB.prepare(`UPDATE jobs SET status = 'running', started_at = COALESCE(started_at, ?2), updated_at = ?2 WHERE id = ?1 AND status IN ${ACTIVE}`).bind(job.id, at),
   ];
   if (event.clip) {
@@ -113,6 +114,14 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
          ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds`,
       ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`),
+      // A clip is paid for as it is delivered, with everything the job has cost up to it.
+      ...chargeStatements(
+        env,
+        job.id,
+        `clip:${event.clip.n}`,
+        `j.status IN ${ACTIVE} AND EXISTS (SELECT 1 FROM clips c WHERE c.job_id = j.id AND c.n = ?5)`,
+        event.clip.n,
+      ),
     );
   }
   const ends = event.type === "done" || event.type === "failed";
@@ -126,7 +135,7 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     throw error;
   }
   if (ends) {
-    ctx.waitUntil(noteShortfall(env, job.id));
+    if (event.type === "done") ctx.waitUntil(noteShortfall(env, job.id));
     ctx.waitUntil(admit(env));
   }
   return json({ ok: true });

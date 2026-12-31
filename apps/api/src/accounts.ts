@@ -4,9 +4,9 @@ import { signupGrant } from "./credits";
 import { deleteAccount } from "./deletion";
 import { sendMail } from "./email";
 import { now, type Env } from "./env";
-import { badInput, clientIp, json, Problem, readJson, text, type Context } from "./http";
-import { attempt, forget, limit, tooMany } from "./ratelimit";
-import { clearedCookie, currentUser, endSession, notSignedIn, notVerified, requireUser, sessionAge, startSession, type User } from "./session";
+import { addressKey, badInput, clientIp, json, Problem, readJson, text, type Context } from "./http";
+import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
+import { clearedCookie, currentUser, endSession, notSignedIn, requireUser, sessionAge, startSession, type User } from "./session";
 import { isLoadTestIp } from "./testhooks";
 import { checkTurnstile } from "./turnstile";
 
@@ -20,7 +20,8 @@ const FRESH_SESSION_SECONDS = 10 * 60;
 /** Lower case, no spaces, and the shape of an address; null when it is not one. */
 export function cleanEmail(email: string): string | null {
   const clean = email.trim().toLowerCase();
-  const fine = clean.length <= 254 && /^[^\s@\x00-\x1f\x7f]+@[^\s@.\x00-\x1f\x7f][^\s@\x00-\x1f\x7f]*\.[^\s@.\x00-\x1f\x7f]+$/.test(clean);
+  // No brackets, quotes or commas: a mail provider could read those as another address.
+  const fine = clean.length <= 254 && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean);
   return fine ? clean : null;
 }
 
@@ -34,13 +35,16 @@ const who = (user: Pick<User, "id" | "email" | "verified_at">) => ({ id: user.id
 
 const appUrl = (env: Env) => env.APP_URL.replace(/\/$/, "");
 
-/** A new single-use link by email; earlier links of the same kind stop working. */
+/**
+ * A new single-use link by email. A new reset link ends the earlier ones. Confirmation links stay, each with the password
+ * of its own sign-up, so that somebody else's sign-up cannot take the owner's link away.
+ */
 async function sendLink(env: Env, user: { id: string; email: string }, kind: "verify" | "reset", passwordHash: string | null = null): Promise<void> {
   const token = randomHex(32);
   const hash = await sha256Hex(token);
   const at = now();
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM email_tokens WHERE user_id = ?1 AND kind = ?2").bind(user.id, kind),
+    env.DB.prepare("DELETE FROM email_tokens WHERE user_id = ?1 AND kind = 'reset' AND ?2 = 'reset'").bind(user.id, kind),
     env.DB.prepare("INSERT INTO email_tokens (token_hash, user_id, kind, created_at, expires_at, password_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(
       hash,
       user.id,
@@ -53,12 +57,13 @@ async function sendLink(env: Env, user: { id: string; email: string }, kind: "ve
   if (env.TEST_HOOKS === "1") {
     await env.DB.prepare("INSERT INTO test_outbox (email, kind, token) VALUES (?1, ?2, ?3)").bind(user.email, kind, token).run();
   }
-  const link = `${appUrl(env)}/${kind}?token=${token}`;
+  // After `#`, which browsers do not send, so the token is in no server's log.
+  const link = `${appUrl(env)}/${kind}#token=${token}`;
   const mail =
     kind === "verify"
       ? {
           subject: "Confirm your email for Clipkit",
-          text: `Open this link to confirm your email address. It works for 24 hours.\n\n${link}\n\nIf you did not make a Clipkit account, ignore this email.`,
+          text: `Open this link and type the password you chose, to confirm your email address. It works for 24 hours.\n\n${link}\n\nIf you did not make a Clipkit account, ignore this email.`,
         }
       : {
           subject: "Set a new Clipkit password",
@@ -75,7 +80,7 @@ const logged = (what: string) => (error: unknown) => console.error(what, (error 
  */
 export async function signup({ request, env, ctx }: Context): Promise<Response> {
   const ip = clientIp(request, env);
-  if (!isLoadTestIp(env, ip)) await limit(env.DB, `signup:ip:${ip}`, 5, 60 * 60);
+  if (!isLoadTestIp(env, ip)) await limit(env.DB, `signup:ip:${addressKey(ip)}`, 5, 60 * 60);
   const form = await readJson(request);
   if (env.SIGNUPS === "closed") throw new Problem(403, "bad_input", "Sign-ups are closed.");
   const email = cleanEmail(text(form.email));
@@ -92,14 +97,15 @@ export async function signup({ request, env, ctx }: Context): Promise<Response> 
   await checkTurnstile(env, text(form.turnstile), ip);
   const hash = await hashPassword(password);
   const id = randomHex(16);
+  // The account has no password until the one typed here is typed again with the emailed link (see `verify`).
   // One transaction: the invite is checked again where it is used. It is used up for a taken address too, otherwise the
   // code would still work afterwards and so tell that the address has an account.
   const [made] = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO users (id, email, password_hash, created_at, invite_code)
-       SELECT ?3, ?4, ?5, ?2, ?6 WHERE ?7 = 1 OR EXISTS (${usable})
+       SELECT ?3, ?4, '!', ?2, ?5 WHERE ?6 = 1 OR EXISTS (${usable})
        ON CONFLICT(email) DO NOTHING`,
-    ).bind(invite, now(), id, email, hash, open ? null : invite, open),
+    ).bind(invite, now(), id, email, open ? null : invite, open),
     env.DB.prepare(`UPDATE invites SET uses = uses + 1 WHERE code = ?1 AND ?3 = 0 AND EXISTS (${usable})`).bind(invite, now(), open),
   ]);
   if (made!.meta.changes === 1) {
@@ -116,7 +122,7 @@ async function signupAgain(env: Env, email: string, passwordHash: string): Promi
   if ((await attempt(env.DB, `signup:again:${email}`, 3, 60 * 60)) === null) return;
   const user = await env.DB.prepare("SELECT id, email, verified_at FROM users WHERE email = ?1").bind(email).first<User>();
   if (!user) return;
-  // Not confirmed yet: a new link, which carries the password typed this time.
+  // Not confirmed yet: one more link, which goes with the password typed this time.
   if (!user.verified_at) return sendLink(env, user, "verify", passwordHash);
   await sendMail(env, {
     to: email,
@@ -128,64 +134,99 @@ async function signupAgain(env: Env, email: string, passwordHash: string): Promi
 
 const badLink = () => new Problem(400, "bad_token", "That link is old or already used.", "Ask for a new one.");
 
-/** `POST /api/auth/verify {token}`: confirms the address and gives the welcome credits. It signs nobody in. */
+/**
+ * `POST /api/auth/verify {token,password}`: the link proves the address, the password that whoever signed up is the one
+ * at the address. Both together confirm it and give the welcome credits. It signs nobody in.
+ */
 export async function verify({ request, env }: Context): Promise<Response> {
-  await limit(env.DB, `token:ip:${clientIp(request, env)}`, 10, 10 * 60);
-  const token = text((await readJson(request)).token);
+  await limit(env.DB, `token:ip:${addressKey(clientIp(request, env))}`, 10, 10 * 60);
+  const form = await readJson(request);
+  const token = text(form.token);
   if (!token) throw badLink();
   const hash = await sha256Hex(token);
   const at = now();
-  const whose = "(SELECT user_id FROM email_tokens WHERE token_hash = ?1 AND kind = 'verify' AND expires_at > unixepoch())";
-  const owner = await env.DB.prepare(`SELECT id, email FROM users WHERE id = ${whose}`).bind(hash).first<{ id: string; email: string }>();
+  const owner = await env.DB.prepare(
+    `SELECT u.id, u.email, u.verified_at FROM email_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ?1 AND t.kind = 'verify' AND t.expires_at > ?2`,
+  )
+    .bind(hash, at)
+    .first<{ id: string; email: string; verified_at: number | null }>();
   if (!owner) throw badLink();
+  // Asking again with a good link is fine: nothing happens.
+  if (owner.verified_at) return json({ ok: true, email: owner.email });
+
+  const password = text(form.password).slice(0, MAX_PASSWORD * 2);
+  if (!password) throw new Problem(400, "password_needed", "Type the password you chose when you signed up.");
+  // This link's password first, then those of the other sign-ups: any link proves the same address.
+  const { results } = await env.DB.prepare(
+    `SELECT password_hash FROM email_tokens WHERE user_id = ?1 AND kind = 'verify' AND expires_at > ?2
+     ORDER BY token_hash = ?3 DESC, created_at DESC LIMIT 5`,
+  )
+    .bind(owner.id, at, hash)
+    .all<{ password_hash: string }>();
+  let chosen: string | null = null;
+  for (const row of results) {
+    if (await verifyPassword(password, row.password_hash)) {
+      chosen = row.password_hash;
+      break;
+    }
+  }
+  if (!chosen) {
+    throw new Problem(403, "bad_input", "That is not the password chosen at sign-up.", 'Try again, or set a new one with "Forgot your password".');
+  }
   const [confirmed] = await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE users SET verified_at = ?2, password_hash = COALESCE((SELECT password_hash FROM email_tokens WHERE token_hash = ?1), password_hash)
-       WHERE id = ${whose} AND verified_at IS NULL`,
-    ).bind(hash, at),
+    env.DB.prepare("UPDATE users SET verified_at = ?2, password_hash = ?3 WHERE id = ?1 AND verified_at IS NULL").bind(owner.id, at, chosen),
     await signupGrant(env, owner),
     env.DB.prepare("UPDATE email_tokens SET used_at = COALESCE(used_at, ?2) WHERE token_hash = ?1").bind(hash, at),
   ]);
-  // Asking twice with the same good link is fine: nothing happens the second time.
   if (confirmed!.meta.changes) await audit(env, "verify", owner.id);
   return json({ ok: true, email: owner.email });
 }
 
-// A password nobody has, so that an unknown email costs the same time as a wrong password.
-let dummy: Promise<string> | undefined;
+// The hash of a password nobody has, so that an unknown email costs the same time as a wrong password.
+const NOBODY = "scrypt$16384$8$5$QkTTpAP3TZZcLc_6O5TGHQ$3G4iG55-OkwDCcAYnBx9ASCvfF5wWc9l2U9KCqBLKi0";
 
-/** `POST /api/auth/signin {email,password}` */
-export async function signin({ request, env, ctx }: Context): Promise<Response> {
+/**
+ * `POST /api/auth/signin {email,password,turnstile?}`. After three failures for an address the bot check is needed too.
+ * An unconfirmed account answers like a wrong password, so that signing up and then in tells nothing about an address.
+ */
+export async function signin({ request, env }: Context): Promise<Response> {
   const form = await readJson(request);
   const email = cleanEmail(text(form.email)) ?? "";
   const password = text(form.password).slice(0, MAX_PASSWORD * 2);
   const ip = clientIp(request, env);
-  const ipName = `signin:ip:${ip}`;
-  const byIp = isLoadTestIp(env, ip) ? 0 : await attempt(env.DB, ipName, 30, 15 * 60);
+  const byIp = isLoadTestIp(env, ip) ? undefined : await attempt(env.DB, `signin:ip:${addressKey(ip)}`, 30, 15 * 60);
   const emailName = `signin:email:${email}`;
-  if (byIp === null || (await attempt(env.DB, emailName, 10, 15 * 60)) === null) throw tooMany();
+  const byEmail = byIp === null ? null : await attempt(env.DB, emailName, 10, 15 * 60);
+  if (!byEmail) throw tooMany();
+  if (byEmail.count > 3) {
+    try {
+      await checkTurnstile(env, text(form.turnstile), ip);
+    } catch (error) {
+      // No password was tried: it must not count towards locking the account.
+      await unattempt(env.DB, byEmail.id);
+      throw error;
+    }
+  }
 
   const user = email
-    ? await env.DB.prepare("SELECT id, email, password_hash, verified_at FROM users WHERE email = ?1 AND disabled = 0").bind(email).first<User>()
+    ? await env.DB.prepare("SELECT id, email, password_hash, verified_at FROM users WHERE email = ?1 AND verified_at IS NOT NULL AND disabled = 0")
+        .bind(email)
+        .first<User>()
     : null;
-  dummy ??= hashPassword(randomHex(16));
-  const matches = await verifyPassword(password, user?.password_hash ?? (await dummy));
-  if (!user || !matches) {
+  const matches = await verifyPassword(password, user?.password_hash ?? NOBODY);
+  const wrong = new Problem(401, "not_signed_in", "The email or the password is not right.", "If you have just signed up, open the link we emailed you first.");
+  const cookie = user && matches ? await startSession(env, user.id, user.password_hash) : null;
+  if (!user || !cookie) {
     await audit(env, "signin_failed", user?.id ?? null);
-    throw new Problem(401, "not_signed_in", "The email or the password is not right.");
+    throw wrong;
   }
 
   // Only failures count.
-  await env.DB.batch([await forget(env.DB, emailName), env.DB.prepare("DELETE FROM rate_events WHERE id = ?1").bind(byIp)]);
-  if (!user.verified_at) {
-    const recent = await env.DB.prepare("SELECT 1 FROM email_tokens WHERE user_id = ?1 AND kind = 'verify' AND created_at > ?2")
-      .bind(user.id, now() - 10 * 60)
-      .first();
-    if (!recent) ctx.waitUntil(sendLink(env, user, "verify", user.password_hash).catch(logged("verification email")));
-    throw notVerified();
-  }
+  await (await forget(env.DB, emailName)).run();
+  if (byIp) await unattempt(env.DB, byIp.id);
   await audit(env, "signin", user.id);
-  return json(who(user), 200, { "set-cookie": await startSession(env, user.id) });
+  return json(who(user), 200, { "set-cookie": cookie });
 }
 
 export async function signout({ request, env }: Context): Promise<Response> {
@@ -196,7 +237,7 @@ export async function signout({ request, env }: Context): Promise<Response> {
 /** `POST /api/auth/forgot {email}`: the answer never says whether there is such an account. */
 export async function forgot({ request, env, ctx }: Context): Promise<Response> {
   const ip = clientIp(request, env);
-  await limit(env.DB, `forgot:ip:${ip}`, 10, 60 * 60);
+  await limit(env.DB, `forgot:ip:${addressKey(ip)}`, 10, 60 * 60);
   const form = await readJson(request);
   const email = cleanEmail(text(form.email));
   if (!email) throw badInput("That does not look like an email address.");
@@ -213,7 +254,7 @@ export async function forgot({ request, env, ctx }: Context): Promise<Response> 
 
 /** `POST /api/auth/reset {token,password}`: every session ends. The link proves the address, so it also confirms it. */
 export async function reset({ request, env }: Context): Promise<Response> {
-  await limit(env.DB, `token:ip:${clientIp(request, env)}`, 10, 10 * 60);
+  await limit(env.DB, `token:ip:${addressKey(clientIp(request, env))}`, 10, 10 * 60);
   const form = await readJson(request);
   const password = text(form.password);
   checkPassword(password);

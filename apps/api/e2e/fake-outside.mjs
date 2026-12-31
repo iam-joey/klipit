@@ -15,6 +15,7 @@ export const DEV = {
 };
 
 export const USAGE_USD = 0.05;
+const used = (costUsd) => [{ kind: "llm", provider: "fake", units: 1, costUsd }];
 
 export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
   const seen = { mails: [], started: [], errors: [] };
@@ -33,10 +34,10 @@ export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
       if (!response.ok) throw new Error(`event ${type}: ${response.status} ${JSON.stringify(answer)}`);
       return answer;
     };
-    const step = async (name, work) => {
+    const step = async (name, work, costUsd = 0) => {
       if ((await send("step_started", { step: name })).cancel) throw new Error("cancelled");
       await work?.();
-      await send("step_done", { step: name });
+      await send("step_done", { step: name, usage: used(costUsd) });
     };
 
     let source = new TextEncoder().encode("\0\0\0\x18ftypisom a clip from the fake engine");
@@ -47,7 +48,7 @@ export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
       source = new Uint8Array(await response.arrayBuffer());
     });
     await step("transcript");
-    await step("pick");
+    await step("pick", undefined, USAGE_USD - 0.02);
     await send("step_started", { step: "render" });
     const clip = source.slice(0, 64 * 1024);
     for (const n of [1, 2]) {
@@ -55,11 +56,11 @@ export async function startFake({ port = 8799, s3, apiUrl, log = () => {} }) {
         const put = await r2.fetch(object(`${job.r2Prefix}clips/${name}`), { method: "PUT", body: bytes });
         if (!put.ok) throw new Error(`clip: ${put.status} ${await put.text()}`);
       }
-      await send("clip_ready", { step: "render", clip: { n, title: `Clip ${n}`, seconds: 42 } });
+      await send("clip_ready", { step: "render", clip: { n, title: `Clip ${n}`, seconds: 42 }, usage: used(0.01) });
     }
     await send("step_done", { step: "render" });
     await step("finish");
-    await send("done", { usage: [{ kind: "llm", provider: "fake", units: 1, costUsd: USAGE_USD }] });
+    await send("done");
     log(`job ${job.jobId} done`);
   }
 

@@ -64,12 +64,17 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,tra
   `POST /internal/jobs/:id/events`, header `X-Clipkit-Signature: hex(HMAC-SHA256(secret, body))`, body
   `{ seq, type: "step_started"|"step_done"|"clip_ready"|"failed"|"done", step?, clip?, usage?: [{ kind, provider, units, costUsd }], error? }`.
   Events are idempotent by `(jobId, seq)`.
-- Credits: hold the estimate at admission; on `done` charge the real cost × margin (3); release the rest; on
-  `failed` release everything. Ledger can never go negative or charge twice (unique key per job step).
+- Credits: when the job is created, hold the most it may cost (the estimate; for a video of unknown length up to the
+  longest video's price, as far as the free balance goes), and tell the engine the longest video that hold pays for
+  (`maxSeconds`). Each clip is charged when it becomes ready and downloadable: the real cost so far × margin (3) not yet
+  charged, out of the hold. On `done` charge what is left of the real cost and release the rest; on `failed` or cancel
+  release only what no delivered clip was charged (no clip delivered: everything). Ledger can never go negative or charge
+  twice (unique key per job and clip). Events carry `jobId` and `ts`, and `usage` on each step and clip.
 
 ## Website ↔ API (JSON, cookie `clipkit_session`, HttpOnly, Secure, SameSite=Lax)
 
-- `POST /api/auth/signup {email,password,invite,turnstile}` · `POST /api/auth/verify {token}` · `POST /api/auth/signin` ·
+- `POST /api/auth/signup {email,password,invite,turnstile}` · `POST /api/auth/verify {token,password}` ·
+  `POST /api/auth/signin {email,password,turnstile?}` (needed after 3 failures) ·
   `POST /api/auth/signout` · `POST /api/auth/forgot {email}` · `POST /api/auth/reset {token,password}` · `GET /api/me` · `DELETE /api/me`
 - `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` (R2 multipart, presigned, resumable) ·
   `POST /api/uploads/:id/complete {parts:[{n,etag}]}` · `DELETE /api/uploads/:id`

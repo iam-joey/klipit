@@ -12,7 +12,8 @@ beforeEach(async () => {
   await env.DB.batch(["clips", "job_events", "jobs"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
-const LINK = { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" }, options: { contentType: "auto", language: "auto", maxClips: 5 } };
+const URL_ONLY = { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" };
+const LINK = { source: { ...URL_ONLY, durationSeconds: 1800 }, options: { contentType: "auto", language: "auto", maxClips: 5 } };
 /** Half an hour at the usual rate: ceil((0.5 * 0.45 + 0.02) * 3 * 100). */
 const HELD = 74;
 
@@ -52,7 +53,7 @@ describe("jobs", () => {
   it("estimates, holds the estimate, and starts the engine with the token", async () => {
     const who = await account();
     const estimate = await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }));
-    expect(estimate).toMatchObject({ credits: HELD, etaSeconds: 135, approximate: true });
+    expect(estimate).toMatchObject({ credits: HELD, etaSeconds: 135, approximate: false });
 
     const id = await create(who);
     expect(await credits(who)).toMatchObject({ balance: 100, held: HELD });
@@ -63,8 +64,8 @@ describe("jobs", () => {
       userId: who.id,
       source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
       options: { contentType: "auto", language: "auto", maxClips: 5 },
-      // (100 credits / 300 - 0.02) / 0.45 hours, and a tenth.
-      maxSeconds: 2758,
+      // What the 74 credits held pay for: (74 / 300 - 0.02) / 0.45 hours, and a tenth.
+      maxSeconds: 1995,
       r2Prefix: `u/${who.id}/j/${id}/`,
       callbackUrl: `https://api.test/internal/jobs/${id}/events`,
     });
@@ -72,6 +73,23 @@ describe("jobs", () => {
     const second = await call("POST", "/api/jobs", LINK, { cookie: who.cookie });
     expect(second.status).toBe(402);
     expect(await read(second)).toMatchObject({ code: "out_of_credits", balance: 100 - HELD, needed: HELD });
+  });
+
+  it("holds as much as the balance covers for a video of unknown length", async () => {
+    const who = await account();
+    const response = await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: who.cookie });
+    expect(response.status).toBe(200);
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 100 });
+    expect(outside.started[0]!.body).toMatchObject({ maxSeconds: 2758 });
+    // With plenty, what the longest video costs: (4 h x 0.45 + 0.02) x 3.
+    const rich = await account();
+    await grant(rich.id, 1000);
+    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: rich.cookie });
+    expect(await credits(rich)).toMatchObject({ held: 546 });
+    // Never past the daily cap.
+    const capped = await account();
+    await call("POST", "/api/jobs", { source: URL_ONLY }, { cookie: capped.cookie, env: { DAILY_CREDIT_CAP: "80" } });
+    expect(await credits(capped)).toMatchObject({ held: 80 });
   });
 
   it("charges the real cost times the margin once, and gives back the rest", async () => {
@@ -103,10 +121,14 @@ describe("jobs", () => {
     expect(now).toMatchObject({ status: "done", error: null, etaSeconds: null });
     expect(now.steps.every((step: { state: string }) => step.state === "done")).toBe(true);
     const { results } = await env.DB.prepare("SELECT kind, delta FROM credit_ledger WHERE job_id = ?1 ORDER BY id").bind(id).all();
+    // The clip: 0.011 x 3 = 3.3 cents, so 4. The end: 34 in all, so 30 more; then the rest of the hold comes back.
     expect(results).toEqual([
       { kind: "hold", delta: -HELD },
-      { kind: "release", delta: HELD },
-      { kind: "charge", delta: -34 },
+      { kind: "release", delta: 4 },
+      { kind: "charge", delta: -4 },
+      { kind: "release", delta: 30 },
+      { kind: "charge", delta: -30 },
+      { kind: "release", delta: 40 },
     ]);
   });
 
@@ -151,13 +173,38 @@ describe("jobs", () => {
     expect(await credits(who)).toMatchObject({ balance: 100 });
   });
 
-  it("can charge for clips already delivered when that is switched on", async () => {
+  it("keeps the charge for delivered clips when the job fails or is cancelled, and charges nothing after", async () => {
+    for (const how of ["failed", "cancel"]) {
+      const who = await account();
+      const id = await create(who);
+      await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 }, usage: cost(0.1) });
+      expect(await credits(who)).toMatchObject({ balance: 70, held: HELD - 30 });
+      if (how === "failed") await send(id, { seq: 2, type: "failed", usage: cost(0.1) });
+      else await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie });
+      await send(id, { seq: 3, type: "clip_ready", clip: { n: 2, title: "Two", seconds: 30 }, usage: cost(0.1) });
+      expect(await credits(who)).toMatchObject({ balance: 70, held: 0 });
+      expect((await job(who, id)).clips).toHaveLength(1);
+    }
+  });
+
+  it("keeps a cancelled job's place until the engine has heard", async () => {
     const who = await account();
-    const id = await create(who);
-    await send(id, { seq: 1, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 }, usage: cost(0.1) });
-    await send(id, { seq: 2, type: "failed" }, env.ENGINE_EVENTS_SECRET, { CHARGE_DELIVERED_ON_FAILURE: "1" });
-    expect(await credits(who)).toMatchObject({ balance: 70, held: 0 });
-    expect((await job(who, id)).clips).toHaveLength(1);
+    await grant(who.id, 1000);
+    const one = { MAX_RUNNING_PER_USER: "1" };
+    const first = await create(who, one);
+    await call("DELETE", `/api/jobs/${first}`, undefined, { cookie: who.cookie, env: one });
+    const second = await create(who, one);
+    expect(outside.started).toHaveLength(1);
+    await send(first, { seq: 1, type: "step_done", step: "fetch" }, env.ENGINE_EVENTS_SECRET, one);
+    expect(outside.started.map((started) => started.body.jobId)).toEqual([first, second]);
+  });
+
+  it("starts nothing for a disabled account", async () => {
+    const who = await account();
+    await create(who, { ADMISSION_PAUSED: undefined, MAX_RUNNING_GLOBAL: "0" });
+    await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?1").bind(who.id).run();
+    await maintain(env);
+    expect(outside.started).toEqual([]);
   });
 
   it("cancels, releases, and tells the engine to stop", async () => {

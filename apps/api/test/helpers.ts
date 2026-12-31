@@ -74,7 +74,7 @@ export const read = async <T = Record<string, any>>(response: Response): Promise
 
 /** The token in the newest email of this kind to this address. */
 export function mailToken(to: string, kind: "verify" | "reset"): string {
-  const mail = outside.mails.filter((mail) => mail.to === to && mail.text.includes(`/${kind}?token=`)).at(-1);
+  const mail = outside.mails.filter((mail) => mail.to === to && mail.text.includes(`/${kind}#token=`)).at(-1);
   if (!mail) throw new Error(`no ${kind} email to ${to}`);
   return /token=([0-9a-f]+)/.exec(mail.text)![1]!;
 }
@@ -103,7 +103,7 @@ export async function account(): Promise<Account> {
   await invite(`code-${email}`);
   const made = await call("POST", "/api/auth/signup", { email, password: PASSWORD, invite: `code-${email}`, turnstile: "token" }, { ip });
   if (made.status !== 200) throw new Error(`signup: ${made.status} ${await made.text()}`);
-  await call("POST", "/api/auth/verify", { token: mailToken(email, "verify") }, { ip });
+  await call("POST", "/api/auth/verify", { token: mailToken(email, "verify"), password: PASSWORD }, { ip });
   const signedIn = await call("POST", "/api/auth/signin", { email, password: PASSWORD }, { ip });
   const { id } = await read(signedIn);
   return { id, email, cookie: cookieOf(signedIn), ip };

@@ -1,12 +1,12 @@
 import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
-import type { AdmitMessage, Env } from "./env";
+import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import { jobEvent } from "./events";
 import { json, notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
-import { hooksAllowed, outbox, setCredits } from "./testhooks";
+import { hooksAllowed, isLocal, outbox, setCredits } from "./testhooks";
 import { completeUpload, createUpload, deleteUpload, getUpload } from "./uploads";
 
 export const router = new Router()
@@ -66,6 +66,11 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
   // The test hooks exist only for requests to this machine.
   const env = hooksAllowed(bindings, url) ? bindings : { ...bindings, TEST_HOOKS: undefined };
   try {
+    const unsafe = isLocal(url) ? [] : localOnlySettings(env);
+    if (unsafe.length) {
+      console.error("refusing to serve:", unsafe.join("; "));
+      throw new Problem(503, "service_down", "Clipkit is not set up properly.", "Try again later.");
+    }
     if (request.method === "OPTIONS") {
       const preflight = new Response(null, {
         status: 204,

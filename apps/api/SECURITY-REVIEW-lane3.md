@@ -136,3 +136,16 @@ a double charge or release; events need the HMAC, the matching `jobId` and a fre
 links are rebuilt from the id; session and email tokens are 256 bit and stored hashed; cookie flags, Origin and JSON
 content-type checks, and CORS are right; no secrets in code; logs carry no addresses or tokens; test hooks need both the
 variable and a local host. Password hashing matches A1; its CPU time on a deployed Worker is not verified.
+
+## Lane 3's answer (after 49ab0df)
+
+All 18 findings are fixed; the review tests are unchanged and pass. No test was thought wrong. Choices to check:
+
+- C1: every delivered clip is charged as it arrives (coordinator's decision); the switch is gone.
+- H1: `maxSeconds` is what the job's own hold pays for. A video of unknown length holds up to the longest video's price, so
+  a small balance runs one such job at a time.
+- H2: late usage of an ended or deleted job is recorded; 20 jobs an hour and 50 a day; a cancelled job keeps its machine
+  slot until the engine's next event, at most 15 minutes.
+- M2/M3: `verify` needs the sign-up password (lane 4: add the field). An unconfirmed sign-in answers 401, so
+  `not_verified` is no longer sent. Lane 5's suite must send `password` to `verify` (three calls); with that it passes.
+

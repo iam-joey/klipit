@@ -24,14 +24,20 @@ const cookie = (value: string, maxAge: number) => `${COOKIE}=${value}; Path=/; H
 
 export const clearedCookie = () => cookie("", 0);
 
-/** Makes a session and gives the `set-cookie` header for it. */
-export async function startSession(env: Env, userId: string): Promise<string> {
+/**
+ * Makes a session and gives the `set-cookie` header for it; null when the password that was checked is no longer the
+ * account's (a reset went through meanwhile, which ends every session).
+ */
+export async function startSession(env: Env, userId: string, passwordHash: string): Promise<string | null> {
   const token = randomHex(32);
   const at = now();
-  await env.DB.prepare("INSERT INTO sessions (id_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)")
-    .bind(await sha256Hex(token), userId, at, at + SESSION_SECONDS)
+  const added = await env.DB.prepare(
+    `INSERT INTO sessions (id_hash, user_id, created_at, expires_at)
+     SELECT ?1, id, ?3, ?4 FROM users WHERE id = ?2 AND password_hash = ?5 AND disabled = 0`,
+  )
+    .bind(await sha256Hex(token), userId, at, at + SESSION_SECONDS, passwordHash)
     .run();
-  return cookie(token, SESSION_SECONDS);
+  return added.meta.changes ? cookie(token, SESSION_SECONDS) : null;
 }
 
 export async function endSession(env: Env, request: Request): Promise<void> {
@@ -58,21 +64,15 @@ export async function sessionAge(env: Env, request: Request): Promise<number> {
   return row ? now() - row.created_at : Infinity;
 }
 
-export const notVerified = () =>
-  new Problem(403, "not_verified", "Your email address is not confirmed yet.", "Open the link we emailed you.");
-
 export const notSignedIn = (env: Env) =>
   new Problem(401, "not_signed_in", "Sign in to use Clipkit.", null, env.SIGNUPS === "invite" ? { invite_required: true } : {});
 
-/** The signed-in user; everything they then read or change is filtered by `user.id`. */
+/**
+ * The signed-in user; everything they then read or change is filtered by `user.id`. Only a confirmed address gets a
+ * session, so there is no second check for that.
+ */
 export async function requireUser({ env, request }: Context): Promise<User> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
-  return user;
-}
-
-export async function requireVerified(context: Context): Promise<User> {
-  const user = await requireUser(context);
-  if (!user.verified_at) throw notVerified();
   return user;
 }

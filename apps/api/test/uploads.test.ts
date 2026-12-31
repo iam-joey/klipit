@@ -50,6 +50,16 @@ describe("uploads", () => {
     expect((await call("POST", "/api/uploads", { name: "a.mp4", size: 10, type: "video/mp4" })).status).toBe(401);
   });
 
+  it("keeps one person's stored uploads within a total", async () => {
+    const who = await account();
+    const size = 5 * 1024 ** 3;
+    for (let n = 0; n < 4; n++) {
+      expect((await start(who, size)).status).toBe(200);
+      await env.DB.prepare("UPDATE uploads SET status = 'complete' WHERE user_id = ?1").bind(who.id).run();
+    }
+    expect((await start(who, size)).status).toBe(429);
+  });
+
   it("completes, checks what arrived, and keeps it to its owner", async () => {
     const who = await account();
     const other = await account();

@@ -16,12 +16,10 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     .bind(userId)
     .all<{ key: string; r2_upload_id: string }>();
   const prefix = `u/${userId}/`;
-  const mine = "(SELECT id FROM jobs WHERE user_id = ?1)";
   // The rows first, so that the account is gone at once; the folder is noted so that the cron finishes what fails here.
-  // The ledger and the audit stay: they hold ids and amounts, no address.
+  // The ledger, the audit and the events (what was spent) stay: they hold ids and amounts, no address.
   await env.DB.batch(
     [
-      `DELETE FROM job_events WHERE job_id IN ${mine}`,
       "DELETE FROM clips WHERE user_id = ?1",
       "DELETE FROM jobs WHERE user_id = ?1",
       "DELETE FROM uploads WHERE user_id = ?1",

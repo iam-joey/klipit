@@ -4,12 +4,14 @@ import { randomHex } from "./crypto";
 import { limits, now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { attempt } from "./ratelimit";
-import { requireVerified } from "./session";
+import { requireUser } from "./session";
 import { partUrl } from "./storage";
 
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_UNFINISHED_BYTES = 10 * 1024 ** 3;
 const UPLOADS_A_DAY = 20;
+/** All a person's uploads that are still kept, finished or not. */
+const MAX_STORED_BYTES = 20 * 1024 ** 3;
 
 const TYPES: Record<string, string[]> = {
   "video/mp4": ["mp4", "m4v"],
@@ -68,14 +70,14 @@ async function own(env: Env, userId: string, id: string): Promise<Upload> {
 
 /** `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` */
 export async function createUpload(context: Context): Promise<Response> {
-  const user = await requireVerified(context);
+  const user = await requireUser(context);
   const { env, request } = context;
   const form = await readJson(request);
   const name = text(form.name);
   const type = text(form.type);
   const size = form.size;
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  if (!name || !TYPES[type]?.includes(extension)) throw badInput("That is not a video Clipkit can read.", "Choose an MP4, MOV, WebM or MKV file.");
+  if (!name || !Object.hasOwn(TYPES, type) || !TYPES[type]!.includes(extension)) throw badInput("That is not a video Clipkit can read.", "Choose an MP4, MOV, WebM or MKV file.");
   if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) throw badInput("The file's size is not right.");
   if (size > limits(env).maxUploadBytes) {
     throw new Problem(413, "bad_input", "That video is too big.", "Make it smaller, or paste its YouTube link instead.");
@@ -91,20 +93,21 @@ export async function createUpload(context: Context): Promise<Response> {
   const added = await env.DB.prepare(
     `INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9
-     WHERE (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2 AND status = 'pending') + ?6 <= ?10`,
+     WHERE (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2 AND status = 'pending') + ?6 <= ?10
+       AND (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2) + ?6 <= ?11`,
   )
-    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES)
+    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES, MAX_STORED_BYTES)
     .run();
   if (!added.meta.changes) {
     await multipart.abort();
-    throw new Problem(429, "busy", "You have too many unfinished uploads.", "Finish or cancel one first.");
+    throw new Problem(429, "busy", "Your uploads take up too much space.", "Finish, cancel or delete one first.");
   }
   return json(await plan(env, { id, key, r2_upload_id: multipart.uploadId, size, part_size: partSize, status: "pending" }));
 }
 
 /** `GET /api/uploads/:id`: fresh part links, to go on with an upload whose links ran out. */
 export async function getUpload(context: Context): Promise<Response> {
-  const user = await requireVerified(context);
+  const user = await requireUser(context);
   const upload = await own(context.env, user.id, context.params.id!);
   if (upload.status !== "pending") throw new Problem(409, "bad_input", "That upload is already finished.");
   return json(await plan(context.env, upload));
@@ -112,7 +115,7 @@ export async function getUpload(context: Context): Promise<Response> {
 
 /** `POST /api/uploads/:id/complete {parts:[{n,etag}]}` */
 export async function completeUpload(context: Context): Promise<Response> {
-  const user = await requireVerified(context);
+  const user = await requireUser(context);
   const { env, request } = context;
   const upload = await own(env, user.id, context.params.id!);
   const done = () => json({ uploadId: upload.id, key: upload.key, size: upload.size });
@@ -123,7 +126,7 @@ export async function completeUpload(context: Context): Promise<Response> {
   if (!Array.isArray(sent) || sent.length !== partCount(upload)) throw incomplete;
   const parts = new Map<number, string>();
   for (const part of sent as { n?: unknown; etag?: unknown }[]) {
-    const n = Number(part?.n);
+    const n = typeof part?.n === "number" ? part.n : 0;
     const etag = text(part?.etag).replace(/"/g, "");
     if (!Number.isInteger(n) || n < 1 || n > sent.length || !etag || etag.length > 200) throw incomplete;
     parts.set(n, etag);
@@ -163,7 +166,7 @@ export async function removeUpload(env: Env, upload: Pick<Upload, "id" | "key" |
 
 /** `DELETE /api/uploads/:id` */
 export async function deleteUpload(context: Context): Promise<Response> {
-  const user = await requireVerified(context);
+  const user = await requireUser(context);
   const upload = await own(context.env, user.id, context.params.id!);
   const used = await context.env.DB.prepare(
     "SELECT 1 FROM jobs WHERE user_id = ?1 AND status IN ('queued', 'starting', 'running') AND json_extract(source_json, '$.key') = ?2",

@@ -46,7 +46,7 @@ export async function hmacHex(secret: string, body: string): Promise<string> {
 }
 
 /** Whether `hex` is the HMAC-SHA256 of `body`; compared in constant time. */
-export async function hmacMatches(secret: string, body: string, hex: string): Promise<boolean> {
+export async function hmacMatches(secret: string, body: Uint8Array, hex: string): Promise<boolean> {
   if (!secret || !/^[0-9a-f]{64}$/.test(hex)) return false;
-  return crypto.subtle.verify("HMAC", await hmacKey(secret, "verify"), Buffer.from(hex, "hex"), encoder.encode(body));
+  return crypto.subtle.verify("HMAC", await hmacKey(secret, "verify"), Buffer.from(hex, "hex"), body);
 }

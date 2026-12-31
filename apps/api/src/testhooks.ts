@@ -7,8 +7,11 @@ import { randomHex } from "./crypto";
 
 export const DUMMY_TURNSTILE = "XXXX.DUMMY.TOKEN.XXXX";
 
+/** A request to this machine. */
+export const isLocal = (url: URL): boolean => ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+
 export function hooksAllowed(env: Env, url: URL): boolean {
-  return env.TEST_HOOKS === "1" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  return env.TEST_HOOKS === "1" && isLocal(url);
 }
 
 /** An address of 198.18.0.0/15 (reserved for benchmarks): no per-address sign-up and sign-in limits with the hooks on. */

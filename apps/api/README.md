@@ -27,7 +27,9 @@ npm test           # in Cloudflare's local runtime; every outside service faked
 npm run e2e        # over HTTP with wrangler dev: sign up, upload, make clips, download, delete
 ```
 
-The security suite (`tools/security-tests`) needs `TEST_HOOKS=1`, `CHARGE_DELIVERED_ON_FAILURE=1`,
+The attack tests of the security review are in `test/review/` and run with `npm test`.
+
+The security suite (`tools/security-tests`) needs `TEST_HOOKS=1`,
 `MAX_RUNNING_GLOBAL=1000` (its fake engine never finishes a job), `DAILY_COST_CAP_USD=1000`, `APP_URL` set to the API's
 own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 characters. Its README has the command.
 `TEST_HOOKS` works only for requests to `127.0.0.1` or `localhost`.
@@ -39,8 +41,15 @@ own address, and `MODAL_START_TOKEN` and `ENGINE_EVENTS_SECRET` of at least 32 c
 `DELETE /api/uploads/:id`, `POST /api/jobs/estimate`, `POST|GET /api/jobs`, `GET|DELETE /api/jobs/:id`,
 `POST /internal/jobs/:id/events`, `GET /api/health`.
 
-For the website: `verify` and `reset` do not sign in; `signup` answers the same for a taken address; upload links last one
-hour; a job's `source` may carry `durationSeconds`, which makes the estimate better; a clip also has `thumbnailUrl`.
+For the website:
+
+- `verify` takes `{token, password}`: the password typed at sign-up. Without it: `password_needed`. The emailed links are
+  `/verify#token=` and `/reset#token=`. Neither `verify` nor `reset` signs in.
+- `signin` takes `turnstile` too and needs it after 3 failures for an address (`turnstile_failed`). An unconfirmed account
+  answers like a wrong password. `signup` answers the same for a taken address.
+- Send `source.durationSeconds` when the browser can read it. Without it the hold is as much as the longest video costs,
+  as far as the balance goes (the estimate shown stays the estimate).
+- Upload links last one hour. A clip also has `thumbnailUrl`.
 
 For the engine:
 
@@ -49,6 +58,17 @@ For the engine:
 - Every event carries `jobId` and `ts` (unix seconds) beside `seq` and `type`. `error` is `{code}`; only the code is used.
 - An answer of `{"cancel":true}` or a 404 means stop. There is no cancel call to Modal.
 - Clips go to `<r2Prefix>clips/<n>.mp4` and `<n>.jpg`.
+- Report `usage` on each step and each clip: a clip is charged for when `clip_ready` arrives.
+
+## Money
+
+1 credit = 1 US cent. A new job holds the most it may cost, and `maxSeconds` is the video that hold pays for. Each
+delivered clip is charged at once: all the job has cost so far, times the margin, out of its hold. A job that ends well
+pays the rest of its cost and gets the rest of the hold back; one that fails or is cancelled gets back all it has not been
+charged, so with no clip delivered it costs nothing.
+
+Limits on one person: 20 jobs an hour and 50 a day, 5 waiting, 2 on a machine (a cancelled one counts until the engine
+has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept.
 
 ## Settings
 
@@ -66,7 +86,6 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `MAX_RUNNING_GLOBAL`, `MAX_RUNNING_PER_USER`, `MAX_QUEUED_PER_USER` | 10, 2, 5 | fair share |
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
 | `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 25, off | stop taking jobs: at this reported cost in 24 hours, or at `1` |
-| `CHARGE_DELIVERED_ON_FAILURE` | off | `1`: a failed or cancelled job that delivered a clip pays what it used, at most its hold |
 
 Secrets (`npx wrangler secret put NAME`):
 
@@ -75,7 +94,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token, Object Read and Write, this bucket only |
 | `MODAL_START_TOKEN` | at least 32 characters (`openssl rand -hex 32`), the same in Modal |
 | `ENGINE_EVENTS_SECRET` | the same, another value; `ENGINE_EVENTS_SECRET_PREVIOUS` while rotating |
-| `SIGNUP_HASH_SECRET` | the same, another value; set once, never change (welcome credits are remembered by it) |
+| `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
 
@@ -83,8 +102,9 @@ Secrets (`npx wrangler secret put NAME`):
 
 1. Workers Paid plan. `npx wrangler d1 create clipkit` and put the id in `wrangler.toml`;
    `npx wrangler r2 bucket create clipkit-files`; `npx wrangler queues create clipkit-admit`.
-2. Set the production values of `[vars]`, and every secret above. Never set `TEST_HOOKS` there. Remove
-   `local_dev` from the R2 binding if wrangler complains.
+2. Set the production values of `[vars]`, and every secret above. Never set `TEST_HOOKS` there. A request to any host
+   but this machine is refused while `APP_URL` is not https, `MAIL_MODE=log`, or the Turnstile secret is a test one.
+   Remove `local_dev` from the R2 binding if wrangler complains.
 3. `npx wrangler d1 migrations apply clipkit --remote`, then `npx wrangler deploy`.
 4. One domain for both (the cookie needs it): the website at `https://<domain>`, routes `<domain>/api/*` and
    `<domain>/internal/*` to this Worker, `workers_dev = false`.

@@ -30,9 +30,6 @@ export interface Env {
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
-  /** "1": a job that is cancelled or fails after a clip was delivered pays for what it used (see README). */
-  CHARGE_DELIVERED_ON_FAILURE?: string;
-  /** "1": `forgot` also needs a Turnstile token (the website must send one). */
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -45,7 +42,7 @@ export interface Env {
   /** The one before, accepted while a new one is being rolled out. */
   ENGINE_EVENTS_SECRET_PREVIOUS?: string;
   /** Keys the hash under which an address's welcome credits are remembered. Set it once and never change it. */
-  SIGNUP_HASH_SECRET?: string;
+  SIGNUP_HASH_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
 }
@@ -70,3 +67,16 @@ export function limits(env: Env) {
 }
 
 export const now = (): number => Math.floor(Date.now() / 1000);
+
+/** Secrets that are missing or too short stop the work instead of running unprotected. */
+export const secretIsGood = (secret: string | undefined): secret is string => typeof secret === "string" && secret.length >= 32;
+
+/** Settings that are only fit for this machine; a request to any other host is refused while one is on. */
+export function localOnlySettings(env: Env): string[] {
+  const found: string[] = [];
+  // Cloudflare's test secrets (1x, 2x, 3x) do not check anything.
+  if (/^[123]x0{20}/.test(env.TURNSTILE_SECRET_KEY ?? "")) found.push("TURNSTILE_SECRET_KEY is a test secret");
+  if (env.MAIL_MODE === "log") found.push("MAIL_MODE=log writes links into the log");
+  if (!env.APP_URL.startsWith("https://")) found.push("APP_URL is not https");
+  return found;
+}
