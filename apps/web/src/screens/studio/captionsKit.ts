@@ -19,6 +19,9 @@ export { CANVAS, drawEndCard };
 
 const styles = new StyleSet(Object.entries(styleFiles).map(([path, style]) => parseStyle(style, path)));
 
+/** The caption styles there are, by name. */
+export const captionStyleNames = (): string[] => styles.names();
+
 let fonts: Promise<void> | null = null;
 const stickers = new Map<string, HTMLImageElement>();
 

@@ -15,6 +15,10 @@ export interface PreviewHandle {
   togglePlay(): void;
   step(seconds: number): void;
   toggleSound(): void;
+  /** Stays paused, at this many seconds into the video as it is played. */
+  seek(seconds: number): void;
+  /** Where the player is now, in the same seconds. */
+  time(): number;
 }
 
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
@@ -114,7 +118,7 @@ const IDLE: Driver = { request() {}, frame() {} };
  * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
  * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -129,7 +133,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const slider = useRef<HTMLInputElement>(null);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = useState(!startPaused);
+  const tell = useRef(onTime);
+  tell.current = onTime;
   const [sound, setSound] = useState(false);
   const [width, setWidth] = useState(320);
   const [fontsReady, setFontsReady] = useState(false);
@@ -207,11 +213,15 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     togglePlay: () => setPlaying((on) => !on),
     step: (seconds) => seekTo(live.current.t + seconds),
     toggleSound: () => latest.current.hasVideo && setSound((on) => !on),
+    seek: (seconds) => seekTo(seconds),
+    time: () => live.current.t,
   }));
 
   // Play and pause.
   useEffect(() => {
     const element = video.current;
+    // With no video the clock is the player's own: it goes on from where it stopped, not from where it would be by now.
+    if (playing) live.current.virtualFrom = performance.now() - live.current.t * 1000;
     if (element && videoUrl) {
       if (playing) void element.play().catch(() => {});
       else element.pause();
@@ -280,6 +290,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       }
       const t = player.cardFrom !== null ? length : Math.min(player.t, length);
       const source = toVideoSource(kept, first, t);
+      tell.current?.(t);
       if (slider.current && document.activeElement !== slider.current) slider.current.value = String(Math.round((t / length) * SLIDER_STEPS));
 
       const canvas = picture.current;

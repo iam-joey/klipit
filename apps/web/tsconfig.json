@@ -12,7 +12,7 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "baseUrl": ".",
-    "paths": { "@captions/*": ["../../packages/captions/src/*"] },
+    "paths": { "@captions/*": ["../../packages/captions/src/*"], "@editdoc/*": ["../../packages/editdoc/src/*"] },
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
