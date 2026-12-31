@@ -12,7 +12,7 @@ export function UploadPanel() {
   const { file, status, key, problem } = upload;
   const fraction = key ? 1 : status && status.total ? status.sent / status.total : 0;
   // A file that cannot be uploaded at all has nothing to resume.
-  const hopeless = problem && ["bad_type", "too_big", "empty_file", "bad_input"].includes(problem.code);
+  const hopeless = problem && ["bad_type", "too_big", "empty_file", "bad_input", "bad_file", "not_a_video", "no_speech"].includes(problem.code);
   const line = key
     ? "Uploaded"
     : problem

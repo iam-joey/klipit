@@ -2,20 +2,27 @@
 
 import { minutesLeftText } from "../lib/format";
 
-/** The link as the API should get it, or null when it is not a link to one YouTube video. */
+/**
+ * The link as the API takes it, or null when it would not take it. The same rule as the API's `youtubeUrl`
+ * (apps/api/src/jobs.ts): one video, as `watch?v=`, `youtu.be/` or `shorts/`; `/live/` and `/embed/` are not taken.
+ */
 export function youtubeLink(text: string): string | null {
-  const typed = text.trim();
-  if (!typed) return null;
+  let typed = text.trim();
+  if (/^((www|m)\.)?(youtube\.com|youtu\.be)\//i.test(typed)) typed = `https://${typed}`;
   let url: URL;
   try {
-    url = new URL(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
+    // A link copied with `http` is the same video.
+    url = new URL(typed.replace(/^http:\/\//i, "https://"));
   } catch {
     return null;
   }
-  const host = url.hostname.replace(/^(www|m|music)\./, "");
-  const video =
-    host === "youtu.be" ? url.pathname.slice(1) : host === "youtube.com" ? (url.pathname === "/watch" ? url.searchParams.get("v") : /^\/(?:shorts|live|embed)\/([^/]+)/.exec(url.pathname)?.[1]) : null;
-  return video && /^[\w-]{3,}$/.test(video) ? url.href : null;
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+  let id: string | null | undefined;
+  if (url.hostname === "youtu.be") id = url.pathname.slice(1);
+  else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) {
+    id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/shorts\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  }
+  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
 /** "About 3 minutes left", from the seconds the API gives. */
