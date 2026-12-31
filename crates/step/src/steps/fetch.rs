@@ -1,92 +1,90 @@
 //! `fetch`: the sound of the video (all the transcript and the picker need) and what is known of it. The picture is not
-//! fetched here: each `render` gets only its clip's part of it.
+//! fetched here: each `render` gets only its clip's part of it. The sound is decoded and written again here, and its real
+//! length, not the one the file or the site claims, is what the limits are applied to.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::intake::{self, media, Kind, VideoInfo};
+use clipkit_engine::intake::{self, media, ytdlp, Kind, VideoInfo};
 use clipkit_engine::problem::{Code, Problem};
 use serde_json::{json, Value};
 
+use crate::checked::{self, LONGEST, MOST_SIDE, SPARE};
 use crate::job::{Job, Source};
 use crate::media as ffmpeg;
 use crate::store::Store;
 use crate::work::{Video, Work};
 
-/// The longest video taken, in seconds, and the most of anything a real one has.
-const MOST_SECONDS: f64 = 4.0 * 3600.0;
-const MOST_SIDE: u32 = 8192;
+/// The most streams a real video has.
 const MOST_STREAMS: u32 = 16;
+/// The name of the job's sound in a work folder.
+pub const AUDIO: &str = "audio.m4a";
+/// About what reading a video's page takes through a proxy.
+pub const PAGE_BYTES: u64 = 1_500_000;
 
-/// Where the videos many users ask for are kept, one folder for each YouTube video.
-pub fn cache_key(youtube_id: &str, name: &str) -> String {
-    format!("cache/yt/{youtube_id}/{name}")
+/// What the job paid for through a proxy, in gigabytes (the orchestrator puts the price on it).
+pub fn proxied(work: &Work, bytes: u64) {
+    if std::env::var_os("CLIPKIT_YTDLP_PROXY").is_some_and(|proxy| !proxy.is_empty()) {
+        work.cost("proxy", "proxy", bytes as f64 / 1e9, 0.0);
+    }
 }
 
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
-    let (video, cached) = match &job.source {
+    let video = match &job.source {
         Source::Youtube { .. } => youtube(job, store, work)?,
-        Source::Upload { key } => (upload(job, key, store, work)?, false),
+        Source::Upload { key } => upload(job, key, store, work)?,
     };
-    within(job, video.info.duration)?;
-    if video.info.duration > MOST_SECONDS {
-        return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
-    }
     store.put_json(&job.key("video.json"), &video, &work.scratch)?;
-    // A transcript of this video made for someone else (with the language left to be found) is this one's too.
-    let mut transcript_cached = false;
-    if let Some(id) = job.youtube_id().filter(|_| job.language().is_none()) {
-        transcript_cached = store.copy_if_there(&cache_key(&id, "transcript.json"), &job.key("transcript.json"), &work.scratch)?;
-        if transcript_cached {
-            store.copy_if_there(&cache_key(&id, "speakers.json"), &job.key("speakers.json"), &work.scratch)?;
-        }
-    }
     Ok(json!({
         "video": { "title": video.info.title, "duration": video.info.duration, "width": video.info.width, "height": video.info.height, "fps": video.info.fps },
-        "cached": cached,
-        "transcriptCached": transcript_cached,
     }))
 }
 
-fn youtube(job: &Job, store: &Store, work: &Work) -> Result<(Video, bool)> {
-    let id = job.youtube_id().ok_or_else(|| anyhow!("not a YouTube link"))?;
-    let (record, sound) = (cache_key(&id, "video.json"), cache_key(&id, "audio"));
-    if store.exists(&record)? && store.exists(&sound)? {
-        let video: Video = store.get_json(&record, &work.scratch)?;
-        within(job, video.info.duration)?;
-        work.time("copy_cached", || store.copy_if_there(&sound, &job.key("audio"), &work.scratch))?;
-        return Ok((video, true));
+/// Refuses a length over 4 hours, or over what the person can pay for.
+pub fn within(job: &Job, seconds: f64) -> Result<()> {
+    if seconds > LONGEST + SPARE {
+        return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
     }
-    // The link is rebuilt from the id, so that yt-dlp is never handed anything else a person typed.
-    let url = format!("https://www.youtube.com/watch?v={id}");
-    let (folder, manifest) = work.time("download", || intake::fetch_within(&url, job.max_seconds, &mut |_| {}))?;
-    let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
-    let file = folder.join(&audio);
-    let video = Video { info: manifest.info, audio, format: None };
-    let same = is_that_video(&video.info, &id);
-    work.time("upload", || {
-        store.put(&job.key("audio"), &file)?;
-        if same {
-            store.put(&sound, &file)?;
-            store.put_json(&record, &video, &work.scratch)?;
-        }
-        Ok(())
-    })?;
-    Ok((video, false))
-}
-
-/// Refuses a video longer than the person can pay for.
-fn within(job: &Job, seconds: f64) -> Result<()> {
-    if job.max_seconds.is_some_and(|most| seconds > most) {
+    if job.max_seconds.is_some_and(|most| seconds > most + SPARE) {
         return Err(intake::OverLimit { seconds }.into());
     }
     Ok(())
 }
 
-/// Whether what was downloaded for `youtube_id` says it is that video. Others are given what is filed under the id, so
-/// nothing is filed there otherwise.
-pub(crate) fn is_that_video(info: &VideoInfo, youtube_id: &str) -> bool {
-    info.key == intake::link_key("youtube", youtube_id)
+/// Writes the job's sound from `file`, and returns the video's length: the one `claimed`, unless what came out is longer.
+fn sound(job: &Job, store: &Store, work: &Work, file: &Path, format: &str, claimed: f64) -> Result<f64> {
+    let dest = work.scratch.join(AUDIO);
+    let real = work.time("audio", || ffmpeg::extract_audio(file, format, checked::limit(job), &dest))?;
+    within(job, real)?;
+    // A file whose sound goes on long after the length it gives was made to be priced as something it is not.
+    if real > claimed + (claimed * 0.05).max(10.0) {
+        return Err(Problem::new(Code::BadFile, "This file is longer than it says it is.").fix("Save the video again as an MP4 and upload that.").into());
+    }
+    work.time("upload", || store.put(&job.key("audio"), &dest))?;
+    Ok(real.max(claimed))
+}
+
+fn youtube(job: &Job, store: &Store, work: &Work) -> Result<Video> {
+    let id = job.youtube_id().ok_or_else(|| anyhow!("not a YouTube link"))?;
+    // The link is rebuilt from the id, so that yt-dlp is never handed anything else a person typed.
+    let url = format!("https://www.youtube.com/watch?v={id}");
+    // What the site says is asked first (and kept for the download): a video with no length, or too long a one, is not fetched.
+    let said = work.time("lookup", || ytdlp::details(&url))?;
+    let claimed = said["duration"].as_f64().filter(|seconds| *seconds > 0.0);
+    let claimed = claimed.ok_or_else(|| Problem::new(Code::LiveStream, "This video has no length yet: it is live, or has not started."))?;
+    within(job, claimed)?;
+    let most = checked::limit(job) + SPARE;
+    let (folder, manifest) = work.time("download", || intake::fetch_within(&url, Some(most), &mut |_| {}))?;
+    if manifest.info.key != checked::video_key(job) {
+        return Err(Problem::new(Code::Unexpected, "What was downloaded is not the video that was asked for.").into());
+    }
+    let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
+    let file: PathBuf = folder.join(audio);
+    proxied(work, std::fs::metadata(&file)?.len() + PAGE_BYTES);
+    let (format, _) = ffmpeg::container(&file)?;
+    let mut info = manifest.info;
+    info.duration = sound(job, store, work, &file, format, info.duration)?;
+    Ok(Video { info, audio: AUDIO.into(), format: None })
 }
 
 /// Refuses an upload that cannot be clipped, or is like no real video.
@@ -119,20 +117,16 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
     let (format, streams) = ffmpeg::container(&file)?;
     let probe = media::probe(&file)?;
     acceptable(streams, (probe.has_audio, probe.has_video), (probe.width, probe.height))?;
+    // What the file claims is enough to refuse it; only what comes out of it is enough to take it.
     within(job, probe.duration)?;
-    let audio = "audio.m4a".to_string();
-    let sound = work.scratch.join(&audio);
-    work.time("audio", || ffmpeg::extract_audio(&file, &sound))?;
-    work.time("upload", || store.put(&job.key("audio"), &sound))?;
-    let mut name = format!("upload-{}", job.job_id);
-    name.truncate(100);
+    let duration = sound(job, store, work, &file, format, probe.duration)?;
     let info = VideoInfo {
-        key: name,
+        key: checked::video_key(job),
         kind: Kind::File,
         origin: "upload".into(),
         title,
         channel: None,
-        duration: probe.duration,
+        duration,
         width: probe.width,
         height: probe.height,
         fps: probe.fps,
@@ -141,5 +135,5 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
         description: None,
         language: None,
     };
-    Ok(Video { info, audio, format: Some(format.to_string()) })
+    Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()) })
 }

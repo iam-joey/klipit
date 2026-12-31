@@ -69,6 +69,15 @@ if job["jobId"] == "env":
     import os
     say({"env": dict(os.environ), "usage": usage})
     sys.exit(0)
+if job["jobId"] == "child":
+    import os, subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    with open(os.environ["CLIPKIT_STEP_WORK"], "w") as note:
+        note.write(str(child.pid))
+    time.sleep(60)
+if job["jobId"] == "flood":
+    while True:
+        print("x" * 65536)
 if job["jobId"] == "crash":
     sys.exit(3)
 if job["jobId"] == "error":

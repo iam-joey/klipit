@@ -3,6 +3,8 @@
 
 import importlib.util
 import os
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -46,29 +48,52 @@ class Runner(unittest.TestCase):
         threading.Timer(0.5, stop.set).start()
         self.assertEqual(step("slow", stop=stop)["error"]["code"], "cancelled")
 
+    def test_what_a_step_started_in_a_group_of_its_own_is_stopped_with_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = os.path.join(folder, "pid")
+            with mock.patch.dict(os.environ, {"CLIPKIT_STEP_WORK": note}):
+                self.assertEqual(step("child", timeout=2)["error"]["code"], "took_too_long")
+            with open(note) as file:
+                child = int(file.read())
+        # Gone, or waiting to be collected.
+        for _ in range(100):
+            state = subprocess.run(["ps", "-o", "state=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+            if state[:1] in ("", "Z"):
+                return
+            time.sleep(0.05)
+        self.fail(f"the child is still running ({state})")
+
+    def test_a_step_that_never_stops_talking_is_stopped(self):
+        with mock.patch.object(runner, "MOST_OUTPUT", 100_000):
+            result = step("flood", timeout=20)
+        self.assertEqual((result["ok"], result["error"]["code"]), (False, "crashed"))
+
 
 class Environment(unittest.TestCase):
     OURS = {
         "CLIPKIT_S3_SECRET_ACCESS_KEY": "bucket", "CLIPKIT_S3_ENDPOINT": "https://r2", "CLIPKIT_STORAGE": "s3",
         "CLIPKIT_CALLBACK_SECRET": "api", "MODAL_START_TOKEN": "api", "MODAL_TOKEN_SECRET": "api", "AWS_SECRET_ACCESS_KEY": "x",
         "CLIPKIT_DEEPGRAM_API_KEY": "speech", "OPENROUTER_API_KEY": "ai", "HTTPS_PROXY": "http://proxy", "SOMETHING_ELSE": "x",
+        "CLIPKIT_YTDLP_PROXY": "http://user:pass@proxy",
         "CLIPKIT_VISION": "onnx", "PATH": "/usr/bin",
     }
 
-    def given(self, step):
-        env = runner.step_env(step, self.OURS)
+    def given(self, step, link=True):
+        env = runner.step_env(step, self.OURS, link)
         self.assertEqual(env.pop("CLIPKIT_MODE"), "cloud")
         return set(env)
 
     def test_each_step_gets_only_what_it_needs(self):
         plain = {"CLIPKIT_VISION", "PATH"}
-        for name in ("render", "finish"):
-            self.assertEqual(self.given(name), plain, name)
-        for name in ("fetch", "probe"):
-            self.assertEqual(self.given(name), plain | {"HTTPS_PROXY"}, name)
+        self.assertEqual(self.given("finish"), plain)
+        for name in ("fetch", "probe", "render"):
+            self.assertEqual(self.given(name), plain | {"CLIPKIT_YTDLP_PROXY"}, name)
+            # An upload is opened with no proxy password about.
+            self.assertEqual(self.given(name, link=False), plain, name)
         for name in ("transcript", "pick"):
             self.assertEqual(self.given(name), plain | {"CLIPKIT_DEEPGRAM_API_KEY", "OPENROUTER_API_KEY"}, name)
-        self.assertEqual(self.given("grant"), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"})
+        for name in ("grant", "cache", "spent"):
+            self.assertEqual(self.given(name), plain | {"CLIPKIT_S3_SECRET_ACCESS_KEY", "CLIPKIT_S3_ENDPOINT", "CLIPKIT_STORAGE"}, name)
 
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):

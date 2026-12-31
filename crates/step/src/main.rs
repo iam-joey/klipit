@@ -2,7 +2,9 @@
 //! stdout, and files are read and written only in the object store (R2), under the keys of `docs/phase1-plan.md`. The engine's
 //! log goes to stderr. See `deploy/modal/README.md` for how the steps are put together.
 
+mod cache;
 mod carry;
+mod checked;
 mod env;
 mod grant;
 mod job;
@@ -35,6 +37,10 @@ pub enum Step {
     Finish,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
+    /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
+    Cache,
+    /// What a `transcript` or `pick` that failed or was killed had used and not said. Opens no media.
+    Spent,
     /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
     Grant,
 }
@@ -63,6 +69,17 @@ fn run(args: &Args) -> Result<Value> {
     }
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
+    // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
+    if matches!(args.step, Step::Cache | Step::Spent) {
+        let store = store::Store::from_env()?;
+        env::scrub(args.step);
+        let work = work::Work::new()?;
+        let result = match args.step {
+            Step::Cache => cache::run(&input, &store, &work),
+            _ => carry::spent(&input.job, &store, &work),
+        };
+        return result.map(|output| work.report(output));
+    }
     if matches!(args.step, Step::Grant) {
         let step = input.grant_for.as_deref().and_then(|name| Step::from_str(name, false).ok()).ok_or_else(|| Problem::new(Code::BadInput, "Which step the grant is for was not said."))?;
         return grant::run(step, &input, &store::Store::from_env()?);
@@ -78,7 +95,7 @@ fn run(args: &Args) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
-        Step::Probe | Step::Grant => unreachable!("answered above"),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent => unreachable!("answered above"),
     };
     result.map(|output| work.report(output))
 }
@@ -89,7 +106,7 @@ fn usable<T>(read: serde_json::Result<T>) -> Result<T> {
 
 /// `probe`, and the grant for it.
 fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
-    input.source.check(None)?;
+    input.source.check(input.user_id.as_deref())?;
     if matches!(step, Step::Grant) {
         return grant::probe(&input.source, &store::Store::from_env()?);
     }
@@ -133,7 +150,21 @@ impl Drop for Redacted {
     }
 }
 
+/// Another program of the same user (an ffmpeg taken over by the file it reads) cannot read this one's memory or the
+/// environment it was started with, which holds the speech and AI keys in two of the steps.
+fn close_to_others() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a flag of this process, set before anything else is started.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
 fn main() {
+    close_to_others();
+    // However it is started, a step is the cloud's engine, and its yt-dlp is the image's, for YouTube and nothing else.
+    std::env::set_var("CLIPKIT_MODE", "cloud");
+    std::env::set_var("CLIPKIT_YTDLP_EXTRACTORS", "youtube");
     let args = Args::parse();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("CLIPKIT_LOG").unwrap_or_else(|_| "warn,clipkit_engine=info,clipkit_step=info".into()))

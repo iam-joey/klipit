@@ -28,6 +28,9 @@ pub struct Input {
     /// `grant`: the step the addresses are for.
     #[serde(default, rename = "for")]
     pub grant_for: Option<String>,
+    /// `cache`: "take" before `fetch`, "keep" after `transcript`.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -66,6 +69,9 @@ pub struct Options {
 #[serde(deny_unknown_fields)]
 pub struct ProbeInput {
     pub source: Source,
+    /// Who asks, when the API says: an upload must then be theirs.
+    #[serde(default, rename = "userId")]
+    pub user_id: Option<String>,
     #[serde(default)]
     pub grant: Option<BTreeMap<String, Access>>,
     /// `grant`: "probe". Read before this is, and named here only so that it is allowed.

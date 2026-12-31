@@ -24,7 +24,15 @@ class Backend:
 
     def __init__(self, fail=None, clips=3, width=1920, cached=False):
         self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
-        self.calls, self.closed, self.payloads = [], False, []
+        self.calls, self.closed, self.payloads, self.asked = [], False, [], []
+
+    def trusted(self, step, payload):
+        self.asked.append((step, payload.get("mode")))
+        if payload.get("mode") == "take":
+            return ok({"hit": True, "video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": True} if self.cached else {"hit": False})
+        if step == "spent":
+            return ok({"usage": [{"kind": "speech", "provider": "fake", "units": 3, "costUsd": 0.02}]})
+        return ok({"kept": True})
 
     def grant(self, step, payload):
         return {f"{step}-{payload.get('clip') or 'job'}": {"get": "x"}}
@@ -152,11 +160,45 @@ class Orchestrator(unittest.TestCase):
         self.assertEqual(run(backend, send)[0]["status"], "cancelled")
         self.assertNotIn(("pick", "pick"), backend.calls)
 
-    def test_a_shared_transcript_needs_no_machine_and_4k_takes_the_big_one(self):
+    def test_a_shared_copy_needs_no_machine_and_4k_takes_the_big_one(self):
         backend = Backend(cached=True, width=3840)
-        run(backend)
-        self.assertNotIn(("transcript", "transcript"), backend.calls)
+        outcome, events = run(backend, source=LINK)
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual([which for _, which in backend.calls], ["pick", 1, 2, 3, "finish"])
         self.assertIn(("render_big", 1), backend.calls)
+        self.assertEqual(backend.asked, [("cache", "take")])
+        self.assertEqual(told(events)[:4], [("step_started", "fetch"), ("step_done", "fetch"), ("step_started", "transcript"), ("step_done", "transcript")])
+
+    def test_what_was_heard_is_shared_for_a_link_and_never_for_an_upload(self):
+        backend = Backend()
+        run(backend, source=LINK)
+        self.assertEqual(backend.asked, [("cache", "take"), ("cache", "keep")])
+        backend = Backend()
+        run(backend)
+        self.assertEqual(backend.asked, [])
+
+    def test_what_a_failed_step_paid_for_is_still_told(self):
+        backend = Backend({("transcript", "transcript"): no("out_of_memory", oom=True), ("transcript_big", "transcript"): no("crashed")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "transcript"))
+        self.assertIn(("speech", 0.02), [(line["kind"], line["costUsd"]) for line in events[-1]["usage"]])
+
+    def test_what_went_through_the_proxy_is_priced_here_and_held_to_a_limit(self):
+        backend = Backend(clips=20)
+        said = {"kind": "proxy", "provider": "x", "units": 100.0, "costUsd": 999.0}
+        plain = backend.run
+
+        def with_proxy(function, step, payload):
+            result = plain(function, step, payload)
+            if step in ("fetch", "render"):
+                result["output"]["usage"] = [said]
+            return result
+
+        backend.run = with_proxy
+        _, events = run(backend)
+        lines = [line for event in events for line in event.get("usage") or [] if line["kind"] == "proxy"]
+        self.assertAlmostEqual(sum(line["units"] for line in lines), orchestrator.PROXY_GB_PER_JOB)
+        self.assertAlmostEqual(sum(line["costUsd"] for line in lines), orchestrator.PROXY_GB_PER_JOB * sizes.USD_PER_PROXY_GB)
 
 
 class Start(unittest.TestCase):
@@ -166,7 +208,7 @@ class Start(unittest.TestCase):
         return answer[0], began
 
     def body(self, **more):
-        return {**common.job(), "callbackUrl": "https://api.example.com/internal/jobs/j1/events", **more}
+        return {**common.job(maxSeconds=600), "callbackUrl": "https://api.example.com/internal/jobs/j1/events", **more}
 
     def test_the_token_is_needed(self):
         self.assertEqual(self.start(self.body(), authorization="Bearer x"), (401, []))
@@ -174,8 +216,16 @@ class Start(unittest.TestCase):
     def test_the_job_keeps_max_seconds(self):
         status, began = self.start(self.body(maxSeconds=900))
         self.assertEqual((status, began[0][0]["maxSeconds"]), (202, 900))
-        for bad in ("900", 0, -1, True):
+        for bad in ("900", 0, -1, True, None, float("inf"), float("nan")):
             self.assertEqual(self.start(self.body(maxSeconds=bad))[0], 400, bad)
+        self.assertEqual(self.start(self.body(options={"maxClips": 500}))[0], 400)
+
+    def test_starts_are_counted(self):
+        now = [0.0]
+        limit = orchestrator.Limit(2, 60, clock=lambda: now[0])
+        self.assertEqual([limit.take() for _ in range(3)], [True, True, False])
+        now[0] = 1.0
+        self.assertEqual([limit.take() for _ in range(2)], [True, False])
 
     def test_nothing_of_anyone_else_is_taken(self):
         for more in (
@@ -230,6 +280,10 @@ class Probe(unittest.TestCase):
         # A link needs nothing of the store.
         self.assertEqual(calls, [("probe_video", "probe", {"source": LINK})])
         upload = {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}
+        # Who asks is passed on when it is said, and an upload that is not theirs is refused.
+        for user, status in (("u1", 200), ("u2", 400)):
+            raw = json.dumps({"source": upload, "userId": user}).encode()
+            self.assertEqual(self.probe(ok(said), raw=raw)[0], status)
         calls = self.probe(ok(said), source={**upload, "extra": "--exec"})[2]
         self.assertEqual(calls[0][2], {"source": upload, "grant": {upload["key"]: {"get": "x"}}})
 
@@ -239,6 +293,11 @@ class Probe(unittest.TestCase):
         for result in (no("took_too_long"), no("crashed"), RuntimeError("lost")):
             self.assertEqual(self.probe(result)[:2], (503, {"code": "service_down"}))
         self.assertEqual(self.probe(no("bad_input"))[0], 400)
+        # The API throws an upload away for a 422, so only the file's own fault is one.
+        upload = {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}
+        self.assertEqual(self.probe(no("bad_file"), source=upload)[:2], (422, {"code": "bad_file"}))
+        for code in ("not_found", "blocked", "service_down"):
+            self.assertEqual(self.probe(no(code), source=upload)[0], 503, code)
 
     def test_nothing_is_looked_at_for_a_bad_request(self):
         self.assertEqual(self.probe(ok({}), authorization="Bearer x")[::2], (401, []))

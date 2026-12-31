@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -29,9 +29,53 @@ pub struct Access {
     pub put: Option<String>,
 }
 
-/// How long a grant is good: longer than a whole job may take.
-const GRANT_TTL: Duration = Duration::from_secs(2 * 3600);
+/// How long a grant is good: each step is granted just before it runs, and none runs this long.
+const GRANT_TTL: Duration = Duration::from_secs(3600);
 const TRIES: u64 = 3;
+const MIB: u64 = 1024 * 1024;
+
+/// The most bytes read from a file of this name, so that one made too large (by a step taken over, or an upload past the
+/// API's limit) cannot fill the disk. An upload's limit is the API's `MAX_UPLOAD_BYTES`.
+fn most_bytes(key: &str) -> u64 {
+    if key.contains("/uploads/") {
+        std::env::var("CLIPKIT_MAX_UPLOAD_BYTES").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(5 * 1024 * MIB)
+    } else if key.ends_with(".mp4") {
+        2048 * MIB
+    } else if key.ends_with("/audio") || key.contains("/blob/") {
+        1024 * MIB
+    } else {
+        64 * MIB
+    }
+}
+
+fn too_large(key: &str) -> anyhow::Error {
+    Problem::new(Code::BadFile, "A file of this job is larger than any real one.").detail(key.to_string()).into()
+}
+
+/// Reads `address` into `dest`, no further than `most` bytes.
+fn download(address: &str, key: &str, dest: &Path, most: u64) -> Result<u64> {
+    let response = send("download", || agent().get(address).call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
+    let expected = response.header("Content-Length").and_then(|value| value.parse::<u64>().ok());
+    if expected.is_some_and(|length| length > most) {
+        return Err(too_large(key));
+    }
+    if let Some(folder) = dest.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let part = dest.with_extension("part");
+    let mut out = File::create(&part)?;
+    let bytes = std::io::copy(&mut response.into_reader().take(most + 1), &mut out).map_err(|error| anyhow!("download: broke off ({:?})", error.kind()))?;
+    out.flush()?;
+    if bytes > most {
+        std::fs::remove_file(part)?;
+        return Err(too_large(key));
+    }
+    if expected.is_some_and(|length| length != bytes) {
+        bail!("download: only part of {key} arrived");
+    }
+    std::fs::rename(part, dest)?;
+    Ok(bytes)
+}
 
 pub enum Store {
     /// A folder, and the whole of it.
@@ -64,8 +108,8 @@ fn send(what: &str, request: impl Fn() -> std::result::Result<ureq::Response, ur
         match request() {
             Ok(response) => return Ok(Some(response)),
             Err(ureq::Error::Status(404, _)) => return Ok(None),
-            // The range asked of an empty file: the file is there.
-            Err(ureq::Error::Status(416, response)) => return Ok(Some(response)),
+            // The range asked of an empty file, or a write that was to happen only if nothing was there: the file is there.
+            Err(ureq::Error::Status(416 | 412, response)) => return Ok(Some(response)),
             Err(ureq::Error::Status(code, _)) => {
                 last = format!("{what}: the storage service answered {code}");
                 if code < 500 && code != 429 {
@@ -151,29 +195,44 @@ impl Store {
 
     pub fn get(&self, key: &str, dest: &Path) -> Result<u64> {
         Store::check(key)?;
+        let most = most_bytes(key);
+        let from_folder = |from: &Path| {
+            if std::fs::metadata(from)?.len() > most {
+                return Err(too_large(key));
+            }
+            copy(from, dest)
+        };
         match self {
-            Store::Folder(root) => copy(&root.join(key), dest),
-            Store::Bucket { inner, prefix } => inner.get(&format!("{prefix}{key}"), dest),
+            Store::Folder(root) => from_folder(&root.join(key)),
+            Store::Bucket { inner, prefix } => download(&inner.presigned_get(&format!("{prefix}{key}"), GRANT_TTL, None)?, key, dest, most),
             Store::Granted(grant) => {
                 let address = Store::granted(grant, key, |access| access.get.as_ref())?;
                 if !web(address) {
-                    return copy(Path::new(address), dest);
+                    return from_folder(Path::new(address));
                 }
-                let response = send("download", || agent().get(address).call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
-                let expected = response.header("Content-Length").and_then(|value| value.parse::<u64>().ok());
-                if let Some(folder) = dest.parent() {
-                    std::fs::create_dir_all(folder)?;
-                }
-                let part = dest.with_extension("part");
-                let mut out = File::create(&part)?;
-                let bytes = std::io::copy(&mut response.into_reader(), &mut out).map_err(|error| anyhow!("download: broke off ({:?})", error.kind()))?;
-                out.flush()?;
-                if expected.is_some_and(|length| length != bytes) {
-                    bail!("download: only part of {key} arrived");
-                }
-                std::fs::rename(part, dest)?;
-                Ok(bytes)
+                download(address, key, dest, most)
             }
+        }
+    }
+
+    /// Writes `file` at `key` unless something is there already: what many jobs share is written once. Only where the
+    /// bucket's keys are.
+    pub fn put_new(&self, key: &str, file: &Path) -> Result<()> {
+        Store::check(key)?;
+        match self {
+            Store::Folder(root) => {
+                if !root.join(key).is_file() {
+                    copy(file, &root.join(key))?;
+                }
+                Ok(())
+            }
+            Store::Bucket { inner, prefix } => {
+                let address = inner.presigned_put(&format!("{prefix}{key}"), GRANT_TTL);
+                let length = std::fs::metadata(file)?.len().to_string();
+                let sent = send("upload", || agent().put(&address).set("Content-Length", &length).set("If-None-Match", "*").send(File::open(file).map_err(ureq::Error::from)?))?;
+                sent.map(|_| ()).ok_or_else(|| anyhow!("upload: the bucket is not there"))
+            }
+            Store::Granted(_) => bail!("a grant writes only what it names"),
         }
     }
 
@@ -199,18 +258,6 @@ impl Store {
                 sent.map(|_| ()).ok_or_else(|| anyhow!("upload: the bucket is not there"))
             }
         }
-    }
-
-    /// Copies `from` to `to` when `from` is there; says whether it was. Done through this machine's disk.
-    pub fn copy_if_there(&self, from: &str, to: &str, scratch: &Path) -> Result<bool> {
-        if !self.exists(from)? {
-            return Ok(false);
-        }
-        let file = scratch.join("copy");
-        self.get(from, &file)?;
-        self.put(to, &file)?;
-        std::fs::remove_file(file)?;
-        Ok(true)
     }
 
     pub fn get_json<T: DeserializeOwned>(&self, key: &str, scratch: &Path) -> Result<T> {
@@ -261,8 +308,12 @@ mod tests {
         store.put_json("u/a/x.json", &vec![1, 2], &scratch).unwrap();
         assert!(!store.exists("u/a/x").unwrap() && store.exists("u/a/x.json").unwrap());
         assert_eq!(store.get_json::<Vec<u8>>("u/a/x.json", &scratch).unwrap(), [1, 2]);
-        assert!(store.copy_if_there("u/a/x.json", "cache/y.json", &scratch).unwrap());
-        assert!(!store.copy_if_there("cache/none", "u/a/z", &scratch).unwrap());
+        store.put_new("cache/y.json", &scratch.join("put-new")).unwrap_err();
+        std::fs::write(scratch.join("put-new"), "{\"v\":1}").unwrap();
+        store.put_new("cache/y.json", &scratch.join("put-new")).unwrap();
+        std::fs::write(scratch.join("put-new"), "second").unwrap();
+        store.put_new("cache/y.json", &scratch.join("put-new")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("bucket/cache/y.json")).unwrap(), "{\"v\":1}", "written once");
         assert_eq!(store.link("cache/y.json").unwrap(), root.join("bucket/cache/y.json").display().to_string());
         assert!(store.get("../x", &scratch.join("x")).is_err());
         std::fs::remove_dir_all(root).unwrap();

@@ -8,6 +8,7 @@ See `deploy/modal/README.md` for the secrets it needs. Read first: docs/integrat
 
 # No `from __future__ import annotations` here: FastAPI must see `Request` itself, not its name.
 import asyncio
+import ctypes
 import logging
 import os
 import resource
@@ -45,24 +46,30 @@ def _engine_image() -> modal.Image:
     return modal.Image.from_dockerfile(here / "Dockerfile", context_dir=here.parents[1])
 
 
-WEB = "fastapi[standard]==0.170.9"
-_engine = _engine_image()
-engine_image = _engine.add_local_python_source(*SOURCE)
-#: `probe` is a web endpoint that also runs `clipkit-step grant`.
-probe_image = _engine.pip_install(WEB).add_local_python_source(*SOURCE)
-small_image = modal.Image.debian_slim(python_version="3.12").pip_install(WEB).add_local_python_source(*SOURCE)
+HERE = Path(__file__).resolve().parent
+#: The engine's image has FastAPI too (`probe` is a web endpoint that runs `clipkit-step grant`): nothing is installed on
+#: top of it, which its user could not do.
+engine_image = _engine_image().add_local_python_source(*SOURCE)
+#: `start_job`'s: Python by digest, and every package by hash (`requirements-web.txt`).
+PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
+small_image = modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes").add_local_python_source(*SOURCE)
 #: The API gives up after 25 s: what is left of it once a container has started.
 PROBE_WAIT = 22
 
 # No step leaves a core file behind: it would hold a stranger's video, or a key.
 resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+# Nothing of the same user reads this process or the secrets in its environment (PR_SET_DUMPABLE off).
+if sys.platform == "linux":
+    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+
+starts, probes = orchestrator.Limit(*sizes.STARTS), orchestrator.Limit(*sizes.PROBES)
 
 
 def _secrets(name: str) -> list:
     """The secrets `sizes.SECRETS` lists for a function, and a proxy for what asks a video site, when one is named at
     deploy time."""
     names = list(sizes.SECRETS[name])
-    if (name.startswith("fetch") or name == "probe_video") and os.environ.get("CLIPKIT_PROXY_SECRET"):
+    if (name.startswith(("fetch", "render")) or name == "probe_video") and os.environ.get("CLIPKIT_PROXY_SECRET"):
         names.append(os.environ["CLIPKIT_PROXY_SECRET"])
     return [modal.Secret.from_name(secret) for secret in names]
 
@@ -164,6 +171,10 @@ class ModalBackend:
             raise RuntimeError(f"no grant for {step}: {result['error']['message']}")
         return result["output"]["grant"]
 
+    def trusted(self, step: str, payload: dict) -> dict:
+        """Here, in the orchestrator: it moves files between the bucket's folders and opens no media."""
+        return runner.run_step(step, payload, timeout=600)
+
     def run(self, function: str, step: str, payload: dict) -> dict:
         try:
             return self.functions[function].remote(step, payload)
@@ -236,10 +247,16 @@ def start_job():
 
     @web.post("/")
     async def start(request: Request):
+        # The token first: nobody without it gets a body read, or a turn counted.
+        authorization = request.headers.get("authorization", "")
+        if not orchestrator.authorized(authorization, os.environ["MODAL_START_TOKEN"]):
+            return JSONResponse(orchestrator.UNAUTHORIZED[1], status_code=401)
+        if not starts.take():
+            return JSONResponse(orchestrator.TOO_BUSY[1], status_code=429)
         raw = await _body(request)
         jobs = []
         status, body = orchestrator.handle_start(
-            request.headers.get("authorization", ""),
+            authorization,
             raw,
             os.environ["MODAL_START_TOKEN"],
             lambda job, callback: jobs.append((job, callback)),
@@ -261,7 +278,7 @@ def start_job():
 
 
 # Kept a few minutes after a call: the next person who pastes a link does not wait for it to start.
-@app.function(image=probe_image, secrets=_secrets("probe"), cpu=0.25, memory=512, timeout=60, max_containers=sizes.WEB_CONTAINERS, scaledown_window=300)
+@app.function(image=engine_image, secrets=_secrets("probe"), cpu=0.25, memory=512, timeout=60, max_containers=sizes.WEB_CONTAINERS, scaledown_window=300)
 @modal.concurrent(max_inputs=50)
 @modal.asgi_app()
 def probe():
@@ -272,11 +289,16 @@ def probe():
 
     @web.post("/")
     async def look(request: Request):
-        status, value = orchestrator.check_probe(request.headers.get("authorization", ""), await _body(request), os.environ["MODAL_START_TOKEN"])
+        authorization = request.headers.get("authorization", "")
+        if not orchestrator.authorized(authorization, os.environ["MODAL_START_TOKEN"]):
+            return JSONResponse(orchestrator.UNAUTHORIZED[1], status_code=401)
+        if not probes.take():
+            return JSONResponse(orchestrator.TOO_BUSY[1], status_code=429)
+        status, value = orchestrator.check_probe(authorization, await _body(request), os.environ["MODAL_START_TOKEN"])
         if not status:
             looking = asyncio.to_thread(orchestrator.probe_video, value, ModalBackend(STEP_FUNCTIONS))
             try:
-                status, value = orchestrator.probe_answer(await asyncio.wait_for(looking, PROBE_WAIT))
+                status, value = orchestrator.probe_answer(value, await asyncio.wait_for(looking, PROBE_WAIT))
             except asyncio.TimeoutError:
                 status, value = 503, {"code": "service_down"}
         return JSONResponse(value, status_code=status)

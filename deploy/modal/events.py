@@ -19,7 +19,8 @@ SIGNATURE_HEADER = "X-Clipkit-Signature"
 
 
 class Cancelled(Exception):
-    """The API says to stop: it answered `{"cancel": true}` or 404. No more work is done for the job."""
+    """The API says to stop: it answered `{"cancel": true}` or 404, or refused our signature. No more work is done for
+    the job."""
 
 
 def sign(secret: str, body: bytes) -> str:
@@ -73,6 +74,10 @@ def post(url: str, secret: str, event: dict, tries: int = 5, sleep=time.sleep) -
         except (urllib.error.URLError, OSError, http.client.HTTPException):
             pass
         if status == 404:
+            raise Cancelled()
+        # It does not take our signature: nobody would hear of anything more this job did, or paid for.
+        if status in (401, 403):
+            log.error("the API refuses our events (%s): the job is stopped", status)
             raise Cancelled()
         # The API said no to this event, and would say no again.
         if status is not None and 300 <= status < 500 and status not in (408, 429):
