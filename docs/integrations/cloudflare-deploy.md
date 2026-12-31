@@ -46,7 +46,7 @@ secrets, the backup Worker, the website, then a look from outside.
 | `MODAL_START_URL`, `MODAL_PROBE_URL` | `modal deploy` (filled by `deploy.sh`; the same token) | needed |
 | `MODAL_START_TOKEN`, `ENGINE_EVENTS_SECRET`, `SIGNUP_HASH_SECRET`, `ADMIN_SECRET` | `setup.sh` makes them | |
 | `ADMIN_ALLOWED_IPS` | the founder's addresses, comma-separated | any |
-| `ALERT_EMAIL` | where cost alerts go | off |
+| `ALERT_EMAIL` | where alerts and the daily summary go (`docs/monitoring.md`) | off |
 | `MAX_RUNNING_GLOBAL` | jobs on Modal at once | 200 |
 | `DAILY_COST_CAP_USD` | no new jobs past this in 24 hours | 100 |
 | `SIGNUPS`, `SIGNUP_CREDITS`, `CREDIT_MARGIN` | | invite, 100, 3 |

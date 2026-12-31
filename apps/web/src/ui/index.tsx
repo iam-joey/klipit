@@ -82,9 +82,14 @@ export function ErrorNotice({ problem, tone = "error" }: { problem: Problem; ton
     <div className={`notice ${tone === "error" ? "error" : ""}`} role="alert">
       <div className="notice-title">{problem.message}</div>
       {problem.fix ? <div>{problem.fix}</div> : null}
+      <Reference problem={problem} />
       <DetailsToggle problem={problem} />
     </div>
   );
+}
+
+export function Reference({ problem }: { problem: Problem }) {
+  return problem.reference ? <div className="muted small selectable">Reference: {problem.reference}</div> : null;
 }
 
 /** The "Details" link, and under it the technical text, which is the engine's `detail` and its code. */

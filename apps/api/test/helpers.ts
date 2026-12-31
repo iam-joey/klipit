@@ -29,6 +29,13 @@ export const outside = {
   probed: [] as { authorization: string | null; body: unknown }[],
   probeStatus: 200,
   probeAnswer: { ...VIDEO } as object,
+  /** Every envelope sent to Sentry. */
+  sentry: [] as { url: string; auth: string | null; body: string }[],
+  sentryStatus: 200,
+  /** Every look at the engine's address, and what it answers. */
+  engineSeen: [] as { method: string; authorization: string | null }[],
+  engineStatus: 405,
+  resendStatus: 200,
   reset() {
     this.mails.length = 0;
     this.started.length = 0;
@@ -37,6 +44,11 @@ export const outside = {
     this.probed.length = 0;
     this.probeStatus = 200;
     this.probeAnswer = { ...VIDEO };
+    this.sentry.length = 0;
+    this.sentryStatus = 200;
+    this.engineSeen.length = 0;
+    this.engineStatus = 405;
+    this.resendStatus = 200;
   },
 };
 
@@ -44,11 +56,20 @@ export function fakeOutside(): void {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.host === "sentry.test") {
+      outside.sentry.push({ url: request.url, auth: request.headers.get("x-sentry-auth"), body: new TextDecoder().decode(await request.arrayBuffer()) });
+      return new Response("{}", { status: outside.sentryStatus });
+    }
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
+    if (url.host === "resend.test" && outside.resendStatus !== 200) return new Response("{}", { status: outside.resendStatus });
     if (url.host === "resend.test") {
       const mail = (await request.json()) as { to: string[] } & Omit<Mail, "to">;
       outside.mails.push({ to: mail.to[0]!, subject: mail.subject, text: mail.text, html: mail.html });
       return Response.json({ id: "mail" });
+    }
+    if (url.host === "modal.test" && request.method === "GET") {
+      outside.engineSeen.push({ method: request.method, authorization: request.headers.get("authorization") });
+      return new Response(null, { status: outside.engineStatus });
     }
     if (url.host === "modal.test" && url.pathname === "/probe") {
       outside.probed.push({ authorization: request.headers.get("authorization"), body: await request.json() });

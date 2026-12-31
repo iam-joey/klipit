@@ -110,7 +110,8 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `MAX_UPLOAD_BYTES`, `UPLOAD_URL_SECONDS` | 5 GiB, 3600 | |
 | `DAILY_COST_CAP_USD`, `ADMISSION_PAUSED` | 100, off | stop taking jobs: at this reported cost in 24 hours (about 300 videos), or at `1` |
 | `ADMIN_ALLOWED_IPS` | any | comma-separated addresses that may read the metrics |
-| `ALERT_EMAIL` | off | emailed at 80% and 100% of the cost cap, once a day each; the log gets `alert {"alert":"daily_cost",...}` either way |
+| `ALERT_EMAIL` | off | gets the alerts and the daily summary; the log gets `alert {"alert":...}` either way (`docs/monitoring.md`) |
+| `STUCK_JOB_MINUTES`, `QUEUE_ALERT_MINUTES`, `ENGINE_CHECK_MINUTES`, `SUMMARY_HOUR_UTC` | 30, 10, 15, 3 | the watchdog (`docs/monitoring.md`) |
 
 Secrets (`npx wrangler secret put NAME`):
 
@@ -122,7 +123,8 @@ Secrets (`npx wrangler secret put NAME`):
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
-| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics (after 10 wrong ones in 15 minutes an address is refused) |
+| `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics and the detailed health answer (after 10 wrong ones in 15 minutes an address is refused) |
+| `SENTRY_DSN` | optional; unexpected errors go to this Sentry project, personal data taken out |
 
 ## Putting it on Cloudflare (needs the founder's account)
 
@@ -144,6 +146,10 @@ Secrets (`npx wrangler secret put NAME`):
 The emails are in `src/emails.ts` (confirm, reset, "somebody tried to sign up", account deleted, the cost alert), as text
 and HTML. In Resend, leave open and click tracking off for the sending domain: they add a picture that reports opening,
 and send the links through another address.
+
+Alerts, the uptime check and the runbook: `docs/monitoring.md`. Every answer carries `X-Request-Id`, and each request is
+one JSON line in the log (`requestId`, `route`, `status`, `ms`); Cloudflare's own request lines are off, as they hold
+addresses.
 
 Invites and credits, with `--remote`:
 
