@@ -343,14 +343,20 @@ fn stuck(url: &str, error: &anyhow::Error) -> anyhow::Error {
     Problem::new(Code::Interrupted, format!("{site} stopped sending the video, and did not start again.")).fix("Check the internet connection and press Try again. A busy site often carries on a minute later.").detail(format!("{error:#}")).into()
 }
 
+/// What a web address has between `//` and its path: the host, with any port, name and password.
+fn authority(url: &str) -> &str {
+    url.split_once("//").and_then(|(_, rest)| rest.split(['/', '?', '#']).next()).unwrap_or_default()
+}
+
 /// yt-dlp's name for the site a link is on ("youtube", "twitch", "kick"), or nothing when it is not one that is known.
 pub(crate) fn site_tag_of(url: &str) -> &str {
-    let host = url
-        .split("//")
-        .nth(1)
-        .and_then(|rest| rest.split(['/', '?', ':']).next())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let authority = authority(url);
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    // `youtube.com:x@other.host` is a link to `other.host`: with a name or password in it a link is taken for no site.
+    if authority.contains('@') || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return "";
+    }
+    let host = host.to_ascii_lowercase();
     match host.strip_prefix("www.").unwrap_or(&host) {
         "youtube.com" | "m.youtube.com" | "youtu.be" => "youtube",
         host if host.ends_with("twitch.tv") => "twitch",
@@ -373,10 +379,12 @@ fn cut_off(got: f64, wanted: f64) -> anyhow::Error {
 }
 
 /// Only a web address goes to yt-dlp as the video to fetch: a "link" that starts with `-` would be one of yt-dlp's own options
-/// (`--exec` runs any command), and any other scheme or a file path would make it read this Mac.
+/// (`--exec` runs any command), and any other scheme or a file path would make it read this Mac. A link with a name or password
+/// in it is refused too: it can be made to look like a link to another site.
 pub(crate) fn ensure_link(url: &str) -> Result<()> {
     if (url.starts_with("https://") || url.starts_with("http://"))
         && !url.chars().any(char::is_control)
+        && !authority(url).contains('@')
     {
         return Ok(());
     }
@@ -1181,6 +1189,8 @@ mod tests {
             "ftp://example.com/a",
             "javascript:alert(1)",
             "https://example.com/a\n--exec id",
+            "https://youtube.com:x@other.example/v",
+            "http://user@example.com/v.mp4",
             "",
         ] {
             assert!(ensure_link(bad).is_err(), "{bad:?}");
@@ -1194,6 +1204,7 @@ mod tests {
         for good in [
             "https://www.youtube.com/watch?v=abc",
             "http://example.com/v.mp4",
+            "https://example.com/@channel?to=a@b",
         ] {
             assert!(ensure_link(good).is_ok());
         }

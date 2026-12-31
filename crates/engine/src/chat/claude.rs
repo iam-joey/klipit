@@ -124,6 +124,8 @@ pub fn command(path: &Path, launch: &Launch) -> Command {
         // The plan that is signed in is used, never a key that happens to be set in the environment.
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
+        // Nor is the download proxy's password anything of its business.
+        .env_remove(crate::intake::route::PROXY)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -120,7 +120,10 @@ impl Net {
         if self.broken {
             return Err(Problem::new(Code::ServiceDown, "The video download service is not set up correctly.")
                 .fix("Upload the video file instead.")
-                .detail(format!("{PROXY} must be one or more http://user:password@host:port addresses"))
+                .detail(format!(
+                    "{PROXY} must be one or more http://user:password@host:port addresses, separated by commas. \
+                     In a user name or password, write # / ? \\ , and spaces percent-encoded (# is %23)."
+                ))
                 .into());
         }
         // The addresses are a fallback order: after the last one, it is used again (with a new session).
@@ -238,11 +241,26 @@ fn addresses(value: &str) -> Vec<String> {
     value.split(|c: char| c == ',' || c.is_whitespace()).filter(|part| !part.is_empty()).map(String::from).collect()
 }
 
+/// What ends the host part of an address. Unencoded in a password, yt-dlp takes the address to end there and prints the
+/// start of the password as a bad port.
+const ENDS_HOST: [char; 4] = ['/', '?', '#', '\\'];
+
+/// Only `http://[user[:password]@]host:port`, with or without a final `/`.
 fn usable(address: &str) -> bool {
-    address
-        .strip_prefix("http://")
-        .map(|rest| rest.rsplit('@').next().unwrap_or_default())
-        .is_some_and(|host| !host.is_empty() && !host.starts_with([':', '/']))
+    let Some(rest) = address.strip_prefix("http://") else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.contains(ENDS_HOST) {
+        return false;
+    }
+    let host_port = rest.rsplit_once('@').map_or(rest, |(_, host_port)| host_port);
+    host_port.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty()
+            && (!host.contains(':') || (host.starts_with('[') && host.ends_with(']')))
+            && port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0)
+    })
 }
 
 /// `text` with the parts of a proxy `address` (which may still hold `{session}`) replaced.
@@ -250,13 +268,37 @@ fn without(text: &str, address: &str) -> String {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest).trim_end_matches('/');
     let (login, host) = rest.rsplit_once('@').unwrap_or(("", rest));
     let (user, password) = login.split_once(':').unwrap_or((login, ""));
+    // A program may print the login decoded, or, when it cannot read the address, only the piece up to a mark.
+    let decoded = [percent_decoded(user), percent_decoded(password)];
     let mut secrets: Vec<&str> = [address, login, user, password, host, host.split(':').next().unwrap_or_default()]
         .into_iter()
+        .chain(decoded.iter().map(String::as_str))
+        .chain(login.split(ENDS_HOST))
+        .chain(password.split(ENDS_HOST))
         .flat_map(|part| part.split(SESSION))
         .filter(|part| part.len() >= 4)
         .collect();
     secrets.sort_by_key(|part| std::cmp::Reverse(part.len()));
     secrets.iter().fold(text.to_string(), |text, secret| text.replace(secret, "[proxy]"))
+}
+
+fn percent_decoded(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(&byte) = text.as_bytes().get(at) {
+        let code = (byte == b'%').then(|| text.get(at + 1..at + 3)).flatten();
+        match code.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(decoded) => {
+                bytes.push(decoded);
+                at += 3;
+            }
+            None => {
+                bytes.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The same for one video and try while this process runs, so that the address a video's details were asked from is the one
@@ -350,12 +392,39 @@ mod tests {
 
     #[test]
     fn a_proxy_that_cannot_be_used_stops_the_fetch_instead_of_going_without_it() {
-        for bad in ["socks5://u:p@host:1", "https://host:1", "host:1", "http://u:p@", "http://fine:1,nonsense"] {
+        for bad in [
+            "socks5://u:p@host:1",
+            "https://host:1",
+            "host:1",
+            "http://u:p@",
+            "http://fine:1,nonsense",
+            "http://u:p@host",
+            "http://u:p@host:port",
+            "http://u:p@host:1/path",
+            "http://u:p#q@host:1",
+            "http://u:p/q@host:1",
+            "http://u:p?q@host:1",
+        ] {
             let error = net(&[(PROXY, bad)]).route(VIDEO, 0).map(|_| ()).unwrap_err();
             let problem = Problem::of(&error);
             assert_eq!(problem.code, Code::ServiceDown, "{bad}");
             assert!(!format!("{problem:?}").contains("u:p@"), "{problem:?}");
         }
+    }
+
+    #[test]
+    fn a_usable_address_has_a_host_and_a_numeric_port() {
+        for good in [PAID, "http://gate.example:80", "http://gate.example:80/", "http://u:p%23%2F@[::1]:8080", "http://u:p@q@gate.example:1"] {
+            assert!(usable(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn a_password_is_masked_in_pieces_and_decoded() {
+        let printed = "Failed to parse: 'custname:Abc' near Sup3rTail; login Sup3r#tail";
+        let hidden = without(printed, "http://custname:Abc#Sup3rTail@gate.example:80");
+        assert!(!hidden.contains("Abc") && !hidden.contains("Sup3rTail"), "{hidden}");
+        assert!(!without(printed, "http://custname:Sup3r%23tail@gate.example:80").contains("Sup3r#tail"));
     }
 
     #[test]

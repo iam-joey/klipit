@@ -373,15 +373,14 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     let out = file(folder, &clip.id);
     std::fs::create_dir_all(folder.join(FOLDER))?;
     let partial = part_name(&out, "mp4");
-    let mut writer = Command::new(tool("ffmpeg")?)
+    let mut writer = crate::process::start(Command::new(tool("ffmpeg")?)
         .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-r", &picture.fps_text(), "-i", "pipe:0"])
         .args(encoder_args()?)
         .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"])
         .arg(&partial)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null()))?;
     let mut sink = writer.stdin.take().expect("stdin is piped");
 
     let mut matte = vec![0u8; width * height];
@@ -480,15 +479,14 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
             return Ok(None);
         }
         let partial = part_name(&out, "png");
-        let mut writer = Command::new(tool("ffmpeg")?)
+        let mut writer = crate::process::start(Command::new(tool("ffmpeg")?)
             // White, see-through where there is nobody: a window can lay it on a picture without reading its pixels.
             .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-i", "pipe:0"])
             .args(["-filter_complex", "[0:v]format=gray,split[a][b];[a]lutyuv=y=255[w];[w][b]alphamerge[out]", "-map", "[out]", "-frames:v", "1", "-f", "image2"])
             .arg(&partial)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null()))?;
         let fed = writer.stdin.take().expect("stdin is piped").write_all(&matte);
         if !writer.wait().is_ok_and(|status| status.success()) || fed.is_err() {
             let _ = std::fs::remove_file(&partial);

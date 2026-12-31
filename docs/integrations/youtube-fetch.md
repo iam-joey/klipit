@@ -129,7 +129,7 @@ Everything is off unless set, and only YouTube links are affected. The local app
 
 | Variable | Meaning |
 |---|---|
-| `CLIPKIT_YTDLP_PROXY` | `http://user:password@host:port`, several separated by commas, cheapest first. `{session}` in an address becomes an id that is stable for one video and new on each retry. Only `http://`: ffmpeg cannot use others, and a wrong value stops the fetch instead of going direct |
+| `CLIPKIT_YTDLP_PROXY` | `http://user:password@host:port`, several separated by commas, cheapest first. `{session}` in an address becomes an id that is stable for one video and new on each retry. Only `http://`, with a numeric port and nothing after it: ffmpeg cannot use others, and a wrong value stops the fetch instead of going direct. In a user name or password, `#` `/` `?` `\` `,` and spaces must be percent-encoded (`#` is `%23`, `/` is `%2F`, `?` is `%3F`) |
 | `CLIPKIT_YTDLP_POT_URL` | a running bgutil server, such as `http://127.0.0.1:4416` |
 | `CLIPKIT_YTDLP_PLUGIN_DIR` | folder holding the bgutil plugin's release zip (the engine turns every other plugin off) |
 | `CLIPKIT_YTDLP_CLIENTS` | player clients per try, `;` between tries. Without a token server: `default;android_vr,web_safari;default`; with one: `default;mweb;default` |
@@ -137,8 +137,8 @@ Everything is off unless set, and only YouTube links are affected. The local app
 
 With any of these set: a refusal, rate limit, stall or proxy failure is tried again by the next route; private,
 age-restricted, gone and too-long videos are not. A try is cut off after 90 s (details) or 15 min (download). Through a
-proxy the smaller sound stream is taken. The password goes to yt-dlp and ffmpeg in their environment, not on the command
-line, and is taken out of what they print.
+proxy the smaller sound stream is taken. The password goes to yt-dlp (and the ffmpeg yt-dlp starts) in their environment,
+not on the command line, and is taken out of what they print. No other program the engine starts gets it.
 
 Session formats differ by provider (usually part of the user name or password): copy the "sticky session" format from
 the provider's dashboard and put `{session}` where the id goes.
@@ -151,9 +151,13 @@ Error codes (`Problem.code`), by the names used here: bot_check = `blocked`, `pr
 - **Engine on Modal (`deploy/modal`).** At commit 8971983 of `p1-engine`, a proxy reaches only the fetch and probe
   functions, as `HTTP_PROXY`/`HTTPS_PROXY`. Instead: pass `CLIPKIT_YTDLP_*` through `runner.py` to fetch, probe **and
   render** (render downloads each clip's picture and would otherwise go direct and be blocked), and attach the proxy secret
-  to the render functions in `app.py`. Use `CLIPKIT_YTDLP_PROXY`, not `HTTPS_PROXY`, which skips the retries, the clearer
-  errors and the password handling.
+  to the render functions in `app.py`. **When the branches are merged, drop the `HTTP_PROXY`/`HTTPS_PROXY` pass-through**:
+  a proxy set that way is not masked in errors or logs, is inherited by every program, and skips the retries and clearer
+  errors. In the same merge, add `PROXY` to the secret names in `crates/step/src/env.rs` for `transcript`, `pick` and
+  `finish`.
 - **Same place:** the Dockerfile pins yt-dlp 2026.10.26; move to 2026.12.12 or later and keep it moving.
+- **Before turning on a PO-token server:** the bgutil plugin sends it the proxy address, password included. Check what the
+  server logs (not verified).
 - **Costs:** proxy bytes are not yet in a job's `usage`, so credits do not cover them. Add the size of what `fetch` and
   `render` download.
 - **API:** add a `too_long` line to the failure messages (below).

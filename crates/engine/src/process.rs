@@ -466,7 +466,7 @@ impl Ran {
             }
         } else {
             // A download program's complaint can name the proxy it went through, password and all.
-            let stderr_tail = crate::intake::route::hide_secrets(&logging::tail(stderr, STDERR_LINES));
+            let stderr_tail = logging::tail(&crate::intake::route::hide_secrets(stderr), STDERR_LINES);
             tracing::warn!(program, args, code, secs, stderr_tail, "program failed");
         }
     }
@@ -500,7 +500,8 @@ fn spawn(command: &mut Command, stdin: Stdio) -> Result<Child> {
     start(command)
 }
 
-fn start(command: &mut Command) -> Result<Child> {
+/// Starts a program without the keys it has no need of. For one that is fed or read as it runs; [`run`] does this itself.
+pub(crate) fn start(command: &mut Command) -> Result<Child> {
     crate::secrets::scrub(command);
     command
         .spawn()
