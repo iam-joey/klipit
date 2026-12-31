@@ -157,8 +157,8 @@ export async function completeUpload(context: Context): Promise<Response> {
     await uploadSeconds(env, user.id, { ...upload, duration_seconds: null });
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
-    // The engine could not read the file: it is thrown away, like one that is not a video.
-    if (error.code === "bad_file" || error.code === "not_a_video") {
+    // The engine cannot use the file (unreadable, or without sound): it is thrown away, like one that is not a video.
+    if (["bad_file", "not_a_video", "no_speech"].includes(error.code)) {
       await removeUpload(env, { ...upload, status: "complete" });
       throw failureProblem(400, error.code);
     }

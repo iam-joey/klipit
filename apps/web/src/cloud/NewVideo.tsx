@@ -19,11 +19,19 @@ import { takes, youtubeLink } from "./words";
 
 const MOST_CLIPS = [5, 10, 20, 30];
 
+/** Refusals that may pass by themselves, so the price can be asked again. */
+const PASSING = ["service_down", "offline", "server_error"];
+
 /** The price of what would be made, asked a moment after the person stops changing it. */
-function useEstimate(request: JobRequest | null): { estimate: Estimate | null; problem: Problem | null } {
+function useEstimate(request: JobRequest | null): { estimate: Estimate | null; problem: Problem | null; again: () => void } {
   const { api } = useServices();
   const key = request ? JSON.stringify(request) : null;
   const [answer, setAnswer] = useState<{ key: string; estimate: Estimate | null; problem: Problem | null } | null>(null);
+  const [tries, setTries] = useState(0);
+  const again = () => {
+    setAnswer(null);
+    setTries((n) => n + 1);
+  };
   useEffect(() => {
     if (!key) return;
     let current = true;
@@ -39,9 +47,9 @@ function useEstimate(request: JobRequest | null): { estimate: Estimate | null; p
       current = false;
       clearTimeout(wait);
     };
-  }, [api, key]);
+  }, [api, key, tries]);
   // An answer about something else is no answer.
-  return answer && answer.key === key ? answer : { estimate: null, problem: null };
+  return answer && answer.key === key ? { ...answer, again } : { estimate: null, problem: null, again };
 }
 
 export function NewVideo() {
@@ -58,10 +66,10 @@ export function NewVideo() {
 
   const url = youtubeLink(link);
   // A chosen file is what gets made, until it is removed.
-  const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key, ...(upload.seconds ? { durationSeconds: upload.seconds } : {}) } : null;
+  const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key } : null;
   const source: JobSource | null = upload ? uploaded : url ? { type: "youtube", url } : null;
   const request: JobRequest | null = source ? { source, options: { contentType: "auto", language: "auto", maxClips } } : null;
-  const { estimate, problem } = useEstimate(request);
+  const { estimate, problem, again } = useEstimate(request);
   const free = balance ? balance.balance - balance.held : null;
   const short = estimate !== null && free !== null && estimate.credits > free;
   useEffect(() => setRefused(null), [link, upload?.key, maxClips]);
@@ -96,7 +104,10 @@ export function NewVideo() {
       used();
       navigate(paths.job(jobId));
     } catch (thrown) {
-      setRefused(toProblem(thrown));
+      const refusal = toProblem(thrown);
+      // The balance shown was out of date.
+      if (refusal.code === "out_of_credits") creditsChanged();
+      setRefused(refusal);
       setStarting(false);
     }
   }
@@ -110,7 +121,7 @@ export function NewVideo() {
             <input className="field auth-field" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
           </label>
         )}
-        {link.trim() && !url && !upload ? <p className="muted small">That is not a link to a YouTube video.</p> : null}
+        {link.trim() && !url && !upload ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
         {upload ? (
           <UploadPanel />
         ) : (
@@ -146,10 +157,7 @@ export function NewVideo() {
           <div className="price" role="status">
             {estimate ? (
               <>
-                <strong>
-                  {estimate.approximate ? "about " : ""}
-                  {creditsText(estimate.credits)}
-                </strong>
+                <strong>{creditsText(estimate.credits)}</strong>
                 <span className="muted">
                   ready in {takes(estimate.etaSeconds)}
                   {free !== null ? ` · you have ${creditsText(free)}` : ""}
@@ -163,9 +171,17 @@ export function NewVideo() {
           </div>
         ) : null}
         <FormError problem={refused ?? problem} />
-        {short ? (
+        {problem && PASSING.includes(problem.code) ? (
+          <div>
+            <Button onClick={again}>Try again</Button>
+          </div>
+        ) : null}
+        {short && !refused ? (
           <div className="notice" role="alert">
-            You do not have enough credits for this video.
+            <div className="notice-title">Not enough credits</div>
+            <div>
+              You need {creditsText(estimate!.credits)} for this video and have {creditsText(free!)}. Try a shorter video.
+            </div>
           </div>
         ) : null}
         <div>

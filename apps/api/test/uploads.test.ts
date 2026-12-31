@@ -1,8 +1,9 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
+import { uploadSeconds } from "../src/probe";
 import { cleanName, looksLikeVideo } from "../src/uploads";
-import { account, call, fakeOutside, outside, read, type Account } from "./helpers";
+import { account, call, fakeOutside, grant, outside, read, type Account } from "./helpers";
 
 beforeAll(fakeOutside);
 beforeEach(() => outside.reset());
@@ -162,5 +163,58 @@ describe("the length of an upload", () => {
     expect(await read(response)).toMatchObject({ code: "bad_file", message: "That file could not be read." });
     expect(await env.FILES.head(key)).toBeNull();
     expect((await call("GET", `/api/uploads/${uploadId}`, undefined, { cookie: who.cookie })).status).toBe(404);
+  });
+
+  it("is never asked about an upload that is not the person's own", async () => {
+    const [who, other] = [await account(), await account()];
+    // Never measured, so that a question about it would have to go to the engine.
+    outside.probeStatus = 503;
+    const { key, uploadId } = await finished(other);
+    outside.probed.length = 0;
+    outside.probeStatus = 200;
+    const keys = [key, `u/${who.id}/uploads/../../${other.id}/uploads/${uploadId}/talk.mp4`, "cache/yt/dQw4w9WgXcQ/audio", `u/${other.id}/j/x/audio`];
+    for (const stolen of keys) {
+      for (const path of ["", "/estimate"] as const) expect((await ask(who, path, stolen)).status).toBe(404);
+    }
+    expect((await call("POST", `/api/uploads/${uploadId}/complete`, { parts: [] }, { cookie: who.cookie })).status).toBe(404);
+    await expect(uploadSeconds(env, who.id, { id: uploadId, key, duration_seconds: null })).rejects.toMatchObject({ status: 404 });
+    expect(outside.probed).toEqual([]);
+  });
+
+  it("over four hours is refused here, as the engine only says the length", async () => {
+    const who = await account();
+    await grant(who.id, 1000);
+    outside.probeAnswer = { durationSeconds: 4 * 3600 + 1 };
+    const { key, response } = await finished(who);
+    expect(response.status).toBe(200);
+    for (const path of ["", "/estimate"] as const) {
+      const refused = await ask(who, path, key);
+      expect(refused.status).toBe(400);
+      expect(await read(refused)).toMatchObject({ code: "bad_input", message: "That video is more than 4 hours long, which is more than Clipkit takes." });
+    }
+    expect(await held(who)).toBe(0);
+    expect(outside.started).toEqual([]);
+  });
+
+  it("says to try again when the engine answers 503", async () => {
+    const who = await account();
+    outside.probeStatus = 503;
+    outside.probeAnswer = { code: "service_down" };
+    const { key } = await finished(who);
+    const response = await ask(who, "", key);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(await read(response)).toMatchObject({ code: "service_down", message: "Clipkit could not check that video just now.", fix: "Try again in a minute." });
+    expect(await held(who)).toBe(0);
+  });
+
+  it("throws away a file with no sound", async () => {
+    const who = await account();
+    outside.probeStatus = 422;
+    outside.probeAnswer = { code: "no_speech" };
+    const { key, response } = await finished(who);
+    expect(response.status).toBe(400);
+    expect(await read(response)).toMatchObject({ code: "no_speech" });
+    expect(await env.FILES.head(key)).toBeNull();
   });
 });

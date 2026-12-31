@@ -79,7 +79,7 @@ describe("the mock API", () => {
     await api.signin("new@example.com", "a long enough one");
     expect((await api.me())?.email).toBe("new@example.com");
     const request = { source: { type: "youtube" as const, url: "https://youtu.be/abc" }, options: { contentType: "auto" as const, language: "auto" as const, maxClips: 10 } };
-    expect(await api.estimate(request)).toEqual({ credits: 12, etaSeconds: 180, approximate: true });
+    expect(await api.estimate(request)).toEqual({ credits: 12, etaSeconds: 180 });
     const { jobId } = await api.createJob(request);
     expect(await api.job(jobId)).toMatchObject({ status: "queued", queuePosition: 2 });
     expect(await api.credits()).toEqual({ balance: 100, held: 12 });

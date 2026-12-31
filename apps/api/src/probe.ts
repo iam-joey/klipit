@@ -3,7 +3,7 @@
 // with the same video. The answer for an upload is kept with it.
 import { now, secretIsGood, type Env } from "./env";
 import { failureProblem, paused } from "./failures";
-import { jsonObject, readBody, text } from "./http";
+import { jsonObject, notFound, Problem, readBody, text } from "./http";
 import { limit } from "./ratelimit";
 
 export const PROBE_CACHE_SECONDS = 60 * 60;
@@ -31,8 +31,11 @@ const title = (value: unknown): string =>
 
 type ProbeSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
 
+/** No answer, or one that makes no sense (the engine's own 503 included): nothing was held, and asking again may work. */
+const unreachable = () =>
+  new Problem(503, "service_down", "Clipkit could not check that video just now.", "Try again in a minute.", {}, { "retry-after": "60" });
+
 async function ask(env: Env, source: ProbeSource): Promise<Probed> {
-  const unreachable = () => failureProblem(503, "service_down");
   if (!env.MODAL_PROBE_URL || !secretIsGood(env.MODAL_START_TOKEN)) {
     console.error("MODAL_PROBE_URL or a MODAL_START_TOKEN of at least 32 characters is missing");
     throw unreachable();
@@ -92,8 +95,12 @@ export interface Measured {
   duration_seconds: number | null;
 }
 
-/** The upload's length in seconds: the one kept with it, else asked now and kept. */
+/**
+ * The upload's length in seconds: the one kept with it, else asked now and kept. The engine is not told who asks, so a
+ * key that is not the person's own never reaches it: callers find the upload by its owner, and this looks once more.
+ */
 export async function uploadSeconds(env: Env, userId: string, upload: Measured): Promise<number> {
+  if (!upload.key.startsWith(`u/${userId}/uploads/`)) throw notFound();
   if (upload.duration_seconds !== null) return upload.duration_seconds;
   const { durationSeconds } = await askFor(env, userId, { type: "upload", key: upload.key });
   await env.DB.prepare("UPDATE uploads SET duration_seconds = ?2 WHERE id = ?1").bind(upload.id, durationSeconds).run();
