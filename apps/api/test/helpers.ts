@@ -52,6 +52,18 @@ export const outside = {
   },
 };
 
+/** A stand-in for Dodo Payments: what was asked of it, and the payments it knows. */
+export const dodo = {
+  checkouts: [] as { authorization: string | null; body: any }[],
+  payments: new Map<string, Record<string, any>>(),
+  status: 200,
+  reset() {
+    this.checkouts.length = 0;
+    this.payments.clear();
+    this.status = 200;
+  },
+};
+
 export function fakeOutside(): void {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
@@ -78,6 +90,16 @@ export function fakeOutside(): void {
     if (url.host === "modal.test") {
       outside.started.push({ authorization: request.headers.get("authorization"), body: await request.json() });
       return new Response("{}", { status: outside.modalStatus });
+    }
+    if (url.host === "dodo.test") {
+      if (dodo.status !== 200) return new Response("{}", { status: dodo.status });
+      if (request.method === "POST" && url.pathname === "/checkouts") {
+        dodo.checkouts.push({ authorization: request.headers.get("authorization"), body: await request.json() });
+        const id = `cks_${crypto.randomUUID()}`;
+        return Response.json({ session_id: id, checkout_url: `https://checkout.dodo.test/${id}` });
+      }
+      const payment = dodo.payments.get(url.pathname.replace("/payments/", ""));
+      return payment ? Response.json(payment) : new Response("{}", { status: 404 });
     }
     throw new Error(`a test tried to reach ${url.host}`);
   });

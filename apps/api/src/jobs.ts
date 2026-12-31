@@ -6,6 +6,7 @@ import { limits, now, secretIsGood, type Env } from "./env";
 import { failureWords, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
+import { collectOwed, owedCredits } from "./payments";
 import { MAX_SECONDS, price } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
@@ -164,6 +165,11 @@ export async function createJob(context: Context): Promise<Response> {
     throw new Problem(429, "busy", "Several of your videos today were cancelled or could not be made into clips.", "Try again tomorrow.");
   }
   if (await userAtCap(env, user.id)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
+  await collectOwed(env, user.id);
+  const owed = await owedCredits(env, user.id);
+  if (owed > 0) {
+    throw new Problem(402, "payment_reversed", "A payment of yours was refunded or disputed after its credits were used.", `${owed} credits are still owed. Write to us if this is a mistake.`, { owed });
+  }
 
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = price(env, asked.minutes);

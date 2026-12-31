@@ -50,6 +50,14 @@ export interface Env {
   ENGINE_CHECK_MINUTES?: string;
   /** The hour (UTC) after which the daily summary is sent. */
   SUMMARY_HOUR_UTC?: string;
+  /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
+  PAYMENTS_ENABLED?: string;
+  /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */
+  DODO_API_URL?: string;
+  /** The Dodo product of each pack in payments.ts. */
+  DODO_PRODUCT_SMALL?: string;
+  DODO_PRODUCT_MEDIUM?: string;
+  DODO_PRODUCT_LARGE?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -67,6 +75,9 @@ export interface Env {
   SIGNUP_HASH_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
+  DODO_API_KEY?: string;
+  /** `whsec_...`, of the webhook endpoint in Dodo's dashboard. */
+  DODO_WEBHOOK_SECRET?: string;
   /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
   ADMIN_SECRET?: string;
   /** Comma-separated addresses that may use it; empty: any address with the secret. */

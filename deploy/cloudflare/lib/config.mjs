@@ -55,6 +55,8 @@ export const API_SECRETS = [
   'TURNSTILE_SECRET_KEY',
   'RESEND_API_KEY',
   'ADMIN_SECRET',
+  'DODO_API_KEY',
+  'DODO_WEBHOOK_SECRET',
 ];
 /** Set only while a key is being changed: the value before the new one (docs/security/incident-plan.md). */
 export const PREVIOUS = ['MODAL_START_TOKEN_PREVIOUS', 'ENGINE_EVENTS_SECRET_PREVIOUS'];
@@ -68,7 +70,10 @@ const DEFAULTS = {
   MAIL_DAILY_CAP: '500',
   SIGNUP_CREDITS_DAILY_CAP: '5000',
   MAX_RUNNING_GLOBAL: '200',
+  PAYMENTS_ENABLED: 'false',
 };
+const DODO_LIVE = 'https://live.dodopayments.com';
+const DODO_SETTINGS = ['DODO_API_URL', 'DODO_API_KEY', 'DODO_WEBHOOK_SECRET', 'DODO_PRODUCT_SMALL', 'DODO_PRODUCT_MEDIUM', 'DODO_PRODUCT_LARGE'];
 
 export function parseEnv(text) {
   const values = {};
@@ -122,6 +127,12 @@ export function check(values, environment, have = []) {
   for (const key of ['MODAL_START_URL', 'MODAL_PROBE_URL']) bad(key, (v) => v.startsWith('https://'), 'must be https');
   bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
   for (const key of [...GENERATED, ...PREVIOUS]) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
+  bad('PAYMENTS_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
+  if (values.PAYMENTS_ENABLED === 'true') missing.push(...DODO_SETTINGS.filter((key) => !values[key] && !have.includes(key)));
+  bad('DODO_API_URL', (v) => [DODO_LIVE, 'https://test.dodopayments.com'].includes(v), `is ${DODO_LIVE} or https://test.dodopayments.com`);
+  // Test cards cost nothing: production selling in test mode would give credits away.
+  if (environment === 'production' && values.PAYMENTS_ENABLED === 'true') bad('DODO_API_URL', (v) => v === DODO_LIVE, `is ${DODO_LIVE} in production`);
+  bad('DODO_WEBHOOK_SECRET', (v) => v.startsWith('whsec_') && v.length >= 32, "is the webhook's signing secret, starting with whsec_");
   const numbers = [
     'SIGNUP_CREDITS',
     'CREDIT_MARGIN',
@@ -170,7 +181,8 @@ export function renderAll(environment, values, extra = {}) {
   const folder = join(HERE, '.generated', environment);
   mkdirSync(folder, { recursive: true });
   const vars = { ...names(environment, values), ...extra };
-  for (const [key, value] of Object.entries(values)) if (value || ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS', 'DAILY_CREDIT_CAP'].includes(key)) vars[key] ??= value;
+  const mayBeEmpty = ['ALERT_EMAIL', 'ADMIN_ALLOWED_IPS', 'DAILY_CREDIT_CAP', ...DODO_SETTINGS];
+  for (const [key, value] of Object.entries(values)) if (value || mayBeEmpty.includes(key)) vars[key] ??= value;
   const files = {
     'wrangler.api.toml': 'wrangler.api.toml',
     'backup/wrangler.template.toml': 'wrangler.backup.toml',

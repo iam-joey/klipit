@@ -68,7 +68,8 @@ export function Terms() {
         <li>Credits left in an account you delete are lost.</li>
       </ul>
       <p>
-        You cannot buy credits yet. <Confirm>payment terms, taxes, any expiry of credits and the consumer right of withdrawal before credits are sold</Confirm>
+        You cannot buy credits yet. When you can, they are sold by Dodo Payments as the merchant of record, under its own terms at checkout. If a payment is refunded or disputed, the
+        credits it bought are taken back; any already used are owed, and no new video can be made until they are covered. <Confirm>payment terms, taxes, any expiry of credits and the consumer right of withdrawal before credits are sold</Confirm>
       </p>
 
       <h2>Changes to the service and these terms</h2>

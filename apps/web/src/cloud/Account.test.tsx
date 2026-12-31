@@ -1,9 +1,12 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { goTo } from "./goTo";
 import { DUMMY_TOKEN } from "./Turnstile";
 import { createMockCloud, MOCK_INVITE, MOCK_USER } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
+
+vi.mock("./goTo", () => ({ goTo: vi.fn() }));
 
 const heading = (name: string) => screen.findByRole("heading", { name });
 
@@ -95,6 +98,26 @@ describe("accounts on the Cloud website", () => {
     await waitFor(() => expect(screen.getAllByText("100 credits").length).toBeGreaterThan(0));
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await heading("Sign in");
+  });
+
+  it("sells credit packs only when the API offers them, and leaves for the payment page", async () => {
+    const off = await renderCloud("/account", { signedIn: true });
+    await heading("Account");
+    await waitFor(() => expect(screen.getAllByText("100 credits").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("heading", { name: "Buy credits" })).toBeNull();
+    off.unmount();
+
+    await renderCloud("/account", { signedIn: true, selling: true });
+    await heading("Buy credits");
+    await userEvent.click(screen.getByRole("button", { name: "1,000 credits for $10.00" }));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("/account?checkout=returned"));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says what is owed, and on the way back that the credits are coming", async () => {
+    await renderCloud("/account?checkout=returned", { signedIn: true, owed: 460 });
+    await screen.findByText(/460 credits owed/);
+    expect(screen.getByRole("status").textContent).toContain("If your payment went through");
   });
 
   it("resets a forgotten password", async () => {

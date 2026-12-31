@@ -22,10 +22,10 @@ const ERASED: Record<string, string> = {
   test_outbox: "email",
 };
 /**
- * Tables that stay: ids, amounts and hashes (credit_ledger, job_events, audit), the folder still to be swept (purges),
+ * Tables that stay: ids, amounts and hashes (credit_ledger, the payment tables, job_events, audit), the folder still to be swept (purges),
  * hashed limits gone within a day (rate_events), and tables about nobody.
  */
-const KEPT = ["credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks"];
+const KEPT = ["checkouts", "payments", "payment_disputes", "payment_events", "credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks"];
 
 async function tables(): Promise<string[]> {
   const { results } = await env.DB.prepare(

@@ -4,6 +4,7 @@ import { hmacHex } from "./crypto";
 import { isDisposable, mailbox } from "./disposable";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { json, Problem, type Context } from "./http";
+import { offers, owedCredits } from "./payments";
 import { requireUser } from "./session";
 
 /** Held for jobs that have not ended. `?1` is the user. */
@@ -29,7 +30,8 @@ export async function getCredits(context: Context): Promise<Response> {
   )
     .bind(user.id)
     .all();
-  return json({ balance: free + held, held, daily_cap: limits(env).dailyCap, history });
+  // `packs` is empty while nothing is sold.
+  return json({ balance: free + held, held, daily_cap: limits(env).dailyCap, history, packs: offers(env), owed: await owedCredits(env, user.id) });
 }
 
 export const outOfCredits = (balance: number, needed: number) =>

@@ -5,6 +5,7 @@ import { creditsText } from "../lib/credits";
 import { Button, Card, PageHeader, Setting } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { resetAnalytics } from "./analytics";
+import { BuyCredits } from "./BuyCredits";
 import { useCreditBalance } from "./credits";
 import { Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -47,6 +48,7 @@ export function Account() {
         <h3>Credits</h3>
         <p className="account-credits">{credits ? creditsText(credits.balance - credits.held) : "…"}</p>
         {credits && credits.held > 0 ? <p className="muted small">{creditsText(credits.held)} set aside for videos being made.</p> : null}
+        {credits ? <BuyCredits credits={credits} /> : null}
       </Card>
       <Card>
         <Setting title="Password" help="We email you a link to choose a new one.">
