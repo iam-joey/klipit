@@ -13,8 +13,10 @@ use crate::media as ffmpeg;
 use crate::store::Store;
 use crate::work::{Video, Work};
 
-/// The longest video taken, in seconds.
-const MOST_SECONDS: f64 = 8.0 * 3600.0;
+/// The longest video taken, in seconds, and the most of anything a real one has.
+const MOST_SECONDS: f64 = 4.0 * 3600.0;
+const MOST_SIDE: u32 = 8192;
+const MOST_STREAMS: u32 = 16;
 
 /// Where the videos many users ask for are kept, one folder for each YouTube video.
 pub fn cache_key(youtube_id: &str, name: &str) -> String {
@@ -28,7 +30,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     };
     within(job, video.info.duration)?;
     if video.info.duration > MOST_SECONDS {
-        return Err(Problem::new(Code::NotAVideo, "That video is more than 8 hours long, which is more than Clipkit takes.").into());
+        return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
     }
     store.put_json(&job.key("video.json"), &video, &work.scratch)?;
     // A transcript of this video made for someone else (with the language left to be found) is this one's too.
@@ -89,8 +91,12 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
     let (title, extension) = stem_of(key);
     let file = work.scratch.join(format!("upload.{extension}"));
     work.time("download", || store.get(key, &file))?;
-    let format = ffmpeg::container(&file)?;
+    // The container is looked at before anything else is made of the file.
+    let (format, streams) = ffmpeg::container(&file)?;
     let probe = media::probe(&file)?;
+    if streams > MOST_STREAMS || probe.width > MOST_SIDE || probe.height > MOST_SIDE {
+        return Err(Problem::new(Code::BadFile, "This file is not a video Clipkit can read.").fix("Upload an MP4 or MOV file.").into());
+    }
     if !probe.has_audio {
         return Err(Problem::no_speech("This video has no sound.").into());
     }

@@ -2,10 +2,11 @@
 
 use anyhow::Result;
 use clipkit_engine::speech::{self, sources};
-use clipkit_engine::{costs, intake};
+use clipkit_engine::intake;
 use serde_json::{json, Value};
 
 use super::fetch::cache_key;
+use crate::carry;
 use crate::job::Job;
 use crate::store::Store;
 use crate::work::Work;
@@ -20,9 +21,11 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     }
     let audio = work.audio(job, store, &video, &folder)?;
     work.time("prepare_audio", || intake::media::speech_copy(&audio, &folder.join(intake::SPEECH_FILE)))?;
-    let (_, transcript) = work.time("speech", || {
-        let model = speech::open(sources::default_source()?)?;
-        speech::transcribe(&folder, model.as_ref(), job.language(), &mut |_| {})
+    let (_, transcript) = carry::around(job, store, work, &folder, || {
+        work.time("speech", || {
+            let model = speech::open(sources::default_source()?)?;
+            speech::transcribe(&folder, model.as_ref(), job.language(), &mut |_| {})
+        })
     })?;
     let file = folder.join(speech::TRANSCRIPT_FILE);
     let voices = folder.join(speech::speakers::SPEAKERS_FILE);
@@ -40,12 +43,5 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         }
         Ok(())
     })?;
-    let cost = costs::of_video(&folder);
-    if let Some(used) = cost.speech {
-        work.cost("speech", used.service, used.minutes, used.usd);
-    }
-    if let Some(used) = cost.ai {
-        work.cost("ai", used.models.join(", "), (used.input_tokens + used.output_tokens) as f64, used.usd.unwrap_or(0.0));
-    }
     Ok(json!({ "words": transcript.words.len(), "language": transcript.language, "reused": false }))
 }

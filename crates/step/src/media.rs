@@ -16,25 +16,31 @@ fn unreadable(detail: &str) -> anyhow::Error {
     Problem::new(Code::BadFile, "This file is not a video Clipkit can read.").fix("Upload an MP4 or MOV file.").detail(detail).into()
 }
 
-/// The container formats an upload may be. Anything else (a playlist, above all) is refused.
-const CONTAINERS: [(&str, &str); 4] = [("mov", "mov"), ("matroska", "matroska"), ("avi", "avi"), ("mpegts", "mpegts")];
+/// The container formats an upload may be: MP4 and MOV, Matroska and WebM. Anything else (a playlist, above all) is
+/// refused.
+const CONTAINERS: [(&str, &str); 2] = [("mov", "mov"), ("matroska", "matroska")];
 
 /// The ffmpeg demuxer for the file's container, from what ffprobe says it is.
 fn demuxer(format_name: &str) -> Option<&'static str> {
     CONTAINERS.iter().find(|(name, _)| format_name.split(',').any(|found| found == *name)).map(|(_, demuxer)| *demuxer)
 }
 
-pub fn container(file: &Path) -> Result<&'static str> {
+/// The demuxer of `file` and how many streams it has. ffprobe may open it only as one of the containers taken.
+pub fn container(file: &Path) -> Result<(&'static str, u32)> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-show_entries", "format=format_name", "-of", "default=nw=1:nk=1"]).arg(file);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-show_entries", "format=format_name,nb_streams", "-of", "default=nw=1"]).arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
-    demuxer(out.stdout.trim()).filter(|_| out.success).ok_or_else(|| unreadable(out.last_error_line()))
+    let field = |name: &str| out.stdout.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+    let format = field("format_name=").and_then(demuxer).filter(|_| out.success);
+    let streams = field("nb_streams=").and_then(|count| count.parse().ok());
+    format.zip(streams).ok_or_else(|| unreadable(out.last_error_line()))
 }
 
-/// The whole sound of `file` as AAC in an MP4 file.
+/// The whole sound of `file`, encoded again as small mono AAC: all that speech needs, and what the steps that hold the
+/// speech and AI keys read is then written by our own encoder, not by whoever made the file.
 pub fn extract_audio(file: &Path, dest: &Path) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-i"]).arg(file).args(["-vn", "-map", "0:a:0", "-c:a", "aac", "-b:a", "160k"]).arg(dest);
+    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-i"]).arg(file).args(["-vn", "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "64k", "-f", "mp4"]).arg(dest);
     let out = run(&mut command, None, LIMIT)?;
     if !out.success {
         return Err(unreadable(out.last_error_line()));
@@ -56,7 +62,8 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
     let (wide, high) = part_size(width, height);
-    let protocols = if source.starts_with("https://") || source.starts_with("http://") { "http,https,tcp,tls,crypto,data" } else { "file,crypto,data" };
+    // Plain http is only for a store on this computer; an R2 address is https.
+    let protocols = if source.starts_with("https://") { "https,tls,tcp,crypto,data" } else if source.starts_with("http://") { "http,tcp,crypto,data" } else { "file,crypto,data" };
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols, "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
@@ -89,6 +96,7 @@ mod tests {
         assert_eq!(demuxer("mov,mp4,m4a,3gp,3g2,mj2"), Some("mov"));
         assert_eq!(demuxer("matroska,webm"), Some("matroska"));
         assert_eq!(demuxer("hls"), None);
+        assert_eq!(demuxer("mpegts"), None);
         assert_eq!(demuxer("concat"), None);
     }
 }

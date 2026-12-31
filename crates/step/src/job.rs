@@ -1,11 +1,16 @@
 //! What a step is told: the job (as the API describes it to `start_job`) and, for `render` and `finish`, which clip or
 //! clips. Every id and key is checked here, so that a job can only reach its own user's files.
 
+use std::collections::BTreeMap;
+
 use clipkit_engine::problem::{Code, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::store::Access;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub job: Job,
     /// `render`: which clip, counted from 1 in the order of the picks (best first).
@@ -17,10 +22,16 @@ pub struct Input {
     /// `finish`: the clips whose `render` failed.
     #[serde(default)]
     pub failed: Vec<usize>,
+    /// The files this step may use (`grant.rs`); without it, the bucket of the environment.
+    #[serde(default)]
+    pub grant: Option<BTreeMap<String, Access>>,
+    /// `grant`: the step the addresses are for.
+    #[serde(default, rename = "for")]
+    pub grant_for: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Job {
     pub job_id: String,
     pub user_id: String,
@@ -41,7 +52,7 @@ pub enum Source {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Options {
     /// "auto", "podcast" or "gaming".
     pub content_type: Option<String>,
@@ -51,7 +62,7 @@ pub struct Options {
 }
 
 /// The most clips a job may ask for.
-const MOST_CLIPS: usize = 60;
+pub const MOST_CLIPS: usize = 60;
 
 fn bad(what: &str) -> anyhow::Error {
     Problem::new(Code::BadInput, what).into()

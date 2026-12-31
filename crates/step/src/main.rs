@@ -2,23 +2,27 @@
 //! stdout, and files are read and written only in the object store (R2), under the keys of `docs/phase1-plan.md`. The engine's
 //! log goes to stderr. See `deploy/modal/README.md` for how the steps are put together.
 
+mod carry;
+mod env;
+mod grant;
 mod job;
 mod media;
 mod steps;
 mod store;
 mod work;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use clipkit_engine::intake::OverLimit;
+use clipkit_engine::logging::redact;
 use clipkit_engine::problem::{Code, Problem};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum Step {
+pub enum Step {
     /// The sound of the video and what is known of it.
     Fetch,
     /// Every word that is said, with its time.
@@ -29,6 +33,8 @@ enum Step {
     Render,
     /// The job's result.
     Finish,
+    /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
+    Grant,
 }
 
 #[derive(Parser)]
@@ -50,7 +56,13 @@ fn run(args: &Args) -> Result<Value> {
     };
     let input: job::Input = serde_json::from_str(&text).map_err(|error| Problem::new(Code::BadInput, format!("The step's input is not usable: {error}")))?;
     input.job.check()?;
-    let store = store::Store::from_env()?;
+    if matches!(args.step, Step::Grant) {
+        let step = input.grant_for.as_deref().and_then(|name| Step::from_str(name, false).ok()).ok_or_else(|| Problem::new(Code::BadInput, "Which step the grant is for was not said."))?;
+        return grant::run(step, &input, &store::Store::from_env()?);
+    }
+    let store = store::Store::open(input.grant.as_ref())?;
+    // Before the engine or any program of it starts: nothing it runs sees a key this step has no use for.
+    env::scrub(args.step);
     // Every run has a folder of its own, which is also the engine's home, and is removed when the run ends.
     let work = work::Work::new()?;
     let result = match args.step {
@@ -59,6 +71,7 @@ fn run(args: &Args) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
+        Step::Grant => unreachable!("answered above"),
     };
     result.map(|output| work.report(output))
 }
@@ -69,14 +82,35 @@ fn describe(error: &anyhow::Error) -> Value {
         return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Use a shorter video, or add credits." });
     }
     let problem = Problem::of(error);
-    json!({ "code": problem.code, "message": problem.message, "fix": problem.fix })
+    json!({ "code": problem.code, "message": redact(&problem.message), "fix": problem.fix })
+}
+
+/// The log on stderr, with the engine's own rules: keys and the signed part of addresses never reach it.
+#[derive(Default)]
+struct Redacted(Vec<u8>);
+
+impl Write for Redacted {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Redacted {
+    fn drop(&mut self) {
+        let _ = std::io::stderr().write_all(redact(&String::from_utf8_lossy(&self.0)).as_bytes());
+    }
 }
 
 fn main() {
     let args = Args::parse();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("CLIPKIT_LOG").unwrap_or_else(|_| "warn,clipkit_engine=info,clipkit_step=info".into()))
-        .with_writer(std::io::stderr)
+        .with_writer(Redacted::default)
         .with_ansi(false)
         .init();
     match run(&args) {
