@@ -23,7 +23,7 @@ pub(crate) mod encode;
 mod mature;
 pub(crate) mod plan;
 mod reveal;
-pub(crate) mod settings;
+pub mod settings;
 pub mod size;
 pub mod source;
 pub mod stage;

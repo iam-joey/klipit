@@ -1,0 +1,246 @@
+//! The ffmpeg work the steps do themselves, for an uploaded file: what container it is, its whole sound, and one clip's
+//! part of it read straight from the store.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::Result;
+use clipkit_engine::intake::media::{tool, OPEN_ONLY};
+use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::process::run;
+use serde_json::Value;
+
+use crate::checked::SPARE;
+
+const LIMIT: Duration = Duration::from_secs(1800);
+
+fn unreadable(detail: &str) -> anyhow::Error {
+    Problem::new(Code::BadFile, "This file is not a video Clipkit can read.").fix("Upload an MP4 or MOV file.").detail(detail).into()
+}
+
+/// The container formats an upload may be: MP4 and MOV, Matroska and WebM. Anything else (a playlist, above all) is
+/// refused.
+const CONTAINERS: [(&str, &str); 2] = [("mov", "mov"), ("matroska", "matroska")];
+
+/// The ffmpeg demuxer for the file's container, from what ffprobe says it is.
+fn demuxer(format_name: &str) -> Option<&'static str> {
+    CONTAINERS.iter().find(|(name, _)| format_name.split(',').any(|found| found == *name)).map(|(_, demuxer)| *demuxer)
+}
+
+/// The demuxer of `file` and how many streams it has. ffprobe may open it only as one of the containers taken.
+pub fn container(file: &Path) -> Result<(&'static str, u32)> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-show_entries", "format=format_name,nb_streams", "-of", "default=nw=1"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    let field = |name: &str| out.stdout.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+    let format = field("format_name=").and_then(demuxer).filter(|_| out.success);
+    let streams = field("nb_streams=").and_then(|count| count.parse().ok());
+    format.zip(streams).ok_or_else(|| unreadable(out.last_error_line()))
+}
+
+/// The sound of a file as speech needs it, decoded and counted sample by sample: what a container says of its own length
+/// is its maker's claim. No more than `most` seconds (and a little) come out, whatever is in the file.
+fn decode(input: &Path, demuxer: &str, most: f64, output: &[&str], dest: &Path) -> Result<bool> {
+    let cap = most + 2.0 * SPARE;
+    let filter = format!("aresample=16000:async=1:first_pts=0,atrim=end_sample={}", (cap * 16000.0).ceil() as u64);
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-f", demuxer, "-y", "-v", "error", "-i"]).arg(input);
+    command.args(["-vn", "-sn", "-dn", "-map", "0:a:0", "-af", &filter, "-ac", "1", "-ar", "16000", "-t", &format!("{cap:.3}")]).args(output).arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    Ok(out.success)
+}
+
+/// How long a file we wrote ourselves is.
+fn measure(file: &Path) -> Result<f64> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    out.stdout.trim().parse().ok().filter(|seconds: &f64| *seconds > 0.0).ok_or_else(|| unreadable("no sound came out"))
+}
+
+/// The sound of `file`, at most `most` seconds of it (and a little), encoded again as small mono AAC: all that speech needs,
+/// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
+/// file. Returns how long it really is.
+pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
+    if !decode(file, demuxer, most, &["-c:a", "aac", "-b:a", "64k", "-f", "mp4"], dest)? {
+        return Err(unreadable("the sound could not be decoded"));
+    }
+    measure(dest)
+}
+
+/// The job's sound as the engine reads it (`speech.wav`), cut at `most` seconds (and a little) whatever the job's `audio`
+/// holds. It is read as the MP4 that `fetch` writes and as nothing else.
+pub fn speech_audio(audio: &Path, most: f64, dest: &Path) -> Result<()> {
+    if !decode(audio, "mov", most, &["-c:a", "pcm_s16le"], dest)? {
+        return Err(Problem::new(Code::BadFile, "The sound of this video could not be read.").into());
+    }
+    Ok(())
+}
+
+/// What ffmpeg may open to read `source`. Plain http is only for a store on this computer; an R2 address is https.
+fn protocols(source: &str) -> &'static str {
+    if source.starts_with("https://") {
+        "https,tls,tcp,crypto,data"
+    } else if source.starts_with("http://") {
+        "http,tcp,crypto,data"
+    } else {
+        "file,crypto,data"
+    }
+}
+
+/// What ffprobe says of an upload without bringing it here.
+#[derive(Debug, Default, PartialEq)]
+pub struct Look {
+    pub duration: f64,
+    pub streams: u32,
+    pub width: u32,
+    pub height: u32,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+fn parse_look(json: &str) -> Option<Look> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let format = &value["format"];
+    format["format_name"].as_str().and_then(demuxer)?;
+    let streams = value["streams"].as_array()?;
+    let of = |kind: &'static str| streams.iter().filter(move |stream| stream["codec_type"] == kind);
+    // A cover picture is not a video.
+    let picture = of("video").find(|stream| stream["disposition"]["attached_pic"] != 1);
+    let side = |name: &str| picture.and_then(|stream| stream[name].as_u64()).unwrap_or(0) as u32;
+    Some(Look {
+        duration: format["duration"].as_str()?.parse().ok().filter(|seconds| *seconds > 0.0)?,
+        streams: format["nb_streams"].as_u64().map_or(streams.len() as u32, |count| count as u32),
+        width: side("width"),
+        height: side("height"),
+        has_video: picture.is_some(),
+        has_audio: of("audio").next().is_some(),
+    })
+}
+
+/// Whether ffmpeg's words say it could not get the file, rather than that the file is not one. They name `source`, whose
+/// file name is the uploader's: it is taken out first, so that only what ffmpeg itself says is read.
+fn out_of_reach(said: &str, source: &str) -> bool {
+    let said = said.replace(source, "").to_ascii_lowercase();
+    // And any other address it names.
+    let said = said.split(' ').filter(|word| !word.contains("://")).collect::<Vec<_>>().join(" ");
+    ["http error", "server returned", "connection", "timed out", "input/output error", "network", "tls", "resolve"].iter().any(|sign| said.contains(sign))
+}
+
+/// The length of the sound by the packets that are really there, when they can all be read in `within`: the file is read
+/// through, and nothing is decoded. `None` when that could not be done.
+pub fn scan(source: &str, within: Duration) -> Option<f64> {
+    let mut command = Command::new(tool("ffprobe").ok()?);
+    command.args(["-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-v", "error"]);
+    command.args(["-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"]).arg(source);
+    let out = run(&mut command, None, within).ok().filter(|out| out.success)?;
+    scanned(&out.stdout)
+}
+
+/// From ffprobe's `pts,duration` lines: from the first moment to the last, or all the packets added up, whichever is more.
+fn scanned(lines: &str) -> Option<f64> {
+    let (mut first, mut last, mut total) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+    for line in lines.lines() {
+        let mut fields = line.split(',').map(|field| field.trim().parse::<f64>().ok().filter(|value| value.is_finite()));
+        let (at, length) = (fields.next().flatten(), fields.next().flatten().unwrap_or(0.0).max(0.0));
+        total += length;
+        if let Some(at) = at {
+            first = first.min(at);
+            last = last.max(at + length);
+        }
+    }
+    let seconds = total.max(last - first);
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+/// Looks at the upload at `source` (a signed address or a file): ffprobe reads only the pieces that say what is in it.
+pub fn look(source: &str) -> Result<Look> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(["-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-of", "json"]);
+    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic"]).arg(source);
+    let out = run(&mut command, None, Duration::from_secs(15))?;
+    // A file that could not be got is not a bad file: the API throws a bad file away.
+    if !out.success && out_of_reach(&out.stderr, source) {
+        return Err(Problem::new(Code::ServiceDown, "The file could not be read from the store just now.").into());
+    }
+    // Its own words may name the signed address: they are not passed on.
+    out.success.then(|| parse_look(&out.stdout)).flatten().ok_or_else(|| unreadable("ffprobe could not read it"))
+}
+
+/// The picture size a part is made in: the source's, brought down so that its shorter side is at most 1080, in even numbers.
+pub fn part_size(width: u32, height: u32) -> (u32, u32) {
+    let scale = (1080.0 / f64::from(width.min(height).max(1))).min(1.0);
+    let even = |value: u32| ((f64::from(value) * scale / 2.0).round() as u32).max(1) * 2;
+    (even(width), even(height))
+}
+
+/// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
+/// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
+/// (quickly, at near-lossless quality), since a copy could only start on a keyframe.
+pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
+    let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
+    let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
+    let (wide, high) = part_size(width, height);
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
+    command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
+    command.args(["-map", "0:v:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
+    command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+    command.arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    if !out.success {
+        // The last line may name the signed address: it is not passed on.
+        return Err(Problem::new(Code::Unexpected, "That part of the video could not be read.").into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_never_taller_than_the_clips_need_and_keeps_its_shape() {
+        assert_eq!(part_size(1920, 1080), (1920, 1080));
+        assert_eq!(part_size(3840, 2160), (1920, 1080));
+        assert_eq!(part_size(2160, 3840), (1080, 1920));
+        assert_eq!(part_size(1280, 720), (1280, 720));
+        assert_eq!(part_size(853, 479), (854, 480));
+    }
+
+    #[test]
+    fn a_cover_picture_is_not_a_video() {
+        let said = r#"{"streams":[{"codec_type":"audio"},{"codec_type":"video","width":600,"height":600,"disposition":{"attached_pic":1}}],
+            "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"61.5","nb_streams":2}}"#;
+        let look = parse_look(said).unwrap();
+        assert_eq!(look, Look { duration: 61.5, streams: 2, has_audio: true, ..Look::default() });
+        assert_eq!(parse_look(&said.replace("mov,mp4,m4a,3gp,3g2,mj2", "hls")), None);
+    }
+
+    #[test]
+    fn the_length_is_what_the_packets_add_up_to_or_span() {
+        assert_eq!(scanned("0.0,1.0\n1.0,1.0\n2.0,1.0\n"), Some(3.0));
+        // Times squeezed together: the packets still add up. Durations left out: the times still span.
+        assert_eq!(scanned("0.0,1.0\n0.0,1.0\n0.0,1.0\n"), Some(3.0));
+        assert_eq!(scanned("10.0,N/A\n70.0,N/A\n"), Some(60.0));
+        assert_eq!(scanned("N/A,N/A\n"), None);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_reached_is_not_a_bad_file() {
+        let source = "https://x/u/a/uploads/1/connection.mp4?sig=tls";
+        let said = |words: &str| out_of_reach(&format!("{source}: {words}"), source);
+        assert!(said("Server returned 503 Service Unavailable") && said("Connection refused"));
+        assert!(!said("moov atom not found") && !said("Invalid data found when processing input"));
+    }
+
+    #[test]
+    fn only_real_video_containers_are_read() {
+        assert_eq!(demuxer("mov,mp4,m4a,3gp,3g2,mj2"), Some("mov"));
+        assert_eq!(demuxer("matroska,webm"), Some("matroska"));
+        assert_eq!(demuxer("hls"), None);
+        assert_eq!(demuxer("mpegts"), None);
+        assert_eq!(demuxer("concat"), None);
+    }
+}

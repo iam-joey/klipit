@@ -1,0 +1,97 @@
+"""The machine each step runs on, and the cap on how many run at once. Plain data, so that it can be tested without Modal."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, replace
+
+
+@dataclass(frozen=True)
+class Size:
+    cpu: float
+    #: Memory asked for, MiB.
+    memory: int
+    #: The hard limit, MiB: Modal kills a container over it.
+    limit: int
+    timeout: int
+    #: The most containers of this function at once.
+    containers: int
+
+
+#: One entry for each Modal function that runs a step. `*_big` is where a step goes when it ran out of memory (and where
+#: a 4K source is rendered).
+SIZES = {
+    "fetch": Size(cpu=1, memory=1024, limit=4096, timeout=1200, containers=30),
+    "transcript": Size(cpu=1, memory=1024, limit=3072, timeout=900, containers=20),
+    "pick": Size(cpu=0.5, memory=1024, limit=3072, timeout=900, containers=20),
+    # As many as the global cap leaves (set below).
+    "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=0),
+    "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
+    # Before a job: somebody is waiting for the price. The step is stopped 30 s under the timeout, so after 18 s.
+    "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=20),
+    "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
+    "transcript_big": Size(cpu=2, memory=4096, limit=12288, timeout=1800, containers=2),
+    "pick_big": Size(cpu=2, memory=4096, limit=8192, timeout=1800, containers=2),
+    "render_big": Size(cpu=4, memory=8192, limit=16384, timeout=1800, containers=10),
+}
+
+#: The orchestrator and the web endpoint only wait, so each container takes many jobs at once.
+ORCHESTRATOR_CONTAINERS = 3
+ORCHESTRATOR_JOBS_PER_CONTAINER = 50
+#: The web endpoints, `start_job` and `probe`, and the containers of each.
+WEB_FUNCTIONS = 2
+WEB_CONTAINERS = 1
+
+#: The most containers over the whole app: the sum of every function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
+#: time. 100 people at once needed about 300; the Starter plan allows 250 in a workspace, the Team plan 10,000.
+GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 300)
+
+_others = sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
+if GLOBAL_MAX_CONTAINERS <= _others:
+    raise ValueError(f"CLIPKIT_MAX_CONTAINERS must be more than {_others}: that many are not renders")
+SIZES["render"] = replace(SIZES["render"], containers=GLOBAL_MAX_CONTAINERS - _others)
+
+#: Which Modal secrets each function is given, and no other. A function that opens a stranger's file (`fetch`, `render`)
+#: has none: the files it may reach come to it as signed addresses (`clipkit-step grant`).
+SECRETS = {
+    "fetch": (),
+    "transcript": ("clipkit-ai",),
+    "pick": ("clipkit-ai",),
+    "render": (),
+    "finish": (),
+    "fetch_big": (),
+    "transcript_big": ("clipkit-ai",),
+    "pick_big": ("clipkit-ai",),
+    "render_big": (),
+    "run_job": ("clipkit-api", "clipkit-store"),
+    "start_job": ("clipkit-api",),
+    "probe_video": (),
+    # The web endpoint makes the address of an upload for `probe_video`, so it holds the bucket's keys.
+    "probe": ("clipkit-api", "clipkit-store"),
+}
+#: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
+#: next: every one that reads something of theirs.
+SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe")
+
+# Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
+USD_PER_CORE_SECOND = 0.0000131
+USD_PER_GIB_SECOND = 0.00000222
+#: What a GB through the YouTube proxy costs (docs/integrations/youtube-fetch.md: $2 to $4 residential).
+USD_PER_PROXY_GB = float(os.environ.get("CLIPKIT_PROXY_USD_PER_GB") or 4.0)
+
+#: A GB a job leaves in R2 for the month it is kept.
+USD_PER_STORED_GB = 0.015
+
+#: What `start_job` and `probe` take at once, and how fast that fills again. 100 people at once must get through.
+STARTS = (200, float(os.environ.get("CLIPKIT_STARTS_PER_MINUTE") or 120))
+PROBES = (200, float(os.environ.get("CLIPKIT_PROBES_PER_MINUTE") or 120))
+
+
+def total_containers() -> int:
+    return sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
+
+
+def compute_cost(name: str, seconds: float) -> float:
+    """What `seconds` on the function `name` cost: the machine asked for, at list price."""
+    size = SIZES[name]
+    return seconds * (size.cpu * USD_PER_CORE_SECOND + size.memory / 1024 * USD_PER_GIB_SECOND)

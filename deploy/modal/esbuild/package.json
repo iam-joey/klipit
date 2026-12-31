@@ -1,0 +1,8 @@
+{
+  "name": "clipkit-bundle",
+  "private": true,
+  "description": "esbuild, locked, for bundling the caption drawing program into the engine image",
+  "dependencies": {
+    "esbuild": "0.25.12"
+  }
+}

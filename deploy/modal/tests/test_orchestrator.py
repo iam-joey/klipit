@@ -1,0 +1,350 @@
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+import common
+import orchestrator
+import sizes
+from events import Cancelled
+
+
+def ok(output, seconds=2.0):
+    return {"ok": True, "output": output, "error": None, "oom": False, "seconds": seconds}
+
+
+def no(code, oom=False):
+    return {"ok": False, "output": None, "error": {"code": code, "message": f"it was {code}", "fix": None}, "oom": oom, "seconds": 1.0}
+
+
+class Backend:
+    """Answers each step from a script: `fail[(function, clip or step)]` is what goes wrong there."""
+
+    def __init__(self, fail=None, clips=3, width=1920, cached=False):
+        self.fail, self.clips, self.width, self.cached = fail or {}, clips, width, cached
+        self.calls, self.closed, self.payloads, self.asked = [], False, [], []
+        #: What each look at the job's files finds: (bytes, removed), the last one for all after it.
+        self.sweeps, self.swept = [(0, 0)], 0
+
+    def trusted(self, step, payload):
+        if step == "sweep":
+            found = self.sweeps[min(self.swept, len(self.sweeps) - 1)]
+            self.swept += 1
+            return ok({"bytes": found[0], "removed": found[1]})
+        self.asked.append((step, payload.get("mode")))
+        if payload.get("mode") == "take":
+            return ok({"hit": True, "video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": True} if self.cached else {"hit": False})
+        if step == "spent":
+            return ok({"usage": [{"kind": "speech", "provider": "fake", "units": 3, "costUsd": 0.02}]})
+        return ok({"kept": True})
+
+    def grant(self, step, payload):
+        return {f"{step}-{payload.get('clip') or 'job'}": {"get": "x"}}
+
+    def run(self, function, step, payload):
+        which = payload.get("clip") or step
+        self.calls.append((function, which))
+        self.payloads.append(payload)
+        if (function, which) in self.fail:
+            return self.fail[(function, which)]
+        usage = [{"kind": "llm", "provider": "fake", "units": 1, "costUsd": 0.01}]
+        if step == "fetch":
+            return ok({"video": {"width": self.width, "height": self.width * 9 // 16}, "transcriptCached": self.cached, "usage": []})
+        if step == "pick":
+            return ok({"clips": [{"n": n} for n in range(1, self.clips + 1)], "usage": usage})
+        if step == "render":
+            return ok({"n": which, "title": "t" * 400, "seconds": 30.0, "key": f"{which}.mp4", "usage": []})
+        return ok({"usage": []})
+
+    def fan_out(self, function, step, payloads):
+        try:
+            for index, payload in enumerate(payloads):
+                yield index, self.run(function, step, payload)
+        finally:
+            self.closed = True
+
+
+def run(backend, send=None, **more):
+    events = []
+
+    def keep(event):
+        events.append(event)
+        if send:
+            send(event)
+
+    return orchestrator.run_job(common.job(**more), backend, keep), events
+
+
+def told(events):
+    return [(e["type"], e.get("step")) for e in events]
+
+
+class Orchestrator(unittest.TestCase):
+    def test_a_job_goes_through_the_steps_and_says_so(self):
+        outcome, events = run(Backend())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(
+            told(events),
+            [("step_started", "fetch"), ("step_done", "fetch"), ("step_started", "transcript"), ("step_done", "transcript"),
+             ("step_started", "pick"), ("step_done", "pick"), ("step_started", "render"), ("clip_ready", "render"),
+             ("clip_ready", "render"), ("clip_ready", "render"), ("step_done", "render"), ("step_started", "finish"),
+             ("step_done", "finish"), ("done", None)],
+        )
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        for event in events:
+            self.assertEqual(event["jobId"], "j1")
+            self.assertLess(abs(event["ts"] - time.time()), 5)
+        ready = [e for e in events if e["type"] == "clip_ready"]
+        self.assertEqual([e["clip"]["n"] for e in ready], [1, 2, 3])
+        self.assertEqual({line["provider"] for line in ready[0]["usage"]}, {"modal"})
+
+    def test_out_of_memory_runs_again_on_the_bigger_machine(self):
+        backend = Backend({("render", 2): no("out_of_memory", oom=True)})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 3))
+        self.assertIn(("render_big", 2), backend.calls)
+        self.assertEqual([e["clip"]["n"] for e in events if e["type"] == "clip_ready"], [1, 3, 2])
+
+    def test_one_clip_that_cannot_be_made_does_not_lose_the_others(self):
+        backend = Backend({("render", 2): no("crashed")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["clips"], outcome["failed"]), ("done", 2, [2]))
+        self.assertEqual(backend.calls.count(("render", 2)), 2)
+        render_done = next(e for e in events if e["type"] == "step_done" and e["step"] == "render")
+        self.assertTrue(render_done["usage"])
+
+    def test_no_clip_at_all_fails_the_job_and_the_event_stays_small(self):
+        backend = Backend({("render", n): no("crashed") for n in range(1, 61)}, clips=60)
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "render"))
+        self.assertEqual(events[-1]["type"], "failed")
+        self.assertEqual(events[-1]["error"]["code"], "crashed")
+        self.assertEqual(len(events[-1]["usage"]), 1)
+
+    def test_a_final_failure_is_not_tried_again(self):
+        backend = Backend({("fetch", "fetch"): no("too_long_for_credits")})
+        outcome, events = run(backend, maxSeconds=60)
+        self.assertEqual(outcome["status"], "failed")
+        self.assertEqual(backend.calls, [("fetch", "fetch")])
+        self.assertEqual(backend.payloads[0]["job"]["maxSeconds"], 60)
+        self.assertEqual((events[-1]["type"], events[-1]["step"], events[-1]["error"]["code"]), ("failed", "fetch", "too_long_for_credits"))
+        # What the refused fetch cost is still told.
+        self.assertGreater(events[-1]["usage"][0]["costUsd"], 0)
+
+    def test_every_step_is_handed_the_addresses_of_its_own_files(self):
+        backend = Backend()
+        run(backend)
+        handed = [list(payload["grant"]) for payload in backend.payloads]
+        self.assertEqual(
+            handed,
+            [["fetch-job"], ["transcript-job"], ["pick-job"], ["render-1"], ["render-2"], ["render-3"], ["finish-job"]],
+        )
+
+    def test_cancelled_while_rendering_stops_the_renders_and_says_nothing_more(self):
+        backend = Backend()
+
+        def send(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        outcome, events = run(backend, send)
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertTrue(backend.closed)
+        self.assertEqual(events[-1]["type"], "clip_ready")
+        self.assertNotIn(("finish", "finish"), backend.calls)
+
+    def test_cancelled_at_a_step_runs_nothing_after_it(self):
+        backend = Backend()
+
+        def send(event):
+            if event.get("step") == "pick":
+                raise Cancelled()
+
+        self.assertEqual(run(backend, send)[0]["status"], "cancelled")
+        self.assertNotIn(("pick", "pick"), backend.calls)
+
+    def test_a_shared_copy_needs_no_machine_and_4k_takes_the_big_one(self):
+        backend = Backend(cached=True, width=3840)
+        outcome, events = run(backend, source=LINK)
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual([which for _, which in backend.calls], ["pick", 1, 2, 3, "finish"])
+        self.assertIn(("render_big", 1), backend.calls)
+        self.assertEqual(backend.asked, [("cache", "take")])
+        self.assertEqual(told(events)[:4], [("step_started", "fetch"), ("step_done", "fetch"), ("step_started", "transcript"), ("step_done", "transcript")])
+
+    def test_what_was_heard_is_shared_for_a_link_and_never_for_an_upload(self):
+        backend = Backend()
+        run(backend, source=LINK)
+        self.assertEqual(backend.asked, [("cache", "take"), ("cache", "keep")])
+        backend = Backend()
+        run(backend)
+        self.assertEqual(backend.asked, [])
+
+    def test_the_jobs_files_are_looked_at_after_each_step_and_their_size_is_told_once(self):
+        backend = Backend()
+        backend.sweeps = [(10**9, 0), (2 * 10**9, 0)]
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], backend.swept), ("done", 5))
+        stored = [(e["type"], line["units"], line["costUsd"]) for e in events for line in e.get("usage") or [] if line["kind"] == "storage"]
+        self.assertEqual(stored, [("done", 2.0, 2 * sizes.USD_PER_STORED_GB)])
+
+    def test_a_job_whose_files_grow_too_large_fails(self):
+        backend = Backend()
+        backend.sweeps = [(10**6, 0), (10**11, 1), (10**6, 0)]
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "transcript"))
+        self.assertNotIn(("pick", "pick"), backend.calls)
+        self.assertIn(("storage", 100.0), [(line["kind"], line["units"]) for line in events[-1]["usage"]])
+
+    def test_what_a_failed_step_paid_for_is_still_told(self):
+        backend = Backend({("transcript", "transcript"): no("out_of_memory", oom=True), ("transcript_big", "transcript"): no("crashed")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "transcript"))
+        self.assertIn(("speech", 0.02), [(line["kind"], line["costUsd"]) for line in events[-1]["usage"]])
+
+    def test_what_went_through_the_proxy_is_priced_here_and_held_to_a_limit(self):
+        backend = Backend(clips=20)
+        said = {"kind": "proxy", "provider": "x", "units": 100.0, "costUsd": 999.0}
+        plain = backend.run
+
+        def with_proxy(function, step, payload):
+            result = plain(function, step, payload)
+            if step in ("fetch", "render"):
+                result["output"]["usage"] = [said]
+            return result
+
+        backend.run = with_proxy
+        _, events = run(backend)
+        lines = [line for event in events for line in event.get("usage") or [] if line["kind"] == "proxy"]
+        self.assertAlmostEqual(sum(line["units"] for line in lines), orchestrator.PROXY_GB_PER_JOB)
+        self.assertAlmostEqual(sum(line["costUsd"] for line in lines), orchestrator.PROXY_GB_PER_JOB * sizes.USD_PER_PROXY_GB)
+
+
+class Start(unittest.TestCase):
+    def start(self, body, authorization="Bearer t", local=False):
+        began = []
+        answer = orchestrator.handle_start(authorization, json.dumps(body).encode(), "t", lambda *what: began.append(what), hosts="api.example.com", local=local)
+        return answer[0], began
+
+    def body(self, **more):
+        return {**common.job(maxSeconds=600), "callbackUrl": "https://api.example.com/internal/jobs/j1/events", **more}
+
+    def test_the_token_is_needed(self):
+        self.assertEqual(self.start(self.body(), authorization="Bearer x"), (401, []))
+
+    def test_the_job_keeps_max_seconds(self):
+        status, began = self.start(self.body(maxSeconds=900))
+        self.assertEqual((status, began[0][0]["maxSeconds"]), (202, 900))
+        for bad in ("900", 0, -1, True, None, float("inf"), float("nan")):
+            self.assertEqual(self.start(self.body(maxSeconds=bad))[0], 400, bad)
+        self.assertEqual(self.start(self.body(options={"maxClips": 500}))[0], 400)
+
+    def test_starts_are_counted(self):
+        now = [0.0]
+        limit = orchestrator.Limit(2, 60, clock=lambda: now[0])
+        self.assertEqual([limit.take() for _ in range(3)], [True, True, False])
+        now[0] = 1.0
+        self.assertEqual([limit.take() for _ in range(2)], [True, False])
+
+    def test_nothing_of_anyone_else_is_taken(self):
+        for more in (
+            {"jobId": "../j2"},
+            {"r2Prefix": "u/u2/j/j1/"},
+            {"source": {"type": "upload", "key": "u/u2/uploads/a1/talk.mp4"}},
+            {"source": {"type": "upload", "key": "u/u1/uploads/../../u2/x"}},
+            {"callbackUrl": "https://evil.example/internal/jobs/j1/events"},
+        ):
+            self.assertEqual(self.start(self.body(**more)), (400, []), more)
+
+    def test_the_video_id_hint_is_taken_and_not_used(self):
+        status, began = self.start(self.body(videoId="AAAAAAAAAAA"))
+        self.assertEqual(status, 202)
+        self.assertNotIn("videoId", began[0][0])
+
+    def test_events_go_over_https(self):
+        body = self.body(callbackUrl="http://127.0.0.1:8787/x")
+        self.assertEqual(self.start(body)[0], 400)
+        self.assertEqual(self.start(body, local=True)[0], 202)
+
+
+class Looks:
+    """A backend for `probe`: answers with `result`."""
+
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def grant(self, step, payload):
+        return {payload["source"]["key"]: {"get": "x"}}
+
+    def run(self, function, step, payload):
+        self.calls.append((function, step, payload))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+LINK = {"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+
+
+class Probe(unittest.TestCase):
+    def probe(self, result, source=LINK, authorization="Bearer t", raw=None):
+        backend = Looks(result)
+        raw = json.dumps({"source": source}).encode() if raw is None else raw
+        return (*orchestrator.handle_probe(authorization, raw, "t", backend), backend.calls)
+
+    def test_the_answer_is_the_length_title_and_size(self):
+        said = {"durationSeconds": 600.0, "title": "A talk", "width": None, "height": 1080, "usage": [], "timings": {}}
+        status, body, calls = self.probe(ok(said))
+        self.assertEqual((status, body), (200, {"durationSeconds": 600.0, "title": "A talk", "height": 1080}))
+        # A link needs nothing of the store.
+        self.assertEqual(calls, [("probe_video", "probe", {"source": LINK})])
+        upload = {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}
+        # Who asks is passed on when it is said, and an upload that is not theirs is refused.
+        for user, status in (("u1", 200), ("u2", 400)):
+            raw = json.dumps({"source": upload, "userId": user}).encode()
+            self.assertEqual(self.probe(ok(said), raw=raw)[0], status)
+        calls = self.probe(ok(said), source={**upload, "extra": "--exec"})[2]
+        self.assertEqual(calls[0][2], {"source": upload, "grant": {upload["key"]: {"get": "x"}}})
+
+    def test_why_a_video_cannot_be_had_is_a_422_and_anything_else_is_ours(self):
+        for code in ("blocked", "private", "live_stream", "not_found"):
+            self.assertEqual(self.probe(no(code))[:2], (422, {"code": code}))
+        for result in (no("took_too_long"), no("crashed"), RuntimeError("lost")):
+            self.assertEqual(self.probe(result)[:2], (503, {"code": "service_down"}))
+        self.assertEqual(self.probe(no("bad_input"))[0], 400)
+        # The API throws an upload away for a 422, so only the file's own fault is one.
+        upload = {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}
+        self.assertEqual(self.probe(no("bad_file"), source=upload)[:2], (422, {"code": "bad_file"}))
+        for code in ("not_found", "blocked", "service_down"):
+            self.assertEqual(self.probe(no(code), source=upload)[0], 503, code)
+
+    def test_nothing_is_looked_at_for_a_bad_request(self):
+        self.assertEqual(self.probe(ok({}), authorization="Bearer x")[::2], (401, []))
+        self.assertEqual(self.probe(ok({}), raw=b" " * (orchestrator.MOST_BODY + 1))[::2], (413, []))
+        for raw in (b"nope", b"[]", b"{}", b'{"source":{"type":"file","url":"x"}}', b'{"source":{"type":"youtube","url":5}}', b'{"source":{"type":["youtube"]}}'):
+            self.assertEqual(self.probe(ok({}), raw=raw)[::2], (400, []), raw)
+
+
+class Cap(unittest.TestCase):
+    def test_every_function_together_stays_under_the_global_cap(self):
+        self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
+
+    def test_the_cap_is_300_unless_set(self):
+        def renders(cap):
+            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers)"
+            env = {key: value for key, value in os.environ.items() if key != "CLIPKIT_MAX_CONTAINERS"}
+            if cap:
+                env["CLIPKIT_MAX_CONTAINERS"] = cap
+            folder = os.path.dirname(sizes.__file__)
+            return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
+
+        self.assertEqual(renders(None), ["300", "179"])
+        self.assertEqual(renders("250"), ["250", "129"])
+        self.assertEqual(renders("50"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

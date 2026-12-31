@@ -577,6 +577,12 @@ fn network_flags_for(seconds: u64) -> Vec<String> {
     flags.map(String::from).to_vec()
 }
 
+/// The extractors yt-dlp is held to (`CLIPKIT_YTDLP_EXTRACTORS`, such as `youtube`): set on a server, where only the yt-dlp
+/// of its image may run and nothing is downloaded to replace it.
+fn held_to() -> Option<String> {
+    std::env::var("CLIPKIT_YTDLP_EXTRACTORS").ok().map(|names| names.trim().to_string()).filter(|names| !names.is_empty())
+}
+
 /// yt-dlp with the options every call shares.
 fn base_command(route: &Route) -> Result<Command> {
     let mut command = Command::new(binary()?);
@@ -586,6 +592,11 @@ fn base_command(route: &Route) -> Result<Command> {
     route.apply(&mut command);
     command.args(network_flags());
     tools::trust_shipped_certificates(&mut command);
+    // A server holds yt-dlp to the extractors it names (also after a redirect), and downloads no file over 4 GB and
+    // nothing of a video over 4 hours (`?`: a length not said passes; `fetch` asks and measures it).
+    if let Some(extractors) = held_to() {
+        command.args(["--use-extractors", &extractors, "--max-filesize", "4G", "--match-filters", "duration<=?14500"]);
+    }
     if let Some(folder) = media::tool("ffmpeg")?.parent() {
         command.arg("--ffmpeg-location").arg(folder);
     }
@@ -606,6 +617,9 @@ fn binary() -> Result<PathBuf> {
     // A yt-dlp the person names (`CLIPKIT_YTDLP`: a container that has its own, a Linux install from a package) is used as it is, never refreshed.
     if let Some(named) = std::env::var_os(tools::variable_for(PROGRAM)).map(PathBuf::from).filter(|named| named.is_file()) {
         return Ok(named);
+    }
+    if held_to().is_some() {
+        return tools::find(PROGRAM).ok_or_else(|| Problem::new(Code::NotInstalled, "yt-dlp is not in this image.").into());
     }
     // Parts are downloaded several at a time, and each starts here: only one at a time may set the copy up or refresh it.
     static SETTING_UP: Mutex<()> = Mutex::new(());
