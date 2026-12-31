@@ -149,12 +149,22 @@ function run(name, command, args, more) {
   return child;
 }
 
+/** The process groups of the children and of all they started: the engine gives each step a group of its own. */
+function groups() {
+  const rows = execFileSync("ps", ["-axo", "pid=,ppid=,pgid="]).toString().trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const found = new Set(children.map((child) => child.pid));
+  const all = new Set(found);
+  for (const pid of all) for (const [child, parent] of rows) if (parent === pid) all.add(child);
+  for (const [pid, , group] of rows) if (all.has(pid)) found.add(group);
+  return found;
+}
+
 function stop(code = 0) {
   if (closing) return;
   closing = true;
-  for (const child of children) {
+  for (const group of groups()) {
     try {
-      process.kill(-child.pid, "SIGTERM");
+      process.kill(-group, "SIGTERM");
     } catch {}
   }
   if (temporary) setTimeout(() => (rmSync(state, { recursive: true, force: true }), process.exit(code)), 1500);
