@@ -75,6 +75,13 @@ and nothing charged, no new job until the next day.
 limit of 5 stops one account, not many (`SECURITY-REVIEW-lane3.md`, N1): cap each account's unpaid spend, or charge the
 cost so far on cancel.
 
+## Admin actions
+
+`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable}` (`src/adminActions.ts`), for `tools/admin`: invite
+codes, credits, looking a person up, disabling an account. `Authorization: Bearer <ADMIN_SECRET>`; there is nothing there
+while the secret is not set, or from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Five wrong
+secrets from an address stop it for 15 minutes, and every action is in the `audit` table.
+
 ## Settings
 
 Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):

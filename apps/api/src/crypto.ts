@@ -36,6 +36,11 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return key.length === expected.length && timingSafeEqual(key, expected);
 }
 
+/** Whether two secrets are the same, in a time that tells nothing about either. */
+export async function sameSecret(a: string, b: string): Promise<boolean> {
+  return timingSafeEqual(Buffer.from(await sha256Hex(a)), Buffer.from(await sha256Hex(b)));
+}
+
 async function hmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
