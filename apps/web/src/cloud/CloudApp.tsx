@@ -11,6 +11,7 @@ import { paths } from "./paths";
 import { Reset } from "./Reset";
 import { useSession } from "./session";
 import { Shell } from "./Shell";
+import { StatusBanner } from "./StatusBanner";
 import { SignIn } from "./SignIn";
 import { SignUp } from "./SignUp";
 import { UploadProvider } from "./uploads";
@@ -63,31 +64,34 @@ function SignedInOnly() {
 
 export function CloudApp() {
   return (
-    <Routes>
-      <Route path={paths.verify} element={<Verify />} />
-      <Route path={paths.reset} element={<Reset />} />
-      <Route path={paths.forgot} element={<Forgot />} />
-      <Route element={<SignedOutOnly />}>
-        <Route path={paths.signin} element={<SignIn />} />
-        <Route path={paths.signup} element={<SignUp />} />
-        <Route path={paths.checkEmail} element={<CheckEmail />} />
-      </Route>
-      <Route element={<SignedInOnly />}>
-        <Route element={<Shell />}>
-          <Route index element={<Home />} />
-          <Route path="jobs/:id" element={<JobPage />} />
-          <Route path="account" element={<Account />} />
-          <Route
-            path="*"
-            element={
-              <div className="page">
-                <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
-                <Link to={paths.home}>Go to Home</Link>
-              </div>
-            }
-          />
+    <>
+      <StatusBanner />
+      <Routes>
+        <Route path={paths.verify} element={<Verify />} />
+        <Route path={paths.reset} element={<Reset />} />
+        <Route path={paths.forgot} element={<Forgot />} />
+        <Route element={<SignedOutOnly />}>
+          <Route path={paths.signin} element={<SignIn />} />
+          <Route path={paths.signup} element={<SignUp />} />
+          <Route path={paths.checkEmail} element={<CheckEmail />} />
         </Route>
-      </Route>
-    </Routes>
+        <Route element={<SignedInOnly />}>
+          <Route element={<Shell />}>
+            <Route index element={<Home />} />
+            <Route path="jobs/:id" element={<JobPage />} />
+            <Route path="account" element={<Account />} />
+            <Route
+              path="*"
+              element={
+                <div className="page">
+                  <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
+                  <Link to={paths.home}>Go to Home</Link>
+                </div>
+              }
+            />
+          </Route>
+        </Route>
+      </Routes>
+    </>
   );
 }
