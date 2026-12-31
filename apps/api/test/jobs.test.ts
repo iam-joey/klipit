@@ -79,6 +79,7 @@ describe("jobs", () => {
       jobId: id,
       userId: who.id,
       source: { type: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+      videoId: "dQw4w9WgXcQ",
       options: { contentType: "auto", language: "auto", maxClips: 5 },
       // What the 74 credits held pay for: (74 / 300 - 0.02) / 0.45 hours, and a tenth.
       maxSeconds: 1995,
@@ -98,6 +99,7 @@ describe("jobs", () => {
     expect(response.status).toBe(200);
     expect(await credits(who)).toMatchObject({ balance: 100, held: 100 });
     expect(outside.started[0]!.body).toMatchObject({ maxSeconds: 2758 });
+    expect(outside.started[0]!.body).not.toHaveProperty("videoId");
     expect(outside.probed).toEqual([]);
     // With plenty, what the longest video costs: (4 h x 0.45 + 0.02) x 3.
     const rich = await account();
@@ -448,6 +450,12 @@ describe("the length of a link", () => {
     const id = (await read(await make(other))).jobId;
     expect(outside.probed).toHaveLength(1);
     expect(await job(other, id)).toMatchObject({ title: "A long talk" });
+    // Both engines' starts name the same folder of the shared cache, and each their own folder for what is theirs.
+    const [first, second] = outside.started.map((started) => started.body as typeof started.body & { videoId: string });
+    expect([first!.videoId, second!.videoId]).toEqual(["dQw4w9WgXcQ", "dQw4w9WgXcQ"]);
+    expect(first!.r2Prefix.startsWith(`u/${who.id}/`)).toBe(true);
+    expect(second!.r2Prefix.startsWith(`u/${other.id}/`)).toBe(true);
+
     await env.DB.prepare("UPDATE probes SET at = at - 3601").run();
     await estimate(who);
     expect(outside.probed).toHaveLength(2);

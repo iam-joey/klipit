@@ -53,7 +53,14 @@ Steps (each one Modal function call; JSON in, JSON out; files only through R2):
 5. `finish` — write the job result, previews.
 
 R2 keys: `u/<userId>/uploads/<uploadId>/<name>`, `u/<userId>/j/<jobId>/{audio,transcript.json,picks.json,clips/<n>.mp4,clips/<n>.jpg}`.
-Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,transcript.json}`.
+Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,video.json,transcript.json,speakers.json}`.
+- Only what is the same for everyone: the sound, the video's public facts, and the transcript and speakers when the
+  language was left to be found (`auto`). Never picks, clips, titles or anything made with one person's options or
+  upload: those stay under `u/<userId>/j/<jobId>/`. No browser is given a link into `cache/`.
+- For a link, `start_job` carries `videoId` (11 characters, `A-Z a-z 0-9 _ -`) beside `source`, as a hint; uploads have
+  none. The engine may rely on the id in `source.url` instead; it uses no other id, and what it writes to the cache must
+  be what the download of that id really returned (security I7).
+- Each person is charged for what their own job cost, so a job that finds the cache costs less.
 
 ## API ↔ engine
 

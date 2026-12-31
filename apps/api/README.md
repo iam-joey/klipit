@@ -59,6 +59,7 @@ For the engine:
 
 - `probe` (`MODAL_PROBE_URL`, same bearer token): `{source}` in, `{durationSeconds, title, width, height}` out, or 422
   `{code}`. `docs/phase1-plan.md`, "API and engine". Answers are kept for an hour for each video (table `probes`).
+- For a link, `start_job` also carries `videoId`, the name of its folder in the shared cache. Uploads have none.
 - `start_job` also carries `maxSeconds`, the longest video the person can pay for. Probe first; if longer, send `failed`
   with `error.code` `too_long_for_credits`.
 - Every event carries `jobId` and `ts` (unix seconds) beside `seq` and `type`. `error` is `{code}`; only the code is used.
