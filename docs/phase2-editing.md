@@ -59,25 +59,52 @@ or pass ffmpeg's argument limit.
 Also needed from the engine later, for the editor itself: a small preview video of each clip's stretch, and the transcript
 words 30 s either side of it. Until then a part that is stretched past the clip has no captions.
 
-## AI edit (design only; AI calls go through the engine)
+## AI edit (engine and step built; API and Modal to wire)
 
-1. `POST /api/edits/:id/ai {rev, instruction}` (instruction up to 500 characters) → `{jobId, credits}`. A job of `kind`
-   `ai_edit` with a small hold; same admission, caps and limits as a render, and 30 an hour.
-2. The Worker writes `<r2Prefix>view.json`: segments and their times, captions as lines with ids and times, the other items,
-   and the styles and layouts there are. Never asset keys, links, the account or other clips.
-3. `start_job` with `kind: "ai_edit"`, `ai: {viewKey, patchKey, instruction}`. A new step `edit_ai` (holds the model key,
-   opens no media; reads the view, writes `patch.json`) asks the model for one merge patch.
-4. The orchestrator posts the event `patch`. The Worker reads `patchKey` and checks it: `applyPatch` on the document, `assets`
-   and `canvas.fps` refused, and `toClipFile` must not gain anything unsupported. It answers `{errors}` when it does not
-   pass; the step is run again with them, twice at most, then the job fails.
-5. If the document's rev is still the one the view was made from, it is written as one step `by: "ai"`, labelled with the
-   instruction, which Undo takes back. Otherwise the job fails `stale_edit`.
-6. Credits: real model cost × margin on `done`; released on `failed`.
+`clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of
+edits (cut these words, caption style, title, zoom, ...) and names words by number; the engine builds the merge patch and
+checks the limits. So it can only touch `video`, `captions`, `title`, `zooms`, `effects`, `look`, `ending` (and unpins
+items from a removed segment), never a path, link or asset. A plain "remove the ums / cut the pauses" uses no model.
+An answer that does not pass is asked for once more; then the step fails `bad_reply`.
+
+- stdin `{job, instruction, grant}`. `instruction` up to 500 characters. `job` is the usual one: `jobId` and `r2Prefix`
+  are the **AI edit job's own** (`u/<user>/j/<jobId>/`), `source` the clip's, `options.language` the clip's if known.
+- reads `<r2Prefix>edit.json` (the stored `EditDoc` as it is; instead of the `view.json` designed before), writes
+  `<r2Prefix>patch.json` `{patch, summary}`. An empty `patch` means nothing to change; `summary` says why.
+- prints `{summary, changed, modelCalls, usage}`.
+- Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), at most about
+  $0.17; $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
+
+### Modal (`deploy/modal`) needs
+
+1. `sizes.py`: `SIZES["aiedit"] = Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10)`,
+   `SECRETS["aiedit"] = ("clipkit-ai",)`, and `aiedit` in `SINGLE_USE`.
+2. `app.py`: the function `aiedit`, in `STEP_FUNCTIONS` too. `runner.py`: `aiedit` in `AI_STEPS`.
+3. `orchestrator.py`: `check_start` takes `kind: "ai_edit"` and `ai: {instruction}` (a string of 1 to 500). Such a job is
+   one step: `started`-style events `step_started`/`step_done` with step `aiedit` (add both to `SEQ`), grant
+   (`{job, for: "aiedit"}`), run with `{job, instruction, grant}`, then `done`; `failed` with the step's error. Usage:
+   the machine's line and `model_usage(result)`. No fetch, cache, render or sweep.
+
+### API (`apps/api`) needs
+
+1. `POST /api/edits/:id/ai {rev, instruction}` → `{jobId, credits}`: job kind `ai_edit`, small hold, the usual admission
+   and caps, 30 an hour.
+2. Before `start_job`: write the document at `rev` to `u/<user>/j/<jobId>/edit.json`. Send the usual body (`maxSeconds`
+   included) with `kind` and `ai`.
+3. On `done` of an `ai_edit` job (no new event type), before it is marked done: read `patch.json`. Not empty:
+   `applyPatch(doc, patch, {reorder: true})` with the same refusals as `PATCH`, and `toClipFile` must gain nothing
+   unsupported; if the rev is still the one sent, write one step `by: "ai"` labelled with the instruction, else fail
+   `stale_edit`. Empty: no step. Keep `summary` to show the person. A patch that does not apply fails the job (the engine
+   has already had its second try). Then remove the job's files.
+4. Credits: real cost × margin on `done`; released on `failed`.
 
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
-undoable change to the person's own clip: the model has no tools and its answer only ever goes through the validator.
+undoable change to the person's own clip.
 
 ## Open (founder)
 
 Uploads are removed after 7 days, so an edit of an uploaded video can be exported only that long; a YouTube link only while
 YouTube has it. Keep uploads longer, or keep each clip's stretch of the source for the 30 days?
+
+The `EditDoc` has no caption size, so "bigger captions" can only switch to a caption style with larger text. Add a size
+setting to the captions?

@@ -69,8 +69,8 @@ fn priced(model: Option<&str>, input: u64, output: u64) -> Usage {
 }
 
 /// The most a request can cost: all it sends, and the longest answer allowed.
-pub(crate) fn worst(model: Option<&str>, input: u64) -> Usage {
-    priced(model, input, u64::from(MOST_TOKENS))
+pub(crate) fn worst(model: Option<&str>, input: u64, most_tokens: Option<u32>) -> Usage {
+    priced(model, input, u64::from(most_tokens.unwrap_or(MOST_TOKENS)))
 }
 
 /// What a request that gave no answer to read is counted as.
