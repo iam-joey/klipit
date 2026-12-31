@@ -1,0 +1,174 @@
+# Checks on every push to main and every pull request; secrets and advisories once a week too. Nothing here deploys and no
+# job needs a secret: Cloudflare, Modal, mail and the AI services are all stood in for.
+# Actions are pinned to a commit (the tag beside each one is what it was).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run e2e
+
+  ops:
+    name: Deploy scripts, admin tool, backup drill
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            deploy/cloudflare/backup/package-lock.json
+      - run: npm ci
+        working-directory: apps/api
+      - run: npm ci
+        working-directory: deploy/cloudflare/backup
+      - run: npm run check
+        working-directory: deploy/cloudflare/backup
+      - run: node --test deploy/cloudflare/test/golive.test.mjs tools/admin/admin.test.mjs
+      - run: node deploy/cloudflare/backup/drill.mjs
+
+  web:
+    name: Website
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build:cloud
+        env:
+          # Without the founder's public keys.
+          CLIPKIT_TEST_BUILD: "1"
+      - run: node ../../tools/security-tests/scan-secrets.mjs dist-cloud
+
+  rust:
+    name: Engine
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only main writes the cache, so that branches do not push each other out of the 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p clipkit-engine --locked
+      - name: clipkit-step, once it is in the workspace
+        if: hashFiles('crates/step/Cargo.toml') != ''
+        run: cargo test -p clipkit-step --locked
+      - name: The Modal app's own tests, once they are here
+        if: hashFiles('deploy/modal/tests/*.py') != ''
+        run: python3 -m unittest discover -s deploy/modal/tests
+
+  secrets:
+    name: No secrets in the history
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        # The program itself, checked against its release's checksum (the action needs a licence for organisations).
+        # Made-up values of tests that it takes for keys are listed in .gitleaksignore.
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfLo /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner .
+
+  audit:
+    name: Known holes in dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: npm, what ships
+        run: |
+          failed=0
+          for folder in apps/api apps/web packages/captions deploy/cloudflare/backup; do
+            echo "== $folder"
+            (cd "$folder" && npm audit --package-lock-only --omit=dev --audit-level=high) || failed=1
+          done
+          exit $failed
+      - name: npm, the build and test tools too (shown, not failing)
+        continue-on-error: true
+        run: |
+          for folder in apps/api apps/web packages/captions deploy/cloudflare/backup; do
+            echo "== $folder"
+            (cd "$folder" && npm audit --package-lock-only --audit-level=high) || true
+          done
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
