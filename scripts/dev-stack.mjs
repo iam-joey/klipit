@@ -31,7 +31,8 @@ const USAGE = `node scripts/dev-stack.mjs [options]
   --no-engine       start no engine: something else answers on the engine's port (security suite, load test)
   --test-hooks      the API's local test routes (/__test/outbox, /__test/credits); no mail is sent
   --parallel N      renders at once (default 2)
-  --var NAME=VALUE  set an API variable (repeatable), e.g. --var MAX_RUNNING_GLOBAL=1000`;
+  --var NAME=VALUE  set an API variable (repeatable), e.g. --var MAX_RUNNING_GLOBAL=1000
+  --engine-var NAME=VALUE  set an engine variable (repeatable), e.g. --engine-var CLIPKIT_JOB_MAX_USD=0`;
 
 const { values: options } = parseArgs({
   options: {
@@ -43,6 +44,7 @@ const { values: options } = parseArgs({
     "test-hooks": { type: "boolean", default: false },
     parallel: { type: "string", default: "2" },
     var: { type: "string", multiple: true, default: [] },
+    "engine-var": { type: "string", multiple: true, default: [] },
     help: { type: "boolean", default: false },
   },
 });
@@ -198,11 +200,18 @@ const vars = {
   TEST_HOOKS: options["test-hooks"] ? "1" : "0",
   MAIL_MODE: "send",
 };
-for (const pair of options.var) {
-  const at = pair.indexOf("=");
-  if (at < 1) fail(`--var takes NAME=VALUE, not ${pair}`);
-  vars[pair.slice(0, at)] = pair.slice(at + 1);
+/** `NAME=VALUE` options as an object. */
+function named(option) {
+  return Object.fromEntries(
+    options[option].map((pair) => {
+      const at = pair.indexOf("=");
+      if (at < 1) fail(`--${option} takes NAME=VALUE, not ${pair}`);
+      return [pair.slice(0, at), pair.slice(at + 1)];
+    }),
+  );
 }
+Object.assign(vars, named("var"));
+const engineVars = named("engine-var");
 
 run("api", wrangler, ["dev", "--test-scheduled", "--port", String(ports.api), "--ip", "127.0.0.1", "--inspector-port", String(ports.inspector),
   "--persist-to", join(state, "d1"), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])], { cwd: apiDir, env: quiet });
@@ -235,6 +244,7 @@ if (!options["no-engine"]) {
       CLIPKIT_S3_PATH_STYLE: "1",
       MODAL_START_TOKEN: secret.MODAL_START_TOKEN,
       CLIPKIT_CALLBACK_SECRET: secret.ENGINE_EVENTS_SECRET,
+      ...engineVars,
     },
   });
 }

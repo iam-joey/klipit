@@ -53,6 +53,9 @@ pub enum Code {
     ServiceDown,
     /// The service understood the request and said no, in its own words.
     Refused,
+    /// The video reached the most that may be spent on it (`CLIPKIT_JOB_MAX_USD`). Asking again would only spend again, so
+    /// nothing offers to.
+    SpendLimit,
     /// A video or sound file that cannot be read.
     BadFile,
     /// A model or service answered with something that cannot be used.

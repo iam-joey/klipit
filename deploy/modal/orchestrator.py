@@ -53,7 +53,7 @@ CLIP_SEQ = 1000
 FINAL = {
     "age_restricted", "bad_file", "bad_input", "geo_blocked", "key_refused", "no_credit", "no_picks", "no_speech",
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
-    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream",
+    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit",
 }
 
 #: A source with more pixels than this is rendered on the big machine.

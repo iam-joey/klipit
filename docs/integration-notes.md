@@ -42,8 +42,6 @@ checks shared one rate-limit key.
 | Owner | What |
 |---|---|
 | 1 AI | A real model's unreadable or lost replies are counted at 8,000 output tokens each against the 3 USD job limit. A model with no known price is counted as the dearest one, where 8 of them end the job. |
-| 1 AI | When the job limit is reached the code is `refused`, which the website shows as "This video could not be processed. Try again": trying again costs the same again. |
-| API | The engine's `too_long` and `no_space` have no words in `failures.ts`, so they count as our faults in the failure-rate alert. `too_long` cannot happen in practice: the API refuses over 4 hours first. |
 | 1 AI | The fake speech script's sentences are alike enough to be taken for a show's cold open: in videos over 15 minutes the first window's clip is dropped. Test data only. |
 | Monitoring | Its "for the engine" list (`docs/monitoring.md`: one log line per step, events during long steps, Sentry, spend limit) was not checked here. |
 

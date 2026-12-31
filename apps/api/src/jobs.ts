@@ -3,7 +3,7 @@ import { randomHex } from "./crypto";
 import { spentToday, userAtCap } from "./costcap";
 import { balances, HELD_SQL, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
-import { failureWords, paused } from "./failures";
+import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { MAX_SECONDS, price } from "./pricing";
@@ -132,7 +132,7 @@ const LANE_SQL = `MAX(
  */
 const UNPAID_A_DAY = 5;
 const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
-  AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN ('service_down', 'unexpected')
+  AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
   AND NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge')`;
 

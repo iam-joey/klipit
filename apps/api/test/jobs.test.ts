@@ -517,3 +517,17 @@ describe("the length of a link", () => {
     expect(outside.probed).toHaveLength(30);
   });
 });
+
+// SECURITY-REVIEW-errors.md, E1. `.fails`: the finding is open; make it a plain `it` with the fix.
+describe("unpaid jobs a video can bring about", () => {
+  it.fails("counts a costly job that failed as `unexpected`, which a crafted upload brings about in `render`", async () => {
+    const who = await account();
+    for (let n = 0; n < 5; n++) {
+      const id = await create(who);
+      await send(id, { seq: 31, type: "step_done", step: "pick", usage: cost(0.01) });
+      await send(id, { seq: 9999, type: "failed", step: "render", error: { code: "unexpected" } });
+      expect(await job(who, id)).toMatchObject({ status: "failed" });
+    }
+    expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(429);
+  });
+});
