@@ -81,7 +81,7 @@ export async function askAi(context: Context): Promise<Response> {
   const already = same(await going());
   if (already) return already;
 
-  await mayStartJob(env, userId);
+  await mayStartJob(env, userId, "ai_edit");
   const from = await env.DB.prepare("SELECT source_json, options_json FROM jobs WHERE id = ?1 AND user_id = ?2")
     .bind(edit.job_id, userId)
     .first<{ source_json: string; options_json: string }>();

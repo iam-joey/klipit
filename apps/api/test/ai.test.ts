@@ -227,6 +227,18 @@ describe("asking the AI for a change", () => {
     expect(out.jobs.map((job: any) => job.instruction).filter(Boolean)).toEqual(["make a better title", "make a better title"]);
   });
 
+  it("stops after ten a day that cost us and made nothing, and leaves clip-making alone", async () => {
+    const who = await made();
+    for (let n = 0; n < 10; n++) {
+      const job = await asked(who);
+      await event(job, spent);
+      await finished(who, job, null);
+    }
+    expect((await ask(who, "once more")).status).toBe(429);
+    const clips = await call("POST", "/api/jobs", { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" }, options: { maxClips: 3 } }, as(who));
+    expect(clips.status).toBe(200);
+  });
+
   it("is limited to thirty jobs an hour", async () => {
     const who = await made();
     await grant(who.id, 5000);
