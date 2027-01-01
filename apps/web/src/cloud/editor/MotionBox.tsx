@@ -1,15 +1,43 @@
-// Motion graphics: keywords beside the speaker, a counting number, a gauge, a quote card, an emoji. The switch puts them all on or off, and each moment can
-// be turned into another kind, reworded or taken off. The preview draws them as the export does.
+// Motion graphics: keywords beside the speaker, a counting number, a gauge, a quote card, an emoji. Most are put on by themselves, so this is where they
+// are looked over: tap one (here or on the bar) to change its words or kind, start or end it earlier or later, or delete it. The preview draws them as the
+// export does.
 
 import {
-  addMotionPatch, layout, motionKindPatch, MOTION_KINDS, MOTION_PREFIXES, MOTION_SUB, MOTION_SUFFIXES, MOTION_TEXT, range, removeMotionPatch, STICKERS,
+  layout, motionKindPatch, motionNudgePatch, MOTION_KINDS, MOTION_PREFIXES, MOTION_SECONDS, MOTION_SUB, MOTION_SUFFIXES, MOTION_TEXT, range, removeAllMotionPatch, removeMotionPatch, STICKERS,
   type EditDoc, type MotionKind, type MotionMoment, type Patch,
 } from "@editdoc/index.ts";
-import { useState } from "react";
-import { Button, Card, Switch } from "../../ui";
+import { useEffect, useRef } from "react";
+import { Button, Card } from "../../ui";
 import { clock } from "./model";
 
 const KINDS: Record<MotionKind, string> = { side_text: "Keyword beside the speaker", count: "Counting number", gauge: "Gauge", quote: "Quote card", pop: "Emoji pop" };
+/** How far one press starts or ends a moment earlier or later, in seconds. */
+const STEP = 0.5;
+
+/** What a moment shows, in a few words, for the list and the bar. */
+export function motionSays(moment: MotionMoment): string {
+  switch (moment.kind) {
+    case "count":
+      return `${moment.prefix ?? ""}${(moment.value ?? 0).toLocaleString("en-US")}${moment.suffix ?? ""}`;
+    case "gauge":
+      return moment.text || `Gauge ${moment.value ?? 0}`;
+    case "pop":
+      return (moment.emoji ?? "").replace("-", " ");
+    default:
+      return moment.text ?? "";
+  }
+}
+
+/** The moments that are in the video (one whose words were cut out is not), in the order they show. */
+export function motionShown(doc: EditDoc): { id: string; moment: MotionMoment; start: number; end: number }[] {
+  const lay = layout(doc, { frames: false });
+  return Object.entries(doc.motion ?? {})
+    .flatMap(([id, moment]) => {
+      const on = range(lay, moment.from, moment.to);
+      return on ? [{ id, moment, start: on.start, end: Math.min(on.end, on.start + MOTION_SECONDS) }] : [];
+    })
+    .sort((a, b) => a.start - b.start);
+}
 
 type Change = (label: string, make: (now: EditDoc) => Patch | null) => void;
 
@@ -104,77 +132,92 @@ function Moment({ id, moment, onChange }: { id: string; moment: MotionMoment; on
   }
 }
 
-export function MotionBox({ doc, crowded = [], at, onChange, onSeek, onSuggest, inert }: {
+export function MotionBox({ doc, crowded = [], picked, onPick, onChange, onSuggest, inert }: {
   doc: EditDoc;
   /** The moments the preview (and so the export) does not draw, for want of room. */
   crowded?: string[];
-  /** Where the player is, in seconds of the video. */
-  at: number;
+  /** The moment being looked at, if one is. */
+  picked: { id: string } | null;
+  /** A moment was tapped (null: it was closed). */
+  onPick: (moment: { id: string; start: number; end: number } | null) => void;
   onChange: Change;
-  onSeek: (t: number) => void;
   /** Asks the AI for moments: there only where the server has the AI edit. */
   onSuggest?: () => void;
   inert?: boolean;
 }) {
-  const [adding, setAdding] = useState<MotionKind>("side_text");
-  const [full, setFull] = useState("");
-  const lay = layout(doc, { frames: false });
-  // A moment whose words were cut out is not shown, and so not listed.
-  const moments = Object.entries(doc.motion ?? {})
-    .flatMap(([id, moment]) => {
-      const on = range(lay, moment.from, moment.to);
-      return on ? [{ id, moment, start: on.start }] : [];
-    })
-    .sort((a, b) => a.start - b.start);
-  // Said of the place and kind it was refused for: moving the player or choosing another takes it back.
-  const here = `${adding} ${at} ${doc.rev}`;
+  const moments = motionShown(doc);
+  // The one that was tapped on the bar (or just added) may be out of sight in a long page, or a phone's low panel.
+  const opened = useRef<HTMLLIElement>(null);
+  // (One just added is picked before its change is saved, and so before it has a row.)
+  const there = moments.some((one) => one.id === picked?.id);
+  useEffect(() => {
+    // (In braces: Chromium's scrollIntoView gives back a promise, which must not be taken for the effect's cleanup.)
+    opened.current?.scrollIntoView?.({ block: "nearest" });
+  }, [picked, there]);
+  const nudge = (id: string, edge: "from" | "to", by: number) => onChange(edge === "from" ? "Move a graphic's start" : "Move a graphic's end", (now) => motionNudgePatch(now, id, edge, by));
   return (
     <Card inert={inert}>
       <div className="stack">
-        <div className="row spread">
-          <h2>Motion graphics</h2>
-          <Switch label="Show motion graphics" checked={!doc.motionOff} onChange={(on) => onChange("Motion graphics on or off", (now) => (!now.motionOff === on ? null : { motionOff: on ? null : true }))} />
-        </div>
-        <p className="muted small">Words, numbers and emoji that pop up while the person talks.</p>
+        <h2>Motion graphics</h2>
+        <p className="muted small">Words and numbers that pop up while the person talks. Tap one to change it.</p>
+        {doc.motionOff && moments.length ? (
+          <div className="notice row spread">
+            <span>They are switched off.</span>
+            <Button onClick={() => onChange("Motion graphics on", () => ({ motionOff: null }))}>Switch on</Button>
+          </div>
+        ) : null}
         {moments.length ? (
-          <ul className="stack">
-            {moments.map(({ id, moment, start }) => (
-              <li key={id} className="stack">
-                <div className="row spread">
-                  <Button variant="plain" onClick={() => onSeek(start)} aria-label={`Go to ${clock(start)}`}>
-                    {clock(start)}
-                  </Button>
-                  <Button variant="plain" onClick={() => onChange("Take a motion graphic off", (now) => removeMotionPatch(now, id))} aria-label={`Remove the graphic at ${clock(start)}`}>
-                    Remove
-                  </Button>
-                </div>
-                <Choice label="Kind" value={moment.kind} options={MOTION_KINDS.map((kind) => [kind, KINDS[kind]])} onChange={(kind) => onChange("Kind of motion graphic", (now) => motionKindPatch(now, id, kind as MotionKind))} />
-                <Moment id={id} moment={moment} onChange={onChange} />
-                {crowded.includes(id) ? (
-                  <p className="notice small" role="status">
-                    Not shown: there is no room for it beside the captions and title. Try another kind (the emoji pop and the counting number need the least), or
-                    another caption style.
-                  </p>
+          <ul className="motion-list" aria-label="Motion graphics in this video">
+            {moments.map(({ id, moment, start, end }) => (
+              <li key={id} className="stack" ref={picked?.id === id ? opened : undefined}>
+                <button type="button" className="motion-row" aria-expanded={picked?.id === id} onClick={() => onPick(picked?.id === id ? null : { id, start, end })}>
+                  <span className="muted">{clock(start)}</span>
+                  <strong>{motionSays(moment)}</strong>
+                  {crowded.includes(id) ? <span className="motion-warn">not shown</span> : null}
+                </button>
+                {picked?.id === id ? (
+                  <div className="stack motion-editor" role="group" aria-label={`Graphic at ${clock(start)}`}>
+                    <Choice label="Show as" value={moment.kind} options={MOTION_KINDS.map((kind) => [kind, KINDS[kind]])} onChange={(kind) => onChange("Kind of motion graphic", (now) => motionKindPatch(now, id, kind as MotionKind))} />
+                    <Moment id={id} moment={moment} onChange={onChange} />
+                    {(["from", "to"] as const).map((edge) => (
+                      <div key={edge} className="row motion-nudge">
+                        <span>
+                          {edge === "from" ? "Starts" : "Ends"} {clock(edge === "from" ? start : end)}
+                        </span>
+                        <Button aria-label={`${edge === "from" ? "Start" : "End"} earlier`} onClick={() => nudge(id, edge, -STEP)}>
+                          Earlier
+                        </Button>
+                        <Button aria-label={`${edge === "from" ? "Start" : "End"} later`} onClick={() => nudge(id, edge, STEP)}>
+                          Later
+                        </Button>
+                      </div>
+                    ))}
+                    {crowded.includes(id) ? (
+                      <p className="notice small" role="status">
+                        Not shown: there is no room for it beside the captions and title. Try another kind (the emoji pop and the counting number need the
+                        least), or another caption style.
+                      </p>
+                    ) : null}
+                    <div>
+                      <Button variant="danger" onClick={() => onChange("Delete a motion graphic", (now) => removeMotionPatch(now, id))}>
+                        Delete this graphic
+                      </Button>
+                    </div>
+                  </div>
                 ) : null}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="muted small">None yet. Add one where the player is, on a number, a list or a line worth quoting.</p>
+          <p className="small">There are none in this video yet.</p>
         )}
-        <div className="row">
-          <Choice label="Add" value={adding} options={MOTION_KINDS.map((kind) => [kind, KINDS[kind]])} onChange={(kind) => setAdding(kind as MotionKind)} />
-          <Button
-            onClick={() => {
-              if (!addMotionPatch(doc, at, adding)) return setFull(here);
-              onChange("Add a motion graphic", (now) => addMotionPatch(now, at, adding));
-            }}
-          >
-            Add at the player
-          </Button>
-          {onSuggest ? <Button onClick={onSuggest}>Suggest from what is said</Button> : null}
-        </div>
-        {full === here ? <p className="notice small" role="alert">There is no room for one here. Move the player to a free moment.</p> : null}
+        <p className="muted small">To add one, pick some words in the transcript and press “Add motion”.</p>
+        {onSuggest || moments.length ? (
+          <div className="row">
+            {onSuggest ? <Button onClick={onSuggest}>Suggest from what is said</Button> : null}
+            {moments.length ? <Button onClick={() => onChange("Remove all motion graphics", removeAllMotionPatch)}>Remove all motion</Button> : null}
+          </div>
+        ) : null}
       </div>
     </Card>
   );

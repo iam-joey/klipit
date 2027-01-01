@@ -115,7 +115,7 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 - The document's limits stay (20 moves back in source order, 8 readings of the source, 5 parts beginning in a second,
   10 minutes). The editor says them in plain words (`limitSaid` in `model.ts`).
 - A phone (up to 640 px wide, or a low touch screen) has the whole editor: the picture on top, one tool at a time in a
-  panel below it (Trim, Words, Cuts, Style, B-roll, Hooks, Ask AI). The bar zooms with two fingers or the buttons.
+  panel below it (Trim, Words, Motion, Cuts, Style, B-roll, Hooks, Ask AI). The bar zooms with two fingers or the buttons.
 - Browser tests: `npm run test:e2e:phone` (iPhone SE and 14 in WebKit, Pixel 7 in Chromium; the held-finger and pinch
   gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
 - Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
@@ -158,8 +158,12 @@ title), `quote`, `pop` (a sticker). They keep off the captions and title as draw
 reel that Instagram covers; one with no room to be read in is left out, and the editor says so under it (the scene names it in
 `crowded`).
 
+- Editor: each moment is marked above the bar (dashed when it is not drawn) and listed in "Motion graphics" (a phone's
+  "Motion" tab). Tapping either one opens it: kind, words or number, start and end half a second earlier or later, delete.
+  One is added by choosing words in the transcript and pressing "Add motion". "Remove all motion" takes every one off in
+  one change, so Undo brings them back. A switched-off video (`motionOff`) offers "Switch on".
 - API: with the switch off a change that adds or alters a moment is `not_yet` (taking one off, and unpinning one from a
-  part that is cut away, are allowed), and the edit says `motion: false`, so the editor has no box for it.
+  part that is cut away, are allowed), and the edit says `motion: false`, so the editor has none of this.
 - AI edit: with the switch on the job carries `ai.motion: true`, and only then are the motion edits on offer. Their words
   pass the same address filter as titles, within the same cost cap.
 

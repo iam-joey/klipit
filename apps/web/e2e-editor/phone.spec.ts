@@ -47,7 +47,7 @@ async function wellLaidOut(page: Page): Promise<void> {
 test("every tool, by touch", async ({ page, browserName }, info) => {
   const shot = (name: string) => page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-${name}.png` });
   const errors = await openEditor(page, browserName, video);
-  await expect(page.getByRole("tab")).toHaveText(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
+  await expect(page.getByRole("tab")).toHaveText(["Trim", "Words", "Motion", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
   await wellLaidOut(page);
   await shot("trim");
   // Every button of the first tool is there without scrolling the panel.
@@ -114,6 +114,37 @@ test("every tool, by touch", async ({ page, browserName }, info) => {
   await page.getByLabel('Caption for "Most"').fill("Many");
   await button(page, "Save").tap();
   await expect(button(page, "Many")).toBeVisible();
+
+  // Motion graphics: added over a chosen word, changed, moved, marked on the bar, tapped there, and all taken off.
+  await button(page, "Many").tap();
+  await button(page, "Add motion").tap();
+  await expect(tab(page, "Motion")).toHaveAttribute("aria-selected", "true");
+  const kind = page.getByRole("combobox", { name: "Show as" });
+  await expect(kind).toBeInViewport();
+  await saved(page);
+  await wellLaidOut(page);
+  await shot("motion");
+  const ends = page.getByText(/^Ends \d/);
+  const was = await ends.textContent();
+  await button(page, "End later").tap();
+  await expect(ends).not.toHaveText(was!);
+  await kind.selectOption("quote");
+  await expect(page.getByRole("textbox", { name: "Quote" })).toBeVisible();
+  await saved(page);
+  await tab(page, "Trim").tap();
+  const mark = page.getByRole("button", { name: /^Motion graphic at/ });
+  await expect(mark).toHaveCount(1);
+  await wellLaidOut(page);
+  await shot("marks");
+  // The bar's marks take no button of the first tool out of sight.
+  for (const name of ["Cut in two here", "Start part here", "End part here", "Move earlier", "Move later", "Delete part"]) await expect(button(page, name)).toBeInViewport({ ratio: 1 });
+  await mark.tap();
+  await expect(tab(page, "Motion")).toHaveAttribute("aria-selected", "true");
+  await expect(kind).toBeInViewport();
+  await wellLaidOut(page);
+  await button(page, "Remove all motion").tap();
+  await expect(mark).toHaveCount(0);
+  await saved(page);
 
   // The panel is pulled taller, and back.
   await button(page, "Make the panel bigger").tap();
@@ -284,7 +315,7 @@ test("on its side, the picture is beside the tools", async ({ page, browserName 
   const { width, height } = page.viewportSize()!;
   await page.setViewportSize({ width: Math.max(width, height), height: Math.min(width, height) });
   const errors = await openEditor(page, browserName, video);
-  await expect(page.getByRole("tab")).toHaveCount(7);
+  await expect(page.getByRole("tab")).toHaveCount(8);
   expect(await fitsAcross(page)).toBe(true);
   const stage = (await page.locator(".studio-stage").boundingBox())!;
   const sheet = (await page.locator(".phone-sheet").boundingBox())!;

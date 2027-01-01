@@ -17,6 +17,7 @@ export function Transcript({
   onFix,
   onHide,
   onCut,
+  onMotion,
   touch,
 }: {
   doc: EditDoc;
@@ -29,6 +30,8 @@ export function Transcript({
   onFix: (id: string, text: string) => void;
   onHide: (ids: string[], hidden: boolean) => void;
   onCut: (ids: string[]) => void;
+  /** Puts a motion graphic over these words, and says why not if it cannot. Left out where the server has no motion graphics. */
+  onMotion?: (ids: string[]) => string | null;
   /** Used with a finger: there is no double-click. */
   touch?: boolean;
 }) {
@@ -50,6 +53,9 @@ export function Transcript({
     return a < 0 || b < 0 ? [to] : all.slice(Math.min(a, b), Math.max(a, b) + 1);
   };
   const clear = () => onSelect([]);
+  /** Why no graphic could be added over the chosen words. */
+  const [noMotion, setNoMotion] = useState("");
+  useEffect(() => setNoMotion(""), [selected]);
   // With nothing chosen there is no run to add to.
   useEffect(() => {
     if (!selected.length) setSeveral(false);
@@ -165,6 +171,7 @@ export function Transcript({
             <Button variant="danger" onClick={() => onCut(selected)} disabled={!canCut} title="Delete">
               Cut from video
             </Button>
+            {onMotion ? <Button onClick={() => setNoMotion(onMotion(selected) ?? "")}>Add motion</Button> : null}
             {one ? <Button onClick={() => fix(one)}>Fix word</Button> : null}
             <Button onClick={() => onHide(selected, !allHidden)}>{allHidden ? "Show in captions" : "Hide from captions"}</Button>
             <Button aria-pressed={several} onClick={() => setSeveral(!several)}>
@@ -178,6 +185,11 @@ export function Transcript({
           <span className="muted small">{touch ? "Tap a word to cut it or fix it." : "Choose words to cut them or fix them. Double-click a word to correct it."}</span>
         )}
       </div>
+      {noMotion ? (
+        <p className="notice small" role="alert">
+          {noMotion}
+        </p>
+      ) : null}
     </div>
   );
 }
