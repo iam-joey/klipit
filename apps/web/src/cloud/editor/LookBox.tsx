@@ -9,20 +9,33 @@ import { clock } from "./model";
 
 /** How long a stretch is when the person has not said, in seconds. */
 const USUAL_STRETCH = 5;
-/** The pictures are asked for again after this long, in ms: the preview's video may still be loading. */
-const LATER = [300, 1200, 4000];
+/** The pictures are taken again after this long, in ms: the first may be from before the preview's video was drawn. */
+const LATER = [1200, 4000];
+/** How long until a picture that could not be had is asked for again, in ms. */
+const AGAIN = 500;
 const TILE_WIDTH = 120;
 
 type Draw = (into: HTMLCanvasElement) => boolean;
 
-/** One tile's picture; a plain moving shade until the preview has one to give. */
+/** One tile's picture; a plain moving shade until the preview has one to give. (The corners are rounded by what is around it: the filter would draw on
+ * transparent ones.) */
 function Thumb({ name, draw, stamp, height }: { name: string | null; draw: Draw; stamp: string; height: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
-    if (canvas.current && draw(canvas.current)) setDrawn(true);
+    let timer: number | undefined;
+    const take = () => {
+      if (canvas.current && draw(canvas.current)) setDrawn(true);
+      else timer = window.setTimeout(take, AGAIN);
+    };
+    take();
+    return () => window.clearTimeout(timer);
   }, [draw, stamp]);
-  return <canvas ref={canvas} className={drawn ? "look-picture" : "look-picture skeleton"} width={TILE_WIDTH} height={height} style={name ? { filter: `url(#studio-look-${name})` } : undefined} aria-hidden />;
+  return (
+    <span className={drawn ? "look-frame" : "look-frame skeleton"}>
+      <canvas ref={canvas} className="look-picture" width={TILE_WIDTH} height={height} style={name ? { filter: `url(#studio-look-${name})` } : undefined} aria-hidden />
+    </span>
+  );
 }
 
 /** The strength, changed when the slider is let go of, not at every step of a drag. */
