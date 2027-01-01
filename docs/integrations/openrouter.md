@@ -23,9 +23,12 @@ Sources:
   503 no provider.
 - Structured outputs (`response_format: {type: "json_schema"}`) depend on the provider behind a model; the engine asks for
   `json_object` with the schema in the prompt and checks the reply itself.
-- Prompt caching: Anthropic needs `cache_control` (write 1.25x input, read 0.1x, 5 minutes); Gemini and OpenAI cache by
-  themselves. The engine does not ask for it: its requests are sent side by side, so there is little to read back. It keeps its own
-  cache of answers instead (below).
+- Prompt caching: Claude needs `cache_control` (write 1.25x input, 5 minutes; read 0.05x on Sonnet 5.5, 0.1x on Haiku 5.5;
+  at least 512 tokens); Bedrock and Vertex take it on a content block. The engine marks one thing: a system prompt of 8000
+  letters or more to a Claude model, which is the picking instructions (about 3,000 tokens, sent by the first pass, the
+  opening, every final pick and the ranking). It sends a `session_id` made from those instructions with it, so that requests with the same
+  ones go to the provider that has them; without one OpenRouter tells conversations apart by their first messages, which
+  differ here. An entry can be read once the answer that wrote it has begun. It also keeps its own cache of answers (below).
 
 ## Models and prices (US dollars per million tokens, 2026-12-31)
 

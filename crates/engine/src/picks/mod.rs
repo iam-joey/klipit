@@ -620,6 +620,13 @@ struct Basis {
     opening: Option<Opening>,
 }
 
+impl Basis {
+    /// The instructions as a model gets them.
+    fn instructions(&self) -> &str {
+        crate::gaming::prompt::without_fingerprint(&self.model.prompt)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Picks {
     made_from: Basis,

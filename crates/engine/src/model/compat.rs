@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::http::{self, Request, Service};
 use super::prices::{self, Usage};
@@ -17,6 +18,9 @@ use crate::secrets;
 
 /// The longest answer asked of a service that charges by the token.
 pub(crate) const MOST_TOKENS: u32 = 32_000;
+/// From this many letters a system prompt is worth caching at the service: the picking instructions, which several requests
+/// of a video send. Writing one costs a quarter more and reading it back a twentieth, so a shorter one, sent once, is left.
+const CACHE_FROM: usize = 8000;
 
 pub struct Spec {
     pub id: &'static str,
@@ -136,11 +140,19 @@ impl ModelProvider for Compat {
         let model = self.model_for(options).unwrap_or_else(|| self.0.models[0].id.to_string());
         let text = format!("{prompt}\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n{schema}");
         let mut messages = Vec::new();
-        if let Some(system) = &options.system {
-            messages.push(json!({"role": "system", "content": system}));
+        let kept = options.system.as_deref().filter(|system| self.0.id == openrouter::ID && model.starts_with("anthropic/") && system.len() >= CACHE_FROM);
+        match (kept, &options.system) {
+            // Only the instructions are marked: nothing said in anyone's video is kept.
+            (Some(system), _) => messages.push(json!({"role": "system", "content": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]})),
+            (None, Some(system)) => messages.push(json!({"role": "system", "content": system})),
+            (None, None) => {}
         }
         messages.push(json!({"role": "user", "content": content_of(&text, &options.images)?}));
         let mut body = json!({"model": &model, "messages": messages, "response_format": {"type": "json_object"}});
+        if let Some(system) = kept {
+            // Requests with the same instructions go to the same provider, which is the one that has them.
+            body["session_id"] = json!(format!("instructions-{:x}", Sha256::digest(system.as_bytes())));
+        }
         self.extras(&mut body);
         if self.0.reports_cost {
             // The most one request can cost, thinking included; far more than an answer of the engine's needs.
@@ -378,6 +390,27 @@ mod tests {
             let usage = prices::last_usage().unwrap();
             assert_eq!(usage.cost_usd, Some(0.000123));
             assert_eq!(usage.model.as_deref(), Some("Sonnet 5.5"));
+        });
+    }
+
+    #[test]
+    fn only_long_instructions_to_claude_are_marked_for_caching_and_kept_with_one_provider() {
+        let reply = || Reply::json("200 OK", json!({"choices": [{"message": {"content": "{}"}}]}));
+        with_fake("openrouter-cache", &openrouter::SPEC, "sk-or-fake", vec![reply(), reply(), reply()], |server| {
+            let long = "Pick well. ".repeat(800);
+            let ask = |system: &str, model: Option<&str>| {
+                let options = AskOptions { system: Some(system.to_string()), model: model.map(str::to_string), ..AskOptions::default() };
+                openrouter::provider().ask_json("the words of the video", &json!({}), &options).unwrap();
+                let request = server.request(server.count() - 1);
+                serde_json::from_str::<Value>(&request[request.find('{').unwrap()..]).unwrap()
+            };
+            let body = ask(&long, None);
+            assert_eq!(body["messages"][0]["content"], json!([{"type": "text", "text": long, "cache_control": {"type": "ephemeral"}}]));
+            assert!(body["messages"][1]["content"].is_string(), "the video's words are not marked: {body}");
+            assert!(body["session_id"].as_str().is_some_and(|id| id.starts_with("instructions-") && id.len() <= 256), "{body}");
+            for body in [ask("Pick lines.", None), ask(&long, Some("deepseek/deepseek-v3.2"))] {
+                assert!(body["messages"][0]["content"].is_string() && body["session_id"].is_null(), "{body}");
+            }
         });
     }
 
