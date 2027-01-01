@@ -162,9 +162,11 @@ export function Transcript({
   return (
     <div className="stack">
       {/* (Seen only with the keyboard on it: every word is a stop of the Tab key, and what comes after is hundreds of them away.) */}
-      <button type="button" className="btn plain skip-words" onClick={() => after.current?.focus()}>
-        Skip the words
-      </button>
+      {touch ? null : (
+        <button type="button" className="btn plain skip-words" onClick={() => after.current?.focus()}>
+          Skip the words
+        </button>
+      )}
       <div className="transcript" ref={box} onKeyDown={(event) => event.key === "Escape" && !editing && clear()}>
         {list}
       </div>
