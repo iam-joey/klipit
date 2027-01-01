@@ -1,5 +1,48 @@
 # Go-live checklist
 
+## Test server on your tailnet (do this first: under an hour, no domain)
+
+`node scripts/golive.mjs` does the rest. The website is on this Mac, for your tailnet only. The API and the engine must
+have public addresses (the engine calls back): under `/api` the API answers this Mac alone, and the rest needs a signature
+or a secret. Payments are off, sign-up is by invite, and new jobs stop after 5 USD a day.
+
+**Create these, in order.** Dashboard menu names may differ a little. Keys go only into the prompts of `golive.mjs keys`,
+never into a chat, a commit or a command line.
+
+| # | Where to click | Keep |
+|---|---|---|
+| 1 | Tailscale: login.tailscale.com/admin/dns > **HTTPS Certificates** > Enable (the Mac's tailnet name then shows in public certificate logs) | nothing |
+| 2 | Cloudflare: sign up, 2FA. **Workers & Pages** (open it once) > Plans > **Workers Paid**, $5 a month. **R2** > enable | nothing |
+| 3 | R2 > Create bucket, name it exactly `clipkit-files-test` | nothing |
+| 4 | R2 > **Manage API Tokens** > Create: *Object Read & Write*, only the bucket of step 3 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
+| 5 | My Profile > API Tokens > Create Custom Token. Account, *Edit*: Workers Scripts, D1, Workers R2 Storage, Queues. Account Settings: *Read* | `CLOUDFLARE_API_TOKEN` |
+| 6 | **Turnstile** > Add widget, hostname `macmini.tail793269.ts.net`, mode Managed | `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET_KEY` |
+| 7 | resend.com: sign up **with the address you will test with** > API Keys > Create, *Sending access* | `RESEND_API_KEY` |
+| 8 | console.groq.com > API Keys. Then Settings > Data Controls > **Zero Data Retention** on | `GROQ_API_KEY` |
+| 9 | console.deepgram.com > API Keys > Create. No automatic top-up | `DEEPGRAM_API_KEY` |
+| 10 | openrouter.ai > Keys > Create **with a credit limit** ($10). Settings > Privacy: *ZDR only*, logging off | `OPENROUTER_API_KEY` |
+| 11 | modal.com: sign up > Settings > Usage and Billing: spend limit ($30). Settings > API Tokens > New token | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` |
+
+Then on the Mac, from a checkout of `main`:
+
+```sh
+node scripts/golive.mjs keys        # asks for each key, shows none, keeps them in the Keychain
+node scripts/golive.mjs --dry-run   # the plan; changes nothing
+node scripts/golive.mjs             # goes live; 10 to 20 minutes the first time (the engine is built)
+```
+
+- A key already in the shell is used as it is. For Groq, Deepgram and OpenRouter, pressing enter uses the key the app on
+  this Mac already saved. The dry run says where each came from.
+- Check: every smoke line says `ok:`. It ends with the address (`https://macmini.tail793269.ts.net:8443`) and an invite code.
+- Then by hand (costs cents): sign up with that code and the address of step 7, upload a 3 minute video, make the clips,
+  open one in the editor.
+- A failed line: run `node scripts/golive.mjs` again; it makes nothing twice.
+- Take it down: `tailscale serve --https=8443 off`, `launchctl bootout gui/$(id -u)/com.clipkit.test`, and stop the app
+  `clipkit-engine` (environment `test`) in Modal's dashboard.
+- Not on the test server: backups, Sentry, PostHog, YouTube proxy, b-roll, videos from an idea, posting.
+
+Everything below is for the public staging and production sites, which need a domain.
+
 Do the steps in order: all of staging first, then production. **[F]** = founder (accounts, payments, dashboards),
 **[C]** = Claude on the Mac (commands), **[F+C]** = together. Dashboard menu names may differ a little.
 Details: `docs/integrations/cloudflare-deploy.md`, `docs/monitoring.md`, `RESTORE.md`, `docs/security/incident-plan.md`.
@@ -180,6 +223,7 @@ flag the engine in the checkout cannot serve. For each: set it in the env file, 
 - [ ] `EDIT_RENDERS=true`: export that edit; the new file has the change; the charge is at most the price shown.
 - [ ] `AI_EDIT_ENABLED=true` (OpenRouter key and spend limit set): ask for one change; a suggestion comes; the charge is
   at most the price shown.
+- [ ] `MOTION_ENABLED=true`: ask for a count or a quote on screen; it shows in the preview and in the export.
 
 ## 15. Production [F+C]
 

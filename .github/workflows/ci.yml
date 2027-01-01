@@ -63,7 +63,7 @@ jobs:
         working-directory: deploy/cloudflare/backup
       - run: npm run check
         working-directory: deploy/cloudflare/backup
-      - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs tools/admin/admin.test.mjs
+      - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs deploy/cloudflare/test/testserver.test.mjs tools/admin/admin.test.mjs
       - run: node deploy/cloudflare/backup/drill.mjs
 
   packages:
