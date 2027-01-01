@@ -1,13 +1,13 @@
 import { applyPatch, insertBrollPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { describe, expect, it } from "vitest";
-import { bounds, clock, momentAt, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
+import { bounds, clock, limitSaid, momentAt, move, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
 import { sampleDoc } from "./sample";
 
 const doc = () => sampleDoc("a-clip");
 /** The document with a change made to it, which has to be one the check takes. */
 function after(from: EditDoc, patch: Patch | null): EditDoc {
   expect(patch).not.toBeNull();
-  const made = applyPatch(from, patch);
+  const made = applyPatch(from, patch, { reorder: true });
   if (!made.ok) throw new Error(JSON.stringify(made.errors));
   return made.doc;
 }
@@ -131,6 +131,40 @@ describe("the editor's changes to a document", () => {
     const made = doc();
     made.captions.words.edge = { s: 19.4 - 1e-14, e: 19.8, text: "like," };
     expect(wordsOf(made, parts(made)[0]!).map(([id]) => id)).not.toContain("edge");
+  });
+
+  it("puts a part in another place, and the captions and the export follow", () => {
+    const moved = after(doc(), move(doc(), "s2", 0));
+    expect(parts(moved).map((part) => [part.id, Math.round(part.start * 10) / 10])).toEqual([["s2", 0], ["s1", 9.6]]);
+    expect(previewClip(moved).kept).toEqual([{ start: 20.2, end: 29.8 }, { start: 10, end: 19.4 }]);
+    expect(wordsOf(moved, parts(moved)[0]!)[0]![1].text).toBe("Do");
+    // Moved back, it is the clip it was.
+    expect(previewClip(after(moved, move(moved, "s2", 1))).kept).toEqual(previewClip(doc()).kept);
+    // A place past an end is that end; where it already is, or a part that is not there, is no change.
+    expect(move(doc(), "s1", 9)).toEqual({ video: { order: ["s2", "s1"] } });
+    expect([move(doc(), "s1", 0), move(doc(), "s1", -3), move(doc(), "s9", 1)]).toEqual([null, null, null]);
+  });
+
+  it("gives the part that is no longer first the move every cut makes", () => {
+    const made = doc();
+    made.video.segments.s2!.transition = { kind: "dissolve" };
+    const moved = after(made, move(made, "s2", 0));
+    expect(moved.video.segments.s1!.transition).toEqual({ kind: "dissolve" });
+    expect(previewClip(moved).recipe!.cuts).toBe("dissolve");
+  });
+
+  it("says the document's limits in plain words", () => {
+    // 22 parts, every one before the one that was said earlier: more moves back than a video may have.
+    const many = doc();
+    many.assets.main!.duration = 200;
+    const ids = Array.from({ length: 22 }, (_, at) => `m${at}`);
+    many.video = { order: [...ids].reverse(), segments: Object.fromEntries(ids.map((id, at) => [id, { asset: "main", in: 10 + at * 2, out: 11 + at * 2 }])) };
+    const refused = applyPatch(many, { title: null }, { reorder: true });
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? "" : limitSaid(refused.errors[0]!.message)).toMatch(/moved around too much/);
+    expect(limitSaid("at most 5 segments can begin in one second")).toMatch(/very short parts/);
+    expect(limitSaid("the video must be at most 10 minutes long")).toMatch(/at most 10 minutes/);
+    expect(limitSaid("must be a number")).toBeNull();
   });
 
   it("writes times as a player does", () => {

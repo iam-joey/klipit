@@ -71,7 +71,8 @@ fn said(asked: &str) -> Value {
         let numbers: Vec<usize> = prompt.split("Transcript:\n").nth(1).unwrap().lines().filter_map(|line| line.split_whitespace().next()?.parse().ok()).collect();
         (0..6)
             .map(|at| numbers[0] + at * numbers.len() / 6 + 2)
-            .filter(|start| start + 7 <= *numbers.last().unwrap())
+            // Past five minutes: before that these much alike sentences read as a teaser, which no clip may come from.
+            .filter(|start| *start > 60 && start + 7 <= *numbers.last().unwrap())
             .map(|start| json!({"first": start, "last": start + 7, "category": "funny", "length_kind": "long", "score": 9, "why": "A fixed test moment.", "sponsor_or_intro": false}))
             .collect()
     } else if prompt.contains("\nProposed: sentences ") {

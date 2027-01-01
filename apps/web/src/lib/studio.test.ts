@@ -810,3 +810,15 @@ describe("the looks that cut the speaker out", () => {
     expect(previewCutoutNote(catalog, choiceWith({ cutout: "outline" }))).toContain("cuts the speaker out");
   });
 });
+
+describe("the part on at a moment of the clip", () => {
+  // Parts in the video's order, not the source's.
+  const kept = [{ start: 20, end: 25 }, { start: 5, end: 8 }];
+  it("is the one that starts there, at a join", () => {
+    expect(studio.spanAt(kept, 0)).toEqual({ index: 0, source: 20 });
+    expect(studio.spanAt(kept, 4)).toEqual({ index: 0, source: 24 });
+    expect(studio.spanAt(kept, 5)).toEqual({ index: 1, source: 5 });
+    expect(studio.spanAt(kept, 5 - 1e-9)).toEqual({ index: 1, source: 5 });
+    expect(studio.spanAt(kept, 99)).toEqual({ index: 1, source: 8 });
+  });
+});

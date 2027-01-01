@@ -1,6 +1,6 @@
 // What the editor's buttons mean, as changes (JSON Merge Patches) to the document, and what the preview draws from it. Nothing here touches the page.
 
-import { layout, PER_SECOND, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Word } from "@editdoc/index.ts";
+import { layout, MOST_SECONDS, PER_SECOND, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Segment, type Word } from "@editdoc/index.ts";
 import type { PreviewClip } from "../../lib/studio";
 import type { EditMedia } from "./edits";
 
@@ -95,6 +95,34 @@ export function unpin(doc: EditDoc, gone: string[]): Patch {
   const sounds = unhinted(doc.audio?.sfx, ["at"]);
   if (sounds) patch.audio = { sfx: sounds };
   return patch;
+}
+
+/** The move the clip's cuts make, when they all make the same one: a new cut makes it too, or the export could not draw it. */
+export function movedLike(video: { order: string[]; segments: Record<string, Segment> }): Segment["transition"] {
+  const joins = video.order.slice(1).map((id) => JSON.stringify(video.segments[id]!.transition));
+  return joins.every((join) => join === joins[0]) ? video.segments[video.order[1] ?? ""]?.transition : undefined;
+}
+
+/** Puts a part in another place of the video: `to` is where it is among the parts afterwards, from 0. */
+export function move(doc: EditDoc, id: string, to: number): Patch | null {
+  const from = doc.video.order.indexOf(id);
+  const at = Math.max(0, Math.min(doc.video.order.length - 1, to));
+  if (from < 0 || at === from) return null;
+  const order = doc.video.order.filter((one) => one !== id);
+  order.splice(at, 0, id);
+  // Where every cut makes the same move, the part that is no longer first makes it too, or the export could not draw them.
+  const transition = movedLike(doc.video);
+  const bare = transition ? order.slice(1).filter((one) => !doc.video.segments[one]!.transition) : [];
+  return { video: { order, ...(bare.length ? { segments: Object.fromEntries(bare.map((one) => [one, { transition }])) } : {}) } };
+}
+
+/** What a refusal of the document's check means to the person, when it is one of the limits they can run into; null for any other. */
+export function limitSaid(message: string): string | null {
+  if (/moved back more than|moved about too much/i.test(message)) return "The parts have been moved around too much for one video. Undo a move, or put a part back where it was.";
+  if (/segments can begin in one second/i.test(message)) return "Too many very short parts are next to each other. Make one of them longer, or delete one.";
+  if (/words can begin in one second/i.test(message)) return "That would put too many words in one second. Cut or hide some of them.";
+  if (/video must be at most/i.test(message)) return `The video can be at most ${MOST_SECONDS / 60} minutes long. Trim or delete a part first.`;
+  return null;
 }
 
 /** Takes a part out. The last one stays: a clip is something. */

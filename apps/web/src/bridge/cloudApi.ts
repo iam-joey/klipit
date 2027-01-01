@@ -7,6 +7,8 @@ export interface Me {
   email: string;
   /** The API has editing on (`EDITOR_ENABLED`): the editor, templates and the brand kit. */
   editor?: boolean;
+  /** The API makes videos from an idea (`FACELESS_ENABLED`). */
+  faceless?: boolean;
 }
 
 export type JobSource =
@@ -19,8 +21,11 @@ export interface JobOptions {
   maxClips: number;
 }
 
-/** What makes clips of a video, or ("Edit my video") cuts the whole of an uploaded one tight. */
-export type JobKind = "clips" | "edit_full";
+/**
+ * What makes clips of a video, or ("Edit my video") cuts the whole of an uploaded one tight, or makes a video from an idea
+ * (and, before it, writes its script).
+ */
+export type JobKind = "clips" | "edit_full" | "faceless" | "faceless_script";
 
 /** The two choices of "Edit my video": how hard the talk is cut, and the shape of the video made. */
 export interface AutoEdit {
@@ -34,6 +39,41 @@ export interface JobRequest {
   /** Left out: clips. */
   kind?: "edit_full";
   autoEdit?: AutoEdit;
+}
+
+// A video from a typed idea (docs/phase3-faceless.md).
+
+export type FacelessLanguage = "en" | "hi" | "hinglish";
+
+export interface FacelessLength {
+  seconds: number;
+  /** The most its video costs: what is held. */
+  credits: number;
+  maxLines: number;
+  maxWords: number;
+  maxChars: number;
+}
+
+export interface FacelessOptions {
+  scriptCredits: number;
+  lengths: FacelessLength[];
+}
+
+export interface ScriptLine {
+  /** What is shown as the caption. */
+  text: string;
+  /** What the voice reads, where that is not `text`. */
+  say?: string;
+  /** What is drawn; left out, the picture is drawn from the line. */
+  picture?: string;
+}
+
+export interface Script {
+  status: "working" | "ready" | "failed";
+  seconds: number;
+  title: string | null;
+  lines: ScriptLine[];
+  error: { code: string; message: string; fix: string | null } | null;
 }
 
 export interface Estimate {
@@ -171,6 +211,11 @@ export interface CloudApi {
   credits(): Promise<Credits>;
   /** The address of the payment page for a pack. */
   checkout(pack: string): Promise<{ url: string }>;
+  facelessOptions(): Promise<FacelessOptions>;
+  writeScript(input: { idea: string; language: FacelessLanguage; seconds: number }): Promise<{ jobId: string }>;
+  script(jobId: string): Promise<Script>;
+  /** `lines`: the script as the person approved it. */
+  makeVideo(scriptJobId: string, lines: Pick<ScriptLine, "text" | "picture">[]): Promise<{ jobId: string }>;
 }
 
 type Body = Record<string, unknown>;
@@ -191,7 +236,9 @@ export function webAddress(value: unknown): boolean {
 // The contract names the fields of a job but not the words for its states, so the obvious synonyms are read too.
 const STATUS: Record<string, JobStatus> = { queued: "queued", pending: "queued", running: "running", done: "done", completed: "done", succeeded: "done", failed: "failed", canceled: "canceled", cancelled: "canceled" };
 const status = (value: unknown): JobStatus => STATUS[String(value)] ?? "running";
-const jobKind = (value: unknown): JobKind => (value === "edit_full" ? "edit_full" : "clips");
+const jobKind = (value: unknown): JobKind => (value === "edit_full" || value === "faceless" || value === "faceless_script" ? value : "clips");
+
+const problemOf = (value: unknown) => (isBody(value) ? { code: text(value.code) ?? "job_failed", message: text(value.message) ?? "The job failed.", fix: text(value.fix) } : null);
 
 function step(value: unknown): JobStep {
   const raw = isBody(value) ? value : {};
@@ -204,7 +251,6 @@ function step(value: unknown): JobStep {
 
 export function readJob(value: unknown): Job {
   const raw = isBody(value) ? value : {};
-  const error = isBody(raw.error) ? raw.error : null;
   return {
     kind: jobKind(raw.kind),
     status: status(raw.status),
@@ -218,7 +264,7 @@ export function readJob(value: unknown): Job {
       .filter((clip) => webAddress(clip.previewUrl) && webAddress(clip.downloadUrl))
       .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null }))
       .sort((a, b) => a.n - b.n),
-    error: error ? { code: text(error.code) ?? "job_failed", message: text(error.message) ?? "The job failed.", fix: text(error.fix) } : null,
+    error: problemOf(raw.error),
     title: text(raw.title),
   };
 }
@@ -278,6 +324,11 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
   const request = createRequest(config);
   const id = encodeURIComponent;
   const nothing = async (promise: Promise<Body>): Promise<void> => void (await promise);
+  const started = async (promise: Promise<Body>) => {
+    const jobId = text((await promise).jobId);
+    if (!jobId) throw fallback(502);
+    return { jobId };
+  };
   const open = { session: false };
 
   return {
@@ -304,7 +355,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;
@@ -327,12 +378,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
       const body = await request("POST", "/api/jobs/estimate", job);
       return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0 };
     },
-    async createJob(job) {
-      const body = await request("POST", "/api/jobs", job);
-      const jobId = text(body.jobId);
-      if (!jobId) throw fallback(502);
-      return { jobId };
-    },
+    createJob: (job) => started(request("POST", "/api/jobs", job)),
     async jobs() {
       const body = await request("GET", "/api/jobs");
       return list(body.jobs ?? body.items)
@@ -350,6 +396,28 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         .filter((pack) => pack.id && pack.credits > 0 && pack.priceCents > 0 && /^[A-Z]{3}$/.test(pack.currency));
       return { balance: num(body.balance) ?? 0, held: num(body.held) ?? 0, packs, owed: num(body.owed) ?? 0 };
     },
+    async facelessOptions() {
+      const body = await request("GET", "/api/faceless");
+      const lengths = list(body.lengths)
+        .filter(isBody)
+        .map((length) => ({ seconds: num(length.seconds) ?? 0, credits: num(length.credits) ?? 0, maxLines: num(length.maxLines) ?? 0, maxWords: num(length.maxWords) ?? 0, maxChars: num(length.maxChars) ?? 0 }))
+        .filter((length) => length.seconds > 0 && length.maxLines > 0);
+      return { scriptCredits: num(body.scriptCredits) ?? 0, lengths };
+    },
+    writeScript: (input) => started(request("POST", "/api/faceless/scripts", input)),
+    async script(jobId) {
+      const body = await request("GET", `/api/faceless/scripts/${id(jobId)}`);
+      return {
+        status: body.status === "ready" || body.status === "failed" ? body.status : "working",
+        seconds: num(body.seconds) ?? 0,
+        title: text(body.title),
+        lines: list(body.lines)
+          .filter(isBody)
+          .map((line) => ({ text: text(line.text) ?? "", ...(text(line.say) ? { say: String(line.say) } : {}), ...(text(line.picture) ? { picture: String(line.picture) } : {}) })),
+        error: problemOf(body.error),
+      };
+    },
+    makeVideo: (scriptJobId, lines) => started(request("POST", "/api/faceless/videos", { scriptJobId, lines })),
     async checkout(pack) {
       const body = await request("POST", "/api/payments/checkout", { pack });
       // As with clip links: only a web address is followed.

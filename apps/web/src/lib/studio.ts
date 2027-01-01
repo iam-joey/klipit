@@ -322,7 +322,19 @@ export function toSource(kept: { start: number; end: number }[], clipSeconds: nu
   return kept[kept.length - 1]!.end;
 }
 
-/** Seconds of the whole video to seconds of the clip (a moment that was cut out is where the cut closes). */
+/** The kept part that is on `seconds` into the clip (the one that starts there, at a join), and the moment of the source shown. */
+export function spanAt(kept: { start: number; end: number }[], seconds: number): { index: number; source: number } {
+  let left = Math.max(0, seconds);
+  for (let index = 0; ; index++) {
+    const span = kept[index]!;
+    const length = span.end - span.start;
+    // (A hair short of a part's end is the next part: sums of seconds are not exact.)
+    if (left < length - 1e-6 || index === kept.length - 1) return { index, source: span.start + Math.max(0, Math.min(left, length)) };
+    left -= length;
+  }
+}
+
+/** Seconds of the whole video to seconds of the clip (a moment that was cut out is where the cut closes). For parts in the order of the source. */
 export function toClip(kept: { start: number; end: number }[], source: number): number {
   let at = 0;
   for (const span of kept) {

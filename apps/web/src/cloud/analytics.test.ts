@@ -78,6 +78,9 @@ describe("analytics", () => {
     expect(cleanAddress(`${location.origin}/jobs/9f8e7d`)).toBe(`${location.origin}/jobs/:id`);
     expect(cleanAddress("/api/uploads/77aa/complete")).toBe("/api/uploads/:id/complete");
     expect(cleanAddress("/api/jobs/estimate")).toBe("/api/jobs/estimate");
+    expect(cleanAddress(`${location.origin}/faceless/9f8e7d`)).toBe(`${location.origin}/faceless/:id`);
+    expect(cleanAddress("/api/faceless/scripts/9f8e7d")).toBe("/api/faceless/scripts/:id");
+    expect(cleanAddress("/api/faceless/scripts")).toBe("/api/faceless/scripts");
     // Another host's path can name the account and the file.
     expect(cleanAddress("https://acct.r2.example/u/9f1c/uploads/77aa/My-Video.mp4?sig=1")).toBe("https://acct.r2.example");
   });

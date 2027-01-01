@@ -9,6 +9,7 @@ const browsers = wanted === "all" ? every : [every.find((name) => name === wante
 
 export default defineConfig({
   testDir: "e2e-editor",
+  testMatch: "editor.spec.ts",
   timeout: 90_000,
   expect: { timeout: 15_000 },
   workers: 1,

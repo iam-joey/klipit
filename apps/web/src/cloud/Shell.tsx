@@ -11,7 +11,7 @@ import { useUser } from "./session";
 /** The sidebar (a top bar on a narrow screen) around the signed-in pages. */
 export function Shell() {
   const { pathname } = useLocation();
-  const { email, editor } = useUser();
+  const { email, editor, faceless } = useUser();
   const { brand } = useServices();
   const credits = useCreditBalance();
   const free = credits ? credits.balance - credits.held : null;
@@ -28,6 +28,7 @@ export function Shell() {
           {APP_NAME}
         </Link>
         {item(paths.home, "Home", pathname === paths.home || pathname.startsWith("/jobs/"))}
+        {faceless ? item(paths.faceless, "Idea to video", pathname.startsWith(paths.faceless)) : null}
         {brand && editor ? item(paths.templates, "Templates", pathname === paths.templates) : null}
         {item(paths.account, "Account", pathname === paths.account)}
         {free !== null ? (

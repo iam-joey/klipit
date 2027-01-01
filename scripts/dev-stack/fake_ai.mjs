@@ -3,6 +3,9 @@
 // go the whole way. Nothing is heard or thought: the words are a fixed script spread over the sound, and the answers are
 // those of the engine's test model (crates/engine/src/model/fake.rs) and first pass (picks/stream_tests.rs).
 //
+// Prompt caching is charged as OpenRouter charges it for Claude: a part marked `cache_control` costs 1.25x to write and,
+// for five minutes after its answer begins, little to read back.
+//
 // Waits (change with TIMED_AI_*): speech 1 s plus 4 s for each 10 minutes of sound; a model 1.5 s (Haiku) or 5 s (the
 // others) before the answer, then 80 tokens a second for an answer as long as a real one of that kind.
 
@@ -99,6 +102,10 @@ function answer(prompt, schema) {
     for (const score of Object.keys(clip.scores ?? {})) clip.scores[score] = 9;
     return ["opening", 1500, { clips: [clip] }];
   }
+  if (schema?.properties?.posts) {
+    const posts = [...prompt.matchAll(/^id (\S+)$/gm)].map((found) => ({ id: found[1], post: "A fixed test line about this clip.\n\n#podcastclips" }));
+    return ["captions", 40 + 165 * posts.length, { posts }];
+  }
   // One model reading a window by itself.
   if (lines.length && item) {
     const [first, begins] = lines[1] ?? lines[0];
@@ -113,6 +120,22 @@ const seconds = (file) =>
     execFile("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], (error, out) => (error ? failed(error) : done(Number(out)))),
   );
 
+/** What a request's input costs: the marked part of its instructions is written once and read back once an answer to it began. */
+function priced(asked, sent, cache) {
+  const [input, output, reading] = asked.model.includes("haiku") ? [0.1, 0.5, 0.01] : [2, 10, 0.1];
+  const marked = [asked.messages[0].content].flat().find((part) => part?.cache_control);
+  // Under 512 tokens nothing is cached.
+  const held = marked && marked.text.length >= 2048 ? Math.round(marked.text.length / 4) : 0;
+  const key = held ? `${asked.model}\n${marked.text}` : "";
+  const read = held && cache.get(key) > Date.now() ? held : 0;
+  const written = held - read;
+  return {
+    cost: (tokens) => ((sent - held) * input + written * input * 1.25 + read * reading + tokens * output) / 1e6,
+    details: { cached_tokens: read, cache_write_tokens: written },
+    keep: () => held && cache.set(key, Date.now() + 300_000),
+  };
+}
+
 /** The file of a multipart request. */
 function uploaded(body, type) {
   const boundary = Buffer.from(`\r\n--${/boundary=(.+)$/.exec(type)[1]}`);
@@ -123,6 +146,7 @@ function uploaded(body, type) {
 
 export async function startTimedAi(port, log = () => {}) {
   let spoken = 0;
+  const cache = new Map();
   const server = createServer(async (request, response) => {
     const send = (status, body) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     try {
@@ -149,20 +173,25 @@ export async function startTimedAi(port, log = () => {}) {
       }
       if (request.url === "/api/v1/chat/completions") {
         const asked = JSON.parse(body);
+        const sent = Math.round(body.length / 4);
+        const charge = priced(asked, sent, cache);
         const content = asked.messages.at(-1).content;
         const text = typeof content === "string" ? content : content.filter((part) => part.type === "text").map((part) => part.text).join("");
         const [prompt, shape] = text.split("\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n");
         const [step, tokens, reply] = answer(prompt, shape ? JSON.parse(shape) : null);
         const cheap = asked.model.includes("haiku");
-        const wait = number(cheap ? "CHEAP_START" : "STRONG_START", cheap ? 1.5 : 5) + tokens / number("TOKENS_A_SECOND", 80);
-        await pause(wait);
-        const read = Math.round(body.length / 4);
-        const [input, output] = cheap ? [0.1, 0.5] : [2, 10];
-        const cost = (read * input + tokens * output) / 1e6;
-        log(`${step}: ${asked.model}, ${read} in, ${tokens} out, ${wait.toFixed(1)} s, $${cost.toFixed(4)}`);
+        const start = number(cheap ? "CHEAP_START" : "STRONG_START", cheap ? 1.5 : 5);
+        const wait = start + tokens / number("TOKENS_A_SECOND", 80);
+        await pause(start);
+        // Others can read what this one wrote from when its answer begins.
+        charge.keep();
+        await pause(wait - start);
+        const cost = charge.cost(tokens);
+        const { cached_tokens: read, cache_write_tokens: written } = charge.details;
+        log(`${step}: ${asked.model}, ${sent} in (${read} cached, ${written} written), ${tokens} out, ${wait.toFixed(1)} s, $${cost.toFixed(4)}`);
         return send(200, {
           choices: [{ message: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: "stop" }],
-          usage: { prompt_tokens: read, completion_tokens: tokens, total_tokens: read + tokens, cost },
+          usage: { prompt_tokens: sent, completion_tokens: tokens, total_tokens: sent + tokens, prompt_tokens_details: charge.details, cost },
         });
       }
       return send(404, { error: { message: "no such address" } });
