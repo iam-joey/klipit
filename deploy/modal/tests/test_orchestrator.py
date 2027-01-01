@@ -837,6 +837,20 @@ class Faceless(unittest.TestCase):
         kinds = [line["kind"] for event in events for line in event.get("usage") or []]
         self.assertIn("pictures", kinds)
 
+    def test_the_render_is_given_no_longer_than_the_money_left_pays_for(self):
+        for max_usd, most in ((0.12, sizes.SIZES["render"].timeout - 30), (0.075, 500), (0.06, orchestrator.LEAST_RENDER_SECONDS)):
+            backend = Making()
+            job = orchestrator.Job(common.job(**faceless_job(max_usd=max_usd)), backend, lambda event: None)
+            job.told_usd = 0.06
+            if max_usd == 0.12:
+                job.told_usd = 0.04
+            seconds = job.render_seconds()
+            self.assertTrue(orchestrator.LEAST_RENDER_SECONDS <= seconds <= most, (max_usd, seconds))
+        backend = Making(once={"render": no("crashed")})
+        run(backend, **faceless_job())
+        given = [payload["machineSeconds"] for (_, which), payload in zip(backend.calls, backend.payloads) if which == 1]
+        self.assertTrue(all(orchestrator.LEAST_RENDER_SECONDS <= seconds <= 870 for seconds in given), given)
+
     def test_the_voices_machine_is_priced_with_its_gpu(self):
         seconds = 100
         self.assertAlmostEqual(
