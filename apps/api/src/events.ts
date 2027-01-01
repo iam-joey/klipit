@@ -141,7 +141,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (event.type === "done") {
     // What the AI, the b-roll or the hooks step suggests is kept only when the editor would take it; if not, the job failed.
     const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : job.kind === "broll" ? await keepBroll(env, job) : job.kind === "hooks" ? await keepHooks(env, job) : await keepFaceless(env, job);
-    statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: "bad_reply" })));
+    const unusable = job.kind === "faceless_script" ? "draft_dropped" : "bad_reply";
+    statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: unusable })));
     // The video is delivered whatever becomes of its document, which the editor can still make when it is opened.
     if (job.kind === "edit_full") statements.push(...(await keepWhole(env, job)));
   }

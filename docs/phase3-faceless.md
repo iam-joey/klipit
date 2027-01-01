@@ -1,4 +1,4 @@
-# Phase 3: a faceless video from a typed idea (API built, off; engine and website to come)
+# Phase 3: a faceless video from a typed idea (API and website built, off; engine to come)
 
 Idea, then a script the person approves, then a voice reads it, a picture is drawn for each line, motion and captions are
 added, and the person reviews and posts it, marked as made with AI. Background: `docs/research/faceless-videos.md`.
@@ -15,7 +15,8 @@ Both are ordinary jobs: held for, queued, capped and cancelled like any other (`
 time for a person.
 
 - `faceless_script` writes a script from the idea. A small job like an AI edit: it makes no clip, and one that fails after
-  the model was paid for, not through our fault, is charged what it cost.
+  the model was paid for, not through our fault, is charged what it cost. But a script that ends `done` and that our own
+  check cannot use (too long, unreadable, an address in it) is `draft_dropped` and **is not charged**.
 - `faceless` makes the video of the approved script. Its one clip is the video. It pays for nothing unless that arrives,
   and it is listed with the person's videos.
 
@@ -77,8 +78,8 @@ after 30 days with the job's, and so does the stored idea; both are in the data 
   are drawn, respectfully. Every picture is a drawing, never photo-real.
 - **No way to somebody.** No street address, home or workplace of a person, web or e-mail address, phone number, vehicle
   or ID number, or other detail of a private person: not spoken, not shown, not drawn. The API refuses the plain forms of
-  addresses and phone numbers in the idea and in approved lines (400), and drops a draft that has one; that is a
-  backstop, the filter below is the check.
+  addresses and phone numbers in the idea and in approved lines (400), and drops a draft that has one (not charged);
+  that is a narrow backstop, so that a title in capitals is not taken for a street. The filter below is the check.
 - **Prompt filtering, in the engine, before anything is paid for beyond the check:**
   1. Every text is judged before it is used, whoever wrote it: the idea; the title, lines and descriptions the script step
      writes; the lines and descriptions the person changed; and every `say` or description a later step fills in. A cheap
@@ -115,7 +116,7 @@ Every step reports what it spent (`usage`, `costUsd`; model calls as `kind: "ai"
 that could take the job past `maxUsd`. Failures use the engine's codes; `not_allowed` is new and goes into `problem.rs`.
 Modal: a GPU image for the voice; secrets for fal and the models go only to the steps that call them.
 
-## Website (to build)
+## Website (built: `apps/web/src/cloud/Faceless.tsx`, `JobPage.tsx`)
 
 Shown when `me.faceless`: the idea box (language, length, price) → waiting → the script, each line editable, with the
 video's price → waiting → the video, download, "Made with AI" and the label reminder. Lists `faceless` jobs with the
@@ -129,3 +130,4 @@ others. Never offers the pictures or the voice on their own.
 - The "Made with AI" mark: always on (as written here), or the person's choice where a platform does not ask for it?
 - A choice of voice and of drawing style, or one of each to start?
 - fal.ai account, and asking fal about selling the pictures. Listening to Veena before launch.
+- Before turning on: name fal.ai on the privacy page (the script's picture descriptions go to it).

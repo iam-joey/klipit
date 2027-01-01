@@ -26,20 +26,49 @@ const MOST_TITLE = 100;
 const MOST_SCRIPT_BYTES = 64 * 1024;
 
 /**
- * E-mail, web and street addresses and phone numbers: nothing of a video may point at somebody. Only the plain forms;
- * the engine's filter is what refuses the rest (docs/phase3-faceless.md, "Safety").
+ * E-mail, web and street addresses and phone numbers: nothing of a video may point at somebody. Only the plain forms, and
+ * narrow ones, as a title or a line is often in capitals ("5 Ways To Drive Better"); the engine's filter is what refuses
+ * the rest (docs/phase3-faceless.md, "Safety").
  */
+const NAME = "(?:(?!(?:The|To|Of|A|An|And|In|On|For)\\s)\\p{Lu}[\\p{L}'.-]*\\s+){1,3}";
 const CONTACT = [
   /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}{2,}/u,
   /(?:https?:\/\/|www\.)\S/iu,
   // In small letters only, so that a missed space after a full stop ("home.In the") is not a web address.
   /[a-z0-9-]{2,}\.(?:com|net|org|in|io|co|me|ly|app|info|xyz)(?![\p{L}\p{N}])/u,
-  // Ten digits or more, as a number is written. Commas do not join them, so a large sum is not one.
-  /(?:\p{Nd}[\s().-]{0,2}){10,}/u,
-  /(?<![\p{L}\p{N}])\p{Nd}{1,5}[A-Za-z]?,?\s+(?:\p{Lu}[\p{L}'.-]*\s+){1,3}(?:[Ss]treet|St|[Rr]oad|Rd|[Aa]venue|[Ll]ane|[Bb]oulevard|[Dd]rive|[Nn]agar|[Mm]arg|[Cc]olony|[Gg]ali)(?![\p{L}])/u,
+  // A number, a name in capitals and a street word. "St" may be a saint ("St Paul's"), "Drive" a verb ("To Drive Better").
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])\\p{Nd}{1,5}[A-Za-z]?,?\\s+${NAME}(?:(?:[Ss]treet|[Rr]oad|Rd|[Aa]venue|[Ll]ane|[Bb]oulevard|[Nn]agar|[Mm]arg|[Cc]olony|[Gg]ali)(?![\\p{L}'’])|St(?![\\p{L}'’]|\\s+\\p{Lu})|[Dd]rive(?=\\s*(?:[,.;:!?)]|$)))`,
+    "u",
+  ),
   /(?<![\p{L}])(?:house|flat|plot)\s+(?:no\.?|number)\s*\p{Nd}/iu,
 ];
-const hasContact = (...values: (string | undefined)[]) => values.some((value) => value !== undefined && CONTACT.some((form) => form.test(value)));
+const YEARS = /(?<!\p{Nd})(?:1\d{3}|20\d{2})\s*[-–]\s*(?:1\d{3}|20\d{2})(?!\p{Nd})/gu;
+
+/** Five pairs in a row, as some write a number. */
+const PAIRS = /(?:(?<!\p{Nd})\p{Nd}{2}(?!\p{Nd})[\s.-]?){5}/u;
+/** A digit's value in any script: the ten of a script follow one another, zero first. */
+function digit(value: string): number {
+  const point = value.codePointAt(0)!;
+  let zero = point;
+  while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--;
+  return (point - zero) % 10;
+}
+/** Whether the numbers written count up or down, one at a time. */
+function counting(run: string): boolean {
+  const numbers = (run.match(/\p{Nd}+/gu) ?? []).map((group) => [...group].reduce((sum, one) => sum * 10 + digit(one), 0));
+  // Four or more of them: one long number alone counts nothing.
+  return numbers.length > 3 && numbers.every((number, at) => at === 0 || Math.abs(number - numbers[at - 1]!) === 1);
+}
+/**
+ * Ten digits or more, written as a number is: after a "+", with a group of three, or in pairs. Spans of years and a
+ * count up or down are none of these.
+ */
+const hasPhone = (value: string) =>
+  (value.replace(YEARS, ",").match(/\+?(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => run.startsWith("+") || (!counting(run) && (/\p{Nd}{3}/u.test(run) || PAIRS.test(run))));
+
+const hasContact = (...values: (string | undefined)[]) =>
+  values.some((value) => value !== undefined && (hasPhone(value) || CONTACT.some((form) => form.test(value))));
 const noContacts = () => badInput("Leave out addresses, phone numbers and e-mail or web addresses.");
 
 export interface Line {
@@ -129,7 +158,10 @@ async function readScript(env: Env, userId: string, jobId: string, seconds: Face
   return { title, lines: checked };
 }
 
-/** For the `done` of a job of either kind (events.ts): null fails it, as it delivered nothing that can be used. */
+/**
+ * For the `done` of a job of either kind (events.ts): null fails it, as it delivered nothing that can be used. A script our
+ * own check drops is not charged (`draft_dropped`, lifecycle.ts).
+ */
 export async function keepFaceless(env: Env, job: { id: string; user_id: string; kind: string; source_json: string }): Promise<D1PreparedStatement[] | null> {
   if (job.kind === "faceless_script") {
     const { faceless } = JSON.parse(job.source_json) as { faceless: FacelessJob };
