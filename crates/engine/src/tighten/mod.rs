@@ -324,10 +324,13 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
 /// Makes the recording tight. `home` holds the filler lists; what the model uses is counted in `folder`, as for every job.
 /// Without a `provider` only the rules cut.
 pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
-    let duration = info.duration;
-    if duration > MOST_RECORDING + 1.0 {
+    if info.duration > MOST_RECORDING + 1.0 {
         return Err(too_long("The recording is over 15 minutes long, which is more than can be edited for now."));
     }
+    // One frame short of the end: a file often holds less than its length says, and parts are rounded to whole frames, so
+    // a video cut to the very end came out a frame short and failed its check.
+    let fps = if info.fps.is_finite() && info.fps > 0.0 { info.fps } else { 30.0 };
+    let duration = ((info.duration * fps + 1e-6).floor() - 1.0).max(1.0) / fps;
     // Words in the order they are said, inside the video.
     // Speech services can time the last words a little past the end, or give a word an end before its start: such times
     // are pulled inside the video (the word's place in the list is kept, as sentences point at it by number).
