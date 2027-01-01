@@ -61,6 +61,8 @@ EDITOR_ENABLED = "${EDITOR_ENABLED}"
 AI_EDIT_ENABLED = "${AI_EDIT_ENABLED}"
 # Motion graphics in the editor and from the AI edit: only once the engine draws them.
 MOTION_ENABLED = "${MOTION_ENABLED}"
+# The clean look of "Edit my video": only once the engine makes it.
+CLEAN_ENABLED = "${CLEAN_ENABLED}"
 # Not set up by these scripts yet (their keys and engine parts are not deployed): off.
 BROLL_ENABLED = "false"
 FACELESS_ENABLED = "false"

@@ -234,8 +234,8 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 - `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
   `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below), as it stands when the job starts.
-- `style: "clean"` (left out unless asked for; the app does not send it yet): up to six opening words for 3 s, written by
-  the model within the edit's cost cap (`doc.texts.hook`); the `bold` captions, two to four words with one highlighted;
+- `style: "clean"` (left out unless asked for; refused unless `CLEAN_ENABLED` is on, where the upload screen offers it
+  as "Simple"): up to six opening words for 3 s, written by the model within the edit's cost cap (`doc.texts.hook`); the `bold` captions, two to four words with one highlighted;
   punch-ins to 1.12 on sentence starts every 4 to 8 s (`doc.zooms`), none on a face that is already close;
   `motionStyle` clean, so no graphics.
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.

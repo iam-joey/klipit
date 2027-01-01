@@ -274,9 +274,9 @@ export async function getMe({ request, env }: Context): Promise<Response> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
   // `posting`: where clips can be posted to. `editor`: whether the website shows the editor's pages (the brand kit and templates). `faceless`: the page for videos
-  // from an idea. `motion`: whether "Edit my video" offers motion graphics.
+  // from an idea. `motion`: whether "Edit my video" offers motion graphics. `clean`: whether it offers the clean look.
   const wants = await env.DB.prepare("SELECT email_ready FROM users WHERE id = ?1").bind(user.id).first<{ email_ready: number }>();
-  return json({ ...who(user), emailReady: wants?.email_ready === 1, editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", posting: enabledPlatforms(env) });
+  return json({ ...who(user), emailReady: wants?.email_ready === 1, editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", clean: env.CLEAN_ENABLED === "true", posting: enabledPlatforms(env) });
 }
 
 /** `PATCH /api/me {emailReady}`: whether to be emailed when a video is ready. */

@@ -46,6 +46,7 @@ BROLL_ENABLED = "false"                      # stock and own b-roll in the edito
 FACELESS_ENABLED = "false"                   # a video from a typed idea: only once the engine does it (docs/phase3-faceless.md)
 HOOKS_ENABLED = "false"                      # hooks, titles and thumbnails in the editor: only once the engine does them (the same document)
 MOTION_ENABLED = "false"                     # motion graphics in the editor and from the AI edit: only once the engine draws them
+CLEAN_ENABLED = "false"                      # the clean look of "Edit my video" (captions and zooms): only once the engine makes it
 PAYMENTS_ENABLED = "false"                  # credit packs through Dodo Payments (docs/integrations/dodo.md)
 YOUTUBE_POST_ENABLED = "false"              # posting clips to YouTube (docs/phase6-posting.md); needs its app's keys
 TIKTOK_POST_ENABLED = "false"               # the same for TikTok

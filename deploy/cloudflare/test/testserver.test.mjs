@@ -212,7 +212,7 @@ test('it goes live, on the tailnet only, and again without making anything twice
 
   const config = readFileSync(join(ROOT, 'deploy/cloudflare/.generated/test/wrangler.api.toml'), 'utf8');
   for (const flag of ['EDITOR_ENABLED', 'EDIT_RENDERS', 'AI_EDIT_ENABLED', 'MOTION_ENABLED']) assert.match(config, new RegExp(`^${flag} = "true"$`, 'm'));
-  for (const flag of ['PAYMENTS_ENABLED', 'FACELESS_ENABLED', 'BROLL_ENABLED', 'HOOKS_ENABLED', 'YOUTUBE_POST_ENABLED']) assert.match(config, new RegExp(`^${flag} = "false"$`, 'm'));
+  for (const flag of ['PAYMENTS_ENABLED', 'CLEAN_ENABLED', 'FACELESS_ENABLED', 'BROLL_ENABLED', 'HOOKS_ENABLED', 'YOUTUBE_POST_ENABLED']) assert.match(config, new RegExp(`^${flag} = "false"$`, 'm'));
   assert.match(config, /^SIGNUPS = "invite"$/m);
   assert.match(config, /^workers_dev = true$/m);
   assert.doesNotMatch(config, /routes|pattern =|<missing/);

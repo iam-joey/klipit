@@ -1,46 +1,95 @@
-// The parts of the clean look that have no other control: the opening words and the punch-ins. Each is an ordinary change of the clip.
+// The parts of the clean look that have no other control: the opening words and the zooms that come in now and then (punch-ins). Each has a switch, and
+// each change is an ordinary change of the clip.
 
 import { HOOK_TEXT, hookPatch, hookSeconds, hookText, type EditDoc, type Patch } from "@editdoc/index.ts";
-import { Button } from "../../ui";
-import { clock, punches, punchIn } from "./model";
+import { Button, Switch } from "../../ui";
+import { clock, parts, punches, punchIn, punchNowAndThen } from "./model";
 
-export function OpeningWords({ doc, onChange }: { doc: EditDoc; onChange: (label: string, make: (doc: EditDoc) => Patch | null) => void }) {
+type Change = (label: string, make: (doc: EditDoc) => Patch | null) => void;
+
+/** What a switch here turned off, so that turning it on again brings the same back. Kept for as long as the editor is open. */
+export interface Switched {
+  words?: string;
+  zooms?: EditDoc["zooms"];
+}
+
+/** The words a video with no opening words and no title can open with: the first it says. */
+function firstSaid(doc: EditDoc): string {
+  const first = parts(doc)[0]!;
+  return Object.values(doc.captions.words)
+    .filter((word) => (word.asset ?? first.asset) === first.asset && word.s >= first.in && word.s < first.out)
+    .sort((a, b) => a.s - b.s)
+    .map((word) => word.show ?? word.text)
+    .join(" ");
+}
+
+/** `field`: whether the words are written here too, and not only switched. */
+export function OpeningWords({ doc, field = true, switched, onChange }: { doc: EditDoc; field?: boolean; switched: Switched; onChange: Change }) {
   const shown = doc.texts?.[HOOK_TEXT]?.text ?? "";
+  const put = (label: string, words: string) => onChange(label, (now) => (Object.keys(hookPatch(now, words)).length ? hookPatch(now, words) : null));
   return (
-    <label className="labelled">
-      <span>Words on the first {hookSeconds(doc)} seconds (at most 8)</span>
-      <input
-        key={shown}
-        className="field"
-        maxLength={60}
-        placeholder="None"
-        defaultValue={shown}
-        onBlur={(event) => {
-          const words = event.target.value;
-          if (hookText(words) !== shown) onChange("Opening words", (now) => (Object.keys(hookPatch(now, words)).length ? hookPatch(now, words) : null));
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-        }}
-      />
-    </label>
+    <>
+      <div className="row spread">
+        <span>Show words at the start</span>
+        <Switch
+          label="Show words at the start"
+          checked={!!shown}
+          onChange={(on) => {
+            if (on) return put("Opening words on", switched.words || doc.title?.lines.join(" ") || firstSaid(doc));
+            switched.words = shown;
+            put("Opening words off", "");
+          }}
+        />
+      </div>
+      {field ? (
+        <label className="labelled">
+          <span>Words on the first {hookSeconds(doc)} seconds (at most 8)</span>
+          <input
+            key={shown}
+            className="field"
+            maxLength={60}
+            placeholder="None"
+            defaultValue={shown}
+            onBlur={(event) => {
+              const words = event.target.value;
+              if (hookText(words) !== shown) put("Opening words", words);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
+          />
+        </label>
+      ) : null}
+    </>
   );
 }
 
-export function Punches({ doc, time, onChange, onSeek }: { doc: EditDoc; time: number; onChange: (label: string, make: (doc: EditDoc) => Patch | null) => void; onSeek: (t: number) => void }) {
+export function Punches({ doc, time, length, switched, onChange, onSeek }: { doc: EditDoc; time: number; length: number; switched: Switched; onChange: Change; onSeek: (t: number) => void }) {
   const all = punches(doc);
   return (
     <div className="stack">
-      <h2>Punch-ins</h2>
+      <h2>Zooms</h2>
+      <div className="row spread">
+        <span>Zoom in now and then</span>
+        <Switch
+          label="Zoom in now and then"
+          checked={Object.keys(doc.zooms ?? {}).length > 0}
+          onChange={(on) => {
+            if (on) return onChange("Zooms on", (now) => (Object.keys(now.zooms ?? {}).length ? null : switched.zooms ? { zooms: switched.zooms } : punchNowAndThen(now, length)));
+            switched.zooms = doc.zooms;
+            onChange("Zooms off", (now) => (now.zooms ? { zooms: null } : null));
+          }}
+        />
+      </div>
       <p className="muted small">Moments where the picture comes a little closer.</p>
       {all.length ? (
-        <ul className="stack hooks-list" aria-label="Punch-ins">
+        <ul className="stack hooks-list" aria-label="Zooms">
           {all.map(({ id, t }) => (
             <li key={id} className="row spread">
               <Button type="button" variant="plain" onClick={() => onSeek(t)}>
                 At {clock(t)}
               </Button>
-              <Button type="button" aria-label={`Remove the punch-in at ${clock(t)}`} onClick={() => onChange("Remove a punch-in", (now) => (now.zooms?.[id] ? { zooms: { [id]: null } } : null))}>
+              <Button type="button" aria-label={`Remove the zoom at ${clock(t)}`} onClick={() => onChange("Remove a zoom", (now) => (now.zooms?.[id] ? { zooms: { [id]: null } } : null))}>
                 Remove
               </Button>
             </li>
@@ -48,14 +97,9 @@ export function Punches({ doc, time, onChange, onSeek }: { doc: EditDoc; time: n
         </ul>
       ) : null}
       <div className="row">
-        <Button type="button" disabled={!punchIn(doc, time)} onClick={() => onChange("Punch in", (now) => punchIn(now, time))}>
-          Punch in here
+        <Button type="button" disabled={!punchIn(doc, time)} onClick={() => onChange("Zoom in", (now) => punchIn(now, time))}>
+          Zoom in here
         </Button>
-        {all.length > 1 ? (
-          <Button type="button" variant="plain" onClick={() => onChange("Remove the punch-ins", (now) => (now.zooms ? { zooms: null } : null))}>
-            Remove all
-          </Button>
-        ) : null}
       </div>
     </div>
   );

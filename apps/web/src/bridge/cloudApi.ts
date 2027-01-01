@@ -11,6 +11,8 @@ export interface Me {
   faceless?: boolean;
   /** The API draws motion graphics (`MOTION_ENABLED`): "Edit my video" offers them. */
   motion?: boolean;
+  /** The API makes the clean look (`CLEAN_ENABLED`): "Edit my video" offers a style. */
+  clean?: boolean;
   /** Where clips can be posted to (`*_POST_ENABLED`). */
   posting?: string[];
   /** Whether they are emailed when a video is ready. Left out by an API that sends no such email. */
@@ -39,7 +41,7 @@ export interface AutoEdit {
   format: "9:16" | "16:9";
   /** Only sent where the API offers them. */
   motion?: boolean;
-  /** The clean look; nothing in the app asks for it yet. */
+  /** The clean look: opening words, captions with one word highlighted, punch-ins. Only sent where the API offers it. */
   style?: "clean";
 }
 
@@ -380,7 +382,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}), ...(typeof user.emailReady === "boolean" ? { emailReady: user.emailReady } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(user.clean === true ? { clean: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}), ...(typeof user.emailReady === "boolean" ? { emailReady: user.emailReady } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;

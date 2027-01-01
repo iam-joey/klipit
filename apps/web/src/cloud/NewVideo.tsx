@@ -16,6 +16,7 @@ import { askToNotifyOnce } from "./notify";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useUser } from "./session";
+import { StyleChoice } from "./StyleChoice";
 import { UploadPanel } from "./UploadPanel";
 import { useUploads } from "./uploads";
 import { linkHelp, notALink, takes, youtubeLink } from "./words";
@@ -162,22 +163,26 @@ const Clips = ({ value, onChange }: { value: number; onChange: (value: number) =
 /** A file from the computer or the phone. */
 function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind: JobKind) => void; chooser: RefObject<HTMLInputElement | null> }) {
   const { edits } = useServices();
-  const { editor, motion } = useUser();
+  const { editor, motion, clean } = useUser();
   const { upload, start, used } = useUploads();
   const [maxClips, setMaxClips] = useState(10);
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
   // Motion graphics are off until the person turns them on (founder, 2027-01-01: the looks wait for reels they pick).
   const [graphics, setGraphics] = useState(false);
+  // Where the clean look is offered it is what is chosen to begin with. It has no motion graphics.
+  const [simple, setSimple] = useState(true);
   const [over, setOver] = useState(false);
 
   const offered = !!edits && editor === true;
   const whole = offered && kind === "edit_full";
+  const styled = clean === true && simple;
+  const graphicsOffered = motion === true && !styled;
   // With the file taken away the box is as it was: it offers to edit the next one.
   useEffect(() => {
     if (!upload) setKind("edit_full");
   }, [upload, setKind]);
   const request: JobRequest | null = upload?.key
-    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
+    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: { ...autoEdit, ...(motion ? { motion: graphicsOffered && graphics } : {}), ...(styled ? { style: "clean" as const } : {}) } } : {}) }
     : null;
   const job = useNewJob(request, used);
 
@@ -205,7 +210,7 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
         <div>
           <h2>Upload a video</h2>
           <p className="muted">
-            {whole ? `We cut the filler words and long pauses${motion ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
+            {whole ? `We cut the filler words and long pauses${graphicsOffered ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
           </p>
         </div>
         {upload ? (
@@ -239,7 +244,8 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
         {upload && offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
         {whole ? (
           <>
-            {motion ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
+            {clean ? <StyleChoice simple={simple} onChange={setSimple} /> : null}
+            {graphicsOffered ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
             <details className="more-choices">
               <summary>More choices</summary>
               <div className="stack">

@@ -23,6 +23,8 @@ export interface MockOptions {
   faceless?: boolean;
   /** Draw motion graphics, as the API does with MOTION_ENABLED. On unless said otherwise. */
   motion?: boolean;
+  /** Offer the clean look, as the API does with CLEAN_ENABLED. Off unless said otherwise. */
+  clean?: boolean;
   /** Post clips to YouTube, TikTok and Facebook, as the API does with its *_POST_ENABLED flags. Off unless said otherwise. */
   posting?: boolean;
 }
@@ -466,7 +468,7 @@ export function createMockCloud(options: MockOptions = {}) {
       user.emailReady = data.emailReady === true;
       return ok({ emailReady: user.emailReady });
     }
-    if (route === "GET /api/me") return ok({ ...who(user), emailReady: user.emailReady !== false, editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
+    if (route === "GET /api/me") return ok({ ...who(user), emailReady: user.emailReady !== false, editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, clean: options.clean === true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
     const social = posting(route, data, user);
     if (social) return social;
     const idea = faceless(route, data, user);

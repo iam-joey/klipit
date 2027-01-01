@@ -311,3 +311,17 @@ export function punchIn(doc: EditDoc, t: number): Patch | null {
   const to = Math.min(from + PUNCH_HOLD, main.duration!, ...others.filter((one) => one.from > from).map((one) => one.from));
   return { zooms: { [freeId(doc.zooms ?? {}, "z")]: { from: { src: from }, to: { src: to }, keys: [{ at: 0, scale: PUNCH }] } } };
 }
+
+/** How far apart the punch-ins switched on all at once are, in seconds. */
+const PUNCH_EVERY = 10;
+
+/** A punch-in every ten seconds or so, from a few seconds in, each on a word; a short video gets one. Null where there is no word. */
+export function punchNowAndThen(doc: EditDoc, length: number): Patch | null {
+  let made = doc;
+  const first = Math.min(4, length / 2);
+  for (let t = first; t === first || t < length - 1.5; t += PUNCH_EVERY) {
+    const patch = punchIn(made, t) as { zooms: NonNullable<EditDoc["zooms"]> } | null;
+    if (patch) made = { ...made, zooms: { ...made.zooms, ...patch.zooms } };
+  }
+  return made.zooms ? { zooms: made.zooms } : null;
+}

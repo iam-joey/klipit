@@ -84,6 +84,46 @@ describe("Edit my video on the Cloud website", () => {
     expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16" });
   });
 
+  /** The upload box with a file in it, ready to start. */
+  const uploaded = async () => {
+    await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
+    await screen.findByText("Uploaded");
+    const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    return submit;
+  };
+
+  it("offers two styles where the clean look is on, the simple one to begin with", async () => {
+    const { services } = await open({ mock: createMockCloud({ clean: true }) });
+    const made = vi.spyOn(services.api, "createJob");
+    await ready();
+    const simple = screen.getByRole("radio", { name: "Simple (captions + zooms)" }) as HTMLInputElement;
+    expect(simple.checked).toBe(true);
+    // The simple look has no motion graphics to choose.
+    expect(screen.queryByRole("group", { name: "Motion graphics" })).toBeNull();
+    await userEvent.click(await uploaded());
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false, style: "clean" });
+  });
+
+  it("sends no style for the plain one", async () => {
+    const { services } = await open({ mock: createMockCloud({ clean: true }) });
+    const made = vi.spyOn(services.api, "createJob");
+    await ready();
+    const submit = await uploaded();
+    await userEvent.click(screen.getByRole("radio", { name: "Plain (captions only)" }));
+    screen.getByRole("group", { name: "Motion graphics" });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false });
+  });
+
+  it("offers no style while the clean look is off", async () => {
+    await open();
+    await ready();
+    expect(screen.queryByRole("group", { name: "Style" })).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
   it("says why a recording cannot be edited, and offers clips from it instead", async () => {
     await open();
     await ready();

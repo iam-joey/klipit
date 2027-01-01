@@ -95,6 +95,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     delete source.auto?.motion;
     delete source.ai?.motion;
   }
+  // The same for the clean look.
+  if (env.CLEAN_ENABLED !== "true") delete source.auto?.style;
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.

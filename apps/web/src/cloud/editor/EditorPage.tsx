@@ -19,7 +19,7 @@ import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
-import { OpeningWords, Punches } from "./CleanBox";
+import { OpeningWords, Punches, type Switched } from "./CleanBox";
 import { HooksBox } from "./HooksBox";
 import { MotionBox, motionSays, motionShown } from "./MotionBox";
 import { bringBackAll, cutAgain, cutWords, MOST_PARTS, setStrength } from "./cuts";
@@ -139,6 +139,8 @@ function TitleBox({ lines, onSave }: { lines: string[]; onSave: (text: string) =
 function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: number }) {
   const navigate = useNavigate();
   const { brand } = useServices();
+  /** What was switched off of the clean look, to be brought back by the same switch. */
+  const switched = useRef<Switched>({}).current;
   const [edit, setEdit] = useState<Edit | null>(null);
   const [media, setMedia] = useState<EditMedia | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -725,9 +727,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <span>Title (leave empty for none)</span>
         <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
       </label>
-      {/* (The hooks panel has this field where the server offers hooks.) */}
-      {!api.hooks && (doc.motionStyle?.look === "clean" || doc.texts?.[HOOK_TEXT]) ? <OpeningWords doc={doc} onChange={change} /> : null}
-      {doc.motionStyle?.look === "clean" ? <Punches doc={doc} time={time} onChange={change} onSeek={seek} /> : null}
+      {/* (The hooks panel has the field where the server offers hooks: only the switch is here then.) */}
+      {doc.motionStyle?.look === "clean" || (!api.hooks && doc.texts?.[HOOK_TEXT]) ? <OpeningWords doc={doc} field={!api.hooks} switched={switched} onChange={change} /> : null}
+      {doc.motionStyle?.look === "clean" ? <Punches doc={doc} time={time} length={length} switched={switched} onChange={change} onSeek={seek} /> : null}
     </div>
   );
   const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;

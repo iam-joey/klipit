@@ -530,7 +530,7 @@ describe("the editor", () => {
     await choose();
     await user.click(button("Highlight"));
     await waitFor(async () => expect((await stored()).doc.captions.keywords).toEqual(["started", "motivation"]));
-    expect(screen.queryByRole("heading", { name: "Punch-ins" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Zooms" })).toBeNull();
   });
 
   /** Chooses one word of the transcript and puts a graphic over it. */
