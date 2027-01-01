@@ -59,6 +59,19 @@ EDIT_RENDERS = "${EDIT_RENDERS}"
 EDITOR_ENABLED = "${EDITOR_ENABLED}"
 # Changes by instruction in the editor: only once the engine does them (docs/phase2-editing.md, "AI edit").
 AI_EDIT_ENABLED = "${AI_EDIT_ENABLED}"
+# Motion graphics in the editor and from the AI edit: only once the engine draws them.
+MOTION_ENABLED = "${MOTION_ENABLED}"
+# Not set up by these scripts yet (their keys and engine parts are not deployed): off.
+BROLL_ENABLED = "false"
+FACELESS_ENABLED = "false"
+HOOKS_ENABLED = "false"
+YOUTUBE_POST_ENABLED = "false"
+TIKTOK_POST_ENABLED = "false"
+FACEBOOK_POST_ENABLED = "false"
+FACEBOOK_COVER_ENABLED = "false"
+YOUTUBE_CLIENT_ID = ""
+TIKTOK_CLIENT_KEY = ""
+FACEBOOK_APP_ID = ""
 # Credit packs (docs/integrations/dodo.md): sold only when "true". The API key and webhook secret are Worker secrets.
 PAYMENTS_ENABLED = "${PAYMENTS_ENABLED}"
 DODO_API_URL = "${DODO_API_URL}"

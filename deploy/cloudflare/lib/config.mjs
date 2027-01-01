@@ -60,7 +60,7 @@ export const API_SECRETS = [
 ];
 /** Set only while a key is being changed: the value before the new one (docs/security/incident-plan.md). */
 export const PREVIOUS = ['MODAL_START_TOKEN_PREVIOUS', 'ENGINE_EVENTS_SECRET_PREVIOUS'];
-const DEFAULTS = {
+export const DEFAULTS = {
   SIGNUPS: 'invite',
   SIGNUP_CREDITS: '100',
   CREDIT_MARGIN: '3',
@@ -78,9 +78,10 @@ const DEFAULTS = {
   EDIT_RENDERS: 'false',
   EDITOR_ENABLED: 'false',
   AI_EDIT_ENABLED: 'false',
+  MOTION_ENABLED: 'false',
 };
 /** What `deploy/modal/orchestrator.py` holds once the engine does what a flag offers. */
-const ENGINE_DOES = { EDIT_RENDERS: 'def check_edit', EDITOR_ENABLED: 'def check_edit', AI_EDIT_ENABLED: 'def check_ai' };
+const ENGINE_DOES = { EDIT_RENDERS: 'def check_edit', EDITOR_ENABLED: 'def check_edit', AI_EDIT_ENABLED: 'def check_ai', MOTION_ENABLED: 'def check_edit' };
 const DODO_LIVE = 'https://live.dodopayments.com';
 const DODO_SETTINGS = ['DODO_API_URL', 'DODO_API_KEY', 'DODO_WEBHOOK_SECRET', 'DODO_PRODUCT_SMALL', 'DODO_PRODUCT_MEDIUM', 'DODO_PRODUCT_LARGE'];
 
@@ -139,6 +140,7 @@ export function check(values, environment, have = []) {
   bad('EDIT_RENDERS', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('EDITOR_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('AI_EDIT_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
+  bad('MOTION_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('PAYMENTS_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   if (values.PAYMENTS_ENABLED === 'true') missing.push(...DODO_SETTINGS.filter((key) => !values[key] && !have.includes(key)));
   bad('DODO_API_URL', (v) => [DODO_LIVE, 'https://test.dodopayments.com'].includes(v), `is ${DODO_LIVE} or https://test.dodopayments.com`);
