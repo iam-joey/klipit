@@ -15,7 +15,7 @@ import { useUser } from "./session";
 import { active, useJob } from "./useJob";
 import { timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut the talk", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
+const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
 
 function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
@@ -112,7 +112,11 @@ function JobView({ jobId }: { jobId: string }) {
       {job.status === "failed" ? (
         <>
           <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
-          <Link to={another}>Try another video</Link>
+          <div>
+            <Link className="btn primary large" to={another}>
+              Try another video
+            </Link>
+          </div>
         </>
       ) : null}
       {job.status === "canceled" ? (
@@ -126,9 +130,10 @@ function JobView({ jobId }: { jobId: string }) {
       {job.clips.length > 0 ? (
         <section className="stack">
           <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
-          <ul className="clip-grid">
+          {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
+          <ul className={one ? "clip-grid one" : "clip-grid"}>
             {job.clips.map((clip) => (
-              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} onStale={refresh}>
+              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} only={one} onStale={refresh}>
                 {posting ? <ClipPosts jobId={jobId} clip={clip} aiMade={faceless} posting={posting} /> : null}
               </ClipCard>
             ))}

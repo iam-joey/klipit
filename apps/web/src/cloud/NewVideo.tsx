@@ -1,8 +1,9 @@
-// The top of Home: a link or a file, what it will cost, and the button. With the editor on, a file can also be edited as a whole ("Edit my video").
+// The top of Home: the two things most people come for. Upload a video, which is edited as a whole where editing is on ("Edit my video") or else made
+// into clips, and paste a YouTube link, which is made into clips. Each says what it will cost before anything starts.
 
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import type { AutoEdit, Estimate, JobKind, JobRequest, JobSource } from "../bridge/cloudApi";
+import { Link, useNavigate } from "react-router-dom";
+import type { AutoEdit, Estimate, JobKind, JobRequest } from "../bridge/cloudApi";
 import { VIDEO_ACCEPT } from "../bridge/cloudUpload";
 import type { Problem } from "../bridge/types";
 import { creditsText } from "../lib/credits";
@@ -19,7 +20,7 @@ import { useUploads } from "./uploads";
 import { takes, youtubeLink } from "./words";
 
 const MOST_CLIPS = [5, 10, 20, 30];
-const KINDS: [JobKind, string][] = [["clips", "Clips"], ["edit_full", "Edit my video"]];
+const KINDS: [JobKind, string][] = [["edit_full", "Edit my video"], ["clips", "Clips"]];
 const STRENGTHS: [AutoEdit["strength"], string][] = [["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]];
 const FORMATS: [AutoEdit["format"], string][] = [["9:16", "Tall (9:16)"], ["16:9", "Wide (16:9)"]];
 const ON_OFF: ["on" | "off", string][] = [["on", "On"], ["off", "Off"]];
@@ -72,37 +73,105 @@ function useEstimate(request: JobRequest | null): { estimate: Estimate | null; p
   return answer && answer.key === key ? { ...answer, again } : { estimate: null, problem: null, again };
 }
 
-export function NewVideo() {
-  const { api, edits } = useServices();
-  const { editor, motion } = useUser();
+/** The price of what is asked, whether the credits cover it, and the start. */
+function useNewJob(request: JobRequest | null, started?: () => void) {
+  const { api } = useServices();
   const navigate = useNavigate();
+  const credits = useCreditBalance();
+  const [starting, setStarting] = useState(false);
+  const [refused, setRefused] = useState<Problem | null>(null);
+  const { estimate, problem, again } = useEstimate(request);
+  const free = credits ? credits.balance - credits.held : null;
+  const short = estimate !== null && free !== null && estimate.credits > free;
+  const asked = request ? JSON.stringify(request) : null;
+  // A refusal was about what was asked then.
+  useEffect(() => setRefused(null), [asked]);
+
+  async function make(event: FormEvent) {
+    event.preventDefault();
+    if (!request || !estimate || short || starting) return;
+    setStarting(true);
+    setRefused(null);
+    try {
+      const { jobId } = await api.createJob(request);
+      track("job_started", { source: request.source.type, maxClips: request.options.maxClips, credits: estimate.credits });
+      creditsChanged();
+      started?.();
+      navigate(paths.job(jobId));
+    } catch (thrown) {
+      const refusal = toProblem(thrown);
+      // The balance shown was out of date.
+      if (refusal.code === "out_of_credits") creditsChanged();
+      setRefused(refusal);
+      setStarting(false);
+    }
+  }
+
+  return { request, estimate, problem, again, refused, starting, free, short, selling: !!credits?.packs.length, make };
+}
+
+/** What it costs and how long it takes, and what stands in the way. */
+function Quote({ job }: { job: ReturnType<typeof useNewJob> }) {
+  const { request, estimate, problem, again, refused, free, short, selling } = job;
+  return (
+    <>
+      {request ? (
+        <div className="price" role="status">
+          {estimate ? (
+            <>
+              <strong>{creditsText(estimate.credits)}</strong>
+              <span className="muted">
+                ready in {takes(estimate.etaSeconds)}
+                {free !== null ? ` · you have ${creditsText(free)}` : ""}
+              </span>
+            </>
+          ) : problem ? null : (
+            <>
+              <Spinner /> <span className="muted">Working out the price…</span>
+            </>
+          )}
+        </div>
+      ) : null}
+      <FormError problem={refused ?? problem} />
+      {problem && PASSING.includes(problem.code) ? (
+        <div>
+          <Button onClick={again}>Try again</Button>
+        </div>
+      ) : null}
+      {short && !refused ? (
+        <div className="notice" role="alert">
+          <div className="notice-title">Not enough credits</div>
+          <div>
+            You need {creditsText(estimate!.credits)} for this video and have {creditsText(free!)}. Try a shorter video.
+          </div>
+          {selling ? <Link to={paths.account}>Get more credits</Link> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+const Clips = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => <Segmented label="Clips, at most" value={value} options={MOST_CLIPS.map((n): [number, string] => [n, String(n)])} onChange={onChange} />;
+
+/** A file from the computer or the phone. */
+function UploadCard() {
+  const { edits } = useServices();
+  const { editor, motion } = useUser();
   const { upload, start, used } = useUploads();
-  const balance = useCreditBalance();
-  const [link, setLink] = useState("");
+  const [kind, setKind] = useState<JobKind>("edit_full");
   const [maxClips, setMaxClips] = useState(10);
-  const [kind, setKind] = useState<JobKind>("clips");
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
   // Motion graphics are on until the person turns them off, where they are offered at all.
   const [graphics, setGraphics] = useState(true);
   const [over, setOver] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [refused, setRefused] = useState<Problem | null>(null);
   const chooser = useRef<HTMLInputElement>(null);
 
   const offered = !!edits && editor === true;
   const whole = offered && kind === "edit_full";
-  // "Edit my video" takes a file only.
-  const url = whole ? null : youtubeLink(link);
-  // A chosen file is what gets made, until it is removed.
-  const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key } : null;
-  const source: JobSource | null = upload ? uploaded : url ? { type: "youtube", url } : null;
-  const request: JobRequest | null = source
-    ? { source, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
+  const request: JobRequest | null = upload?.key
+    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
     : null;
-  const { estimate, problem, again } = useEstimate(request);
-  const free = balance ? balance.balance - balance.held : null;
-  const short = estimate !== null && free !== null && estimate.credits > free;
-  useEffect(() => setRefused(null), [link, upload?.key, maxClips, kind, autoEdit, graphics]);
+  const job = useNewJob(request, used);
 
   // A file dropped beside the box must not open in place of the page.
   useEffect(() => {
@@ -122,44 +191,23 @@ export function NewVideo() {
     if (file) start(file);
   }
 
-  async function make(event: FormEvent) {
-    event.preventDefault();
-    if (!request || !estimate || short || starting) return;
-    setStarting(true);
-    setRefused(null);
-    try {
-      const { jobId } = await api.createJob(request);
-      track("job_started", { source: request.source.type, maxClips: request.options.maxClips, credits: estimate.credits });
-      creditsChanged();
-      used();
-      navigate(paths.job(jobId));
-    } catch (thrown) {
-      const refusal = toProblem(thrown);
-      // The balance shown was out of date.
-      if (refusal.code === "out_of_credits") creditsChanged();
-      setRefused(refusal);
-      setStarting(false);
-    }
-  }
-
   return (
     <Card>
-      <form className="stack" style={{ gap: 16 }} onSubmit={make} noValidate>
-        {offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
-        {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most. The price is 120 credits for each 10 minutes of recording, by its length, and at least 10 credits.</p> : null}
-        {upload || whole ? null : (
-          <label className="labelled">
-            <span>YouTube link</span>
-            <input className="field auth-field" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
-          </label>
-        )}
-        {link.trim() && !url && !upload && !whole ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
+      <form className="stack" style={{ gap: 16 }} onSubmit={job.make} noValidate>
+        <div>
+          <h2>Upload a video</h2>
+          <p className="muted">
+            {offered ? `We cut the filler words and long pauses${motion ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
+          </p>
+        </div>
         {upload ? (
           <UploadPanel />
         ) : (
-          <div className={`drop ${over ? "over" : ""}`} onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={drop}>
-            <span>{whole ? "Drop your video here" : "Or drop a video file here"}</span>
-            <Button onClick={() => chooser.current?.click()}>Choose a file…</Button>
+          <div className={`drop big ${over ? "over" : ""}`} onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={drop}>
+            <span className="drop-hint">Drop your video here</span>
+            <Button variant="primary" large onClick={() => chooser.current?.click()}>
+              Choose a video
+            </Button>
           </div>
         )}
         <input
@@ -175,57 +223,87 @@ export function NewVideo() {
             if (file) start(file);
           }}
         />
+        {upload && !upload.key && !upload.problem ? <p className="muted small">Keep this tab open while it uploads. The price shows when it is done.</p> : null}
+        {upload && offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
         {whole ? (
           <>
-            <Segmented label="How tight" value={autoEdit.strength} options={STRENGTHS} onChange={(strength) => setAutoEdit({ ...autoEdit, strength })} />
-            <Segmented label="Shape" value={autoEdit.format} options={FORMATS} onChange={(format) => setAutoEdit({ ...autoEdit, format })} />
-            {motion ? (
-              <>
-                <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} />
-                {graphics ? <p className="muted small">Numbers, key words and quotes are drawn over a few moments. You can change or remove each one in the editor.</p> : null}
-              </>
-            ) : null}
+            {motion ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
+            <details className="more-choices">
+              <summary>More choices</summary>
+              <div className="stack">
+                <Segmented label="How tight" value={autoEdit.strength} options={STRENGTHS} onChange={(strength) => setAutoEdit({ ...autoEdit, strength })} />
+                <Segmented label="Shape" value={autoEdit.format} options={FORMATS} onChange={(format) => setAutoEdit({ ...autoEdit, format })} />
+              </div>
+            </details>
           </>
-        ) : (
-          <Segmented label="Clips, at most" value={maxClips} options={MOST_CLIPS.map((n): [number, string] => [n, String(n)])} onChange={setMaxClips} />
-        )}
-        {request ? (
-          <div className="price" role="status">
-            {estimate ? (
-              <>
-                <strong>{creditsText(estimate.credits)}</strong>
-                <span className="muted">
-                  ready in {takes(estimate.etaSeconds)}
-                  {free !== null ? ` · you have ${creditsText(free)}` : ""}
-                </span>
-              </>
-            ) : problem ? null : (
-              <>
-                <Spinner /> <span className="muted">Working out the price…</span>
-              </>
-            )}
-          </div>
+        ) : upload ? (
+          <Clips value={maxClips} onChange={setMaxClips} />
         ) : null}
-        <FormError problem={refused ?? problem} />
-        {problem && PASSING.includes(problem.code) ? (
+        <Quote job={job} />
+        {/* A recording too long to be edited as a whole can still be made into clips. */}
+        {whole && job.problem?.code === "too_long" ? (
           <div>
-            <Button onClick={again}>Try again</Button>
+            <Button onClick={() => setKind("clips")}>Make clips from it instead</Button>
           </div>
         ) : null}
-        {short && !refused ? (
-          <div className="notice" role="alert">
-            <div className="notice-title">Not enough credits</div>
-            <div>
-              You need {creditsText(estimate!.credits)} for this video and have {creditsText(free!)}. Try a shorter video.
-            </div>
+        {upload ? (
+          <div>
+            <Button variant="primary" large type="submit" busy={job.starting} disabled={!job.estimate || job.short}>
+              {whole ? "Edit video" : "Make clips"}
+            </Button>
           </div>
-        ) : null}
-        <div>
-          <Button variant="primary" large type="submit" busy={starting} disabled={!estimate || short}>
-            {whole ? "Edit video" : "Make clips"}
-          </Button>
-        </div>
+        ) : (
+          <p className="muted small">
+            {whole ? "Up to 15 minutes. 120 credits for each 10 minutes of recording, at least 10. " : ""}You see the price before anything starts.
+          </p>
+        )}
       </form>
     </Card>
+  );
+}
+
+/** A video that is on YouTube already. */
+function LinkCard() {
+  const [link, setLink] = useState("");
+  const [maxClips, setMaxClips] = useState(10);
+  const url = youtubeLink(link);
+  const job = useNewJob(url ? { source: { type: "youtube", url }, options: { contentType: "auto", language: "auto", maxClips } } : null);
+  return (
+    <Card>
+      <form className="stack" onSubmit={job.make} noValidate>
+        <div>
+          <h2>Paste a YouTube link</h2>
+          <p className="muted">We pick the best moments and make short clips.</p>
+        </div>
+        <input className="field auth-field" aria-label="YouTube link" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
+        {link.trim() && !url ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
+        {url ? <Clips value={maxClips} onChange={setMaxClips} /> : null}
+        <Quote job={job} />
+        {link.trim() ? (
+          <div>
+            <Button variant="primary" large type="submit" busy={job.starting} disabled={!job.estimate || job.short}>
+              Make clips
+            </Button>
+          </div>
+        ) : (
+          <p className="muted small">You see the price before anything starts.</p>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+export function NewVideo() {
+  const credits = useCreditBalance();
+  return (
+    <>
+      {credits && credits.balance - credits.held <= 0 ? (
+        <div className="notice" role="status">
+          You have no credits left, so nothing new can be started. {credits.packs.length ? <Link to={paths.account}>Get more credits</Link> : null}
+        </div>
+      ) : null}
+      <UploadCard />
+      <LinkCard />
+    </>
   );
 }

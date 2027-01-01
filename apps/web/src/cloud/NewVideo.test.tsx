@@ -56,7 +56,7 @@ describe("a new video on the Cloud website", () => {
   it("takes a dropped file, and says when it is not a video", async () => {
     await renderCloud("/", quick);
     await link();
-    fireEvent.drop(screen.getByText("Or drop a video file here"), { dataTransfer: { files: [video("notes.txt", "text/plain")], types: ["Files"] } });
+    fireEvent.drop(screen.getByText("Drop your video here"), { dataTransfer: { files: [video("notes.txt", "text/plain")], types: ["Files"] } });
     expect((await screen.findByRole("alert")).textContent).toContain("not a video");
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
     await link();
@@ -73,6 +73,25 @@ describe("a new video on the Cloud website", () => {
     await renderCloud("/", quick);
     await userEvent.type(await link(), "https://youtu.be/private-vid");
     expect((await screen.findByRole("alert")).textContent).toContain("private");
+  });
+
+  it("puts what else there is in a small row, each only while it is offered", async () => {
+    await renderCloud("/", quick);
+    await link();
+    const more = screen.getByRole("navigation", { name: "More" });
+    expect(Array.from(more.querySelectorAll("a"), (a) => a.textContent)).toEqual(["Make a video from an idea"]);
+  });
+
+  it("has no such row when nothing else is offered", async () => {
+    await renderCloud("/", { ...quick, faceless: false });
+    await link();
+    expect(screen.queryByRole("navigation", { name: "More" })).toBeNull();
+  });
+
+  it("says when the credits are used up, and where to get more while they are sold", async () => {
+    await renderCloud("/", { ...quick, credits: 0, selling: true });
+    await screen.findByText("You have no credits left, so nothing new can be started.", { exact: false });
+    expect(screen.getByRole("link", { name: "Get more credits" }).getAttribute("href")).toBe("/account");
   });
 
   it("cancels a job after asking", async () => {

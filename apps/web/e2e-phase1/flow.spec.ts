@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { API, confirm, emailLink, expect, newAccount, newEmail, PASSWORD, INVITE, shot, signIn, test, WEB } from "./fixtures.ts";
+import { API, chooseClips, confirm, emailLink, expect, newAccount, newEmail, PASSWORD, INVITE, shot, signIn, test, WEB } from "./fixtures.ts";
 
 test("sign up, verify, paste a link, see the price, wait, preview and download", async ({ page }) => {
   const email = newEmail();
@@ -93,6 +93,7 @@ test("a video file from the computer becomes clips", async ({ page }, info) => {
   writeFileSync(info.outputPath("talk.mp4"), video);
   await page.getByLabel("Video file").setInputFiles(info.outputPath("talk.mp4"));
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 60_000 });
+  await chooseClips(page);
   await expect(page.getByText(/^\d+ credits$/).first()).toBeVisible();
   await page.getByRole("button", { name: "Make clips" }).click();
   await expect(page.getByRole("heading", { name: "talk.mp4" })).toBeVisible();
