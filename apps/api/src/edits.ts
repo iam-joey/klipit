@@ -16,7 +16,7 @@ import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
 import { mayStartJob, queueJob, sameRender } from "./jobs";
-import { renderPrice } from "./pricing";
+import { MOST_RECORDING_SECONDS, MOST_RECORDING_SPARE, renderPrice } from "./pricing";
 import { limit } from "./ratelimit";
 import { fromClipFile, type Measured } from "./seed";
 import { requireUser } from "./session";
@@ -32,7 +32,7 @@ const MOST_EDITS = 200;
 /** The most one account's documents and histories may hold together: the database is everybody's. */
 const MOST_ACCOUNT_BYTES = 50_000_000;
 /** The most of the source one render may need: the engine fetches one stretch, from the first kept moment to the last. */
-const MOST_WINDOW_SECONDS = 15 * 60;
+const MOST_WINDOW_SECONDS = MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE;
 /** What a preview's words file may be, and hold (docs/phase2-editing.md, "Engine: the preview"). */
 const MOST_WORDS_FILE_BYTES = 1_000_000;
 const MOST_WORDS = 5000;

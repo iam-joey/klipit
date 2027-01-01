@@ -1,6 +1,7 @@
 import { randomHex, sha256Hex } from "./crypto";
 import { now, type Env } from "./env";
 import { Problem, type Context } from "./http";
+import { wasDeleted } from "./tombstones";
 
 /** `__Host-`: the browser takes it only from this very host, over https, so no other host of the zone can plant one. */
 export const COOKIE = "__Host-clipkit_session";
@@ -27,9 +28,11 @@ export const clearedCookie = () => cookie("", 0);
 
 /**
  * Makes a session and gives the `set-cookie` header for it; null when the password that was checked is no longer the
- * account's (a reset went through meanwhile, which ends every session).
+ * account's (a reset went through meanwhile, which ends every session), or the account was deleted and a restore
+ * brought it back.
  */
 export async function startSession(env: Env, userId: string, passwordHash: string): Promise<string | null> {
+  if (await wasDeleted(env, userId)) return null;
   const token = randomHex(32);
   const at = now();
   const added = await env.DB.prepare(

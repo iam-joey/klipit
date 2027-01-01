@@ -8,6 +8,7 @@ import { limits, now, secretIsGood, type Env } from "./env";
 import { engineFaceless, type FacelessJob } from "./faceless";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
 import { paidSeconds, wholePaidSeconds } from "./pricing";
+import { wasDeleted } from "./tombstones";
 import type { AutoEdit } from "./jobs";
 
 const START_TRIES = 5;
@@ -49,8 +50,26 @@ async function claim(env: Env): Promise<StartingJob | null> {
     .first<StartingJob>();
 }
 
+/** Whether the feature a queued job belongs to is still on: it can have been switched off while the job waited. */
+function switchedOn(env: Env, kind: string): boolean {
+  const flags: Record<string, string | undefined> = {
+    faceless: env.FACELESS_ENABLED,
+    faceless_script: env.FACELESS_ENABLED,
+    broll: env.BROLL_ENABLED,
+    hooks: env.HOOKS_ENABLED,
+    ai_edit: env.AI_EDIT_ENABLED,
+    edit: env.EDIT_RENDERS,
+    edit_full: env.EDITOR_ENABLED,
+  };
+  return !Object.hasOwn(flags, kind) || flags[kind] === "true";
+}
+
 /** Calls Modal. A refusal ends the job; no answer, or a token it does not know yet, puts it back in line to be tried again. */
 async function start(env: Env, job: StartingJob): Promise<void> {
+  // Deleted, and back by a restore: nothing is done for them.
+  if (await wasDeleted(env, job.user_id)) return void (await finishJob(env, job.id, "cancelled"));
+  // The credits held go back with the failure.
+  if (!switchedOn(env, job.kind)) return void (await finishJob(env, job.id, "failed", { code: "service_down" }));
   const source = JSON.parse(job.source_json) as {
     type: string;
     url?: string;

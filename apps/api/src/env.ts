@@ -37,6 +37,8 @@ export interface Env {
   UPLOAD_URL_SECONDS?: string;
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
+  /** "1": nothing queued is posted (set for a restore, deploy/cloudflare/RESTORE.md). */
+  POSTING_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
   /** The cap of one account that has been given or has bought credits. */
   USER_DAILY_COST_CAP_USD?: string;

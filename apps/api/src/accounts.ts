@@ -11,6 +11,7 @@ import { enabledPlatforms } from "./posting/accounts";
 import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
 import { scrub } from "./scrub";
 import { report } from "./sentry";
+import { wasDeleted } from "./tombstones";
 import { clearedCookie, currentUser, endSession, notSignedIn, requireUser, sessionAge, startSession, type User } from "./session";
 import { isLoadTestIp } from "./testhooks";
 import { checkTurnstile } from "./turnstile";
@@ -238,7 +239,7 @@ export async function forgot({ request, env, ctx }: Context): Promise<Response> 
     (async () => {
       if ((await attempt(env.DB, `forgot:email:${email}`, 3, 60 * 60)) === null) return;
       const user = await env.DB.prepare("SELECT id, email FROM users WHERE email = ?1 AND disabled = 0").bind(email).first<{ id: string; email: string }>();
-      if (user) await sendLink(env, user, "reset");
+      if (user && !(await wasDeleted(env, user.id))) await sendLink(env, user, "reset");
     })().catch(logged(env, "reset email")),
   );
   return json({ ok: true });

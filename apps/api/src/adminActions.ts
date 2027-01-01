@@ -6,7 +6,7 @@ import { admit } from "./admission";
 import { audit } from "./audit";
 import { balances } from "./credits";
 import { randomHex } from "./crypto";
-import { deleteAccount } from "./deletion";
+import { deleteAccount, deleteAgain } from "./deletion";
 import { now, type Env } from "./env";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
@@ -261,6 +261,11 @@ async function enable(env: Env, body: Body) {
   return { userId: found.id };
 }
 
+/** After a restore: the accounts deleted since are deleted again, now and not at the next minute (tombstones.ts). */
+async function deletions(env: Env) {
+  return { deleted: await deleteAgain(env) };
+}
+
 const ACTIONS: Record<string, (env: Env, body: Body, ctx: ExecutionContext) => Promise<object>> = {
   invite,
   invites,
@@ -271,6 +276,7 @@ const ACTIONS: Record<string, (env: Env, body: Body, ctx: ExecutionContext) => P
   disable,
   enable,
   delete: remove,
+  deletions,
 };
 
 export async function adminAction(context: Context): Promise<Response> {
