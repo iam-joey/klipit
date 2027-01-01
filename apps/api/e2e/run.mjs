@@ -40,6 +40,7 @@ const vars = {
   RESEND_API_KEY: "local",
   TEST_HOOKS: "0",
   MAIL_MODE: "send",
+  EDITOR_ENABLED: "true",
 };
 const output = [];
 const dev = spawn(
@@ -131,6 +132,20 @@ try {
   const after = await call("GET", "/api/credits");
   assert.deepEqual([after.balance, after.held], [100 - charged, 0]);
   console.log(`ok  clips downloaded, ${charged} credits charged`);
+
+  // A logo, over its presigned link: the kind and the size are signed into it.
+  const logo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR42u3NsQkAAAgDsJ7v1/YKByGQPdnJqQgEAoFAIBAIBIIvQQH0ARxbIqZtKAAAAABJRU5ErkJggg==", "base64");
+  const announced = await call("POST", "/api/brand/logo", { type: "image/png", size: logo.length });
+  const send = (body, type) => fetch(announced.url, { method: "PUT", headers: { origin: app, "content-type": type }, body });
+  assert.notEqual((await send(logo, "text/html")).status, 200);
+  assert.notEqual((await send(logo.subarray(1), "image/png")).status, 200);
+  assert.equal((await send(logo, "image/png")).status, 200);
+  const kit = await call("POST", "/api/brand/logo/complete", {});
+  assert.deepEqual([kit.logo.type, kit.logo.width, kit.logo.height], ["image/png", 32, 32]);
+  const shown = await fetch(kit.logo.url);
+  assert.equal(shown.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await shown.arrayBuffer()), logo);
+  console.log("ok  logo uploaded, looked at and served back");
 
   await call("DELETE", "/api/me", { password });
   assert.ok((await fetch(clip.previewUrl)).status >= 400, "the files must be gone");

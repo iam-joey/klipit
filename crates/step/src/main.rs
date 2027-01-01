@@ -5,10 +5,12 @@
 mod cache;
 mod carry;
 mod checked;
+mod edit;
 mod env;
 mod grant;
 mod job;
 mod media;
+mod preview;
 mod steps;
 mod store;
 mod sweep;
@@ -36,6 +38,9 @@ pub enum Step {
     Render,
     /// The job's result.
     Finish,
+    /// One change of a clip's edit document, from the person's instruction. Opens no media.
+    #[value(name = "aiedit")]
+    AiEdit,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
     /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
@@ -44,6 +49,8 @@ pub enum Step {
     Spent,
     /// How much the job has in the store, held to what its paid length can need: run after each step. Opens no media.
     Sweep,
+    /// How much work an edit's render is, for the choice of its machine. Opens no media.
+    Weigh,
     /// The addresses another step (`"for"` in the input) may use. The only one that holds the bucket's keys.
     Grant,
 }
@@ -73,14 +80,19 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     }
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
+    // An edit is one render of what an earlier job made: nothing is fetched whole, listened to or picked for it.
+    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit) {
+        return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
+    }
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
-    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep) {
+    if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep | Step::Weigh) {
         let store = store::Store::from_env()?;
         env::scrub(args.step);
         let work = work::Work::new()?;
         let result = match args.step {
             Step::Cache => cache::run(&input, &store, &work),
             Step::Sweep => sweep::run(&input.job, &store),
+            Step::Weigh => edit::weigh(&input.job, &store, &work),
             _ => carry::spent(&input.job, &store, &work),
         };
         return result.map(|output| work.report(output));
@@ -100,7 +112,8 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
-        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => unreachable!("answered above"),
+        Step::AiEdit => steps::aiedit::run(&input, &store, &work),
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => unreachable!("answered above"),
     };
     if result.is_err() {
         *spent = work.used("proxy");
@@ -132,6 +145,9 @@ fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
 fn describe(error: &anyhow::Error) -> Value {
     if let Some(over) = error.downcast_ref::<OverLimit>() {
         return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Use a shorter video, or add credits." });
+    }
+    if let Some(over) = error.downcast_ref::<edit::OverHeld>() {
+        return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Make the edit shorter, and export it again." });
     }
     let problem = Problem::of(error);
     json!({ "code": problem.code, "message": redact(&problem.message), "fix": problem.fix })

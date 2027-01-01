@@ -103,6 +103,10 @@ interface ApiError {        // every answer that is not 2xx
 `GET .../ai/:jobId` → `{ jobId, status: "working" | "ready" | "failed", rev, patch?, summary?, error?: { code, message, fix } }`.
 `rev` is the version that was asked about; a `rev` sent with `POST` that is not the newest is `409 stale_edit`.
 
+The page stops a job it no longer waits for (Stop, leaving the editor, closing or reloading the tab: the `DELETE` is sent
+with `keepalive`). A tab closed while the `POST` itself is still unanswered has no `jobId` to stop: that job runs to its
+end and is charged, its suggestion is not offered again, and until then another instruction is `429 busy`.
+
 Apply a suggestion with `PATCH /api/edits/:id { rev, patch, label }`, the patch as it came: it is recorded as the AI's.
 A `patch` of `{}` changes nothing and `summary` says why. A request that fails after the model has worked on it costs
 credits too. Errors of `POST`: as for render (`402`, `429`, `503`).

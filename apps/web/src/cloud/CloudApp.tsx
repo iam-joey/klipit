@@ -27,6 +27,8 @@ const Waiting = () => (
   </div>
 );
 
+const BrandPage = lazy(() => import("./brand/BrandPage").then((made) => ({ default: made.BrandPage })));
+
 // The editor brings the caption fonts, styles and stickers with it: fetched when somebody opens it.
 const EditorPage = lazy(() => import("./editor/EditorPage").then((made) => ({ default: made.EditorPage })));
 
@@ -101,6 +103,14 @@ export function CloudApp() {
               }
             />
             <Route path="account" element={<Account />} />
+            <Route
+              path="templates"
+              element={
+                <Suspense fallback={<Waiting />}>
+                  <BrandPage />
+                </Suspense>
+              }
+            />
             <Route
               path="*"
               element={

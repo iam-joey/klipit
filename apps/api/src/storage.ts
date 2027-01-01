@@ -20,6 +20,11 @@ export function partUrl(env: Env, key: string, r2UploadId: string, part: number,
   return presign(env, "PUT", key, query, { "content-length": String(length) });
 }
 
+/** Where the browser PUTs one small file whole: its type and exact size are signed. */
+export function putUrl(env: Env, key: string, type: string, length: number, seconds: number): Promise<string> {
+  return presign(env, "PUT", key, { "X-Amz-Expires": String(seconds) }, { "content-length": String(length), "content-type": type });
+}
+
 /**
  * A link to watch a file, or (with `saveAs`) to save it. Signed as of the last half hour, so that the link stays the
  * same between two polls and a playing video is not loaded again; it works for 30 to 60 minutes.

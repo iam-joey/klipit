@@ -2,7 +2,7 @@ import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useS
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, leadOfClip, leadSeconds, toClip, toVideoSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
 import type { Lead } from "@captions/played.ts";
-import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
@@ -24,11 +24,11 @@ export interface PreviewHandle {
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
-/** The SVG that makes each colour look (hidden; the picture refers to it). */
-const LookFilters = memo(function LookFilters() {
+/** The SVG that makes each colour look (hidden; the picture refers to it), with the one of this clip's part strength when it has one. */
+const LookFilters = memo(function LookFilters({ id, part }: { id?: string; part?: LookTable }) {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
-      {Object.entries(LOOKS).map(([name, look]) => {
+      {[...Object.entries(LOOKS), ...(id && part ? [[id, part] as const] : [])].map(([name, look]) => {
         const table = (offset: number) => look.curve.map((v) => Math.min(1, Math.max(0, (v - 0.5) * look.contrast + 0.5 + offset)).toFixed(4)).join(" ");
         const toning = (
           <feComponentTransfer>
@@ -168,12 +168,13 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
   const cutMove = cutMoveOf(clip);
   // (The cuts are told in the clip's seconds; in the video they come after the lead, and the join of the lead and the clip is no cut.)
+  const part = useMemo(() => lookFilterOf(clip), [clip]);
   const cuts = useMemo(() => (cutMove ? cutTimes(clip).map((at) => at + leadSeconds(lead)) : []), [cutMove, clip, lead]);
 
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
   // `inLead`: the best moment is what the player is showing (the video element is at the moment, not at the clip's start).
-  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
+  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, unframed: false, heldFor: null as number | null });
   const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
   const latest = useRef(given);
   latest.current = given;
@@ -337,13 +338,13 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const opens = !!opening && t < (opening.lead ?? 0.033) + opening.seconds;
       const moving = moves(motion) || motion.flash > 0;
       // The picture is drawn again when the video has a new frame, when something changed, or while it moves by itself; the captions only when they change.
-      if (player.dirty || player.frames !== player.painted || opens || moving || (!hasVideo && player.playing)) {
+      if (player.dirty || player.frames !== player.painted || opens || moving || player.unframed || (!hasVideo && player.playing)) {
         player.dirty = false;
         player.painted = player.frames;
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? { image: element, width: element.videoWidth } : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
         if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, scaled(slideArea(now, high), scale));
         const name = lookOf(now);
-        put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
+        put("filter", canvas, "filter", name ? `url(#studio-look-${lookFilterOf(now)!.id})` : "");
         put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
@@ -383,7 +384,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.sinceKey = "none";
         oc.clearRect(0, 0, over.width, over.height);
       }
-      return player.playing && (!hasVideo || !VIDEO_FRAMES || opens || moving || ticker || slides.some((from) => t >= from - 0.05 && t < from + BADGE_SLIDE));
+      return player.playing && (!hasVideo || !VIDEO_FRAMES || player.unframed || opens || moving || ticker || slides.some((from) => t >= from - 0.05 && t < from + BADGE_SLIDE));
     };
     const tick = () => {
       cancelAnimationFrame(frameRequest);
@@ -432,6 +433,24 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     return () => element.cancelVideoFrameCallback(request);
   }, [videoUrl]);
 
+  // A web view may tell of no frames for a video it does not show (Safari's engine, now and then). When the video's clock goes on in silence, the picture is
+  // drawn at every animation frame instead.
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !videoUrl || !VIDEO_FRAMES || !playing) return;
+    const player = live.current;
+    let [frames, at] = [player.frames, element.currentTime];
+    const timer = window.setInterval(() => {
+      player.unframed = player.frames === frames && element.currentTime !== at;
+      [frames, at] = [player.frames, element.currentTime];
+      if (player.unframed) driver.current.request();
+    }, 250);
+    return () => {
+      window.clearInterval(timer);
+      player.unframed = false;
+    };
+  }, [playing, videoUrl]);
+
   // Drawn again when what it is drawn from changes: the clip (the choice), the captions, the fonts, the room, the size.
   useEffect(() => {
     live.current.sinceKey = "";
@@ -446,7 +465,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const changed = () => driver.current.request();
   return (
     <div className="studio-preview">
-      <LookFilters />
+      <LookFilters id={part?.id} part={part?.table} />
       <div className="studio-stage" ref={stage} style={{ aspectRatio: `${FRAME.width} / ${frameHeight}` }}>
         <div className="studio-frame" ref={frame} style={{ height: frameHeight, transform: `scale(${width / FRAME.width})` }}>
           <canvas ref={picture} className="studio-picture" aria-label="The clip with the style you chose" role="img" />

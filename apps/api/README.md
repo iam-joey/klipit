@@ -44,6 +44,8 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 `POST /api/edits`, `GET|PATCH|DELETE /api/edits/:id`, `POST /api/edits/:id/{undo,redo,render}` (`docs/phase2-editing.md`;
 `render` answers 503 until `EDIT_RENDERS = "true"`, which needs the engine's part first), `GET /api/edits/:id/media`;
 editing is offered and documents are made only with `EDITOR_ENABLED = "true"`.
+With it too: `GET|PATCH /api/brand`, `POST|DELETE /api/brand/logo`, `POST /api/brand/logo/complete`, `GET|POST /api/templates`,
+`PATCH|DELETE /api/templates/:id` (`docs/phase2-editing.md`, "Templates and brand kit").
 Changes by instruction (`POST /api/edits/:id/ai`, then `GET` or `DELETE /api/edits/:id/ai/:jobId`) also need
 `AI_EDIT_ENABLED = "true"`.
 
@@ -82,13 +84,18 @@ For the engine:
 ## Money
 
 1 credit = 1 US cent. A new job holds the most it may cost, and `maxSeconds` is the video that hold pays for. Each
-delivered clip is charged at once: all the job has cost so far, times the margin, out of its hold. A job that ends well
+delivered clip is charged at once: all the job has cost so far, times the margin, out of its hold and never more than it
+(the price shown is the most; what a job costs above it is ours, and `charge_overrun` tells of it). A job that ends well
 pays the rest of its cost and gets the rest of the hold back; one that fails or is cancelled gets back all it has not been
 charged, so with no clip delivered it costs nothing.
 
 Limits on one person: 20 jobs an hour and 50 a day, 5 waiting, 2 on a machine (a cancelled one counts until the engine
 has heard, at most 15 minutes), 20 uploads a day, 20 GiB of uploads kept. After 5 jobs in a day cancelled or failed with
-work done and nothing charged (our own faults aside), no new job until the next day.
+work done and nothing charged (our own faults aside), no new job until the next day. And without renewal: what failed and
+cancelled jobs have cost us beyond what was charged, since the last purchase, may come to `UNPAID_BUDGET_USD` plus a tenth
+of that purchase; at that, no new job (`unpaid_limit`) until credits are bought again or the founder resets it
+(`node tools/admin/admin.mjs <env> unpaid reset <email> --reason "..."`). An account with no credits gets no link look and
+no upload.
 
 **Cost caps.** What counts is what the engine reported in the last 24 hours, plus what the jobs that may still be
 spending can cost (their hold without the margin), plus 0.002 USD a probe. A cancelled job may still be spending until
@@ -124,6 +131,7 @@ Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
 | `SIGNUP_CREDITS`, `CREDIT_MARGIN` | 100, 3 | welcome credits (1 credit = 1 US cent); price over cost |
 | `YOUTUBE_PROXY`, `PROXY_USD_PER_GB` | off, 4 | `true` when the engine fetches YouTube through a paid proxy: links are quoted and held with what they download (`docs/integrations/youtube-fetch.md`, "In the quote") |
 | `PROXY_COST_TO_USER` | on | `off`: we absorb the proxy's cost, which is then in no quote and no charge (the cost caps still count it) |
+| `UNPAID_BUDGET_USD` | 1 | uncharged cost one account may cause between purchases (plus 10% of the last one), see Money |
 | `DAILY_CREDIT_CAP` | off | most credits one person may use in 24 hours |
 | `EDITOR_ENABLED` | `false` | the website's editor; only once the engine makes previews (`docs/phase2-editing.md`) |
 | `AI_EDIT_ENABLED` | `false` | changes by instruction; only once the engine can (`docs/phase2-editing.md`, "AI edit") |

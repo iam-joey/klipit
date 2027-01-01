@@ -1,6 +1,7 @@
 // Once a minute: what was left behind is put right.
 import { admit } from "./admission";
 import { raise } from "./alerts";
+import { sweepLogoUploads } from "./brand";
 import { alertOnCost } from "./costcap";
 import { signupGivenSql } from "./credits";
 import { deletePrefix } from "./deletion";
@@ -118,6 +119,8 @@ export async function maintain(env: Env): Promise<void> {
     for (const upload of stale) await step(`upload ${upload.id}`, () => removeUpload(env, upload));
   });
 
+  await step("logo uploads", () => sweepLogoUploads(env));
+
   await step("old results", async () => {
     const { results: old } = await env.DB.prepare("SELECT id, user_id FROM jobs WHERE finished_at < ?1 AND purged_at IS NULL LIMIT 20")
       .bind(at - RESULT_DAYS * DAY)
@@ -130,7 +133,8 @@ export async function maintain(env: Env): Promise<void> {
           env.DB.prepare("DELETE FROM edit_steps WHERE edit_id IN (SELECT id FROM edits WHERE job_id = ?1)").bind(job.id),
           env.DB.prepare("DELETE FROM edits WHERE job_id = ?1").bind(job.id),
           env.DB.prepare("DELETE FROM clips WHERE job_id = ?1").bind(job.id),
-          env.DB.prepare("UPDATE jobs SET purged_at = ?2 WHERE id = ?1").bind(job.id, at),
+          // What the person asked the AI to change goes with the files.
+          env.DB.prepare("UPDATE jobs SET purged_at = ?2, source_json = json_remove(source_json, '$.ai.instruction') WHERE id = ?1").bind(job.id, at),
         ]);
       });
     }

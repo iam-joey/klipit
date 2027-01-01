@@ -1,5 +1,6 @@
 //! `render`: one clip from start to finish. Only that clip's part of the video is fetched, then the engine frames it, draws
-//! its captions and exports it, exactly as `clipkit make` does with saved picks: no model is asked.
+//! its captions and exports it, exactly as `clipkit make` does with saved picks: no model is asked. An edit's render
+//! (`edit.rs`) is the same with the edited clip file; a new clip's also leaves the editor's preview (`preview.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -13,11 +14,10 @@ use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, make, picks, speech};
 use serde_json::{json, Value};
 
-use crate::checked;
 use crate::job::{Input, Job, Source};
-use crate::media;
 use crate::store::Store;
 use crate::work::{Video, Work};
+use crate::{checked, edit, media, preview};
 
 /// The stretch of the source a clip is made from.
 fn span(clip: &ClipFile) -> Option<(f64, f64)> {
@@ -31,17 +31,27 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let n = input
         .clip
         .filter(|n| *n > 0)
+        .filter(|n| job.edit.is_none() || *n == 1)
         .ok_or_else(|| Problem::new(Code::BadInput, "Which clip to render was not said."))?;
     let video = work.video(job, store)?;
     let folder = work.folder(&video, Vec::new())?;
     work.audio(job, store, &video, &folder)?;
-    work.bring(job, store, speech::speakers::SPEAKERS_FILE, &folder)?;
+    work.bring_source(job, store, speech::speakers::SPEAKERS_FILE, &folder)?;
     // Not there yet for a clip rendered while the picking goes on, which is a podcast's; the clip file is all that is needed.
-    work.bring(job, store, picks::PICKS_FILE, &folder)?;
+    work.bring_source(job, store, picks::PICKS_FILE, &folder)?;
     let fetched = work.scratch.join("clip.json");
-    store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
-    trusted_clip(&fetched, &video)?;
-    let clip = clips::load(&fetched)?;
+    let clip = match &job.edit {
+        Some(edit) => {
+            let clip = edit::clip(job, edit, store, work, &video)?;
+            clips::save(&fetched, &clip)?;
+            clip
+        }
+        None => {
+            store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
+            trusted_clip(&fetched, &video)?;
+            clips::load(&fetched)?
+        }
+    };
     let file = folder
         .join(clips::CLIPS_FOLDER)
         .join(format!("{}.json", clip.id));
@@ -55,6 +65,9 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
 
     let out = work.scratch.join("out");
     let content_type = picks::saved_kind(&folder);
+    if job.edit.is_some() {
+        work.time("framing", || edit::frame(&file, work, &folder, content_type.as_deref().unwrap_or("podcast")))?;
+    }
     let id = clip.id.clone();
     let only = [id.clone()];
     let options = make::Options {
@@ -104,9 +117,25 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         }
         Ok(None)
     })?;
-    // The clip file as it was rendered (its layout, its post caption) is what a later change would start from.
+    // The clip is made: a preview that cannot be is only said.
+    if job.edit.is_none() {
+        let budget = std::env::var("CLIPKIT_STEP_SECONDS").ok();
+        match preview::time_for(budget.as_deref(), work.used_so_far()) {
+            Some(limit) => {
+                let made = work.time("preview", || preview::write(job, n, store, work, &video, &folder, window, limit));
+                if let Err(error) = made {
+                    tracing::warn!("no preview of clip {n}: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+                }
+            }
+            None => tracing::warn!("no preview of clip {n}: the step has no time left for it"),
+        }
+    }
+    // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
+    // last: a render that is stopped and run again reads the clip file the picker wrote.
     // A clip rendered while the picking goes on may have been given its caption since it was read.
-    keep_caption(store, &job.key(&format!("clips/{n}.json")), &work.scratch.join("latest.json"), &file);
+    if job.edit.is_none() {
+        keep_caption(store, &job.key(&format!("clips/{n}.json")), &work.scratch.join("latest.json"), &file);
+    }
     store.put(&job.key(&format!("clips/{n}.json")), &file)?;
     let rendered = clips::load(&file)?;
     Ok(json!({
@@ -143,7 +172,7 @@ fn keep_caption(store: &Store, key: &str, copy: &Path, file: &Path) {
 
 /// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and
 /// where the video came from is what the job says.
-fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
+pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
     let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
     let bad = || {
         Problem::new(

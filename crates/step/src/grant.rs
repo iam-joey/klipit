@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
+use crate::steps::aiedit;
 use crate::store::Store;
 use crate::Step;
 
@@ -16,6 +17,11 @@ use crate::Step;
 fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     let job = &input.job;
     let own = |name: &str| job.key(name);
+    // What was made of the video: the earlier job's for an edit, which is read and never written.
+    let made = |name: &str| job.source_key(name);
+    if job.edit.is_some() && !matches!(step, Step::Render | Step::Finish) {
+        return Err(anyhow!("an edit has no such step"));
+    }
     let (mut reads, mut writes) = (Vec::new(), Vec::new());
     match step {
         Step::Fetch => {
@@ -39,21 +45,39 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         }
         Step::Render => {
             let n = input.clip.filter(|n| (1..=MOST_CLIPS).contains(n)).ok_or_else(|| anyhow!("which clip was not said"))?;
-            reads.extend([own("video.json"), own("audio"), own(speech::speakers::SPEAKERS_FILE), own(picks::PICKS_FILE), own(&format!("clips/{n}.json"))]);
+            reads.extend([made("video.json"), made("audio"), made(speech::speakers::SPEAKERS_FILE), made(picks::PICKS_FILE)]);
             if let Source::Upload { key } = &job.source {
                 reads.push(key.clone());
             }
             writes.extend(["json", "mp4", "jpg"].map(|kind| own(&format!("clips/{n}.{kind}"))));
+            match &job.edit {
+                // An edit is one clip, read from the edited file and from the clip it is an edit of.
+                Some(edit) => {
+                    if n != 1 {
+                        return Err(anyhow!("an edit is one clip"));
+                    }
+                    reads.extend([made(&format!("clips/{}.json", edit.clip)), edit.clip_key.clone()]);
+                }
+                // A new clip also gets the editor's small preview and the words round it.
+                None => {
+                    reads.extend([own(&format!("clips/{n}.json")), own(speech::TRANSCRIPT_FILE)]);
+                    writes.extend(["json", "mp4"].map(|kind| own(&format!("preview/{n}.{kind}"))));
+                }
+            }
         }
         Step::Finish => {
-            reads.push(own("video.json"));
+            reads.push(made("video.json"));
             reads.extend(input.clips.iter().filter_map(|clip| clip["n"].as_u64()).filter(|n| (1..=MOST_CLIPS as u64).contains(n)).map(|n| own(&format!("clips/{n}.mp4"))));
             writes.push(own("result.json"));
         }
-        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep => return Err(anyhow!("a grant for that is not made from a job")),
+        Step::AiEdit => {
+            reads.push(own(aiedit::DOC_FILE));
+            writes.push(own(aiedit::PATCH_FILE));
+        }
+        Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -107,7 +131,31 @@ mod tests {
         .unwrap()
     }
 
-    const STEPS: [Step; 5] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish];
+    #[test]
+    fn an_edit_reads_the_earlier_job_and_writes_only_its_own_clip() {
+        let edit: Input = from_value(json!({
+            "job": { "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" },
+                     "maxSeconds": 60, "kind": "edit", "edit": { "sourcePrefix": "u/u1/j/j0/", "clip": 3, "clipKey": "u/u1/j/j1/edit.json" } },
+            "clip": 1,
+            "clips": [{ "n": 1 }],
+        }))
+        .unwrap();
+        edit.job.check().unwrap();
+        let (mut reads, writes) = files(Step::Render, &edit).unwrap();
+        reads.sort();
+        assert_eq!(
+            reads,
+            ["u/u1/j/j0/audio", "u/u1/j/j0/clips/3.json", "u/u1/j/j0/picks.json", "u/u1/j/j0/speakers.json", "u/u1/j/j0/video.json", "u/u1/j/j1/edit.json", "u/u1/uploads/a1/talk.mp4"]
+        );
+        assert_eq!(writes, ["u/u1/j/j1/clips/1.json", "u/u1/j/j1/clips/1.mp4", "u/u1/j/j1/clips/1.jpg"]);
+        let (reads, writes) = files(Step::Finish, &edit).unwrap();
+        assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
+        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit] {
+            assert!(files(step, &edit).is_err(), "{step:?}");
+        }
+    }
+
+    const STEPS: [Step; 6] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit];
 
     #[test]
     fn no_step_is_given_anything_of_another_job_or_user() {

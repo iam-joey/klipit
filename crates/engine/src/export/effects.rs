@@ -22,6 +22,9 @@ use super::plan::{part_at, placement};
 use super::settings::Effects;
 use super::size::Size;
 use super::source::FrameSpan;
+use anyhow::Result;
+
+use super::looks;
 use crate::clips::{first_run, ClipFile, Effect, EffectKind, Shape, Span, Timeline};
 
 /// The finished video's clock against the source video's: the kept parts as frames, laid end to end.
@@ -398,30 +401,44 @@ fn flash(placed: &Placed, fx: &Effects) -> String {
     )
 }
 
-/// The filters of a look, each given the `enable` that keeps it to its stretch (none when the look is on the whole clip).
-fn look(placed: &Placed, fx: &Effects) -> Vec<String> {
-    let Some(filters) = placed
-        .effect
-        .text("name")
-        .and_then(|name| fx.looks.get(name))
-    else {
-        return Vec::new();
-    };
-    let everywhere = placed.whole_clip;
-    top_level_commas(filters)
-        .into_iter()
-        .map(|filter| {
-            if everywhere {
-                filter
-            } else {
-                format!(
-                    "{filter}{}{}",
-                    if filter.contains('=') { ":" } else { "=" },
-                    placed.enable(0.0, 0.0)
-                )
+/// The filters of the colour looks, each kept to its stretch by `enable` (none when it is on the whole clip). The looks
+/// that are lookup tables are drawn at their effect's strength, inside one turn to RGB and back however many there are
+/// (that runs on every frame): one `lut3d` for each different table, on for all of its stretches.
+fn colour_looks(placed: &[&Placed], fx: &Effects, matrix: &str) -> Result<Vec<String>> {
+    let mut chain = Vec::new();
+    let mut tables: Vec<([String; 3], Vec<&Placed>)> = Vec::new();
+    for p in placed {
+        let Some(name) = p.effect.text("name") else {
+            continue;
+        };
+        if let Some(filters) = looks::filters(name, p.effect.strength, matrix)? {
+            match tables.iter_mut().find(|(table, _)| *table == filters) {
+                Some((_, on)) => on.push(p),
+                None => tables.push((filters, vec![p])),
             }
-        })
-        .collect()
+        } else if let Some(filters) = fx.looks.get(name) {
+            chain.extend(top_level_commas(filters).into_iter().map(|filter| {
+                if p.whole_clip {
+                    filter
+                } else {
+                    format!("{filter}{}{}", if filter.contains('=') { ":" } else { "=" }, p.enable(0.0, 0.0))
+                }
+            }));
+        }
+    }
+    if let Some(([to_rgb, _, back], _)) = tables.first() {
+        chain.push(to_rgb.clone());
+        chain.extend(tables.iter().map(|([_, table, _], on)| {
+            if on.iter().any(|p| p.whole_clip) {
+                table.clone()
+            } else {
+                let times: Vec<String> = on.iter().map(|p| format!("between(t,{:.4},{:.4})", p.start, p.end)).collect();
+                format!("{table}:enable='{}'", times.join("+"))
+            }
+        }));
+        chain.push(back.clone());
+    }
+    Ok(chain)
 }
 
 /// A filter chain split at the commas that are not inside single quotes.
@@ -484,7 +501,7 @@ pub fn build(
     matrix: &str,
     window: Option<Window>,
     lead: f64,
-) -> Built {
+) -> Result<Built> {
     let timeline = Timeline::new(clip);
     let shift = window.map_or(-lead, |window| window.shift);
     let placed: Vec<Placed> = clip
@@ -532,9 +549,8 @@ pub fn build(
             }
         }
     }
-    for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Look) {
-        chain.extend(look(p, fx));
-    }
+    let coloured: Vec<&Placed> = placed.iter().filter(|p| p.effect.kind == EffectKind::Look).collect();
+    chain.extend(colour_looks(&coloured, fx, matrix)?);
     for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Flash) {
         chain.push(if p.effect.text("mode") == Some("cut") {
             flash_cut(p, frame)
@@ -542,13 +558,13 @@ pub fn build(
             flash(p, fx)
         });
     }
-    Built {
+    Ok(Built {
         chain: chain.join(","),
         bar: placed
             .iter()
             .find(|p| p.effect.kind == EffectKind::ProgressBar)
             .map(|p| progress_bar(p, frame, fx, matrix, clock.seconds + lead)),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -585,7 +601,7 @@ mod tests {
     fn built(effects: Vec<Effect>) -> Built {
         let mut clip = made();
         clip.effects = effects;
-        build(&clip, &clock(), frame(), &fx(), "bt709", None, 0.0)
+        build(&clip, &clock(), frame(), &fx(), "bt709", None, 0.0).unwrap()
     }
 
     #[test]
@@ -616,7 +632,7 @@ mod tests {
             Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm")),
             Effect::new(EffectKind::Zoom, 11.0, 11.8),
         ];
-        let with = |window: Option<Window>, lead: f64| build(&clip, &clock(), frame(), &fx(), "bt709", window, lead);
+        let with = |window: Option<Window>, lead: f64| build(&clip, &clock(), frame(), &fx(), "bt709", window, lead).unwrap();
         // The clip is 3.48 s; the bar runs over the lead (2.5 s) and the clip, 5.98 s, and the zoom, 0.64 s into the clip, is at 3.14 s of the video.
         let whole = with(None, 2.5);
         assert!(whole.bar.as_ref().unwrap().overlay.contains("clip((t-0.00000)/5.98000,0,1)"), "{:?}", whole.bar);
@@ -822,10 +838,42 @@ mod tests {
             top_level_commas("a=1,curves=all='0/0 1/1',b"),
             ["a=1", "curves=all='0/0 1/1'", "b"]
         );
-        // Every look the clip file allows has filters.
+        // Every look the clip file allows has filters or a lookup table.
         for name in crate::clips::LOOKS {
-            assert!(fx().looks.contains_key(name), "{name}");
+            assert!(fx().looks.contains_key(name) || looks::LUTS.iter().any(|(table, _)| *table == name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_table_look_is_drawn_through_its_table_and_kept_to_its_stretch() {
+        let look = |start, end, strength: f64| {
+            let mut effect = Effect::new(EffectKind::Look, start, end).with("name", json!("cinema"));
+            effect.strength = strength;
+            built(vec![effect]).chain
+        };
+        let whole = look(9.88, 16.12, 0.6);
+        assert!(whole.starts_with("scale=in_color_matrix=bt709:in_range=tv,format=gbrp,lut3d=file=") && whole.contains("cinema-60-"), "{whole}");
+        assert!(whole.ends_with("scale=out_color_matrix=bt709:out_range=tv,format=yuv420p") && !whole.contains("enable"), "{whole}");
+        // Over a stretch only the table is switched, so the picture stays in one format.
+        let part = look(10.88, 12.62, 1.0);
+        assert!(part.contains("cinema-100-") && part.matches("enable=").count() == 1 && part.contains(":interp=tetrahedral:enable="), "{part}");
+    }
+
+    // Security review (SECURITY-REVIEW-looks.md, L1). Fails until fixed.
+    #[test]
+    fn review_many_table_looks_convert_the_picture_once() {
+        // An edit document may hold hundreds of looks, one after the other. The conversions to RGB and back run on every frame,
+        // whether their look is on or not.
+        let looks = (0..20).map(|n| {
+            let start = 9.9 + f64::from(n) * 0.3;
+            let mut effect = Effect::new(EffectKind::Look, start, start + 0.2).with("name", json!("cinema"));
+            effect.strength = 1.0;
+            effect
+        });
+        let chain = built(looks.collect()).chain;
+        assert!(chain.contains("lut3d="), "{chain}");
+        let conversions = chain.matches("format=gbrp").count();
+        assert!(conversions <= 1, "{conversions} conversions to RGB on every frame");
     }
 
     #[test]
@@ -872,13 +920,13 @@ mod tests {
             });
         let clock = Clock::new(&spans, 25.0);
         assert_eq!(
-            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).chain,
+            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).unwrap().chain,
             ""
         );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 11.0, 13.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0);
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).unwrap();
         // 11.0 is 0.64 in; 13.0 is where 12.62 ends, 0.52 + 0.32 + 0.64 = 1.48 in.
         assert!(
             out.chain.contains("between(t,0.6400,1.4800)"),
@@ -891,13 +939,13 @@ mod tests {
         clip.add_effect(Effect::new(EffectKind::Look, 12.4, 14.0).with("name", json!("cool")))
             .unwrap();
         assert_eq!(
-            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).chain,
+            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).unwrap().chain,
             ""
         );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 12.0, 14.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0);
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).unwrap();
         // 12.0 is 0.84 in, and the end of that stretch is 0.84 + 0.64 = 1.48.
         assert!(
             out.chain.contains("between(t,0.8400,1.4800)"),

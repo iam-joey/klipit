@@ -35,6 +35,7 @@ MAX_RUNNING_GLOBAL=1000         # the suite's fake engine never finishes a job
 DAILY_COST_CAP_USD=100000       # the event tests report made-up costs; the real cap would pause admission
 USER_DAILY_COST_CAP_USD=100000  # the same for one account
 NEW_USER_DAILY_COST_CAP_USD=100000
+UNPAID_BUDGET_USD=100000        # or an account that cancelled such jobs is refused
 SIGNUP_CREDITS_DAILY_CAP=1000000  # the suite makes many accounts
 ```
 

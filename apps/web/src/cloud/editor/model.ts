@@ -1,7 +1,8 @@
 // What the editor's buttons mean, as changes (JSON Merge Patches) to the document, and what the preview draws from it. Nothing here touches the page.
 
-import { layout, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Word } from "@editdoc/index.ts";
+import { layout, PER_SECOND, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Word } from "@editdoc/index.ts";
 import type { PreviewClip } from "../../lib/studio";
+import type { EditMedia } from "./edits";
 
 /** The shortest a part is left by these buttons, in seconds (the document itself allows a little less). */
 export const LEAST = 0.2;
@@ -90,13 +91,41 @@ export function bounds(doc: EditDoc, id: string): { low: number; high: number } 
   };
 }
 
-/** Moves the start (`in`) or the end (`out`) of a part to a moment of the source, as far as it can go. */
-export function trim(doc: EditDoc, id: string, edge: "in" | "out", to: number): Patch | null {
+/** A word of the transcript around the clip, which the document may not have. */
+export type Heard = NonNullable<EditMedia["words"]>[number];
+
+/** The words heard from `from` to `to` (seconds of the source) that the captions do not have yet, as the document holds words. */
+function newWords(doc: EditDoc, asset: string, from: number, to: number, heard: Heard[]): Record<string, Word> {
+  const have = Object.values(doc.captions.words).filter((word) => (word.asset ?? asset) === asset);
+  const starts = have.map((word) => word.s);
+  const added: Record<string, Word> = {};
+  for (const { s, e, text } of heard) {
+    if (!(s >= Math.max(0, from - 0.02) && s < to && s <= doc.assets[asset]!.duration!)) continue;
+    // What the document's check would refuse is left out, so that one odd word cannot keep a part from being made longer.
+    const said = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
+    if (!said || [...said].length > 100 || starts.filter((start) => Math.abs(start - s) < 1).length >= PER_SECOND.words) continue;
+    // Already there: the clip's own words were timed by the same ear, give or take.
+    if (have.some((word) => Math.abs(word.s - s) < 0.05 || (s < word.e - 0.01 && word.s < e - 0.01))) continue;
+    let key = `h${Math.round(s * 1000)}`;
+    while (Object.hasOwn(doc.captions.words, key) || Object.hasOwn(added, key)) key += "x";
+    added[key] = { s, e: Math.max(s, e), text: said };
+    starts.push(s);
+  }
+  return added;
+}
+
+/**
+ * Moves the start (`in`) or the end (`out`) of a part to a moment of the source, as far as it can go. A part made longer gets the words said in what it
+ * grew by (`heard`), so that they are captioned in the preview and in the export.
+ */
+export function trim(doc: EditDoc, id: string, edge: "in" | "out", to: number, heard: Heard[] = []): Patch | null {
   const part = doc.video.segments[id];
   if (!part) return null;
   const { low, high } = bounds(doc, id);
   const value = round(edge === "in" ? Math.min(Math.max(to, low), part.out - LEAST) : Math.max(Math.min(to, high), part.in + LEAST));
-  return value === part[edge] ? null : { video: { segments: { [id]: { [edge]: value } } } };
+  if (value === part[edge]) return null;
+  const words = edge === "in" ? newWords(doc, part.asset, value, part.in, heard) : newWords(doc, part.asset, part.out, value, heard);
+  return { video: { segments: { [id]: { [edge]: value } } }, ...(Object.keys(words).length ? { captions: { words } } : {}) };
 }
 
 /** The words said in a part, in the order they are said. */

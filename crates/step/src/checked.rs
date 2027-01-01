@@ -18,15 +18,16 @@ pub const SPARE: f64 = 2.0;
 pub const MOST_SIDE: u32 = 8192;
 
 /// The fields that hold what people said or wrote, which may look like anything. Every other string is looked at.
-const PROSE: [&str; 9] = ["text", "title", "lines", "post", "reason", "description", "channel", "keywords", "highlight"];
+pub const PROSE: [&str; 10] = ["text", "title", "lines", "short", "post", "reason", "description", "channel", "keywords", "highlight"];
 
 fn refused(what: &str) -> anyhow::Error {
     Problem::new(Code::BadFile, "A file of this job is not what the step before writes.").detail(what).into()
 }
 
-/// The longest sound this job may have, in seconds.
+/// The longest sound this job may have, in seconds. An edit's `max_seconds` is how long the finished video may be, not the
+/// video it is made from, which the earlier job already took.
 pub fn limit(job: &Job) -> f64 {
-    job.max_seconds.map_or(LONGEST, |most| most.min(LONGEST))
+    job.max_seconds.filter(|_| job.edit.is_none()).map_or(LONGEST, |most| most.min(LONGEST))
 }
 
 /// The name of the engine's work folder for this job's video.
@@ -34,7 +35,7 @@ pub fn video_key(job: &Job) -> String {
     match job.youtube_id() {
         Some(id) => intake::link_key("youtube", &id),
         None => {
-            let mut name = format!("upload-{}", job.job_id);
+            let mut name = format!("upload-{}", job.video_job());
             name.truncate(100);
             name
         }

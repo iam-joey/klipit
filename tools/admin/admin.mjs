@@ -16,6 +16,7 @@ const HELP = `usage: node tools/admin/admin.mjs <staging|production|-> <command>
   user <email|id>                                  balance, jobs and what they cost, last credit rows
   credits grant <email|id> <credits> --reason "..." [--ref X]     1 credit = 1 US cent; negative takes back
   credits refund <job id> [credits] --reason "..." [--ref X]      all of what was charged when no number
+  unpaid reset <email|id> --reason "..." [--ref X]  lets an account refused for cancelled jobs make jobs again
   disable <email|id> --reason "..."                signs out, cancels their jobs
   enable <email|id>
   delete <email|id> --confirm <their address>      the account, its rows and files; cannot be undone
@@ -71,6 +72,9 @@ export function command(words, options) {
   }
   if (first === 'credits' && second === 'refund') {
     return { action: 'refund', body: { jobId: need(third, 'the job id'), credits: number(fourth, 'credits'), reason: need(options.reason, '--reason'), ref: ref() } };
+  }
+  if (first === 'unpaid' && second === 'reset') {
+    return { action: 'unpaid', body: { user: need(third, 'an address or id'), reason: need(options.reason, '--reason'), ref: ref() } };
   }
   if (first === 'disable') return { action: 'disable', body: { user: need(second, 'an address or id'), reason: need(options.reason, '--reason') } };
   if (first === 'enable') return { action: 'enable', body: { user: need(second, 'an address or id') } };

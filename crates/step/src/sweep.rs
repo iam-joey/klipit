@@ -42,11 +42,22 @@ fn too_much(mut files: Vec<(String, u64)>, seconds: u64, clips: u64) -> Vec<(Str
     files
 }
 
+/// The paid length and the number of clips the job's room goes by. An edit holds one video of at most its own length, which
+/// is given the room of a clip for each of its minutes and two more.
+fn needs(job: &Job) -> (u64, u64) {
+    match (&job.edit, job.max_seconds) {
+        (Some(_), Some(most)) => {
+            let seconds = most.min(checked::LONGEST).ceil() as u64;
+            (seconds, 2 + seconds / 60)
+        }
+        _ => (checked::limit(job).ceil() as u64, job.options.max_clips.unwrap_or(MOST_CLIPS) as u64),
+    }
+}
+
 pub fn run(job: &Job, store: &Store) -> Result<Value> {
     let files = store.sizes(&job.key(""))?;
     let bytes: u64 = files.iter().map(|file| file.1).sum();
-    let seconds = checked::limit(job).ceil() as u64;
-    let clips = job.options.max_clips.unwrap_or(MOST_CLIPS) as u64;
+    let (seconds, clips) = needs(job);
     let removed = too_much(files, seconds, clips);
     for (key, size) in &removed {
         tracing::error!("{key} is {size} bytes, more than this job can need: removed");

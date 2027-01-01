@@ -511,7 +511,8 @@ enum EffectsAction {
     Remove { number: usize },
     /// Take away every effect.
     Clear,
-    /// Give the whole clip a colour look: warm, cool, punchy, bw, film, dark or teal (teal and orange); `none` takes it away.
+    /// Give the whole clip a colour look: warm, cool, punchy, bw, film, dark, teal (teal and orange), warm_film, teal_orange, clean, moody, mono,
+    /// vintage or cinema; `none` takes it away.
     Look { name: String },
     /// Cut a stretch out of the clip, the dead air for instance: everything after it moves up, with its captions, sounds and effects.
     Cut { from: String, to: String },

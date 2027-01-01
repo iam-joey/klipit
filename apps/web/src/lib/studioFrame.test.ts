@@ -6,7 +6,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
 import guard from "./studioGuard.json";
-import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookFilterOf, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -270,5 +270,18 @@ describe("the moves at a cut and the cards the picture fades into", () => {
     expect(cardShows(glow, 2.55 - 1 / 30, 2.55)).toBe(0);
     // The handle card stays to the end.
     expect(cardShows({ fade_in: 0.333 }, 1.84, 1.85)).toBe(1);
+  });
+});
+
+describe("a lookup table look in the preview", () => {
+  const clip = (strength?: number) => ({ effects: [{ kind: "look", start: 0, end: 1, strength, params: { name: "cinema" } }] }) as unknown as PreviewClip;
+
+  it("is drawn at its strength, and an older look as it is", () => {
+    expect(lookFilterOf(clip())).toEqual({ id: "cinema" });
+    const part = lookFilterOf(clip(0.5))!;
+    expect(part.id).toBe("cinema-50");
+    expect(part.table!.balance![0][20]).toBeCloseTo(LOOKS.cinema!.balance![0][20]! / 2);
+    expect(part.table!.saturate).toBeCloseTo(1 + (LOOKS.cinema!.saturate - 1) / 2);
+    expect(lookFilterOf({ effects: [{ kind: "look", start: 0, end: 1, strength: 0.5, params: { name: "warm" } }] } as unknown as PreviewClip)).toEqual({ id: "warm" });
   });
 });

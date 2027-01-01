@@ -75,6 +75,7 @@ describe("jobs", () => {
       // What the 87 credits held pay for: (87 / 300 - 0.04) / 0.5 hours, and a tenth.
       maxSeconds: 1980,
       r2Prefix: `u/${who.id}/j/${id}/`,
+      proxy: { on: false, usdPerGb: 4 },
       callbackUrl: `https://api.test/internal/jobs/${id}/events`,
     });
 
@@ -133,11 +134,11 @@ describe("jobs", () => {
     expect(await credits(who)).toMatchObject({ balance: 85, held: 0 });
   });
 
-  it("never takes more than the person has", async () => {
+  it("never charges more than the price that was shown", async () => {
     const who = await account();
     const id = await create(who);
     await send(id, { seq: 1, type: "done", usage: cost(5) });
-    expect(await credits(who)).toMatchObject({ balance: 0, held: 0 });
+    expect(await credits(who)).toMatchObject({ balance: 100 - HELD, held: 0 });
   });
 
   it("takes no job to have cost more than any job can", async () => {
@@ -146,7 +147,7 @@ describe("jobs", () => {
     const id = await create(who);
     await Promise.all([1, 2, 3].map((seq) => send(id, { seq, type: "step_done", usage: cost(20) })));
     await send(id, { seq: 4, type: "done" });
-    expect(await credits(who)).toMatchObject({ balance: 10_100 - 20 * 300, held: 0 });
+    expect(await credits(who)).toMatchObject({ balance: 10_100 - HELD, held: 0 });
     // And the daily caps count it the same way: 20 dollars, not 60.
     expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { USER_DAILY_COST_CAP_USD: "25" } })).status).toBe(200);
   });

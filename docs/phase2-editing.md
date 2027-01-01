@@ -25,16 +25,42 @@ that leaves something out). The document is made from the clip file and from wha
   edit whose stretch is over 15 minutes (422 `too_spread`).
 - Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
-  the cost the engine reports × margin, when the clip is delivered, as for any job.
+  the cost the engine reports × margin, when the clip is delivered, and at most what was held, as for any job.
 
-## Engine: render an edit (to build; `EDIT_RENDERS` stays `false` until it is deployed)
+## Switches
+
+- `EDITOR_ENABLED` (default `false`): the edit routes, and "Edit" on finished clips. Turn on once the engine writes the
+  previews below (the editor also works without them, with no picture).
+- `EDIT_RENDERS` (default `false`): export. Turn on once the engine renders edits.
+
+## Engine: the preview (built)
+
+For each clip it makes, the `render` step also writes, under the job's own folder:
+
+- `u/<userId>/j/<jobId>/preview/<n>.mp4`: the whole source picture (not cropped to the clip's frame: the editor frames it
+  itself), the source's shape, 480 pixels high (never upscaled), H.264 yuv420p, about 600 kbit/s, AAC mono sound, a key
+  frame every second, `+faststart`. From 10 s before the clip's first kept moment to 10 s after its last (the stretch
+  already fetched, so a link costs no more through the proxy), within the video.
+- `u/<userId>/j/<jobId>/preview/<n>.json`, at most 1 MB:
+  `{ "version": 1, "start": 90.0, "end": 190.0, "width": 854, "height": 480, "words": [{ "s": 90.1, "e": 90.4, "text": "Most" }] }`.
+  `start` and `end`: the seconds of the source at the video's first and last picture. `words`: the transcript from 30 s
+  before the clip to 30 s after, in seconds of the source, spelled as the captions would be (Roman letters), at most 5000
+  words of 100 characters.
+
+`grant` for `render` allows writing both. A preview that cannot be made does not fail the clip: it is given only the time
+the step has left over (none when under 80 s are left, 180 s at the most). They go with the job's
+files after 30 days (the API already removes the whole folder). `GET /api/edits/:id/media` answers the video as a signed
+link and the words; `videoUrl: null` when either file is missing.
+
+## Engine: render an edit (built; `EDIT_RENDERS` stays `false` until it is deployed and tried)
 
 `start_job` for a render has two more fields, and its job is a normal job to the API (same events):
 
 `{ jobId, userId, source, options, videoId?, maxSeconds, r2Prefix, callbackUrl, kind: "edit",
    edit: { sourcePrefix: "u/<userId>/j/<32 hex>/", clip, clipKey: "<r2Prefix>edit.json" } }`
 
-- `maxSeconds` here is how long the finished video may be (not the source): fail `too_long_for_credits` if it would be longer.
+- `maxSeconds` here is how long the finished video may be (not the source): fail `too_long_for_credits` if it would be
+  longer. The kept parts are what is counted; the end card and opening moment a clip's style adds are not.
 - `source` is the original job's (`{type, url}` or `{type: "upload", key}`).
 - `deploy/modal`: `check_start` and `JOB_FIELDS` must take `kind` and `edit` (today they are dropped, and the job would run as
   a whole new video: that is why the flag is off). Check `sourcePrefix` is `u/<same userId>/j/<id>/`, `clipKey` is
@@ -53,17 +79,23 @@ that leaves something out). The document is made from the clip file and from wha
   - Output is clip 1: events `step_started`/`step_done` `render`, `clip_ready {n: 1, title, seconds}`, `done`, with `usage`.
     `failed` releases the hold.
 
-Before the flag goes on, also fix L3 and L4 of `SECURITY-REVIEW-editdoc.md`: an accepted document can make one export time out
-or pass ffmpeg's argument limit.
+The machine goes by the work, not only the finished length: before the render the orchestrator has the trusted step `weigh`
+read `edit.json` and the video's size (no file is opened as video). The big machine takes a video over 180 s, parts over
+180 s from first to last, a picture over 1080p, parts out of order, framing left to plan over more than 90 s, and an edit
+that could not be weighed. A second try of an edit's render, whatever stopped the first, is on the big machine.
 
-Also needed from the engine later, for the editor itself: a small preview video of each clip's stretch, and the transcript
-words 30 s either side of it. Until then a part that is stretched past the clip has no captions.
+Before the flag goes on: deploy the Modal app and engine image first (an older engine drops `kind` and would run an export
+as a new video), then export once from a link and once from an upload, one resized and one with parts out of order and far
+apart, and look at the `render` times. L3 and L4 of `SECURITY-REVIEW-editdoc.md` are fixed.
 
-## AI edit (engine, step and API built; Modal to wire; `AI_EDIT_ENABLED` stays `false` until then)
+When a part is made longer, the editor adds the words said in what it grew by (from the preview's transcript words) to the
+document in the same change, so they are captioned in the preview and the export.
+
+## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 
 `clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of
 edits (cut these words, caption style, title, zoom, ...) and names words by number; the engine builds the merge patch and
-checks the limits. So it can only touch `video`, `captions`, `title`, `zooms`, `effects`, `look`, `ending` (and unpins
+checks the limits (a filler or pause whose cut would crowd sounds, effects or other cuts past them stays in). So it can only touch `video`, `captions`, `title`, `zooms`, `effects`, `look`, `ending` (and unpins
 items from a removed segment), never a path, link or asset. A plain "remove the ums / cut the pauses" uses no model.
 An answer that does not pass is asked for once more; then the step fails `bad_reply`.
 
@@ -72,24 +104,23 @@ An answer that does not pass is asked for once more; then the step fails `bad_re
 - reads `<r2Prefix>edit.json` (the stored `EditDoc` as it is; instead of the `view.json` designed before), writes
   `<r2Prefix>patch.json` `{patch, summary}`. An empty `patch` means nothing to change; `summary` says why.
 - prints `{summary, changed, modelCalls, usage}`.
-- Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), at most about
-  $0.17; $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
+- Cost: about $0.01 to $0.02 an edit (`anthropic/claude-sonnet-5.5`, low effort; estimated, not measured), never more than
+  $0.17 (a request that could pass it is not sent); $0 for fillers and pauses. `CLIPKIT_AIEDIT_MODEL` changes the model.
 
-### Modal (`deploy/modal`) needs
+### Modal (`deploy/modal`, built)
 
-1. `sizes.py`: `SIZES["aiedit"] = Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10)`,
-   `SECRETS["aiedit"] = ("clipkit-ai",)`, and `aiedit` in `SINGLE_USE`.
-2. `app.py`: the function `aiedit`, in `STEP_FUNCTIONS` too. `runner.py`: `aiedit` in `AI_STEPS`.
-3. `orchestrator.py`: `check_start` takes `kind: "ai_edit"` and `ai: {instruction}` (a string of 1 to 500). Such a job is
-   one step: `started`-style events `step_started`/`step_done` with step `aiedit` (add both to `SEQ`), grant
-   (`{job, for: "aiedit"}`), run with `{job, instruction, grant}`, then `done`; `failed` with the step's error. Usage:
-   the machine's line and `model_usage(result)`. No fetch, cache, render or sweep.
+`start_job` takes `kind: "ai_edit"` with `ai: { instruction }` (1 to 500 characters); any other kind but `edit` is refused.
+Such a job is one step, `aiedit`, on its own small machine (no media, the speech and AI secret): events `step_started` and
+`step_done` of step `aiedit`, then `done`, or `failed` with the step's error. The steps are handed the job without `kind`
+and `ai`, and the instruction beside it. Usage is the machine's line and what the model cost, also when the step fails, is
+stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetched, cached or rendered.
 
 ### API (`apps/api`, built)
 
 1. `POST /api/edits/:id/ai {instruction, rev?}` (docs/design/edit-api.md). Removing filler words and pauses, asked in
    plain words, the API does itself, at once, for nothing and with no job (`src/tidy.ts`: the engine's `quick` and `cut`
-   rules and its `clips/fillers.json`). Anything else is a job of kind `ai_edit`: a hold of 0.02 dollars times the margin,
+   rules and its `clips/fillers.json`). Anything else is a job of kind `ai_edit`: a hold of 0.025 dollars times the margin (8 credits, the
+   most it can cost the person),
    the usual admission and caps, one at a time for a person, 30 an hour and 100 a day; after 10 in a day that failed or were
    cancelled and cost something, no more AI edits that day. They do not count against clips and renders.
 2. It writes the document to `<r2Prefix>edit.json` and sends the usual `start_job` body with `kind: "ai_edit"` and
@@ -100,12 +131,58 @@ An answer that does not pass is asked for once more; then the step fails `bad_re
    at most one an account), not written as a step; a clip changed meanwhile keeps nothing. The job's files are removed.
 4. The page applies the suggestion with a normal `PATCH` on the same `rev`; the server sees that it is its own and records
    the step `by: "ai"`. Any other change, undo or redo drops it; so does `DELETE .../ai/:jobId`.
-5. Credits: real cost times the margin on `done` (also when the clip had changed). A `failed` job whose usage shows the
+5. Credits: real cost times the margin, at most the hold, on `done` (also when the clip had changed). A `failed` job whose usage shows the
    model was paid for is charged the same way, unless the fault was ours alone (`failures.ts`); the rest of the hold is
    released. All reported usage counts towards the cost caps.
 
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
 undoable change to the person's own clip.
+
+## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
+
+Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
+the data export and go with the account.
+
+| Request | Body | 200 |
+|---|---|---|
+| `GET /api/brand` | | `{ colours, font, fonts, logo: { url, type, width, height, bytes } \| null }` |
+| `PATCH /api/brand` | `{ colours?: string[], font?: string \| null }` | the same |
+| `POST /api/brand/logo` | `{ type, size }` | `{ url, headers }`: `PUT` the file there within 10 minutes |
+| `POST /api/brand/logo/complete` | | the brand kit |
+| `DELETE /api/brand/logo` | | the brand kit |
+| `GET /api/templates` | | `{ templates: [{ id, name, style, isDefault }], limit }` |
+| `POST /api/templates` | `{ name, style, isDefault? }` | the same |
+| `PATCH\|DELETE /api/templates/:id` | `{ name?, style?, isDefault? }` | the same |
+
+- Colours: at most 4, `#rrggbb`. Font: one of `packages/captions/fonts/fonts.json`; no font files from people.
+- Logo: one. PNG, JPEG or WebP, not animated, at most 2 MB, 16 to 4096 pixels a side; never SVG. 10 uploads a day.
+- Templates: 20, names of 1 to 40 characters, at most one the default.
+- A template's `style` (`packages/editdoc/src/style.ts`, checked by `parseStyle`): `captions { style, anim?, place?, off? }`,
+  `look { name | "none", strength? }`, `zoom` (1 to 2: how far the close-ups the clip already has go; 1 removes them),
+  `ending` (replaces the clip's; `{}` is none), `title: "off"`. What it does not say is left alone. Nothing in it names a
+  word, a time, a path or an asset.
+- The editor applies one with `stylePatch(doc, style)` through the ordinary `PATCH`, so it is one step to undo.
+- The default is copied into the job (`source_json.template`) when a video is made, and put on each of its clips as a step
+  when the clip is first opened in the editor. The first render, and so the clips as delivered, do not have it: that
+  needs the engine.
+
+### The logo: what is checked, and what the engine must do
+
+The browser uploads to one place per person (`u/<userId>/brand/upload`, size and type signed into the link).
+`complete` reads it, checks size and type and the file's structure (`apps/api/src/picture.ts`: header, dimensions, no
+animation, nothing after the end of a PNG), and writes those very bytes as `u/<userId>/brand/logo-<hex>.<ext>`, which
+no upload link reaches. An upload not completed is removed after a day. The Worker does not decode the pixels, so the
+file is still untrusted. Before the engine draws it, it must:
+
+1. Be given the key by the API in `start_job` (not built), and a grant to read that one object; fetch it with a 2 MB cap.
+2. Probe it itself: a single still picture whose real format is PNG, JPEG or WebP, 16 to 4096 a side. Name the input
+   format to ffmpeg (no guessing from content, no playlists or URLs: `-protocol_whitelist file`), with a time limit.
+3. Re-encode it to a new PNG (RGBA, no metadata, scaled down to what is drawn) and use only that file, as
+   `recipe.ending.logo.image`. Never pass the person's file to the renderer, and never accept SVG.
+4. A logo that fails these is left out of the clip; the clip is still made.
+
+Colours and font need the engine (and the caption styles) to take them; until then the website says they are only kept,
+and the colours are offered for a template's end card.
 
 ## Open (founder)
 

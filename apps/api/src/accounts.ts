@@ -271,7 +271,8 @@ export async function reset({ request, env }: Context): Promise<Response> {
 export async function getMe({ request, env }: Context): Promise<Response> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
-  return json(who(user));
+  // `editor`: whether the website shows the editor's pages (the brand kit and templates).
+  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true" });
 }
 
 /** `DELETE /api/me {password?}`: the account, its rows and its files. An old session must give the password. */

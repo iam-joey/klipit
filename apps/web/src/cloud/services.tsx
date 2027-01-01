@@ -4,6 +4,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { createCloudApi, createRequest, type CloudApi } from "../bridge/cloudApi";
 import { xhrTransport, type PartTransport } from "../bridge/cloudUpload";
+import { createHttpBrand, type BrandApi } from "./brand/api";
 import type { EditsApi } from "./editor/edits";
 import { createHttpEdits } from "./editor/httpEdits";
 
@@ -15,6 +16,8 @@ export interface Services {
   pollMs: number;
   /** The editor's documents. null: no editor at all (tests). Whether a clip is offered for editing is the API's to say (`Job.editable`). */
   edits: EditsApi | null;
+  /** The brand kit and the templates. null: none (tests). */
+  brand: BrandApi | null;
   /** null: no bot check in this build (see Turnstile.tsx). */
   turnstileSiteKey: string | null;
   /** Called when the API says the session has ended. Returns what stops listening. */
@@ -28,6 +31,7 @@ export function createServices(overrides: { fetch?: typeof fetch; transport?: Pa
     transport: overrides.transport ?? xhrTransport,
     pollMs: overrides.pollMs ?? 2000,
     edits: overrides.edits ?? createHttpEdits(createRequest(config)),
+    brand: createHttpBrand(createRequest(config), overrides.fetch),
     api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,
     onSignedOut: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
@@ -45,7 +49,9 @@ export async function detectServices(): Promise<Services> {
     // `?mock&video=/some.webm` gives the editor's preview a video to show.
     const video = new URLSearchParams(window.location.search).get("video");
     const services: Services = createServices({ fetch: mock.fetch, transport: mockTransport(mock) });
-    services.edits = createMockEdits(services.api, { storage: window.localStorage, videoUrl: video?.startsWith("/") ? video : null });
+    services.edits = createMockEdits(services.api, { storage: window.localStorage, videoUrl: video?.startsWith("/") ? video : null, aiDelayMs: 1500 });
+    const { createMockBrand } = await import("./brand/mock");
+    services.brand = createMockBrand();
     return services;
   }
   return createServices();

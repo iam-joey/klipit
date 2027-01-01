@@ -11,9 +11,11 @@ const KEPT: [string, string][] = [
   ["Your account (email address, password hash)", "Until you delete it. An account whose email address was never confirmed is removed after 30 days."],
   ["Being signed in", "30 days at most, or until you sign out or reset your password."],
   ["Links we email you", "Confirmation links work for 24 hours, password links for 30 minutes; their records are removed within a day after that."],
+  ["Your logo, brand colours and saved templates", "Until you remove them or delete your account. A logo upload that was not finished: 1 day."],
   ["Videos you upload", "7 days (longer only while clips are still being made from one). An unfinished upload: 1 day."],
   ["Clips, thumbnails, transcripts and other working files", "30 days after the job ends, then deleted. Download what you want to keep."],
   ["The list of your jobs (link or file name, title, status)", "Until you delete your account."],
+  ["What you asked the AI to change in a clip", "30 days after that request ends, then deleted."],
   ["Sound, title, description, transcript and speaker data of a YouTube video, unlisted ones too (shared cache)", "30 days from when they were made."],
   ["Counters that limit repeated tries (hashes made from email or internet address)", "1 day."],
   ["Record of failed sign-ins", "1 year."],
@@ -38,7 +40,8 @@ export function Privacy() {
           and confirmed.
         </li>
         <li>
-          <strong>What you give us to work on:</strong> the videos you upload (with their file name, size and length) or the YouTube links you paste.
+          <strong>What you give us to work on:</strong> the videos you upload (with their file name, size and length) or the YouTube links you paste, the changes you make to
+          clips in the editor, and what you type when you ask the AI for a change. If you set them up, also your logo, brand colours, font choice and saved templates.
         </li>
         <li>
           <strong>What we make from it:</strong> the sound, a transcript of what is said (which can include personal data of anyone who speaks or is spoken about), still pictures
@@ -88,7 +91,8 @@ export function Privacy() {
         <li>
           <strong>OpenRouter, and the AI model providers it passes requests to</strong> (for example Anthropic models run by Amazon or Google): choose the moments and write titles;
           receive the transcript, some still pictures and, for a YouTube link, the video's title, channel name and chapter titles. The name of a file you upload is not sent to
-          them. We ask for providers that keep nothing (zero data retention) and do not collect data for training.{" "}
+          them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. We ask for providers that keep nothing (zero data
+          retention) and do not collect data for training.{" "}
           <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
         </li>
         <li>
