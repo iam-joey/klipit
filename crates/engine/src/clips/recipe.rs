@@ -267,6 +267,10 @@ pub enum Shape {
     /// 4:5.
     #[serde(rename = "4:5")]
     Portrait,
+    /// 16:9, for YouTube: only for a whole recording made tight (`tighten`), and exported at [`Size::Wide`] alone. Its
+    /// one look is planned there; the studio does not offer it.
+    #[serde(rename = "16:9")]
+    Wide,
 }
 
 impl Shape {
@@ -277,9 +281,11 @@ impl Shape {
             Shape::Tall => 1920,
             Shape::Square => 1080,
             Shape::Portrait => 1350,
+            Shape::Wide => 608,
         }
     }
 
+    /// The shapes a person chooses between.
     pub const ALL: [Shape; 3] = [Shape::Tall, Shape::Square, Shape::Portrait];
 
     /// How it is written for people.
@@ -288,6 +294,7 @@ impl Shape {
             Shape::Tall => "9:16",
             Shape::Square => "1:1",
             Shape::Portrait => "4:5",
+            Shape::Wide => "16:9",
         }
     }
 
@@ -298,7 +305,7 @@ impl Shape {
 
     /// The shape whose frame is that tall when it is 1080 wide.
     pub fn of_height(height: u32) -> Option<Self> {
-        Self::ALL.into_iter().find(|shape| shape.height() == height)
+        Self::ALL.into_iter().chain([Shape::Wide]).find(|shape| shape.height() == height)
     }
 }
 
@@ -1021,7 +1028,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&framed).unwrap()).unwrap(), framed);
         assert_eq!((recipe(json!({"name": "x"})).shape(), recipe(json!({"name": "x"})).padding()), (Shape::Tall, Pad::None));
         assert_eq!(recipe(json!({"name": "x", "size": "1:1"})).shape().label(), "1:1");
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "size": "16:9"})).is_err());
+        // 16:9 is for a whole recording made tight: a clip file may say it, the studio does not offer it.
+        assert_eq!(recipe(json!({"name": "x", "size": "16:9"})).shape().height(), 608);
+        assert_eq!((Shape::of_height(608), Shape::from_label("16:9")), (Some(Shape::Wide), None));
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "size": "5:4"})).is_err());
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "frame": "wobble"})).is_err());
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "bg": {"kind": "video"}})).is_err());
         // What is not given is not written.

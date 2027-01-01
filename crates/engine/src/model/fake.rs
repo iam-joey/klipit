@@ -42,6 +42,10 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::aiedit::ASKS) {
             return Ok(json!({"edits": [{"op": "zoom", "from": 1, "to": 3}, {"op": "title", "lines": ["A test title"]}], "note": ""}));
         }
+        // A recording made tight: the model names nothing to cut, and its first words as a key line.
+        if prompt.starts_with(crate::tighten::ASKS) {
+            return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
+        }
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }

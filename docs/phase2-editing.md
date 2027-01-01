@@ -138,6 +138,86 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
 undoable change to the person's own clip.
 
+## AI edit my video (`edit_full`: engine and Modal built, API and website to come)
+
+A raw recording in, a post-ready video and its edit document out. No clips are picked: the whole recording is one video.
+
+### Request
+
+`start_job` with the usual fields and:
+
+```
+{ ..., source: { type: "upload", key }, maxSeconds, kind: "edit_full",
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9" } }
+```
+
+- `autoEdit` and each of its fields may be left out (`normal`, `9:16`). Uploads only; no `edit`, no `ai`.
+- `maxSeconds` is the length of the recording the person paid for, as for a clips job.
+- v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
+  document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
+
+### Steps and events
+
+`fetch` (seq 10, 11), `transcript` (20, 21), `clean` (35, 36), `render` (40), `clip_ready {n: 1}` (1001),
+`step_done render` (5000), `finish` (5010, 5011), `done`. No `cache` for uploads. `render` runs on `render_big`.
+A `failed` job releases the hold, and `usage` is reported as for any job, also what the model cost in a step that failed.
+
+### `clean` (`crates/engine/src/tighten`, `clipkit-step clean`)
+
+Reads `video.json` and `transcript.json`, writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
+(its `EditDoc`, `id` "edit", `rev` 0).
+
+- Rules, with no model: filler words, pauses (over 1.5 s light, 0.8 s normal, 0.45 s strong), stumbles and words said
+  twice, sentences given up and begun again, lines said again (the better take is kept), "let me start over" and the like,
+  and at strong, padding words set off by commas.
+- The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words
+  by number from a fixed list (`retake`, `false_start`, `aside`, key lines), as in AI edit: it writes no change, and its
+  answer is checked (at most 150 words a cut and 35% of all). It spends at most $0.065 a recording. With no model, no
+  money left for it, or no usable answer, the rules' cuts stand alone (`modelUsed: false`). An aside is recorded as
+  `filler`, level `strong`, so only the strong setting cuts it.
+- Every candidate is written to `cuts`, those stronger than the chosen strength too, each with its `level`; `cutStrength`
+  is the chosen one; the segments are what is left after the cuts up to that strength. Words under a cut stay in
+  `captions.words`, so restoring one brings its captions back.
+- So that the video is not chopped up, the smallest pauses are left in where there would be more than 450 parts, or more
+  than 5 starting within a second. Those are not recorded as cuts.
+- Sound: the export already crossfades the voice at every cut. Picture: the zoom changes at jumps (1.08) and on key lines
+  (1.18). Both need a face on screen: in other layouts the zooms stay in the document and are not drawn.
+- `9:16` uses the existing layout planning and face framing; `16:9` keeps the whole picture, is `canvas` 1080 x 608 in the
+  document (`recipe.size "16:9"` in the clip file) and exports at 1920 x 1080 only.
+- The step prints `{seconds, recording, cuts: {filler, pause, false_start, retake}, modelUsed, clips: 1}`. The API does not
+  receive this; the editor counts `doc.cuts` itself.
+
+### Outputs, under `u/<userId>/j/<jobId>/`
+
+- `clips/1.mp4`, `clips/1.jpg`, `clips/1.json`: the finished video, its cover, the clip file as rendered.
+- `doc.json`: the edit document; `render` puts the planned framing and layouts into it before it ends.
+- `preview/1.mp4`, `preview/1.json`: as for a clip, here of the whole recording. As for a clip it may be missing when the
+  step has no time left.
+
+### Cost
+
+Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about $0.04 and never over $0.065, so at most
+$0.30 an hour of recording plus machines. With Deepgram in place of Groq, speech alone is $0.26 an hour ($0.35 for mixed
+Hindi) and the total passes $0.30.
+
+### What the API needs (`apps/api`, not built)
+
+1. Start: `POST /api/jobs` (or a route of its own) takes an upload with `kind: "edit_full"` and `autoEdit`, refuses links
+   and recordings over 15 minutes before any hold, stores the job's `kind`, and sends the body above. Price and hold it as a
+   job of that length, with its own margin for the model if wanted. The usual admission, limits and caps.
+2. Events: accept the step `clean`; `clip_ready` is clip 1, stored as a clip so it can be watched and downloaded.
+3. On `done`, or when the editor first opens it: make the edit of `(job, clip 1)` from `doc.json` (read with `parseEditDoc`,
+   given the edit's own `id`, size limit as for any edit) instead of `fromClipFile`. `doc.json` holds the cut records that
+   `fromClipFile` cannot make.
+4. `createEdit` and the render route must allow a job of kind `edit_full`, not only `clips`. A later export is a normal
+   `kind: "edit"` job with `sourcePrefix` this job and `clip` 1.
+5. `apps/api/src/seed.ts`: `fromClipFile` must map `recipe.size "16:9"` to height 608 (it gives 1920 today), and should
+   fill `cuts` (and `cutStrength`) from the clip file for ordinary clip edits, so their removed words and pauses can be
+   restored too.
+6. The website: the two choices (strength, format), and "what was cut" from `doc.cuts`.
+
+Deploy the engine image and Modal app before the API offers it: an older engine drops `kind` and would make clips.
+
 ## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
 
 Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
@@ -191,3 +271,6 @@ YouTube has it. Keep uploads longer, or keep each clip's stretch of the source f
 
 The `EditDoc` has no caption size, so "bigger captions" can only switch to a caption style with larger text. Add a size
 setting to the captions?
+
+"AI edit my video" takes uploads only, 15 minutes of recording and 10 of finished video. Is that enough for a first version,
+or are longer recordings and YouTube links needed?

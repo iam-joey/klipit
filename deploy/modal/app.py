@@ -159,6 +159,11 @@ def finish(step: str, payload: dict) -> dict:
     return _run("finish", step, payload)
 
 
+@app.function(**_on("clean"))
+def clean(step: str, payload: dict) -> dict:
+    return _run("clean", step, payload)
+
+
 @app.function(**_on("aiedit"))
 def aiedit(step: str, payload: dict) -> dict:
     return _run("aiedit", step, payload)
@@ -287,6 +292,7 @@ STEP_FUNCTIONS = {
     "pick": pick,
     "render": render,
     "finish": finish,
+    "clean": clean,
     "aiedit": aiedit,
     "fetch_big": fetch_big,
     "transcript_big": transcript_big,

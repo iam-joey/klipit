@@ -30,7 +30,7 @@ BASE = frozenset(
     "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER CLIPKIT_MAX_UPLOAD_BYTES".split()
 )
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
-AI_STEPS = ("transcript", "pick", "aiedit")
+AI_STEPS = ("transcript", "pick", "clean", "aiedit")
 #: The only services whose keys a step is handed, under the names the engine reads them by. Another key of the operator's
 #: in the environment (Anthropic's, Gemini's) goes to no step.
 KEYS = frozenset(form.format(service) for service in ("GROQ", "DEEPGRAM", "OPENROUTER") for form in ("{}_API_KEY", "CLIPKIT_{}_API_KEY", "CLIPKIT_SECRET_{}"))

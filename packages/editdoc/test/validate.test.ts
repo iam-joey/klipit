@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_BYTES, MOST_LOOK_ITEMS, parseEditDoc, type EditDoc } from '../src/index.ts';
-import { changed, example, random, seeded } from './helpers.ts';
+import { MAX_BYTES, MOST_CUTS, MOST_LOOK_ITEMS, parseEditDoc, type EditDoc } from '../src/index.ts';
+import { changed, example, lower, random, seeded } from './helpers.ts';
 
 const errors = (value: unknown, options = { reorder: true }): string[] => {
   const parsed = parseEditDoc(value, options);
@@ -165,4 +165,38 @@ test('only so many colour looks, each on a part of the video', () => {
   assert.equal(looks(MOST_LOOK_ITEMS).ok, true);
   const over = looks(MOST_LOOK_ITEMS + 1);
   assert.ok(!over.ok && over.errors.some((e) => e.message.includes('colour looks')), JSON.stringify(over));
+});
+
+test('records of cuts have a reason, a stretch of their video and a limit', () => {
+  const cut = { in: 12.2, out: 15, reason: 'pause' as const };
+  const good = changed(example('podcast-clip'), (d) => {
+    d.cuts = { c1: { ...cut, level: 'light' }, c2: { asset: 'main', in: 5, out: 5.4, reason: 'retake', level: 'strong', keep: true }, c3: { in: 16, out: 17, reason: 'hand' } };
+    d.cutStrength = 'strong';
+  });
+  const parsed = parseEditDoc(good);
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(parsed.doc.cuts, good.cuts);
+
+  const bad = (doc: unknown) => {
+    const answer = parseEditDoc(changed(example('podcast-clip'), (d) => Object.assign(d, doc)));
+    assert.ok(!answer.ok, JSON.stringify(doc));
+    return answer.errors[0]!.path;
+  };
+  assert.equal(bad({ cuts: { c1: { ...cut, reason: 'boring' } } }), 'cuts.c1.reason');
+  assert.equal(bad({ cuts: { c1: { ...cut, level: 'hard' } } }), 'cuts.c1.level');
+  assert.equal(bad({ cuts: { c1: { ...cut, out: 12.2 } } }), 'cuts.c1');
+  assert.equal(bad({ cuts: { c1: { ...cut, out: 31 } } }), 'cuts.c1.out');
+  assert.equal(bad({ cuts: { c1: { ...cut, asset: 'song' } } }), 'cuts.c1.asset');
+  assert.equal(bad({ cuts: { c1: { ...cut, text: 'um' } } }), 'cuts.c1.text');
+  assert.equal(bad({ cutStrength: 'off' }), 'cutStrength');
+  assert.equal(bad({ cuts: Object.fromEntries(Array.from({ length: MOST_CUTS + 1 }, (_, i) => [`c${i}`, cut])) }), 'cuts');
+});
+
+test('cut records change nothing in what is drawn', () => {
+  const plain = example('podcast-clip');
+  const recorded = changed(plain, (d) => {
+    d.cuts = { c1: { in: 12.2, out: 15, reason: 'pause', level: 'light' } };
+    d.cutStrength = 'light';
+  });
+  assert.deepEqual(lower(recorded), lower(plain));
 });
