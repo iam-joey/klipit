@@ -51,6 +51,14 @@ export const sourceTime = (page: Page) => page.locator("video.studio-source").ev
 /** Nothing sticks out of the window sideways. */
 export const fitsAcross = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+/** A cut is heard: the first of the list is played as it was said, and comes to its end by itself. */
+export async function hearsACut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Hear the original:/ }).first().click();
+  await expect(page.getByRole("button", { name: /^Stop:/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Stop:/ })).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByText("That could not be played.")).toHaveCount(0);
+}
+
 /** Signs in to the stand-in and arrives on Home. */
 export async function signInHome(page: Page): Promise<string[]> {
   const errors: string[] = [];

@@ -213,6 +213,11 @@ a.btn {
   letter-spacing: normal;
 }
 
+/* What "Edit my video" took out, above the video. */
+.cut-told {
+  flex-wrap: wrap;
+}
+
 /* ---- A new video ---- */
 
 .price {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { drawn, fitsAcross, makeMedia, openEditor as open, signInHome, sourceTime, uploadToResult } from "./shared";
+import { drawn, fitsAcross, hearsACut, makeMedia, openEditor as open, signInHome, sourceTime, uploadToResult } from "./shared";
 
 let video = false;
 
@@ -100,12 +100,13 @@ test("open a finished clip, cut it, fix a word, undo, and export", async ({ page
   await page.screenshot({ path: `test-results/editor-media/${browserName}-words-chosen.png` });
   await page.keyboard.press("Delete");
   await expect(word("Do")).toHaveCount(0);
-  const cuts = page.getByRole("list", { name: "Cuts" });
+  const cuts = page.getByRole("group", { name: "Cuts" });
   await cuts.getByRole("listitem").filter({ hasText: "Cut by you" }).getByRole("button", { name: "Bring back" }).click();
   await expect(word("Do")).toBeVisible();
-  await page.getByRole("radio", { name: "Strong" }).check();
+  await page.getByRole("radio", { name: "Cut more" }).check();
   await expect(word("Only")).toHaveCount(0);
   await expect(cuts).toContainText("Repeated take");
+  if (video) await hearsACut(page);
   await page.screenshot({ path: `test-results/editor-media/${browserName}-what-was-cut.png`, fullPage: true });
   await page.getByRole("radio", { name: "Normal" }).check();
   await expect(word("Only")).toBeVisible();

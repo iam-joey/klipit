@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyPatch, parseEditDoc, type EditDoc, type Patch, type SpeechCut } from "@editdoc/index.ts";
-import { bringBack, cutAgain, cutsTold, cutWords, isOut, setStrength } from "./cuts";
+import { bringBack, bringBackAll, cutAgain, cutsTold, cutSummary, cutWords, heardAround, isOut, setStrength } from "./cuts";
 import { move, parts, sections, split } from "./model";
 import { sampleDoc } from "./sample";
 
@@ -195,5 +195,35 @@ describe("with the parts in another order than the source has them", () => {
     // And one from the end of the source goes back after its neighbour there, wherever that plays.
     const end = apply(doc, { video: { segments: { s2: { out: 25 }, s3: { asset: "main", in: 26, out: 28 } }, order: ["s3", "s2", "s1"] }, cuts: { c9: { in: 25, out: 26, reason: "hand" } } });
     expect(spans(apply(end, bringBack(end, "c9")))).toEqual([[26, 28], [20.2, 26], [10, 19.4]]);
+  });
+});
+
+describe("telling what was cut", () => {
+  it("counts each kind that is out, and the time they take out", () => {
+    // (The repeat is one only the strong setting takes.)
+    expect(cutSummary(sample())).toBe("Removed 1 long pause. Saved 0:01.");
+    const strong = apply(sample(), setStrength(sample(), "strong"));
+    expect(cutSummary(strong)).toBe("Removed 1 long pause, 1 retake. Saved 0:02.");
+    const more = apply(strong, cutWords(strong, ids(strong, "Most", "people"))!.patch);
+    expect(cutSummary(more)).toMatch(/^Removed 1 long pause, 1 retake, 1 cut by you\. Saved 0:0\d\.$/);
+    expect(cutSummary(withCuts({}))).toBe("Nothing is removed from the talk.");
+  });
+
+  it("brings back many in one change, as one by one would", () => {
+    const strong = apply(sample(), setStrength(sample(), "strong"));
+    const one = apply(strong, bringBack(strong, "c1"));
+    const each = apply(one, bringBack(one, "c2"));
+    const all = apply(strong, bringBackAll(strong, ["c1", "c2", "gone"]));
+    expect(spans(all)).toEqual(spans(each));
+    expect(all.cuts).toEqual(each.cuts);
+    expect(cutSummary(all)).toBe("Nothing is removed from the talk.");
+    expect(bringBackAll(strong, [])).toBeNull();
+  });
+
+  it("says what to play to hear a place with the cut and as it was said", () => {
+    expect(heardAround(sample(), "c1")).toEqual({ cut: [[18.4, 19.4], [20.2, 21.2]], original: [[18.4, 21.2]] });
+    const back = apply(sample(), bringBack(sample(), "c1"));
+    expect(heardAround(back, "c1")!.cut).toEqual([[18.4, 21.2]]);
+    expect(heardAround(sample(), "none")).toBeNull();
   });
 });

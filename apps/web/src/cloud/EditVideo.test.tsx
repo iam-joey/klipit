@@ -50,6 +50,9 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     pass(60_000);
     await screen.findByRole("heading", { name: "Your video", level: 2 }, LONG);
     expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
+    // What was taken out is said above the video, with the way to check it.
+    await screen.findByText("Removed 1 long pause. Saved 0:01.", undefined, LONG);
+    expect(screen.getByRole("link", { name: "Check the cuts" }).getAttribute("href")).toMatch(/\/edit\/.+\/1\?view=cuts$/);
     await userEvent.click(screen.getByRole("link", { name: "Open in editor" }));
     await screen.findByRole("heading", { name: "Edit clip 1" }, LONG);
   });

@@ -2,7 +2,7 @@
 // touch. The gestures of two fingers and of a held finger can only be made in Chromium (its debugging protocol), so they are tried on the Pixel.
 
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
-import { fitsAcross, makeMedia, openEditor, signInHome, sourceTime, uploadToResult } from "./shared";
+import { fitsAcross, makeMedia, openEditor, signInHome, sourceTime, uploadToResult, hearsACut } from "./shared";
 
 let video = false;
 
@@ -56,8 +56,15 @@ async function wellLaidOut(page: Page): Promise<void> {
 test("from Home: a video is uploaded, edited and ready, by touch", async ({ page }, info) => {
   const errors = await signInHome(page);
   await uploadToResult(page, (name) => page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-${name}.png`, fullPage: true }));
-  await page.getByRole("link", { name: "Open in editor" }).tap();
+  // What was taken out is said above the video; the way to check it opens the editor at the cuts.
+  await expect(page.getByText(/^Removed .* Saved \d+:\d\d\.$/)).toBeVisible();
+  await page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-result-cuts.png` });
+  await page.getByRole("link", { name: "Check the cuts" }).tap();
   await expect(page.getByRole("heading", { name: "Edit clip 1" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /^Hear it/ }).first()).toBeInViewport();
+  await page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-checking.png` });
+  expect(await fitsAcross(page)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -119,12 +126,16 @@ test("every tool, by touch", async ({ page, browserName }, info) => {
   await tab(page, "Cuts").tap();
   await wellLaidOut(page);
   await shot("cuts");
-  const mine = page.getByRole("list", { name: "Cuts" }).getByRole("listitem").filter({ hasText: "Cut by you" });
+  const mine = page.getByRole("group", { name: "Cuts" }).getByRole("listitem").filter({ hasText: "Cut by you" });
   await mine.getByRole("button", { name: "Bring back" }).tap();
   await expect(mine.getByRole("button", { name: "Cut again" })).toBeVisible();
-  await page.getByRole("radio", { name: "Strong" }).tap();
-  await expect(page.getByRole("radio", { name: "Strong" })).toBeChecked();
+  await page.getByRole("radio", { name: "Cut more" }).tap();
+  await expect(page.getByRole("radio", { name: "Cut more" })).toBeChecked();
   await saved(page);
+  await wellLaidOut(page);
+  expect(await small(page)).toEqual([]);
+  if (video) await hearsACut(page);
+  await shot("cuts-more");
   await tab(page, "Words").tap();
   await button(page, "Most").tap();
   await button(page, "Fix word").tap();
