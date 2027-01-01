@@ -311,7 +311,9 @@ fn keep_caption(theirs: &Path, file: &Path) {
 }
 
 /// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and
-/// where the video came from is what the job says.
+/// where the video came from is what the job says. Its history of changes is dropped: nothing here uses it, and it names the
+/// fields that changed as `/recipe` and the like, which is not told apart from a path. A render writes its clip file back
+/// with such a history, and the same render run again, or an edit of the clip, reads that file.
 pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
     let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
     let bad = || {
@@ -326,6 +328,9 @@ pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
         return Err(bad().into());
     }
     clip["video"]["origin"] = json!(video.info.origin);
+    if let Some(steps) = clip.get_mut("steps") {
+        *steps = json!([]);
+    }
     checked::no_paths(&clip)?;
     std::fs::write(file, clip.to_string())?;
     Ok(())

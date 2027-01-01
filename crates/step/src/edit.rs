@@ -86,14 +86,8 @@ pub fn clip(job: &Job, edit: &Edit, store: &Store, work: &Work, video: &Video) -
     Ok(clip)
 }
 
-/// The clip file the earlier render left at `file`, checked as every clip file is. Its history of changes is dropped first:
-/// it is not used, and it names the fields that changed as `/recipe` and the like, which is not told apart from a path.
+/// The clip file the earlier render left at `file`, checked as every clip file is.
 fn original_clip(file: &Path, video: &Video) -> Result<ClipFile> {
-    let mut value: Value = serde_json::from_slice(&std::fs::read(file)?)?;
-    if let Some(steps) = value.get_mut("steps") {
-        *steps = json!([]);
-    }
-    std::fs::write(file, value.to_string())?;
     crate::steps::render::trusted_clip(file, video)?;
     clips::load(file)
 }
