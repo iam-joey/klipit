@@ -73,6 +73,7 @@ what is transcribed is cut at what the job paid for (`maxSeconds`, at most 4 hou
 | `fetch`, `render` | the proxy, when named | the person's file or the YouTube video |
 | `transcript`, `pick` | `clipkit-ai` | the sound, decoded and encoded again by `fetch` |
 | `aiedit` | `clipkit-ai` | a clip's edit document and the person's instruction: text only |
+| `broll` | `clipkit-ai`, `clipkit-stock` | a clip's edit document and the gallery's list; it downloads stock video |
 | `finish` | none | nothing of theirs |
 | `probe_video` | the proxy, when named | what a YouTube page says of a video, or the person's upload |
 | `run_job` | `clipkit-api`, `clipkit-store` | no video |
@@ -141,7 +142,8 @@ clip, 480 high) and `preview/<n>.json` (the words round it); one that cannot be 
 `kind: "edit"` and `edit: { sourcePrefix, clip, clipKey }` runs one `render` of the edited clip file and then `finish`, with
 the same events. `maxSeconds` is then the longest the finished video may be (the end card and opening moment a clip's style
 adds are not counted). Its machine goes by what the trusted step `weigh` finds in the edit (`edit_machine`), and a second
-try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`; any other `kind` is refused.
+try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`; `kind: "broll"` is one step, `broll`; any other `kind` is
+refused. An edit's `assets` are passed to its render only when each is that person's own key.
 
 ## Events
 
@@ -201,10 +203,11 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 ## Deploy (needs a Modal account)
 
 1. `pip install --require-hashes -r deploy/modal/requirements-deploy.txt`, `modal token new`.
-2. Three secrets:
+2. Four secrets:
    - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
      `CLIPKIT_S3_SECRET_ACCESS_KEY`.
    - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY` for Groq, Deepgram and OpenRouter).
+   - `clipkit-stock`: `CLIPKIT_PIXABAY_KEY`, `CLIPKIT_PEXELS_KEY` (may be empty; b-roll then finds only gallery footage).
    - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and

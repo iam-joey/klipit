@@ -156,22 +156,37 @@ undoable change to the person's own clip.
 - `doc.brand: { font?, text?, accent? }`: a bundled font (`packages/captions/fonts/fonts.json`) and `#` colours, drawn
   by the captions and title. A title in a box keeps its own colours, so that it stays readable.
 
-## API: b-roll and logo jobs (to build)
+## API: b-roll (built, off: `BROLL_ENABLED`)
 
-1. `POST .../edits/:id/broll` (rev), a job like `ai_edit`: `{ kind: "broll", edit: {...}, r2Prefix }`. A new
-   `clipkit-step broll` reads `edit.json`, calls `broll::add` (stock keys on that machine only), uploads each file as
-   `<r2Prefix>assets/<asset>.mp4` and writes `<r2Prefix>patch.json` `{ patch, summary, credits }`. No asset or nothing
-   fitting is not a failure. Hold and charge as `ai_edit`; the spend is under $0.10.
-2. The Worker checks the patch (only new `broll_…` video assets and overlays of them), applies it itself (a person's
-   `PATCH` may not add assets), records the step and keeps `{ asset, key, credit }` for the edit. The files are kept as
-   long as the edit is.
-3. Logo: `logoPatch(doc, logo, { place, size, opacity })`, applied the same way, the asset's key being the brand kit's.
-   Font and colours are an ordinary `PATCH` of `brand`.
-4. Swap: search the credit's query again, upload, `swapBrollPatch`. Remove: `removeOverlayPatch` through `PATCH`.
-5. Export (`renderEdit`): pass `file` to `toClipFile` and send `edit.assets` with the key of every asset an overlay
-   shows. `deploy/modal` `check_edit` must check those keys and pass `assets` on (today it drops them, and the render
-   fails on the missing file).
-6. The web preview does not draw overlays or the brand yet; it must before this is offered.
+Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`, `stock_searches`). An edit then answers
+`broll: true` and `files`, a link for each asset its overlays show.
+
+| Request | Body | 200 |
+|---|---|---|
+| `GET /api/broll/search?q=` | | `{ results, services }`: our gallery first; a service only when the gallery has under 12 hits |
+| `GET /api/broll/preview/:source/:id?q=` | | a found video's smallest size, through us (`Range` works) |
+| `GET /api/broll/clips` | | `{ clips }`: the person's own |
+| `POST /api/broll/clips` | `{ hash }` or `{ source, id, q }` | the clip, now theirs |
+| `DELETE /api/broll/clips/:asset` | | |
+| `POST /api/broll/upload` | `{ type, size }` | `{ asset, url, headers }`: `PUT` the file there |
+| `POST /api/broll/upload/:asset/complete` | | the clip, once it has been looked at |
+| `POST /api/edits/:id/inserts` | `{ rev, asset, at, corner? }` or `{ rev, asset, overlay }` | the edit |
+| `POST /api/edits/:id/broll` | `{ rev }` | `{ jobId, credits, rev }` |
+| `GET\|DELETE /api/edits/:id/broll/:jobId` | | `{ status, summary, clips, error }`; nothing is applied |
+| `POST /api/edits/:id/broll/:jobId/accept` | `{ rev }` | the edit |
+
+- The job is `kind: "broll"` (`clipkit-step broll`, its own Modal function, the only one with the stock keys). It reads
+  `edit.json` and `gallery.json` and writes `patch.json`, which the Worker checks: only new overlays of the footage it
+  brought, silent, over the whole frame, over words that are still there. A job holds and charges like `ai_edit` (12 credits
+  at the default price), 10 an hour and 30 a day, one at a time.
+- **Gallery**: every stock video we fetch is kept once, at `gallery/<sha256>.mp4`, with source, licence, page, author and
+  words, and is used before a service is asked.
+- **Files**: a person's are `u/<userId>/broll/<asset>.mp4`, at most 100 videos or 2 GB. Uploads: MP4 or MOV, 80 MB, 10
+  minutes, 20 a day; the Worker reads the file's own boxes (`mp4.ts`) and the render probes it again. Footage no edit
+  shows is deleted after 30 days, and all of it with the account. It is in the data export.
+- Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
+
+Not built: a route that puts the brand logo on an edit (`logoPatch` is ready).
 
 ## Templates and brand kit (API and website built)
 

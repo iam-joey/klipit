@@ -21,7 +21,8 @@ const storage = () => {
 async function open(change?: (edits: EditsApi) => void) {
   const kept = storage();
   const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
-  await screen.findByRole("heading", { name: "Edit clip 1" });
+  // (Longer than the usual second: the first render of the file loads the editor, which a busy machine does slowly.)
+  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
 }
