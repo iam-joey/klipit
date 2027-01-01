@@ -3,7 +3,7 @@
 
 import type { ClipFile } from '../../captions/src/clipfile.ts';
 import type { Issue } from './schema.ts';
-import { layout, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
+import { layout, overlaySpans, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
 import { LUT_LOOKS, SHORTEST_SEGMENT } from './validate.ts';
 
@@ -21,6 +21,8 @@ export interface Source {
   duration: number;
   /** The sound file or library track an audio asset of the document stands for. */
   track?: (asset: string) => string | undefined;
+  /** Whether the server holds the file of a video or picture asset, to give the render (b-roll, the brand logo). An overlay of one it does not hold cannot be exported. */
+  file?: (asset: string) => boolean;
 }
 
 export interface Cue {
@@ -184,7 +186,24 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     else unsupported.push('audio.music: no track is known for it');
   }
   if (doc.audio?.voice?.gain) unsupported.push('audio.voice.gain');
-  for (const [id] of byId(doc.overlays)) unsupported.push(`overlays.${id}`);
+  // Overlays: one entry for each stretch of the source, the asset carrying on where the last stretch stopped.
+  const overlays: NonNullable<ClipFile['overlays']> = [];
+  for (const [id, overlay] of byId(doc.overlays)) {
+    const kind = doc.assets[overlay.asset]?.kind;
+    if ((kind !== 'video' && kind !== 'image') || !source.file?.(overlay.asset)) {
+      unsupported.push(`overlays.${id}`);
+      continue;
+    }
+    if (overlay.volume) unsupported.push(`overlays.${id}.volume`);
+    const run = range(lay, overlay.from, overlay.to);
+    let from = overlay.in ?? 0;
+    for (const span of run ? overlaySpans(lay, run) : []) {
+      const [start, end] = [inside(span.start), inside(span.end)];
+      if (end - start < 1e-3) continue;
+      overlays.push(given({ asset: overlay.asset, kind, start, end, from: kind === 'video' && from ? from : undefined, fit: overlay.fit, rect: overlay.rect, opacity: overlay.opacity }));
+      from += end - start;
+    }
+  }
   for (const [id] of byId(doc.texts)) unsupported.push(`texts.${id}`);
 
   const { off, anim, place } = doc.captions;
@@ -197,6 +216,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ending: doc.ending,
     size,
     cuts,
+    brand: doc.brand && Object.keys(doc.brand).length ? doc.brand : undefined,
   }) as NonNullable<ClipFile['recipe']>;
   const fallback = [...source.title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()].slice(0, 60).join('') || 'Clip';
 
@@ -214,6 +234,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     captions: { style: doc.captions.style, keywords: doc.captions.keywords, swears: doc.captions.swears ?? 'show' },
     zooms,
     ...(effects.length ? { effects } : {}),
+    ...(overlays.length ? { overlays } : {}),
     recipe,
     sounds: { on: cues.length > 0, volume: 1, auto: false, cues },
     ...(music ? { music } : {}),

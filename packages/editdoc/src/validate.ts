@@ -2,7 +2,7 @@
 // cannot say (that the things it names are there, and that the video it describes is one the engine can make).
 
 import { arr, bool, isPlainObject, Issues, map, num, obj, oneOf, str, type Check, type Issue } from './schema.ts';
-import { at, layout, range, sourceSpans, type Layout } from './timeline.ts';
+import { at, layout, overlaySpans, range, sourceSpans, type Layout } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
 
 export const FORMAT = 'clipkit.edit';
@@ -42,6 +42,13 @@ export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
 export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
 /** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
 export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
+/** The fonts a brand look may name: those that come with the captions (`packages/captions/fonts/fonts.json`, which a test holds this to). */
+export const FONTS = [
+  'Inter Bold', 'Inter Medium', 'Nunito Sans SemiBold', 'Nunito Sans Bold', 'Nunito Sans ExtraBold', 'League Gothic', 'Gelasio Bold', 'Gelasio SemiBold Italic',
+  'Great Vibes', 'Barlow Condensed Light', 'Quicksand Light', 'Noto Serif Condensed Bold',
+];
+/** The most stretches of the source that the overlays of a document may come to: each is one more file the export reads. The engine holds a clip file to the same. */
+export const MOST_OVERLAY_PIECES = 40;
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
 const DAY = 86_400;
@@ -131,6 +138,7 @@ const document = obj(
     zooms: map(obj({ from: anchor, to: anchor, keys: arr(zoomKey, 20, 1) }, { focus: obj({ x: share, y: share }) }), 500),
     effects: map(effect, 500),
     look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
+    brand: obj({}, { font: oneOf(...FONTS), text: colour, accent: colour }),
     audio: obj(
       {},
       {
@@ -199,8 +207,9 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
       stretches.push(run);
       // (Only counted until there are too many: working them all out is the very cost that is being kept out.)
       if ((name === 'effects' || name === 'zooms') && lowered <= MOST_LOWERED) lowered += sourceSpans(lay, run.source).length;
+      if (name === 'overlays') lowered += overlaySpans(lay, run).length;
     }
-    if (lowered > MOST_LOWERED) issues.add(name, 'there are too many of these over moved segments');
+    if (lowered > (name === 'overlays' ? MOST_OVERLAY_PIECES : MOST_LOWERED)) issues.add(name, 'there are too many of these over moved segments');
     if (atOnce(stretches) > AT_ONCE[name]) issues.add(name, `at most ${AT_ONCE[name]} can be on at once`);
     return stretches;
   };

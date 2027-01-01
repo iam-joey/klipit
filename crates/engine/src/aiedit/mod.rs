@@ -5,7 +5,7 @@
 //! [`ops`] turns them into a merge patch: whatever the instruction or the words of the video say, a patch can only hold
 //! what that list can make. Removing filler words and pauses, asked for in plain words, needs no model at all.
 
-mod ops;
+pub(crate) mod ops;
 #[cfg(test)]
 mod tests;
 

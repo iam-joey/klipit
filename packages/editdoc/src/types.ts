@@ -161,6 +161,8 @@ export interface EditDoc {
   zooms?: Record<string, Zoom>;
   effects?: Record<string, Effect>;
   look?: { name: string; strength?: number };
+  /** The person's font and colours (their brand kit) in place of the caption style's, on the captions and the title. */
+  brand?: { font?: string; text?: string; accent?: string };
   audio?: { voice?: { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
   ending?: Ending;
 }

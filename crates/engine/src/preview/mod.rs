@@ -429,10 +429,13 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
             to: video_frames + held.card,
         });
     }
+    // The clip's folder is `<video folder>/drafts/<clip>`: the assets of its overlays are the video's.
+    let assets = material.work.parent().and_then(Path::parent).map(|folder| folder.join(crate::export::overlays::FOLDER));
     windows
         .into_iter()
         .map(|window| {
             let wanted = |stage, base| plan::Wanted {
+                assets: assets.as_deref(),
                 clip,
                 picture,
                 captions: Some((captions, list)),
