@@ -514,18 +514,19 @@ class Job:
             nonlocal early, held
             if early is None:
                 return
-            if cut == early:
-                if held:
-                    rendered(1, *held)
+            # Taken first: a job cancelled while the clip is told of must not count what it used twice.
+            ahead, kept, early, held = early, held, None, None
+            if cut == ahead:
+                if kept:
+                    rendered(1, *kept)
             else:
-                if held:
-                    self.unsaid += held[1]
+                if kept:
+                    self.unsaid += kept[1]
                 else:
                     step, machine, since = going.pop(1)
                     running.cancel(1)
                     self.unsaid += self.usage_of(step, machine, {"seconds": min(time.monotonic() - since, SIZES[machine].timeout)})
                 del payloads[1]
-            early, held = None, None
 
         try:
             self.emit("step_started", "pick")

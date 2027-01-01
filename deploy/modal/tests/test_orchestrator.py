@@ -783,6 +783,19 @@ class Ahead(unittest.TestCase):
             compute = sum(line["units"] for e in events for line in e.get("usage") or [] if line["kind"] == "compute")
             self.assertGreaterEqual(compute, 10.0 if last else 8.0)
 
+    def test_a_job_cancelled_as_the_early_clip_is_told_of_counts_its_render_once(self):
+        def cancel(event):
+            if event["type"] == "clip_ready":
+                raise Cancelled()
+
+        def compute(lines):
+            _, _, outcome, events = self.run_ahead(lines, True, send=cancel)
+            self.assertEqual(outcome["status"], "cancelled")
+            return sum(line["units"] for e in events for line in e.get("usage") or [] if line["kind"] == "compute")
+
+        # Ahead of the word on it or not, the one render is what is paid for.
+        self.assertAlmostEqual(compute([self.LIKELY, {"n": 1, "cut": "cut-a"}]), compute([{"n": 1, "cut": "cut-a"}]), delta=0.5)
+
     def test_a_clip_the_picking_never_names_is_rendered_again_when_it_has_ended(self):
         backend, running, outcome, events = self.run_ahead([self.LIKELY], True)
         self.assertEqual((outcome["status"], self.renders(backend), self.made(events)), ("done", [1, 1, 2], [1, 2]))

@@ -277,7 +277,7 @@ export async function editMedia(context: Context): Promise<Response> {
   // Without the words file there is no knowing where in the source the video starts.
   if (!found) return json({ videoUrl: null, start: 0, end: 0, words: [] });
   const voice = Object.fromEntries(
-    await Promise.all(cleaned.flatMap((name, at) => (sounds[at] ? [downloadUrl(env, `${prefix}.voice-${name}.m4a`).then((url) => [name, url] as const)] : []))),
+    await Promise.all(cleaned.flatMap((name, at) => (sounds[at]?.size ? [downloadUrl(env, `${prefix}.voice-${name}.m4a`).then((url) => [name, url] as const)] : []))),
   );
   return json({
     videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null,
