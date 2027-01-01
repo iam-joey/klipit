@@ -17,6 +17,7 @@ const MOST_AHEAD = 29 * DAY;
 const KEPT_DAYS = 30;
 /** What one account may be given in a day: TikTok and Facebook set theirs; YouTube's 100 are for all users together. */
 export const A_DAY: Record<PlatformName, number> = { youtube: 10, tiktok: 15, facebook: 30 };
+export const YOUTUBE_A_DAY_IN_ALL = 100;
 
 /**
  * The person's uploads begun within a day of `at` to one account (however often it was connected), or for YouTube, whose

@@ -20,6 +20,7 @@ const HELP = `usage: node tools/admin/admin.mjs <staging|production|-> <command>
   disable <email|id> --reason "..."                signs out, cancels their jobs
   enable <email|id>
   delete <email|id> --confirm <their address>      the account, its rows and files; cannot be undone
+  deletions apply                                  after a restore: delete again what was deleted since
   metrics                                          jobs and spend of the last 24 hours
   --json    print the answer as it came
 
@@ -79,6 +80,7 @@ export function command(words, options) {
   if (first === 'disable') return { action: 'disable', body: { user: need(second, 'an address or id'), reason: need(options.reason, '--reason') } };
   if (first === 'enable') return { action: 'enable', body: { user: need(second, 'an address or id') } };
   if (first === 'delete') return { action: 'delete', body: { user: need(second, 'an address or id'), confirm: need(options.confirm, '--confirm') } };
+  if (first === 'deletions' && second === 'apply') return { action: 'deletions', body: {} };
   if (first === 'metrics') return { action: 'metrics' };
   throw new Usage(HELP);
 }

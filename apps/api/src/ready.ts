@@ -5,8 +5,9 @@ import { mailsToday, sendMail } from "./email";
 import { readyEmail } from "./emails";
 import { limits, now, type Env } from "./env";
 import { addressKey, clientIp, json, Problem, readJson, text, type Context } from "./http";
-import { attempt, limit } from "./ratelimit";
+import { attempt, limit, unattempt } from "./ratelimit";
 import { scrub } from "./scrub";
+import { wasDeleted } from "./tombstones";
 
 /** Only a job somebody had to wait for is written about, in seconds from the asking to the end. */
 const LONG_SECONDS = 2 * 60;
@@ -54,9 +55,11 @@ export async function sendReadyMails(env: Env): Promise<void> {
   let failure: unknown;
   for (const job of results) {
     if ((await mailsToday(env)) >= limits(env).mailDailyCap * SHARE_OF_MAIL) break;
-    // Taken first, so that two runs of the cron cannot both send it; one that cannot be sent is not tried again.
+    // Taken first, so that two runs of the cron cannot both send it.
     const taken = await env.DB.prepare("UPDATE jobs SET told_at = ?2 WHERE id = ?1 AND told_at IS NULL").bind(job.id, at).run();
-    if (!taken.meta.changes || (await attempt(env.DB, `mail:ready:${job.user_id}`, EACH_A_DAY, DAY)) === null) continue;
+    if (!taken.meta.changes || (await wasDeleted(env, job.user_id))) continue;
+    const mine = await attempt(env.DB, `mail:ready:${job.user_id}`, EACH_A_DAY, DAY);
+    if (!mine) continue;
     const mail = readyEmail(env.APP_URL, {
       jobId: job.id,
       whole: job.kind === "edit_full",
@@ -70,6 +73,12 @@ export async function sendReadyMails(env: Env): Promise<void> {
     } catch (error) {
       console.error("ready email", job.id, scrub(error, env));
       failure ??= error;
+      // A refusal of this mail is for good. Anything else (no answer, too many at once, their fault) passes: it is given
+      // back for a later run, and the rest wait for it too.
+      if (/answered 4(?!29)/.test((error as Error).message)) continue;
+      await env.DB.prepare("UPDATE jobs SET told_at = NULL WHERE id = ?1").bind(job.id).run();
+      await unattempt(env.DB, mine.id);
+      break;
     }
   }
   if (failure) throw failure;

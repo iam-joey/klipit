@@ -159,6 +159,11 @@ Sent for every addition at `/admin`. If neither founder did it: change that acco
 page, which ends every session), take the address out of `ADMIN_EMAILS`, and take the credits back with
 `admin.mjs credits grant`, a negative number.
 
+### "YouTube's uploads for the day are nearly used up" (`youtube_quota`)
+
+At most 100 videos go to YouTube in 24 hours, everybody together (`YOUTUBE_A_DAY_IN_ALL`). Further posts wait and try
+again. If one account is using them up, disable it; for more, ask YouTube for a larger quota before raising the number.
+
 ### Daily summary
 
 Counts only: jobs new, done, failed (by reason), cancelled, running, waiting; clips delivered; spend against the cap;

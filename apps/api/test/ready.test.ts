@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { mailsToday } from "../src/email";
 import { hmacHex, sha256Hex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { sendReadyMails, unsubscribeToken } from "../src/ready";
@@ -132,10 +133,27 @@ describe("the email that says a video is ready", () => {
 
   it("is tried once: a provider that refuses it is not asked again", async () => {
     await finished(await account());
-    outside.resendStatus = 500;
-    await expect(run()).rejects.toThrow("Resend answered 500");
+    outside.resendStatus = 403;
+    await expect(run()).rejects.toThrow("Resend answered 403");
     outside.resendStatus = 200;
     await run();
     expect(ready()).toEqual([]);
+  });
+
+  it("goes later when the provider was only busy or down, and is not counted meanwhile", async () => {
+    await finished(await account());
+    await finished(await account());
+    const counted = () => mailsToday({ ...env });
+    const before = await counted();
+    for (const status of [429, 500]) {
+      outside.resendStatus = status;
+      // The rest wait too: one refusal, not one each.
+      await expect(run()).rejects.toThrow(`Resend answered ${status}`);
+      expect(await counted()).toBe(before);
+    }
+    outside.resendStatus = 200;
+    await run();
+    expect(ready()).toHaveLength(2);
+    expect(await counted()).toBe(before + 2);
   });
 });

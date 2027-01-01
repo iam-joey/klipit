@@ -6,7 +6,7 @@ import { sweepLogoUploads } from "./brand";
 import { sweepBroll } from "./broll";
 import { alertOnCost } from "./costcap";
 import { signupGivenSql } from "./credits";
-import { deletePrefix } from "./deletion";
+import { deleteAgain, deletePrefix } from "./deletion";
 import { mailsToday } from "./email";
 import { alertEmail, mailAlertEmail, signupCreditsAlertEmail } from "./emails";
 import { limits, now, watchLimits, type Env } from "./env";
@@ -69,6 +69,9 @@ export async function maintain(env: Env): Promise<void> {
       failures.push(error);
     }
   };
+  // First: accounts a restore brought back are deleted again (tombstones.ts).
+  await step("deleted accounts", () => deleteAgain(env));
+
   // Who is an admin is noted when it changes (adminWeb.ts).
   await step("admin list", () => adminListSince(env));
 

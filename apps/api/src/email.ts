@@ -1,7 +1,7 @@
 import { sha256Hex } from "./crypto";
 import type { Email } from "./emails";
 import { limits, now, type Env } from "./env";
-import { attempt } from "./ratelimit";
+import { attempt, unattempt } from "./ratelimit";
 
 interface Mail extends Email {
   to: string;
@@ -30,9 +30,18 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
   }
   if (!env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
   // The provider's allowance is everybody's: many addresses together cannot use it up past this.
-  if (!mail.alert && !(await attempt(env.DB, ALL_MAIL, limits(env).mailDailyCap, DAY))) {
-    throw new Error("the daily limit of emails is reached");
+  const counted = mail.alert ? null : await attempt(env.DB, ALL_MAIL, limits(env).mailDailyCap, DAY);
+  if (!mail.alert && !counted) throw new Error("the daily limit of emails is reached");
+  try {
+    await deliver(env, mail);
+  } catch (error) {
+    // What did not go is not counted against the day.
+    if (counted) await unattempt(env.DB, counted.id);
+    throw error;
   }
+}
+
+async function deliver(env: Env, mail: Mail): Promise<void> {
   const response = await fetch(`${env.RESEND_API_URL ?? "https://api.resend.com"}/emails`, {
     method: "POST",
     headers: {
