@@ -14,12 +14,25 @@ use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, make, picks, speech, tighten};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::job::{Edit, Input, Job, Source};
 use crate::steps::clean;
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{checked, edit, media, preview};
+
+/// A fingerprint of what of a clip file a render draws from: two files with the same give the same video. The caption, the
+/// scores (which shift a little with the clips they are weighed against) and where the video lies are no part of it.
+pub fn cut_of(file: &Path) -> Result<String> {
+    let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    if let Some(clip) = clip.as_object_mut() {
+        for name in ["post", "scorecard", "video"] {
+            clip.remove(name);
+        }
+    }
+    Ok(Sha256::digest(clip.to_string()).iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 /// The stretch of the source a clip is made from.
 fn span(clip: &ClipFile) -> Option<(f64, f64)> {
@@ -42,6 +55,8 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // Not there yet for a clip rendered while the picking goes on, which is a podcast's; the clip file is all that is needed.
     work.bring_source(job, store, picks::PICKS_FILE, &folder)?;
     let fetched = work.scratch.join("clip.json");
+    // The cut of the clip file as this render found it in the store.
+    let mut read = None;
     let clip = match &job.edit {
         Some(edit) => {
             let mut clip = edit::clip(job, edit, store, work, &video)?;
@@ -53,6 +68,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         }
         None => {
             store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
+            read = Some(cut_of(&fetched)?);
             trusted_clip(&fetched, &video)?;
             clips::load(&fetched)?
         }
@@ -149,10 +165,16 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
     // A clip rendered while the picking goes on may have been given its caption since it was read.
+    let (key_of_clip, latest) = (job.key(&format!("clips/{n}.json")), work.scratch.join("latest.json"));
+    let mut replaced = false;
     if job.edit.is_none() {
-        keep_caption(store, &job.key(&format!("clips/{n}.json")), &work.scratch.join("latest.json"), &file);
+        keep_caption(store, &key_of_clip, &latest, &file);
+        // A render begun before its clip was certain must not put its file over the one that took its place.
+        replaced = cut_of(&latest).ok().is_some_and(|now| Some(now) != read);
     }
-    store.put(&job.key(&format!("clips/{n}.json")), &file)?;
+    if !replaced {
+        store.put(&key_of_clip, &file)?;
+    }
     let rendered = clips::load(&file)?;
     Ok(json!({
         "n": n,

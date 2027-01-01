@@ -734,7 +734,96 @@ class ClipsWhilePicking(unittest.TestCase):
         self.assertNotIn(("speech", 0.02), costs)
 
 
+class Ahead(unittest.TestCase):
+    """The first clip's render, begun before the clip is certain."""
+
+    LIKELY = {"n": 1, "likely": "cut-a"}
+
+    def made(self, events):
+        return [e["clip"]["n"] for e in events if e["type"] == "clip_ready"]
+
+    def renders(self, backend):
+        return [which for _, which in backend.calls if type(which) is int]
+
+    def run_ahead(self, lines, last=False, **more):
+        """A job whose `pick` tells of `lines`: at once, or with `last` only when the renders going have ended."""
+
+        class Last(common.InTurn):
+            def next(self):
+                if any(step != "pick" for _, _, step, _ in self.waiting):
+                    heard, self.heard = self.heard, [line for line in self.heard if "likely" in line[1]]
+                    if not self.heard:
+                        result = super().next()
+                        self.heard = heard
+                        return result
+                    self.heard = heard
+                return super().next()
+
+        backend = Telling(lines, clips=2)
+        running = (Last if last else common.InTurn)(backend)
+        backend.running = lambda: running
+        outcome, events = run(backend, **more)
+        return backend, running, outcome, events
+
+    def test_the_same_cut_stands_and_is_rendered_once(self):
+        for last in (False, True):
+            backend, running, outcome, events = self.run_ahead([self.LIKELY, {"n": 1, "cut": "cut-a"}], last)
+            self.assertEqual((outcome["status"], outcome["clips"], running.cancelled), ("done", 2, []), last)
+            self.assertEqual((self.renders(backend), self.made(events)), ([1, 2], [1, 2]), last)
+            self.assertEqual(told(events).count(("step_started", "render")), 1)
+
+    def test_another_cut_is_rendered_again_and_the_early_one_is_paid_for_but_not_told(self):
+        for last in (False, True):
+            backend, running, outcome, events = self.run_ahead([self.LIKELY, {"n": 1, "cut": "cut-b"}], last)
+            self.assertEqual((outcome["status"], outcome["clips"]), ("done", 2), last)
+            # Still going, it is cancelled; ended, there is nothing to cancel.
+            self.assertEqual(running.cancelled, [] if last else [1], last)
+            self.assertEqual((self.renders(backend), self.made(events)), ([1, 1, 2] if last else [1, 2], [1, 2]), last)
+            self.assertEqual(told(events).count(("step_started", "render")), 1)
+            compute = sum(line["units"] for e in events for line in e.get("usage") or [] if line["kind"] == "compute")
+            self.assertGreaterEqual(compute, 10.0 if last else 8.0)
+
+    def test_a_clip_the_picking_never_names_is_rendered_again_when_it_has_ended(self):
+        backend, running, outcome, events = self.run_ahead([self.LIKELY], True)
+        self.assertEqual((outcome["status"], self.renders(backend), self.made(events)), ("done", [1, 1, 2], [1, 2]))
+        finished = next(payload for payload, (_, which) in zip(backend.payloads, backend.calls) if which == "finish")
+        self.assertEqual([clip["n"] for clip in finished["clips"]], [1, 2])
+
+    def test_a_pick_that_fails_without_naming_it_tells_of_no_clip(self):
+        backend = Telling([self.LIKELY], fail={("pick", "pick"): no("spend_limit")})
+        outcome, events = run(backend)
+        self.assertEqual((outcome["status"], outcome["error"]["code"], self.made(events)), ("failed", "spend_limit", []))
+
+    def test_a_link_behind_the_proxy_waits_for_the_clip_to_be_certain(self):
+        lines = [self.LIKELY, {"n": 1, "cut": "cut-b"}]
+        backend, running, _, events = self.run_ahead(lines, source=LINK, proxy={"on": True, "usdPerGb": 4})
+        self.assertEqual((running.cancelled, self.renders(backend)), ([], [1, 2]))
+        backend, running, _, events = self.run_ahead(lines, source=LINK, proxy={"on": False, "usdPerGb": 4})
+        self.assertEqual(running.cancelled, [1])
+
+
 class Side(unittest.TestCase):
+    def test_a_cancelled_step_is_heard_no_more_and_its_key_can_be_taken_again(self):
+        release, stopped = threading.Event(), []
+
+        def begin(function, step, payload, told):
+            def wait():
+                told({"from": payload["which"]})
+                if payload["which"] == "old":
+                    release.wait(5)
+                return ok({"which": payload["which"]})
+
+            return wait, lambda: (stopped.append(payload["which"]), release.set())
+
+        running = orchestrator.Running(begin)
+        running.start(1, "render", "render", {"which": "old"})
+        self.assertEqual(running.next(), (1, {"from": "old"}, None))
+        running.cancel(1)
+        running.start(1, "render", "render", {"which": "new"})
+        self.assertEqual(running.next(), (1, {"from": "new"}, None))
+        self.assertEqual(running.next()[::2], (1, ok({"which": "new"})))
+        self.assertEqual((running.close(), stopped), ({}, ["old"]))
+
     def test_what_steps_say_comes_as_they_say_it_and_closing_stops_the_rest(self):
         release, stopped = threading.Event(), []
 

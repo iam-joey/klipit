@@ -63,7 +63,8 @@ fn measure(file: &Path) -> Result<f64> {
 /// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
 /// file. Returns how long it really is.
 pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
-    if !decode(file, demuxer, most, &["-c:a", "aac", "-b:a", "64k", "-f", "mp4"], dest)? {
+    // The encoder's fast search: an hour takes half as long, and at this rate speech is heard no worse.
+    if !decode(file, demuxer, most, &["-c:a", "aac", "-aac_coder", "fast", "-b:a", "64k", "-f", "mp4"], dest)? {
         return Err(unreadable("the sound could not be decoded"));
     }
     measure(dest)

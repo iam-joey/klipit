@@ -212,6 +212,10 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let (result, before) = lines.split_last().unwrap();
     let listed = result["clips"].as_array().unwrap_or_else(|| panic!("{result}"));
+    // First the clip that will most likely be number 1, so that its render can start; its cut is the one then told.
+    let (likely, before) = before.split_first().unwrap();
+    assert!(likely["told"]["likely"].is_string() && likely["told"]["n"] == 1, "{lines:?}");
+    assert_eq!(likely["told"]["likely"], before[0]["told"]["cut"], "{lines:?}");
     // Each clip is told twice: at once, so that its render can start, and again with its caption.
     assert!(!before.is_empty() && before.len() <= 6 && before.len() % 2 == 0, "{lines:?}");
     for (at, pair) in before.chunks(2).enumerate() {
@@ -219,6 +223,7 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
         assert_eq!((&clip["n"], &caption["n"]), (&json!(at + 1), &json!(at + 1)), "{pair:?}");
         assert!(clip["post"].is_null() && caption["post"].is_string(), "{pair:?}");
         let mut whole = clip.clone();
+        assert!(whole.as_object_mut().unwrap().remove("cut").is_some_and(|cut| cut.is_string()), "{clip}");
         whole["post"] = caption["post"].clone();
         assert_eq!(whole, listed[at], "what was told stands in the result");
     }
@@ -232,6 +237,7 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     // A second try, as after a lost machine: the same clips under the same numbers, and nothing paid for twice.
     let paid = asked.load(Ordering::SeqCst);
     let again = step(&root, "pick", json!({ "job": job() }), &vars);
+    // What was handed on is known by now: there is no guess.
     assert_eq!(&again[..again.len() - 1], before);
     assert_eq!(again.last().unwrap()["clips"], result["clips"]);
     assert_eq!(asked.load(Ordering::SeqCst), paid);
@@ -312,6 +318,15 @@ fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
     let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
     assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
     assert_eq!(read(&root, key)["post"], post, "the caption is gone from the clip's file");
+
+    // A render begun before its clip was certain: another cut takes its place while it runs, and that file stays.
+    put(&root, key, early.to_string());
+    let mut other = captioned.clone();
+    other["hook"]["lines"] = json!(["Another cut"]);
+    std::fs::write(root.join("captioned.json"), other.to_string()).unwrap();
+    let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
+    assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
+    assert_eq!(read(&root, key), other, "the early render wrote over the clip that took its place");
     std::fs::remove_dir_all(root).unwrap();
 }
 
