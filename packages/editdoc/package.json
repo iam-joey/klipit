@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.*\""
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

@@ -12,7 +12,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/build-assets.mjs",
     "check": "tsc --noEmit",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.*\"",
     "dev": "npm run build && node scripts/dev-server.mjs",
     "compare:browser": "npm run build && node scripts/compare-browser.mjs",
     "compare:prototype": "node scripts/compare-prototype.mjs",
