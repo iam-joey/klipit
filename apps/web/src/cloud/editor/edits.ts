@@ -20,6 +20,8 @@ export interface EditMedia {
   start: number;
   /** The words said around the clip, in seconds of the source. */
   words?: { s: number; e: number; text: string }[];
+  /** The same stretch's sound with "Clean voice" done to it (level evened too), in the video's own time: those the engine made. */
+  voice?: { light?: string; strong?: string };
 }
 
 /** What the AI suggests for an instruction: not a change until it is sent as one. */

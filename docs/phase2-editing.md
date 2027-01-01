@@ -92,6 +92,27 @@ apart, and look at the `render` times. L3 and L4 of `SECURITY-REVIEW-editdoc.md`
 When a part is made longer, the editor adds the words said in what it grew by (from the preview's transcript words) to the
 document in the same change, so they are captioned in the preview and the export.
 
+## Clean voice (built)
+
+`audio.voice: { clean: "off"|"light"|"strong", level: true }` in the document (absent is off), lowered to the clip file's
+`voice: { clean, level }`, which the engine's own types check. The export does it to the voice before it is levelled to
+-14 LUFS; a clip without it is not made again.
+
+- `clean`: a highpass at 80 Hz and RNNoise (ffmpeg `arnndn`). `light` mixes in 85 % of its answer; `strong` all of it and
+  turns what is left between words down. The network is RNNoise 0.1.1's own (BSD-3-Clause, `models/RNNOISE-LICENSE.txt`),
+  built into the program. It takes out steady noise (fan, hum, traffic), not other voices or much of a room's echo.
+- `level`: `dynaudnorm`, which brings quiet stretches up (6 times at most) and loud ones down.
+- Preview: a new clip's `render` also writes `preview/<n>.voice-light.m4a` and `.voice-strong.m4a` (mono, the preview
+  video's own stretch, level evened, as loud as the video's sound). `GET /api/edits/:id/media` answers
+  `voice: { light?, strong? }` as signed links; the editor plays one in place of the video's sound ("Hear after"). It is
+  close to the export, not equal to it (the export works on the cut voice). Clips made before this have none, and level
+  alone has none.
+- Cost: no speech or AI call. Noise reduction is about 1 CPU-second for each minute of sound, done twice in a render
+  (measure, then make) and once for each preview: under $0.0001 a clip at Modal's CPU price.
+- Not done yet: "Edit my video" (not in this branch's base) is to default to light and level: `voice:
+  Some(clips::Voice::AI_EDIT)` in `tighten/mod.rs` `clip_file`, and `doc["audio"] = json!({"voice": {"clean":
+  "light", "level": true}})` in `tighten/doc.rs`. The desktop app has no control for it.
+
 ## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 
 `clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of

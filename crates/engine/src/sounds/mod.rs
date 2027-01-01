@@ -17,6 +17,7 @@ mod mix;
 mod place;
 mod rules;
 pub mod run;
+mod voice;
 
 pub use library::{Kind, Library, Sound};
 pub use mix::{
@@ -24,4 +25,5 @@ pub use mix::{
     TARGET_LUFS,
 };
 pub use place::{plan, starts};
+pub use voice::proxy as voice_proxy;
 pub use rules::Rules;

@@ -88,6 +88,12 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
     ...(logo.text ? { logo } : {}),
   };
 
+  const heard = bag(clip.voice);
+  const voice: Bag = {
+    ...(["light", "strong"].includes(heard.clean as string) ? { clean: heard.clean } : {}),
+    ...(heard.level === true ? { level: true } : {}),
+  };
+
   const doc: Bag = {
     format: "clipkit.edit",
     version: 1,
@@ -109,6 +115,7 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
     },
     ...(lines.length && bag(recipe.title).mode !== "off" ? { title: { lines, highlight, ...(short ? { short } : {}) } } : {}),
     ...(Object.keys(kindest).length ? { ending: kindest } : {}),
+    ...(Object.keys(voice).length ? { audio: { voice } } : {}),
   };
 
   // Close-ups are steps on the source's clock: each holds until the next.
@@ -133,7 +140,7 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
   const extras: Bag = {
     ...(zooms.length ? { zooms: byNumber("z", zooms) } : {}),
     ...(effects.length ? { effects: byNumber("e", effects) } : {}),
-    ...(sfx.length ? { audio: { sfx: byNumber("x", sfx) } } : {}),
+    ...(sfx.length ? { audio: { ...bag(doc.audio), sfx: byNumber("x", sfx) } } : {}),
   };
 
   // (Parts may play in any order: a clip can open with a later moment.) Should something extra not fit, the words, the

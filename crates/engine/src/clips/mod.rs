@@ -331,6 +331,32 @@ pub struct Sounds {
     pub cues: Vec<SoundCue>,
 }
 
+/// What is done to the sound of the voice before it is levelled ("Clean voice"): nothing when there is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Voice {
+    /// How much of the background noise is taken out.
+    #[serde(default)]
+    pub clean: Clean,
+    /// Whether loud and quiet parts are brought near each other.
+    #[serde(default)]
+    pub level: bool,
+}
+
+impl Voice {
+    /// What "Edit my video" does to the voice unless the person says otherwise.
+    pub const AI_EDIT: Voice = Voice { clean: Clean::Light, level: true };
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clean {
+    #[default]
+    Off,
+    Light,
+    Strong,
+}
+
 /// What picking said about the clip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -457,6 +483,9 @@ pub struct ClipFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe: Option<Recipe>,
     pub sounds: Sounds,
+    /// Noise taken out of the voice and its level evened: none until someone asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
     /// A track under the voice: none until someone sets one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Music>,
@@ -663,6 +692,7 @@ pub fn from_pick(
             auto: true,
             cues: Vec::new(),
         },
+        voice: None,
         music: None,
         scorecard: Some(Scorecard {
             category: Some(pick.category),

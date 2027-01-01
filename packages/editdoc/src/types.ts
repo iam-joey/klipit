@@ -144,6 +144,12 @@ export interface Ending {
   logo?: { text: string; place?: 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right' | 'bottom_centre' };
 }
 
+/** "Clean voice": how much background noise is taken out, and whether loud and quiet parts are evened out. Absent is off. */
+export interface VoiceSettings {
+  clean?: 'off' | 'light' | 'strong';
+  level?: boolean;
+}
+
 export interface EditDoc {
   format: 'clipkit.edit';
   version: 1;
@@ -163,6 +169,6 @@ export interface EditDoc {
   look?: { name: string; strength?: number };
   /** The person's font and colours (their brand kit) in place of the caption style's, on the captions and the title. */
   brand?: { font?: string; text?: string; accent?: string };
-  audio?: { voice?: { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
+  audio?: { voice?: VoiceSettings & { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
   ending?: Ending;
 }

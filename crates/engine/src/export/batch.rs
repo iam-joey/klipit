@@ -565,6 +565,10 @@ fn fingerprint(
     if clip.blurs_mature() {
         whole["mature"] = json!(clip.mature);
     }
+    // And for what is done to the voice.
+    if let Some(voice) = clip.voice {
+        whole["voice"] = json!(voice);
+    }
     // Only a clip that has effects says so, so that the clips exported before there were any are not made again.
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);

@@ -23,6 +23,7 @@ import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove,
 import { Timeline } from "./Timeline";
 import { Words } from "./Words";
 import { useMediaQuery } from "./useMediaQuery";
+import { cleanedUrl, VoiceBox, type Heard } from "./VoiceBox";
 import "./editor.css";
 
 const asProblem = (error: unknown): Problem =>
@@ -73,6 +74,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
+  // Which sound the preview plays when there is a cleaned one: a way of listening, not a change to the clip.
+  const [heard, setHeard] = useState<Heard>("after");
   // A phone trims and fixes caption words; the rest is for a bigger screen.
   const phone = useMediaQuery(PHONE);
 
@@ -364,6 +367,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   }
 
   const current = partAt(doc, time);
+  const cleaned = cleanedUrl(doc, media);
+  const hear = (which: Heard) => {
+    setHeard(which);
+    preview.current?.listen(which === "after");
+  };
   const length = parts[parts.length - 1]!.end;
   return (
     <div className="page wide editor">
@@ -397,7 +405,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       <div className="editor-columns">
         <div className="editor-watch">
           {reviewing ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
+          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} voice={cleaned ? { url: cleaned, on: heard === "after" } : null} />
         </div>
         <div className="stack editor-work">
           <Card inert={reviewing}>
@@ -458,6 +466,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
               </div>
             </Card>
           )}
+          {phone ? null : <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />}
           <Card inert={reviewing}>
             <div className="stack">
               <h2>Words</h2>
