@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { JobStatus, JobSummary } from "../bridge/cloudApi";
 import type { Problem } from "../bridge/types";
 import { toProblem } from "../lib/problem";
-import { Badge } from "../ui";
+import { Badge, Button } from "../ui";
 import { FormError } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -24,6 +24,7 @@ export function JobList() {
   const { api, pollMs } = useServices();
   const [jobs, setJobs] = useState<JobSummary[] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let gone = false;
@@ -43,13 +44,18 @@ export function JobList() {
       gone = true;
       clearTimeout(timer);
     };
-  }, [api, pollMs]);
+  }, [api, pollMs, tries]);
 
   return (
     <section className="stack">
       <h2>Your videos</h2>
       <FormError problem={problem} />
-      {jobs?.length === 0 ? <p className="muted">Nothing yet. Your clips will be kept here.</p> : null}
+      {problem ? (
+        <div>
+          <Button onClick={() => (setProblem(null), setTries((n) => n + 1))}>Try again</Button>
+        </div>
+      ) : null}
+      {jobs?.length === 0 ? <p className="muted">Nothing yet. What you make will be listed here.</p> : null}
       {jobs?.map((job) => (
         <Link key={job.jobId} to={paths.job(job.jobId)} className="video-row">
           <span className="grow job-title">{job.title ?? "Video"}</span>

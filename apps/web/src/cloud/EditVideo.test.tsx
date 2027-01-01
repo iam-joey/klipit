@@ -17,20 +17,23 @@ function stopped() {
 /** For what is waited for, on a busy machine. */
 const LONG = { timeout: 10_000 };
 const video = (name: string) => new File([new Uint8Array(3000)], name, { type: "video/mp4" });
-const mode = async () => userEvent.click(await screen.findByRole("button", { name: "Edit my video" }));
+/** Home is up, with the upload box offering to edit. */
+const ready = async () => screen.findByText(/You get one finished video/);
 
 describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
   it("uploads a file, takes the two choices, shows the progress and gives the video to edit or download", async () => {
     const { mock, pass } = stopped();
     const { services } = await open({ mock });
     const made = vi.spyOn(services.api, "createJob");
-    await mode();
-    screen.getByText("Your 100 credits are enough for about 8 minutes of “Edit my video”.");
-    expect(screen.queryByLabelText("YouTube link")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Clips, at most" })).toBeNull();
+    await ready();
+    await screen.findByText("Your 100 credits are enough for about 8 minutes of “Edit my video”.");
     screen.getByText("Drop your video here");
+    // The link box is there too, and nothing of a clips job is asked of an upload.
+    screen.getByLabelText("YouTube link");
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
     await screen.findByText("Uploaded", undefined, LONG);
+    expect(screen.queryByRole("group", { name: "Clips, at most" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit my video" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Strong" }));
     await userEvent.click(screen.getByRole("button", { name: "Wide (16:9)" }));
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
@@ -42,7 +45,7 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await screen.findByRole("heading", { name: /in line/ }, LONG);
     pass(1500);
     await screen.findByRole("heading", { name: "Editing your video" }, LONG);
-    screen.getByText("Cut the talk");
+    screen.getByText("Cut filler words and pauses");
     screen.getByText("Make the video");
     pass(60_000);
     await screen.findByRole("heading", { name: "Your video", level: 2 }, LONG);
@@ -54,7 +57,7 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
   it("offers motion graphics, on until they are turned off", async () => {
     const { services } = await open();
     const made = vi.spyOn(services.api, "createJob");
-    await mode();
+    await ready();
     const group = within(await screen.findByRole("group", { name: "Motion graphics" }));
     expect(group.getByRole("button", { name: "On" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
@@ -70,7 +73,7 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
   it("does not offer motion graphics while they are off", async () => {
     const { services } = await open({ mock: createMockCloud({ motion: false }) });
     const made = vi.spyOn(services.api, "createJob");
-    await mode();
+    await ready();
     expect(screen.queryByRole("group", { name: "Motion graphics" })).toBeNull();
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
     await screen.findByText("Uploaded");
@@ -80,17 +83,24 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16" });
   });
 
-  it("says why a recording cannot be edited", async () => {
+  it("says why a recording cannot be edited, and offers clips from it instead", async () => {
     await open();
-    await mode();
+    await ready();
     await userEvent.upload(screen.getByLabelText("Video file"), video("long.mp4"));
     expect((await screen.findByRole("alert", undefined, LONG)).textContent).toContain("over 15 minutes");
+    await userEvent.click(screen.getByRole("button", { name: "Make clips from it instead" }));
+    const submit = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false), LONG);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("is not offered while editing is off", async () => {
     const mock = createMockCloud({ editable: false });
     await renderCloud("/", { signedIn: true, mock, editor: { storage: storage() } });
     await screen.findByLabelText("YouTube link");
+    await screen.findByText("We pick the best moments and make short clips from it.");
+    await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
+    await screen.findByRole("group", { name: "Clips, at most" });
     expect(screen.queryByRole("button", { name: "Edit my video" })).toBeNull();
     expect(screen.queryByText(/are enough for/)).toBeNull();
   });

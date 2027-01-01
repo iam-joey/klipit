@@ -82,3 +82,9 @@ export async function newAccount(page: Page, web = WEB, signedUp: () => Promise<
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   return email;
 }
+
+/** An uploaded file is edited as a whole where editing is offered (the mock): this asks for clips from it, as these tests do. */
+export async function chooseClips(page: Page): Promise<void> {
+  const clips = page.getByRole("button", { name: "Clips", exact: true });
+  if (await clips.isVisible()) await clips.click();
+}
