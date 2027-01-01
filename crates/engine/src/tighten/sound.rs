@@ -26,12 +26,42 @@ const TAIL: f64 = 0.4;
 const SPREAD: f32 = 10.0;
 /// What a word keeps, however quiet most of it is.
 const LEAST_WORD: f64 = 0.05;
+/// The rate the sound is also kept at, to tell what it is made of; the window looked at for one measure of that (40 ms),
+/// and the periods a voice's pitch has (70 to 400 Hz).
+const LOW_RATE: usize = RATE / 2;
+const WINDOW: usize = 320;
+const PERIODS: std::ops::RangeInclusive<usize> = 20..=114;
+/// How alike the sound must be to itself one period on to be a voice.
+const VOICED: f64 = 0.5;
+/// An "uh" or "um" that speech to text left out: a sound with quiet on both sides, this long, a voice nearly all through,
+/// held on one note (semitones) with the mouth still. Strict on purpose: words are held sounds too, and one cut wrongly
+/// costs more than an "um" left in. A word stamped over such a sound must be heard for `OWN_WORD` seconds beside it.
+const HELD: std::ops::RangeInclusive<f64> = 0.25..=1.2;
+const HELD_VOICED: f64 = 0.85;
+const HELD_PITCH: f64 = 3.0;
+const HELD_SHAPE: f64 = 0.14;
+const OWN_WORD: f64 = 0.25;
+/// Sounds with this much quiet between them are apart.
+const APART: f64 = 0.06;
 
 #[derive(Debug, Clone, Default)]
 pub struct Sound {
     loud: Vec<bool>,
     /// The level of each measure, in dB.
     level: Vec<f32>,
+    /// The sound itself at [`LOW_RATE`].
+    low: Vec<i16>,
+}
+
+/// What a sound is like from start to end.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    /// The share of it that is a voice.
+    voiced: f64,
+    /// How far the pitch moves, in semitones, leaving out the tenth at each end.
+    pitch: f64,
+    /// How much the mouth moves: how far the makeup of the sound strays from its own middle.
+    shape: f64,
 }
 
 impl Sound {
@@ -72,7 +102,8 @@ impl Sound {
         // or a music bed is not. Where three quarters are silence, the talk is in what is left.
         let talk = if at(75) - room < SPREAD { loudest } else { at(75) };
         let threshold = (room + 12.0).max(talk - 25.0).min(talk - 8.0);
-        Some(Sound { loud: level.iter().map(|level| *level > threshold).collect(), level })
+        let low = samples.chunks(2).map(|pair| (pair.iter().sum::<f32>() / pair.len() as f32 * 32767.0) as i16).collect();
+        Some(Sound { loud: level.iter().map(|level| *level > threshold).collect(), level, low })
     }
 
     /// Puts the words' times where they are heard: a word stamped to start in silence starts when its sound does, and one
@@ -116,6 +147,106 @@ impl Sound {
             }
         }
         found.retain(|(start, end)| end - start >= CLICK);
+        found
+    }
+
+    /// The pitch (in semitones) and the makeup of the sound at `frame`, when it is a voice.
+    fn voice(&self, frame: usize) -> Option<(f64, [f64; 10])> {
+        let start = frame * (LOW_RATE / 100);
+        let window = self.low.get(start..start + WINDOW + PERIODS.end() + 1)?;
+        let sample = |at: usize| f64::from(window[at]);
+        let power = |from: usize| (from..from + WINDOW).map(|at| sample(at) * sample(at)).sum::<f64>();
+        let own = power(0);
+        // How alike the window is to itself `lag` samples on, from -1 to 1.
+        let alike = |lag: usize| (0..WINDOW).map(|at| sample(at) * sample(at + lag)).sum::<f64>() / (own * power(lag)).sqrt().max(1.0);
+        let found: Vec<f64> = PERIODS.map(alike).collect();
+        let best = found.iter().copied().fold(0.0, f64::max);
+        if best < VOICED {
+            return None;
+        }
+        // The shortest period that does nearly as well: twice the period does as well as the period itself.
+        let mut at = found.iter().position(|&found| found >= 0.9 * best)?;
+        while found.get(at + 1).is_some_and(|&next| next > found[at]) {
+            at += 1;
+        }
+        let period = (PERIODS.start() + at) as f64;
+        let mut shape = [0.0; 10];
+        for (lag, value) in shape.iter_mut().enumerate() {
+            *value = alike(lag + 1);
+        }
+        Some((12.0 * (LOW_RATE as f64 / period).log2(), shape))
+    }
+
+    /// What the sound of frames `from` to `to` is like.
+    fn held(&self, from: usize, to: usize) -> Held {
+        let frames = from..to;
+        let all = frames.len().max(1) as f64;
+        let voices: Vec<(f64, [f64; 10])> = frames.filter_map(|frame| self.voice(frame)).collect();
+        let count = voices.len().max(1) as f64;
+        let mut pitches: Vec<f64> = voices.iter().map(|(pitch, _)| *pitch).collect();
+        pitches.sort_by(f64::total_cmp);
+        let at = |share: usize| pitches.get(pitches.len() * share / 100).copied().unwrap_or(0.0);
+        let mut middle = [0.0; 10];
+        for (_, shape) in &voices {
+            for (sum, value) in middle.iter_mut().zip(shape) {
+                *sum += value / count;
+            }
+        }
+        let strays = voices.iter().map(|(_, shape)| (shape.iter().zip(&middle).map(|(value, middle)| (value - middle).powi(2)).sum::<f64>() / 10.0).sqrt()).sum::<f64>() / count;
+        Held { voiced: voices.len() as f64 / all, pitch: at(90) - at(10), shape: strays }
+    }
+
+    /// The "uh"s and "um"s in the sound that no word was made of. A word whose time was stretched over one is moved off it,
+    /// so call this after [`Sound::retime`].
+    pub(super) fn hesitations(&self, words: &mut [Word]) -> Vec<(f64, f64)> {
+        let mut islands: Vec<(usize, usize)> = Vec::new();
+        for frame in (0..self.loud.len()).filter(|&frame| self.loud[frame]) {
+            match islands.last_mut() {
+                Some(last) if ((frame - last.1) as f64) * STEP < APART => last.1 = frame + 1,
+                _ => islands.push((frame, frame + 1)),
+            }
+        }
+        let mut found = Vec::new();
+        // The first word that may still reach the sound looked at.
+        let mut next = 0;
+        for (first, last) in islands {
+            let (start, end) = (first as f64 * STEP, last as f64 * STEP);
+            if !HELD.contains(&(end - start)) {
+                continue;
+            }
+            while words.get(next).is_some_and(|word| word.end <= start) {
+                next += 1;
+            }
+            let over: Vec<usize> = (next..words.len()).take_while(|&index| words[index].start < end).filter(|&index| words[index].end.min(end) - words[index].start.max(start) > 0.02).collect();
+            // Each word over it is heard well enough beside it, on one side of it only.
+            let heard = |from: usize, to: usize| (from..to).filter(|&frame| self.loud[frame]).count() as f64 * STEP;
+            let beside: Option<Vec<(usize, bool)>> = over
+                .iter()
+                .map(|&index| {
+                    let (from, to) = (self.frame(words[index].start), self.frame(words[index].end));
+                    let (before, after) = (heard(from, first.max(from)), heard(last.min(to), to));
+                    match (before >= OWN_WORD, after >= OWN_WORD) {
+                        (true, false) if after == 0.0 => Some((index, true)),
+                        (false, true) if before == 0.0 => Some((index, false)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            let Some(beside) = beside else { continue };
+            let held = self.held(first, last);
+            if held.voiced < HELD_VOICED || held.pitch > HELD_PITCH || held.shape > HELD_SHAPE {
+                continue;
+            }
+            for (index, before) in beside {
+                let word = &mut words[index];
+                if before {
+                    word.end = ms(start);
+                } else {
+                    word.start = ms((self.frame(end)..self.loud.len()).find(|&frame| self.loud[frame]).map_or(end, |frame| frame as f64 * STEP));
+                }
+            }
+            found.push((start, end));
+        }
         found
     }
 
@@ -166,6 +297,43 @@ mod tests {
         let mut words = vec![word(3.0, 3.3)];
         sound.retime(&mut words);
         assert_eq!((words[0].start, words[0].end), (3.0, 3.3));
+    }
+
+    /// A second of a voice from `start`: its pitch goes from `from` to `to` Hz.
+    fn voice(samples: &mut [f32], start: f64, seconds: f64, (from, to): (f64, f64)) {
+        let mut phase = 0.0;
+        for index in 0..(seconds * RATE as f64) as usize {
+            let along = index as f64 / (seconds * RATE as f64);
+            phase += std::f64::consts::TAU * (from + (to - from) * along) / RATE as f64;
+            samples[(start * RATE as f64) as usize + index] = (1..=4).map(|harmonic| 0.1 / f64::from(harmonic) * (phase * f64::from(harmonic)).sin()).sum::<f64>() as f32;
+        }
+    }
+
+    #[test]
+    fn a_held_voice_on_one_note_is_an_um_and_nothing_else_is() {
+        let mut samples = vec![0.0f32; RATE * 8];
+        // An "um"; a word, whose pitch moves; one short "a"; an "um" a word's time was stretched over, before the word.
+        voice(&mut samples, 1.0, 0.5, (120.0, 118.0));
+        voice(&mut samples, 2.0, 0.5, (110.0, 220.0));
+        voice(&mut samples, 3.0, 0.15, (120.0, 120.0));
+        voice(&mut samples, 4.0, 0.4, (130.0, 130.0));
+        voice(&mut samples, 4.6, 0.5, (100.0, 190.0));
+        // A hiss, which is no voice.
+        let mut state = 1u32;
+        for sample in &mut samples[6 * RATE..6 * RATE + RATE / 2] {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *sample = (state % 1000) as f32 / 2500.0 - 0.2;
+        }
+        let sound = Sound::of(&samples).unwrap();
+        let mut words = vec![word(2.0, 2.5), word(3.0, 3.15), word(4.0, 5.1)];
+        let found: Vec<(f64, f64)> = sound.hesitations(&mut words).into_iter().map(|(from, to)| (ms(from), ms(to))).collect();
+        assert_eq!(found, [(1.0, 1.5), (4.0, 4.4)]);
+        assert_eq!((words[2].start, words[2].end), (4.6, 5.1));
+        // A held sound that is all there is of a word is the word.
+        let mut words = vec![word(1.0, 1.5)];
+        assert_eq!(sound.hesitations(&mut words).len(), 1);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::deepgram::Deepgram;
+use super::whisper_cpp::{without_echo, ENGLISH_STYLE};
 use super::services::{self, ServiceSpec};
 use super::{hindi, ms, plain, speakers, Heard, SpeechModel, Word};
 use crate::intake::media;
@@ -131,11 +132,12 @@ impl Groq {
         }
     }
 
-    /// What Whisper is given so that it spells the video's names and punctuates.
-    fn prompt(&self) -> Option<String> {
+    /// What Whisper is given so that it spells the video's names and punctuates, and, for `english` speech, keeps the
+    /// fillers. The style comes last: it is what the words after it follow.
+    fn prompt(&self, english: bool) -> Option<String> {
         let terms = self.terms.lock().map(|terms| terms.clone()).unwrap_or_default();
         if terms.is_empty() {
-            return None;
+            return english.then(|| ENGLISH_STYLE.to_string());
         }
         let mut prompt = String::from("Hello, and welcome. Today we talk about");
         for term in terms {
@@ -146,11 +148,15 @@ impl Groq {
             prompt.push_str(&format!(" {term},"));
         }
         prompt.push_str(" and more.");
+        if english {
+            prompt.push(' ');
+            prompt.push_str(ENGLISH_STYLE);
+        }
         Some(prompt)
     }
 
     /// Sends one small sound file and returns Groq's reply as it came. A refusal that can pass is tried again.
-    fn send(&self, key: &str, file: &Path, language: Option<&str>) -> Result<String> {
+    fn send(&self, key: &str, file: &Path, language: Option<&str>, english: bool) -> Result<String> {
         let (label, id) = (self.spec.label, self.spec.id);
         let mut fields = vec![
             ("model", self.model.as_str()),
@@ -162,7 +168,7 @@ impl Groq {
         if let Some(language) = language {
             fields.push(("language", language));
         }
-        let prompt = self.prompt();
+        let prompt = self.prompt(english);
         if let Some(prompt) = &prompt {
             fields.push(("prompt", prompt));
         }
@@ -217,12 +223,23 @@ impl Groq {
         let mut heard = paths::in_scratch_dir("groq", |workdir| {
             let file = workdir.join(media::UPLOAD_FILE);
             media::upload_piece(audio, piece.from, piece.until - piece.from, &file)?;
-            let asked = self.send(key, &file, language).and_then(|reply| self.parse(&reply, language));
+            let ask = |english: bool| -> Result<Heard> {
+                let heard = self.parse(&self.send(key, &file, language, english)?, language)?;
+                if let Ok(mut used) = self.used.lock() {
+                    used.push(prices::groq_usage(&self.model, piece.until - piece.from));
+                }
+                Ok(heard)
+            };
+            // With the language left to Whisper, English is what it is taken to be; speech it finds is not is heard again
+            // without the English sentence, which would pull it towards English. Not what it calls Urdu: that is listened to
+            // again as Hindi anyway.
+            let asked = match (language, ask(language.is_none_or(super::is_english))) {
+                (None, Ok(heard)) if !matches!(heard.language.as_str(), "en" | "ur") && !heard.words.is_empty() => ask(false),
+                (_, asked) => asked,
+            };
             match (asked, &self.other) {
-                (Ok(heard), _) => {
-                    if let Ok(mut used) = self.used.lock() {
-                        used.push(prices::groq_usage(&self.model, piece.until - piece.from));
-                    }
+                (Ok(mut heard), _) => {
+                    heard.words = without_echo(heard.words, ENGLISH_STYLE);
                     Ok(heard)
                 }
                 (Err(error), Some(other)) if can_pass(&error) => {
@@ -681,13 +698,41 @@ mod tests {
             let server = serve(vec![
                 answer(reply("english", "a b c", &[("a", 1.0, 1.1), ("b", 2.0, 2.1), ("c", 3.0, 3.1)])),
                 answer(reply("welsh", "x", &[("x", 10.0, 10.5)])),
+                // Not English, so it is asked again without the English sentence.
+                answer(reply("welsh", "x", &[("x", 10.0, 10.5)])),
                 answer(reply("english", "d e f", &[("d", 5.0, 5.1), ("e", 6.0, 6.1), ("f", 7.0, 7.1)])),
                 answer(reply("english", "why", &[("why", 10.0, 10.5)])),
             ]);
             let heard = Groq { piece_seconds: 30.0, ..groq(&server, None) }.hear(&audio, None, &mut |_| {}).unwrap();
             assert_eq!(heard.language, "en");
             assert_eq!(heard.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "why", "d", "e", "f"]);
-            assert!(server.request(3).contains("name=\"language\"\r\n\r\nen\r\n") && !server.request(0).contains("name=\"language\""));
+            assert!(server.request(4).contains("name=\"language\"\r\n\r\nen\r\n") && !server.request(0).contains("name=\"language\""));
+            assert!(server.request(1).contains(ENGLISH_STYLE) && !server.request(2).contains(ENGLISH_STYLE) && server.request(4).contains(ENGLISH_STYLE));
+        });
+    }
+
+    #[test]
+    fn english_is_asked_for_with_its_fillers_and_they_come_back_with_their_times() {
+        with_keys("groq-fillers", || {
+            let audio = sound("groq-fillers-sound", 20.0, &[]);
+            // A reply as Whisper writes it with the prompt, which it also said back over the silence at the end.
+            let server = serve(vec![
+                answer(reply(
+                    "english",
+                    "Umm, so we, uh, start. This is a conversation, uh, written.",
+                    &[("Umm", 0.4, 0.9), ("so", 1.0, 1.2), ("we", 1.2, 1.4), ("uh", 1.6, 2.1), ("start", 2.3, 2.8), ("This", 15.0, 15.1), ("is", 15.1, 15.2), ("a", 15.2, 15.3), ("conversation", 15.3, 15.4), ("uh", 15.4, 15.5), ("written", 15.5, 15.6)],
+                )),
+                answer(reply("spanish", "Hola.", &[("Hola", 1.0, 1.4)])),
+            ]);
+            let model = groq(&server, None);
+            model.listen_for(&["Jensen Huang".to_string()]);
+            let heard = model.hear(&audio, Some("en"), &mut |_| {}).unwrap();
+            let said: Vec<(&str, f64, f64)> = heard.words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+            assert_eq!(said, [("Umm,", 0.4, 0.9), ("so", 1.0, 1.2), ("we,", 1.2, 1.4), ("uh,", 1.6, 2.1), ("start.", 2.3, 2.8)]);
+            // The names first, the style last.
+            assert!(server.request(0).contains(&format!("Jensen Huang, and more. {ENGLISH_STYLE}")));
+            model.hear(&audio, Some("es"), &mut |_| {}).unwrap();
+            assert!(!server.request(1).contains(ENGLISH_STYLE));
         });
     }
 

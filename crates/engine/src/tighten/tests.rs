@@ -275,6 +275,35 @@ fn talk_the_words_do_not_have_is_not_taken_for_a_pause() {
 }
 
 #[test]
+fn an_um_that_no_word_was_made_of_is_cut_from_the_normal_strength_on() {
+    // A gap too short to be a pause that is cut.
+    let (transcript, info) = talk(&[(0.0, "We start here now."), (0.6, "And this ends it.")]);
+    // Each word is a sound whose pitch moves; in the gap, one held on one note.
+    let mut samples = vec![0.0f32; (info.duration * 16_000.0) as usize];
+    let mut voice = |from: f64, to: f64, (low, high): (f64, f64)| {
+        let mut phase = 0.0;
+        let (first, last) = ((from * 16_000.0) as usize, (to * 16_000.0) as usize);
+        for index in first..last.min(samples.len()) {
+            phase += std::f64::consts::TAU * (low + (high - low) * (index - first) as f64 / (last - first) as f64) / 16_000.0;
+            samples[index] = (0.2 * phase.sin() + 0.1 * (2.0 * phase).sin()) as f32;
+        }
+    };
+    for word in &transcript.words {
+        voice(word.start, word.end, (100.0, 220.0));
+    }
+    let end = transcript.words[3].end;
+    voice(end + 0.18, end + 0.52, (120.0, 118.0));
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-um");
+    let at_strength = |strength| run(&folder, &folder, &info, &transcript, Some(&sound), at(strength), None).unwrap();
+    let cut = at_strength(Strength::Normal);
+    assert_eq!(cut.summary.cuts.get(&Reason::Filler), Some(&1), "{:?}", cut.clip.kept);
+    assert!(!cut.clip.kept.iter().any(|span| span.start < end + 0.35 && span.end > end + 0.35), "{:?}", cut.clip.kept);
+    assert_eq!(at_strength(Strength::Light).summary.cuts.get(&Reason::Filler), None);
+    consistent(&cut);
+}
+
+#[test]
 fn things_said_alike_on_purpose_are_all_kept() {
     let made = made(
         &[

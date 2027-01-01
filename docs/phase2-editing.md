@@ -238,6 +238,21 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet. 0.3 s
   of quiet is left after a sentence, 0.24 s within one. A sound whose level hardly moves (under 10 dB) says nothing, and
   the words' times are gone by.
+- "Um" and "uh" can only be cut if something writes or hears them:
+
+  | Where the words come from | What catches a filler |
+  |---|---|
+  | Deepgram, English or detected | `filler_words=true`: it writes them (documented; not tried with a real key) |
+  | Deepgram `multi` (Hindi, Hinglish) | nothing is asked for; only the two checks below |
+  | Groq, English or detected | a prompt with "um"s in it; keeps many, not all (tried on the same model locally, not on Groq) |
+  | Local Whisper, English | the same prompt: 74 fillers written instead of 25 on 82 minutes |
+  | Any, in a pause long enough to be cut | goes with the pause, written or not |
+  | Any, left out by the transcript | by ear (`Sound::hesitations`), only the clearest ones |
+
+  By ear means: a sound with quiet on both sides, 0.25 to 1.2 s, a voice held on one note with the mouth still, and no
+  word that needs it. It is strict on purpose, since words are held sounds too. On 82 minutes of real talk it found 3 fillers
+  the transcript lacked and touched no word it had; most fillers run into the words beside them and cannot be told apart this
+  way. Normal and strong cut what it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`.
 - A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
   lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words

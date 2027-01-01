@@ -327,6 +327,11 @@ pub fn transcribe(
     Ok((file, transcript))
 }
 
+/// Whether a language code is English ("en", "en-US").
+fn is_english(code: &str) -> bool {
+    code == "en" || code.starts_with("en-")
+}
+
 /// Listens to the whole of `audio`, and again to what was heard badly. Returns the language and the words.
 fn listen(model: &dyn SpeechModel, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<(String, Vec<Word>)> {
     let seconds = intake::media::probe(audio).ok().map(|probe| probe.duration);

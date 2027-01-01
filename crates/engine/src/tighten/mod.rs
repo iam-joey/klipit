@@ -41,6 +41,8 @@ const KEPT_A_SECOND: usize = 5;
 /// A kept part shorter than this with no word in it is not worth keeping.
 const SLIVER: f64 = 0.6;
 const SHORTEST_SEGMENT: f64 = 0.1;
+/// How much of the quiet round a hesitation goes with it.
+const BREATHING: f64 = 0.03;
 /// Cuts that jump over more than this change the zoom, and no sooner than this after the last change.
 const JUMP: f64 = 0.4;
 const ZOOM_APART: f64 = 3.0;
@@ -357,11 +359,16 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     if words.windows(2).any(|pair| pair[1].start < pair[0].start) {
         return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").into());
     }
+    // The "um"s that speech to text left out are found by ear.
+    let mut hesitations = Vec::new();
     if let Some(sound) = sound {
         sound.retime(&mut words);
+        hesitations = sound.hesitations(&mut words);
     }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
     let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
+    // It is quiet on both sides, where the cut's edges go.
+    found.extend(hesitations.into_iter().map(|(from, to)| Candidate { from: (from - BREATHING).max(0.0), to: (to + BREATHING).min(duration), reason: Reason::Filler, level: Strength::Normal, words: None }));
     let reply = match provider.filter(|provider| !crate::model::heuristic::is_offline(*provider)) {
         Some(provider) => model::ask(folder, &words, &transcript.sentences, provider)?,
         None => None,
