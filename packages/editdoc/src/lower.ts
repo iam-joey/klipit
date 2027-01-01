@@ -47,6 +47,8 @@ export type EngineClip = ClipFile & {
 
 export interface Lowered {
   clip: EngineClip;
+  /** The ids of the document's motion moments, in the order they have in `clip.motion`. */
+  motion: string[];
   /** What the document asks for that the engine cannot draw yet. An export must not go ahead in silence without it. */
   unsupported: string[];
 }
@@ -171,14 +173,15 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   }
 
   // A motion moment is drawn once, where it first shows.
-  const motion: NonNullable<ClipFile['motion']> = [];
-  for (const [, moment] of doc.motionOff ? [] : byId(doc.motion)) {
+  const moments: { id: string; moment: NonNullable<ClipFile['motion']>[number] }[] = [];
+  for (const [id, moment] of doc.motionOff ? [] : byId(doc.motion)) {
     const [span] = stretches(moment.from, moment.to);
     if (!span) continue;
     const { kind, text, sub, value, prefix, suffix, emoji } = moment;
-    motion.push(given({ kind, start: span.start, end: Math.min(span.end, span.start + MOTION_SECONDS), text, sub, value, prefix, suffix, emoji }));
+    moments.push({ id, moment: given({ kind, start: span.start, end: Math.min(span.end, span.start + MOTION_SECONDS), text, sub, value, prefix, suffix, emoji }) });
   }
-  motion.sort((a, b) => a.start - b.start);
+  moments.sort((a, b) => a.moment.start - b.moment.start);
+  const motion = moments.map(({ moment }) => moment);
 
   const cues: Cue[] = [];
   for (const [, sound] of byId(doc.audio?.sfx)) {
@@ -264,7 +267,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ...(music ? { music } : {}),
     steps: [],
   };
-  return { clip, unsupported };
+  return { clip, motion: moments.map(({ id }) => id), unsupported };
 }
 
 /** The moment of the source that plays at output time `t`. */

@@ -19,13 +19,16 @@ const PROCESSING_SECONDS = 60 * 60;
 const keys = (env: Env) => ({ client_id: env.YOUTUBE_CLIENT_ID!, client_secret: env.YOUTUBE_CLIENT_SECRET! });
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
+/** A limit already reached: the call was turned away without using any of it. */
+class Full extends Later {}
+
 /** The reason of an API error, such as `quotaExceeded`. */
 async function fail(response: Response): Promise<Error> {
   const body = await jsonOf(response);
   const reason = body.error?.errors?.[0]?.reason ?? body.error?.status;
   // The day's uploads of the whole project are used up: wait for the next day.
   if (reason === "quotaExceeded" || reason === "uploadLimitExceeded" || reason === "rateLimitExceeded") {
-    return new Later(`${NAME} takes no more uploads for now.`, 6 * 60 * 60);
+    return new Full(`${NAME} takes no more uploads for now.`, 6 * 60 * 60);
   }
   return refused(NAME, response.status, reason);
 }
@@ -84,7 +87,7 @@ async function upload(run: Run): Promise<string> {
     }
   }
   if (!progress.uploadUrl) {
-    await run.begin();
+    const uncount = await run.begin();
     const snippet = {
       title: run.title,
       description: withHashtags(run.text, options.hashtags),
@@ -102,7 +105,12 @@ async function upload(run: Run): Promise<string> {
       },
       body: JSON.stringify({ snippet, status }),
     });
-    if (!response.ok) throw await fail(response);
+    if (!response.ok) {
+      const error = await fail(response);
+      // YouTube charges the shared quota for a request it turns down as invalid, but not for these.
+      if (error instanceof Full || error instanceof Reconnect) await uncount();
+      throw error;
+    }
     progress.uploadUrl = theirs(NAME, response.headers.get("location"), "googleapis.com");
     offset = 0;
   }

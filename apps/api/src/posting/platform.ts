@@ -79,8 +79,11 @@ export interface Run {
   now: number;
   /** Writes `progress` down; throws when the post was removed meanwhile. */
   save(): Promise<void>;
-  /** Called before a new upload is begun: counts it, or throws Later when the day's are used up. */
-  begin(): Promise<void>;
+  /**
+   * Called before a new upload is begun: counts it, or throws Later when the day's are used up. What it returns takes
+   * the count back, for a start the platform refused before spending anything of its limits.
+   */
+  begin(): Promise<() => Promise<void>>;
 }
 
 export type Step = { done: true; url: string | null; note?: string } | { done: false; wait: number };
