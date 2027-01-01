@@ -19,6 +19,7 @@ import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
+import { MotionBox } from "./MotionBox";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
@@ -57,6 +58,9 @@ const code = (error: unknown) => (error instanceof CloudError ? error.code : nul
 /** A preview's link works for at least this long, and a little: it is asked for afresh. */
 const MEDIA_MS = 25 * 60_000;
 const NO_MEDIA: EditMedia = { videoUrl: null, start: 0 };
+
+/** What "Suggest from what is said" asks the AI: shown as a suggestion like any other, to apply or not. */
+const SUGGEST_MOTION = "Add motion graphics where a number, a list or a line worth quoting is said.";
 
 /** A style's name as a person reads it: "giant_caps" is "Giant caps". */
 const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
@@ -522,6 +526,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             </Card>
           )}
           {phone ? null : <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />}
+          {phone || !edit.motion ? null : <MotionBox doc={doc} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} />}
           {phone ? (
             <p className="muted small">On a phone you can trim the clip, cut words and fix captions. Open it on a bigger screen for the rest.</p>
           ) : (

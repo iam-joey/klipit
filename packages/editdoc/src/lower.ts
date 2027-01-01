@@ -5,7 +5,7 @@ import type { ClipFile } from '../../captions/src/clipfile.ts';
 import type { Issue } from './schema.ts';
 import { layout, overlaySpans, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
-import { LUT_LOOKS, SHORTEST_SEGMENT } from './validate.ts';
+import { LUT_LOOKS, MOTION_SECONDS, SHORTEST_SEGMENT } from './validate.ts';
 
 /** What the server knows about the source video and the document does not say (a document holds ids, never paths or links). */
 export interface Source {
@@ -170,6 +170,16 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     if (zoom !== (zooms.at(-1)?.zoom ?? 1)) zooms.push({ at: edge, zoom });
   }
 
+  // A motion moment is drawn once, where it first shows.
+  const motion: NonNullable<ClipFile['motion']> = [];
+  for (const [, moment] of doc.motionOff ? [] : byId(doc.motion)) {
+    const [span] = stretches(moment.from, moment.to);
+    if (!span) continue;
+    const { kind, text, sub, value, prefix, suffix, emoji } = moment;
+    motion.push(given({ kind, start: span.start, end: Math.min(span.end, span.start + MOTION_SECONDS), text, sub, value, prefix, suffix, emoji }));
+  }
+  motion.sort((a, b) => a.start - b.start);
+
   const cues: Cue[] = [];
   for (const [, sound] of byId(doc.audio?.sfx)) {
     const { at } = sound;
@@ -239,6 +249,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     zooms,
     ...(effects.length ? { effects } : {}),
     ...(overlays.length ? { overlays } : {}),
+    ...(motion.length ? { motion } : {}),
     recipe,
     sounds: { on: cues.length > 0, volume: 1, auto: false, cues },
     ...(voice ? { voice } : {}),

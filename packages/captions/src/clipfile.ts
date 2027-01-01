@@ -39,6 +39,27 @@ export interface Effect {
   params?: Record<string, unknown>;
 }
 
+/**
+ * A few seconds of drawing over the picture at a moment of the talk (`motion.ts`): a keyword beside the speaker, a counting number, a meter, a typed
+ * quote or a big emoji. Times are seconds of the source video.
+ */
+export interface Motion {
+  kind: 'side_text' | 'count' | 'gauge' | 'quote' | 'pop';
+  start: number;
+  end: number;
+  /** The keyword of `side_text`, the words under a `count`, the title of a `gauge`, the words of a `quote`. */
+  text?: string;
+  /** The small line under the keyword of `side_text`. */
+  sub?: string;
+  /** What a `count` counts to, or where a `gauge`'s needle stops (0 to 100). */
+  value?: number;
+  /** Written before and after the number of a `count` (`$`, `%`...). */
+  prefix?: string;
+  suffix?: string;
+  /** The sticker of a `pop`. */
+  emoji?: string;
+}
+
 export interface Zones {
   title: Rect;
   captions: Rect;
@@ -159,6 +180,8 @@ export interface ClipFile {
   overlays?: { asset: string; kind: 'video' | 'image'; start: number; end: number; from?: number; fit?: 'cover' | 'contain'; rect?: Rect; opacity?: number }[];
   /** What is done to the voice ("Clean voice"): the engine's to do, nothing here draws it. */
   voice?: { clean?: 'off' | 'light' | 'strong'; level?: boolean };
+  /** Motion moments, drawn here. */
+  motion?: Motion[];
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */

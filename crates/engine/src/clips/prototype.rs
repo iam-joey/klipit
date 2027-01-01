@@ -380,6 +380,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
             .map(|&(at, zoom)| Zoom { at, zoom })
             .collect(),
         overlays: Vec::new(),
+        motion: Vec::new(),
         effects: Vec::new(),
         recipe: None,
         sounds: match &clip.sfx {

@@ -19,6 +19,7 @@ mod edit;
 mod effects;
 mod extend;
 mod mature;
+mod motion;
 mod music;
 mod overlay;
 pub mod prototype;
@@ -47,6 +48,7 @@ pub use edit::{Change, Session, Step, STUDIO_CHOICE};
 pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use mature::{ranges as mature_ranges, Mature};
+pub use motion::{Motion, MotionKind, MOST_MOTION, MOTION_PREFIXES, MOTION_SECONDS, MOTION_SUB, MOTION_SUFFIXES, STICKERS as MOTION_STICKERS};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
 pub use overlay::{is_asset_id, Fit, Overlay, OverlayKind, MOST_OVERLAYS};
 pub(crate) use recipe::is_zero;
@@ -479,6 +481,9 @@ pub struct ClipFile {
     /// Pictures and videos laid over the clip ([`Overlay`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<Overlay>,
+    /// Motion moments ([`Motion`]), which the captions program draws.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion: Vec<Motion>,
     /// What a style preset put on the clip (`clipkit style`): none until one is applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe: Option<Recipe>,
@@ -685,6 +690,7 @@ pub fn from_pick(
         zooms: Vec::new(),
         effects: Vec::new(),
         overlays: Vec::new(),
+        motion: Vec::new(),
         recipe: None,
         sounds: Sounds {
             on: false,

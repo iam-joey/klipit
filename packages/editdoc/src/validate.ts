@@ -31,13 +31,27 @@ export const MOST_LOOK_STRETCHES = 9;
 /** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
 export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
 /** The most that may be on the picture at once. */
-export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 8 };
+export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 8, motion: 1 };
 /**
  * What is dear to draw, by an estimate of its cost. A sticker (with its shadow) is drawn anew for every picture it is on, about a third of a second each on a
  * busy machine, so they are counted in pictures: this many is under ten minutes of the fifteen a render may take. An overlay is a second video to read.
  */
 export const MOST_STICKER_PICTURES = 1800;
 export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
+/** The most motion moments, and the longest one is drawn for, in seconds (a longer one is cut short when it is lowered). The engine holds a clip file to the same. */
+export const MOST_MOTION = 12;
+export const MOTION_SECONDS = 10;
+export const MOTION_KINDS = ['side_text', 'count', 'gauge', 'quote', 'pop'] as const;
+export const MOTION_PREFIXES = ['$', '€', '£'];
+export const MOTION_SUFFIXES = ['%', 'x', '+', 'K', 'M', 'B'];
+/** The most characters of each motion moment's words, by kind. */
+export const MOTION_TEXT = { side_text: 40, count: 30, gauge: 30, quote: 140 };
+export const MOTION_SUB = 60;
+/** The sticker pictures there are (`packages/captions/stickers/index.json`, which a test holds this to): what a `pop` may be. */
+export const STICKERS = [
+  'clap', 'crying', 'exclamation', 'eyes', 'fire', 'heart', 'hundred', 'laughing', 'mindblown', 'money', 'question', 'raised-hands', 'rocket', 'shocked',
+  'skull', 'surprised', 'thinking', 'zap',
+];
 /** The looks that are our lookup tables (`crates/engine/src/export/looks`): they have a strength, and are drawn whole when none is said. */
 export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
 /** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
@@ -102,6 +116,22 @@ const effect: Check = (value, path, issues) => {
   obj({ kind: str(20), from: anchor, to: anchor, ...(needed ? { params } : {}) }, { strength: num(0.05, 1), ...(needed ? {} : { params }) })(value, path, issues);
 };
 
+const motionFields: Record<string, [required: Record<string, Check>, optional: Record<string, Check>]> = {
+  side_text: [{ text: str(MOTION_TEXT.side_text) }, { sub: str(MOTION_SUB) }],
+  count: [{ value: num(0, 1e12) }, { text: str(MOTION_TEXT.count), prefix: oneOf(...MOTION_PREFIXES), suffix: oneOf(...MOTION_SUFFIXES) }],
+  gauge: [{ value: num(0, 100) }, { text: str(MOTION_TEXT.gauge) }],
+  quote: [{ text: str(MOTION_TEXT.quote) }, {}],
+  pop: [{ emoji: oneOf(...STICKERS) }, {}],
+};
+
+const motionMoment: Check = (value, path, issues) => {
+  if (!isPlainObject(value)) return issues.add(path, 'must be an object');
+  const kind = typeof value.kind === 'string' && Object.hasOwn(motionFields, value.kind) ? value.kind : null;
+  if (!kind) return issues.add(`${path}.kind`, `must be one of ${MOTION_KINDS.join(', ')}`);
+  const [required, optional] = motionFields[kind]!;
+  obj({ kind: str(20), from: anchor, to: anchor, ...required }, optional)(value, path, issues);
+};
+
 const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40) });
 const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 1080), 16), measures: map(num(-1920, 1920), 64), enlargement: num(0, 100) });
 const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(100), hidden: bool });
@@ -144,6 +174,8 @@ const document = obj(
     texts: map(obj({ kind: oneOf('text', 'image'), from: anchor, to: anchor, x: share, y: share }, { text: str(200), style: name, asset: id, width: share }), 200),
     zooms: map(obj({ from: anchor, to: anchor, keys: arr(zoomKey, 20, 1) }, { focus: obj({ x: share, y: share }) }), 500),
     effects: map(effect, 500),
+    motion: map(motionMoment, MOST_MOTION),
+    motionOff: bool,
     look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
     cuts: map(speechCut, MOST_CUTS),
     cutStrength: oneOf(...CUT_STRENGTHS),
@@ -206,7 +238,7 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
   }
   if ([...said.values()].some((times) => crowded(times, PER_SECOND.words))) issues.add('captions.words', `at most ${PER_SECOND.words} words can begin in one second`);
 
-  const items = (name: 'effects' | 'zooms' | 'overlays' | 'texts') => {
+  const items = (name: 'effects' | 'zooms' | 'overlays' | 'texts' | 'motion') => {
     const stretches: { start: number; end: number }[] = [];
     // (A look over the whole video is one more effect in the clip file.)
     let lowered = name === 'effects' && doc.look ? 1 : 0;
@@ -227,6 +259,7 @@ function load(doc: EditDoc, lay: Layout, issues: Issues): void {
   const seconds = (stretches: { start: number; end: number }[]) => stretches.reduce((sum, s) => sum + s.end - s.start, 0);
   if (seconds(items('overlays')) > MOST_OVERLAY_SECONDS + 1e-6) issues.add('overlays', `there can be ${MOST_OVERLAY_SECONDS} seconds of them in all`);
   items('texts');
+  items('motion');
   const stickers = Object.values(doc.effects ?? {}).flatMap((e) => (e.kind === 'sticker' ? (range(lay, e.from, e.to) ?? []) : []));
   if (atOnce(stickers) > AT_ONCE.stickers) issues.add('effects', `at most ${AT_ONCE.stickers} stickers can be on at once`);
   // (The export draws at the source's rate, which may be higher than the canvas's.)
@@ -333,6 +366,7 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     if (z.keys.some((k, index) => index > 0 && k.at < z.keys[index - 1]!.at)) issues.add(`zooms.${key}.keys`, 'must be in the order of their times');
   }
   for (const [key, e] of Object.entries(doc.effects ?? {})) ends(`effects.${key}`, e);
+  for (const [key, m] of Object.entries(doc.motion ?? {})) ends(`motion.${key}`, m);
   if (doc.audio?.music) asset('audio.music.asset', doc.audio.music.asset, 'audio');
   for (const [key, s] of Object.entries(doc.audio?.sfx ?? {})) anchored(`audio.sfx.${key}.at`, s.at);
   if (issues.list.length > before) return;

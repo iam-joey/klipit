@@ -33,6 +33,9 @@ pub struct Input {
     /// `aiedit`: what the person wants changed, in their words.
     #[serde(default)]
     pub instruction: Option<String>,
+    /// `aiedit`: motion graphics are switched on, and may be suggested.
+    #[serde(default)]
+    pub motion: bool,
     /// `cache`: "take" before `fetch`, "keep" after `transcript`.
     #[serde(default)]
     pub mode: Option<String>,

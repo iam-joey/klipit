@@ -13,6 +13,8 @@ export interface Edit {
   canRedo: boolean;
   /** Links to the b-roll and logo the overlays show, by asset, for the preview. */
   files?: Record<string, string>;
+  /** Motion graphics may be added (`MOTION_ENABLED`): the editor shows their box only then. */
+  motion?: boolean;
 }
 
 /** What the preview shows behind the words (`GET /api/edits/:id/media`): the engine's small video of the clip's stretch of the source, when it made one. */

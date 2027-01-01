@@ -1,7 +1,7 @@
 // The stand-in for the edit API, in this browser: the same rules (the document is checked, a stale rev is refused, what the source is cannot be changed,
 // an export refuses what cannot be drawn), with the documents kept in `storage`. Development and tests only; it is not part of a production build.
 
-import { commit, history, insertBrollPatch, layout, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
+import { addMotionPatch, commit, history, insertBrollPatch, layout, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
 import { CloudError, type CloudApi } from "../../bridge/cloudApi";
 import type { BrollApi, BrollClip, Edit, EditMedia, EditsApi } from "./edits";
 import { parts, remove, setTitle } from "./model";
@@ -55,7 +55,7 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     seen.set(id, h.doc.rev);
     // Every piece of footage is the one stand-in video.
     const files = Object.fromEntries(Object.values(h.doc.overlays ?? {}).flatMap((overlay) => (options.videoUrl ? [[overlay.asset, options.videoUrl]] : [])));
-    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files };
+    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files, motion: true };
   };
 
   /** The stored edit, when it is still at the rev the caller saw. */
@@ -185,9 +185,10 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
       const said = instruction.trim();
       const title = /^(?:title|call it)\b:?\s*(.+)$/i.exec(said)?.[1];
       const captions = /\bcaptions (on|off)\b/i.exec(said)?.[1]?.toLowerCase();
-      const patch = title ? setTitle(doc, title) : captions ? { captions: { off: captions === "off" ? true : null } } : /\bremove the last part\b/i.test(said) ? remove(doc, parts(doc).at(-1)!.id) : null;
+      const motion = /\bmotion graphics\b/i.test(said) ? addMotionPatch(doc, 0.5, "side_text") : null;
+      const patch = title ? setTitle(doc, title) : captions ? { captions: { off: captions === "off" ? true : null } } : /\bremove the last part\b/i.test(said) ? remove(doc, parts(doc).at(-1)!.id) : motion;
       if (!patch) throw new CloudError(422, "ai_unsure", "The stand-in AI did not understand that.", 'Try "captions off", "title: My title" or "remove the last part".');
-      return { patch, summary: title ? `Changed the title to "${title}".` : captions ? `Turned the captions ${captions}.` : "Removed the last part.", rev: doc.rev, jobId: `ai-${doc.rev}` };
+      return { patch, summary: title ? `Changed the title to "${title}".` : captions ? `Turned the captions ${captions}.` : motion ? "Added 1 motion graphic." : "Removed the last part.", rev: doc.rev, jobId: `ai-${doc.rev}` };
     },
     async discardAi() {},
   };

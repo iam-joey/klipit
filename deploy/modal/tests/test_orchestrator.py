@@ -269,6 +269,13 @@ class AiEdits(unittest.TestCase):
         job, _ = orchestrator.check_start(body)
         self.assertEqual((job["kind"], job["ai"]), ("ai_edit", {"instruction": "make it punchier"}))
         self.assertNotIn("edit", job)
+        # Motion graphics only where the API says so, and the step is told.
+        on = {"instruction": "add motion graphics", "motion": True}
+        self.assertEqual(orchestrator.check_start({**body, "ai": on})[0]["ai"], on)
+        self.assertNotIn("motion", orchestrator.check_start({**body, "ai": {**on, "motion": "yes"}})[0]["ai"])
+        backend = Backend()
+        run(backend, **ai_job(ai=on))
+        self.assertEqual((backend.payloads[0]["instruction"], backend.payloads[0]["motion"]), ("add motion graphics", True))
         for bad in (
             {"ai": None},
             {"ai": {"instruction": ""}},

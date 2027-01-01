@@ -65,6 +65,7 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
         .or_else(|| best_moment_fault(clip))
         .or_else(|| extras_fault(clip))
         .or_else(|| super::overlay::fault(clip))
+        .or_else(|| super::motion::fault(clip))
         .or_else(|| steps_fault(clip))
 }
 

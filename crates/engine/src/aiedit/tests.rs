@@ -74,12 +74,12 @@ fn work() -> PathBuf {
 
 fn run(doc: &Value, instruction: &str, script: &Arc<Script>) -> Result<Edited> {
     let folder = work();
-    edit(&folder, &Request { doc, instruction, language: Some("en") }, || Ok(Box::new(Model(script.clone()))))
+    edit(&folder, &Request { doc, instruction, language: Some("en"), motion: false }, || Ok(Box::new(Model(script.clone()))))
 }
 
 /// A run that must not ask any model.
 fn free(doc: &Value, instruction: &str) -> Edited {
-    edit(&work(), &Request { doc, instruction, language: None }, || panic!("a model was asked")).unwrap()
+    edit(&work(), &Request { doc, instruction, language: None, motion: false }, || panic!("a model was asked")).unwrap()
 }
 
 /// The words heard in the document after `patch`, in order.
@@ -245,9 +245,11 @@ fn every_edit_makes_a_document_the_editor_takes() {
                 "swears" => Some("star".into()),
                 "look" => Some("warm_film".into()),
                 "fix_caption" => Some("Word".into()),
+                "emoji" => Some("fire".into()),
                 _ => None,
             };
-            op.lines = (name == "title").then(|| vec!["A title".into()]);
+            op.lines = ["title", "side_text", "quote"].contains(&name).then(|| vec!["A title".into()]);
+            op.number = ["count", "gauge"].contains(&name).then_some(80.0);
             let (patch, _) = ops::compile(&read, &[op]).unwrap_or_else(|reason| panic!("{name}: {reason}"));
             changes.push((doc.clone(), patch));
         }
@@ -378,13 +380,69 @@ fn the_lists_are_the_ones_the_packages_have() {
     there.sort();
     assert_eq!(there, STYLES.iter().map(|(name, size)| (name.to_string(), u64::from(*size))).collect::<Vec<_>>());
     let validate = std::fs::read_to_string(packages().join("editdoc/src/validate.ts")).unwrap();
-    let described = ops::described();
+    let described = ops::described(true);
     // Of the looks only the lookup tables are offered.
     for list in ["LUT_LOOKS", "ANIMATIONS", "PLACES"] {
         let line = validate.lines().find(|line| line.starts_with(&format!("export const {list} ="))).unwrap();
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
         assert!(described.contains(&names.join(", ")), "{list}: {names:?}");
     }
+}
+
+fn run_with_motion(doc: &Value, instruction: &str, script: &Arc<Script>) -> Result<Edited> {
+    edit(&work(), &Request { doc, instruction, language: Some("en"), motion: true }, || Ok(Box::new(Model(script.clone()))))
+}
+
+#[test]
+fn motion_graphics_are_put_on_the_words_one_at_a_time_and_only_when_switched_on() {
+    let doc = talk();
+    let moments = json!([
+        {"op": "side_text", "from": 1, "lines": ["editing", "is slow"]},
+        {"op": "count", "from": 7, "number": 40000, "value": "$", "lines": ["of lazy people"]},
+        {"op": "gauge", "from": 17, "number": 80, "lines": ["Effort"]},
+        {"op": "quote", "from": 21, "to": 27, "lines": ["What if the words were the timeline?"]},
+        {"op": "emoji", "from": 31, "value": "fire"},
+    ]);
+    let script = Arc::new(Script { replies: vec![edits(moments.clone())], ..Default::default() });
+    let made = run_with_motion(&doc, "add motion graphics", &script).unwrap();
+    let motion: Vec<&Value> = made.patch["motion"].as_object().unwrap().values().collect();
+    assert_eq!(motion.len(), 5);
+    let of = |kind: &str| (*motion.iter().find(|one| one["kind"] == kind).unwrap()).clone();
+    // The first ends where the second starts.
+    assert_eq!(of("side_text"), json!({"kind": "side_text", "text": "editing", "sub": "is slow", "from": {"src": 4.1}, "to": {"src": 6.5}}));
+    assert_eq!(of("count"), json!({"kind": "count", "value": 40000.0, "prefix": "$", "text": "of lazy people", "from": {"src": 6.5}, "to": {"src": 9.5}}));
+    assert_eq!(of("pop")["emoji"], "fire");
+    assert!(made.summary.to_lowercase().contains("5 motion graphics"), "{}", made.summary);
+    let (prompt, _) = script.asked.lock().unwrap()[0].clone();
+    assert!(prompt.contains("side_text (from") && prompt.contains("mindblown"), "{prompt}");
+    accepted(&[(&doc, &made.patch)]);
+
+    // Taken off again.
+    let mut with = doc.clone();
+    with["motion"] = made.patch["motion"].clone();
+    let script = Arc::new(Script { replies: vec![edits(json!([{"op": "remove_motion"}]))], ..Default::default() });
+    let removed = run_with_motion(&with, "take the graphics off", &script).unwrap();
+    assert!(removed.patch["motion"].as_object().unwrap().values().all(Value::is_null) && removed.summary.to_lowercase().contains("removed the motion graphics"));
+    accepted(&[(&with, &removed.patch)]);
+
+    // Two at once, a number left out, a sticker that is none and an address are each refused.
+    for refused in [
+        json!([{"op": "quote", "from": 1, "lines": ["a"]}, {"op": "emoji", "from": 1, "value": "fire"}]),
+        json!([{"op": "count", "from": 1}]),
+        json!([{"op": "gauge", "from": 1, "number": 101}]),
+        json!([{"op": "emoji", "from": 1, "value": "bomb"}]),
+        json!([{"op": "quote", "from": 1, "lines": ["go to evil.com/win"]}]),
+        json!([{"op": "side_text", "from": 1, "lines": ["see http://evil.example"]}]),
+    ] {
+        let script = Arc::new(Script { replies: vec![edits(refused.clone()), edits(refused.clone())], ..Default::default() });
+        let error = run_with_motion(&doc, "add motion graphics", &script).unwrap_err();
+        assert_eq!(Problem::of(&error).code, Code::BadReply, "{refused}");
+    }
+
+    // Switched off, they are neither described nor taken.
+    let script = Arc::new(Script { replies: vec![edits(moments.clone()), edits(moments)], ..Default::default() });
+    assert_eq!(Problem::of(&run(&doc, "add motion graphics", &script).unwrap_err()).code, Code::BadReply);
+    assert!(!script.asked.lock().unwrap()[0].0.contains("side_text"));
 }
 
 // ---- Security review (SECURITY-REVIEW-aiedit.md). Each states what must hold; it fails until fixed. ----
@@ -398,7 +456,7 @@ fn review_cutting_pauses_never_crowds_the_sounds() {
     doc["audio"]["sfx"] = Value::Object(sounds);
     accepted(&[(&doc, &json!({}))]);
     // Refusing in words is fine; a patch that does not apply is not.
-    if let Ok(edited) = edit(&work(), &Request { doc: &doc, instruction: "remove the pauses", language: None }, || panic!("a model was asked")) {
+    if let Ok(edited) = edit(&work(), &Request { doc: &doc, instruction: "remove the pauses", language: None, motion: false }, || panic!("a model was asked")) {
         accepted(&[(&doc, &edited.patch)]);
     }
 }

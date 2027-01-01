@@ -206,6 +206,43 @@ describe("asking the AI for a change", () => {
     }
   });
 
+  it("takes, suggests and asks for motion graphics only where they are switched on", async () => {
+    const ON = { MOTION_ENABLED: "true" };
+    const who = await made();
+    const moment = { kind: "count", from: { src: 100.5 }, to: { src: 103.5 }, value: 99000, text: "people" };
+    const put = { motion: { m1: moment } };
+    const send = (rev: number, change: object, more: Partial<Env> = {}) => call("PATCH", `/api/edits/${who.edit}`, { rev, patch: change, label: "Motion" }, as(who, more));
+    const view = async (more: Partial<Env> = {}) => read(await call("GET", `/api/edits/${who.edit}`, undefined, as(who, more)));
+
+    // Off: none is put on, and a suggestion of one is not a change the editor takes.
+    expect((await view()).motion).toBe(false);
+    const refused = await send(0, put);
+    expect(refused.status).toBe(503);
+    expect(await read(refused)).toMatchObject({ code: "not_yet" });
+    const off = await asked(who);
+    expect((outside.started.at(-1) as unknown as { body: { ai: object } }).body.ai).toEqual({ instruction: "make a better title" });
+    await event(off, spent);
+    await finished(who, off, { patch: put, summary: "Added 1 motion graphic." });
+    expect(await status(who, off)).toMatchObject({ status: "failed", error: { code: "bad_reply" } });
+
+    // On: the job is told, the suggestion is kept and the change taken.
+    expect((await view(ON)).motion).toBe(true);
+    const job = (await read(await ask(who, "add motion graphics", ON))).jobId as string;
+    expect((outside.started.at(-1) as unknown as { body: { ai: object } }).body.ai).toEqual({ instruction: "add motion graphics", motion: true });
+    await event(job, spent);
+    await env.FILES.put(`u/${who.id}/j/${job}/patch.json`, JSON.stringify({ patch: put, summary: "Added 1 motion graphic." }));
+    const done = JSON.stringify({ jobId: job, ts: Math.floor(Date.now() / 1000), seq: ++seq, type: "done" });
+    await call("POST", `/internal/jobs/${job}/events`, done, { env: ON, headers: { origin: "", "x-clipkit-signature": await hmacHex(env.ENGINE_EVENTS_SECRET, done) } });
+    expect(await status(who, job)).toMatchObject({ status: "ready", patch: put });
+    expect((await send(0, put, ON)).status).toBe(200);
+    expect((await view(ON)).doc.motion).toEqual(put.motion);
+    // A limit of the document is held.
+    expect((await send(1, { motion: { m1: { value: -1 } } }, ON)).status).toBe(400);
+    // Switched off again: what is there can still be taken off, not changed.
+    expect((await send(1, { motion: { m1: { value: 5 } } })).status).toBe(503);
+    expect((await send(1, { motion: { m1: null } })).status).toBe(200);
+  });
+
   it("makes no clips, whatever its engine says", async () => {
     const who = await made();
     const job = await asked(who);

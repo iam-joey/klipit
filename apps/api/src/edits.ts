@@ -98,6 +98,7 @@ async function view(env: Env, userId: string, edit: EditRow): Promise<Response> 
       // Whether the page offers to ask the AI for a change.
       ai: env.AI_EDIT_ENABLED === "true",
       broll: brollOn(env),
+      motion: motionOn(env),
       files: Object.fromEntries(files),
     },
     200,
@@ -349,6 +350,14 @@ function addStep(env: Env, userId: string, editId: string, mark: string, step: {
   ];
 }
 
+export const motionOn = (env: Env): boolean => env.MOTION_ENABLED === "true";
+
+/** Whether a change puts motion graphics on, or changes one: taking them off is always allowed. */
+export function addsMotion(patch: unknown): boolean {
+  const motion = (patch as { motion?: unknown } | null)?.motion;
+  return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null);
+}
+
 /** What a browser may not change: what was measured of the source, and the clock the export counts by. */
 export function forbidden(patch: unknown): boolean {
   const asked = (typeof patch === "object" && patch !== null ? patch : {}) as Record<string, unknown>;
@@ -361,6 +370,7 @@ export async function patchEdit(context: Context): Promise<Response> {
   const { userId, edit, body, doc } = await change(context);
   const { env } = context;
   if (forbidden(body.patch)) throw badEdit([{ path: "assets", message: "what the source video is cannot be changed" }]);
+  if (!motionOn(env) && addsMotion(body.patch)) throw new Problem(503, "not_yet", "Motion graphics are not open yet.");
   const label = [...text(body.label).replace(/[\p{Cc}\p{Cf}]+/gu, " ")].slice(0, 80).join("").trim();
   // Who made the change is ours to say: the AI's when it is, to the letter, what the server keeps as its suggestion.
   const suggestion = suggestionOf(edit);

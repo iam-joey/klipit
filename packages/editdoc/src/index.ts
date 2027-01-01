@@ -6,3 +6,4 @@ export * from './patch.ts';
 export * from './style.ts';
 export * from './overlays.ts';
 export { toClipFile, SourceMismatch, type Source, type EngineClip, type Lowered, type Cue } from './lower.ts';
+export * from './motion.ts';
