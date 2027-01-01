@@ -56,10 +56,12 @@ fn too_large(key: &str) -> anyhow::Error {
     Problem::new(Code::BadFile, "A file of this job is larger than any real one.").detail(key.to_string()).into()
 }
 
-/// Reads `address` into `dest`, no further than `most` bytes.
-fn download(address: &str, key: &str, dest: &Path, most: u64) -> Result<u64> {
-    let response = send("download", || agent().get(address).call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
+/// Reads `address` into `dest`, no further than `most` bytes. Returns how many, and the file's ETag when one is said.
+fn download(address: &str, key: &str, dest: &Path, most: u64) -> Result<(u64, Option<String>)> {
+    // As the file is stored: a compressed answer has a weak ETag, which `If-Match` never matches, and no length to check.
+    let response = send("download", || agent().get(address).set("Accept-Encoding", "identity").call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
     let expected = response.header("Content-Length").and_then(|value| value.parse::<u64>().ok());
+    let tag = response.header("ETag").map(str::to_string);
     if expected.is_some_and(|length| length > most) {
         return Err(too_large(key));
     }
@@ -78,7 +80,29 @@ fn download(address: &str, key: &str, dest: &Path, most: u64) -> Result<u64> {
         bail!("download: only part of {key} arrived");
     }
     std::fs::rename(part, dest)?;
-    Ok(bytes)
+    Ok((bytes, tag))
+}
+
+/// PUTs `file` at a signed address, only over the version `over` when one is named. The status of the answer; None when
+/// there is nothing there.
+fn upload(address: &str, key: &str, file: &Path, over: Option<&str>) -> Result<Option<u16>> {
+    let length = std::fs::metadata(file)?.len().to_string();
+    let kind = objects::media_type(Path::new(key));
+    let sent = send("upload", || {
+        let mut request = agent().put(address).set("Content-Length", &length);
+        if let Some(kind) = kind {
+            request = request.set("Content-Type", kind);
+        }
+        if let Some(version) = over {
+            request = request.set("If-Match", version);
+        }
+        match request.send(File::open(file).map_err(ureq::Error::from)?) {
+            // Another write on a condition is going on: this one's did not hold.
+            Err(ureq::Error::Status(409, response)) if over.is_some() => Ok(response),
+            answer => answer,
+        }
+    })?;
+    Ok(sent.map(|response| response.status()))
 }
 
 pub enum Store {
@@ -102,6 +126,15 @@ fn copy(from: &Path, to: &Path) -> Result<u64> {
     let bytes = std::fs::copy(from, &part)?;
     std::fs::rename(part, to)?;
     Ok(bytes)
+}
+
+/// Held while a file of `folder` is replaced, so that `put_if` can look and write in one go.
+fn hold(folder: Option<&Path>) -> Option<File> {
+    let folder = folder?;
+    std::fs::create_dir_all(folder).ok()?;
+    let held = File::open(folder).ok()?;
+    held.lock().ok()?;
+    Some(held)
 }
 
 /// One request, tried again after a server error or a broken connection. An error never carries the address: it is a
@@ -246,15 +279,45 @@ impl Store {
         };
         match self {
             Store::Folder(root) => from_folder(&root.join(key)),
-            Store::Bucket { inner, prefix } => download(&inner.presigned_get(&format!("{prefix}{key}"), GRANT_TTL, None)?, key, dest, most),
+            Store::Bucket { inner, prefix } => Ok(download(&inner.presigned_get(&format!("{prefix}{key}"), GRANT_TTL, None)?, key, dest, most)?.0),
             Store::Granted(grant) => {
                 let address = Store::granted(grant, key, |access| access.get.as_ref())?;
                 if !web(address) {
                     return from_folder(Path::new(address));
                 }
-                download(address, key, dest, most)
+                Ok(download(address, key, dest, most)?.0)
             }
         }
+    }
+
+    /// `get`, for a small file that may be written back: also says which version was read, for `put_if` (the bucket's
+    /// ETag; in a folder, the text itself). None when the bucket names none.
+    pub fn get_versioned(&self, key: &str, dest: &Path) -> Result<Option<String>> {
+        let address = self.link(key)?;
+        if web(&address) {
+            return Ok(download(&address, key, dest, most_bytes(key))?.1);
+        }
+        self.get(key, dest)?;
+        Ok(Some(std::fs::read_to_string(dest)?))
+    }
+
+    /// Writes `file` at `key` only if what is there is still the version `get_versioned` read. False when it is not.
+    pub fn put_if(&self, key: &str, file: &Path, version: &str) -> Result<bool> {
+        Store::check(key)?;
+        let address = match self {
+            Store::Granted(grant) => Store::granted(grant, key, |access| access.put.as_ref())?.to_string(),
+            _ => self.grant(key, false, true)?.put.ok_or_else(|| anyhow!("no address"))?,
+        };
+        if web(&address) {
+            return Ok(upload(&address, key, file, Some(version))?.is_some_and(|status| status < 300));
+        }
+        let path = Path::new(&address);
+        let _held = hold(path.parent());
+        if std::fs::read_to_string(path).ok().as_deref() != Some(version) {
+            return Ok(false);
+        }
+        copy(file, path)?;
+        Ok(true)
     }
 
     /// Writes `file` at `key` unless something is there already: what many jobs share is written once. Only where the
@@ -280,24 +343,19 @@ impl Store {
 
     pub fn put(&self, key: &str, file: &Path) -> Result<()> {
         Store::check(key)?;
+        let replace = |to: &Path| {
+            let _held = hold(to.parent());
+            copy(file, to).map(|_| ())
+        };
         match self {
-            Store::Folder(root) => copy(file, &root.join(key)).map(|_| ()),
+            Store::Folder(root) => replace(&root.join(key)),
             Store::Bucket { inner, prefix } => inner.put(&format!("{prefix}{key}"), file),
             Store::Granted(grant) => {
                 let address = Store::granted(grant, key, |access| access.put.as_ref())?;
                 if !web(address) {
-                    return copy(file, Path::new(address)).map(|_| ());
+                    return replace(Path::new(address));
                 }
-                let length = std::fs::metadata(file)?.len().to_string();
-                let kind = objects::media_type(Path::new(key));
-                let sent = send("upload", || {
-                    let mut request = agent().put(address).set("Content-Length", &length);
-                    if let Some(kind) = kind {
-                        request = request.set("Content-Type", kind);
-                    }
-                    request.send(File::open(file).map_err(ureq::Error::from)?)
-                })?;
-                sent.map(|_| ()).ok_or_else(|| anyhow!("upload: the bucket is not there"))
+                upload(address, key, file, None)?.map(|_| ()).ok_or_else(|| anyhow!("upload: the bucket is not there"))
             }
         }
     }
@@ -421,6 +479,52 @@ mod tests {
         assert!(refused.contains("403") && !refused.contains("secret-signature"), "{refused}");
         let seen = seen.join().unwrap();
         assert!(seen[0].contains("Range: bytes=0-0") && seen[2].starts_with("PUT ") && seen[2].contains("Content-Type: video/mp4"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_service_would_compress_can_still_be_written_back() {
+        const PLAIN: &[u8] = b"{\"post\":null}";
+        const GZIPPED: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\x56\x2a\xc8\x2f\x2e\x51\xb2\xca\x2b\xcd\xc9\xa9\x05\x00\x24\x23\xa8\xb8\x0d\x00\x00\x00";
+        // As R2 may: compressed, under a weak ETag, unless asked for the file as it is; a weak ETag matches no `If-Match`.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/b/clip.json", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut reader = BufReader::new(stream.unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let line = line.to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push_str(&line);
+                }
+                reader.by_ref().take(length).read_to_end(&mut Vec::new()).unwrap();
+                let (status, headers, body) = if head.starts_with("put") {
+                    (if head.contains("if-match: \"v1\"\r\n") { "200 OK" } else { "412 Precondition Failed" }, "", &b""[..])
+                } else if head.contains("accept-encoding: identity\r\n") {
+                    ("200 OK", "ETag: \"v1\"\r\n", PLAIN)
+                } else {
+                    ("200 OK", "ETag: W/\"v1\"\r\nContent-Encoding: gzip\r\n", GZIPPED)
+                };
+                let out = reader.get_mut();
+                write!(out, "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                out.write_all(body).unwrap();
+            }
+        });
+        let root = folder("compressed");
+        let file = root.join("scratch/clip.json");
+        let store = Store::Granted(BTreeMap::from([("u/a/1.json".to_string(), Access { get: Some(address.clone()), put: Some(address) })]));
+        let version = store.get_versioned("u/a/1.json", &file).unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), PLAIN);
+        assert!(store.put_if("u/a/1.json", &file, &version).unwrap(), "written over {version}");
+        served.join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

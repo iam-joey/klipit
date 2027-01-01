@@ -529,7 +529,7 @@ fn run_phases(
                             }));
                         }
                         picks::Progress::Step(note) => on_event(Event::Working(note.to_string())),
-                        picks::Progress::Clip(_) => {}
+                        picks::Progress::Likely(_) | picks::Progress::Clip(_) => {}
                     },
                 )?;
                 on_event(Event::Finished {

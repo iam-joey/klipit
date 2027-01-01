@@ -162,8 +162,8 @@ function UploadCard() {
   const [kind, setKind] = useState<JobKind>("edit_full");
   const [maxClips, setMaxClips] = useState(10);
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
-  // Motion graphics are on until the person turns them off, where they are offered at all.
-  const [graphics, setGraphics] = useState(true);
+  // Motion graphics are off until the person turns them on (founder, 2027-01-01: the looks wait for reels they pick).
+  const [graphics, setGraphics] = useState(false);
   const [over, setOver] = useState(false);
   const chooser = useRef<HTMLInputElement>(null);
 
