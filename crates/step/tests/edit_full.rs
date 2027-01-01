@@ -165,6 +165,45 @@ fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
     }
 }
 
+/// Planning the framing of a tall video sets the zooms anew (here none: the picture shows no face). The document, which the
+/// editor plays, is given what was drawn, not the zoom at the jump that it was first written with.
+#[test]
+fn the_document_of_a_plain_edit_has_the_zooms_that_were_drawn() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-zooms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "9:16" }, "maxSeconds": 60 });
+    let job_folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    // A long pause after a few seconds: the jump that is cut there is hidden by a zoom.
+    let words: Vec<Value> = (0..12).map(|n| { let at = 0.2 + n as f64 * 0.45 + if n >= 8 { 1.5 } else { 0.0 }; json!({ "text": format!("word{n}"), "start": at, "end": at + 0.4, "confidence": 0.9 }) }).collect();
+    let transcript = json!({ "language": "en", "model": "test", "words": words, "sentences": [{ "text": "word", "start": 0.2, "end": 7.05, "first_word": 0, "word_count": 12 }] });
+    std::fs::write(job_folder.join("transcript.json"), transcript.to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
+    let zoomed = |doc: &Value| doc["zooms"].as_object().map_or(0, |zooms| zooms.len());
+    assert!(zoomed(&read("doc.json")) > 0, "{}", read("clips/1.json"));
+
+    let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+    assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{rendered}");
+    assert_eq!(read("clips/1.json")["zooms"], json!([]));
+    assert_eq!(zoomed(&read("doc.json")), 0, "{}", read("doc.json"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// An upload whose stated length runs a little past its sound or its picture (a stream that starts late or ends early, as
 /// phones and editors write them), with the talk reaching the very end: the video is still made and passes its checks.
 /// Missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; past that the

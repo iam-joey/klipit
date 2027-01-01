@@ -28,6 +28,8 @@ export function ClipCard({ jobId, clip, editable, editLabel = "Edit", only, onSt
   // Every answer signs the links afresh. The player keeps its first one, or it would start over every 2 seconds.
   const [src, setSrc] = useState(clip.previewUrl);
   const asked = useRef(false);
+  // A video is taken to be tall until it says it is wide.
+  const [wide, setWide] = useState(false);
   function failed() {
     if (clip.previewUrl !== src) setSrc(clip.previewUrl);
     else if (!asked.current) {
@@ -36,8 +38,8 @@ export function ClipCard({ jobId, clip, editable, editLabel = "Edit", only, onSt
     }
   }
   return (
-    <li className="clip-card">
-      <video src={src} poster={clip.thumbnailUrl ?? undefined} controls playsInline preload="metadata" aria-label={`Preview of ${clip.title}`} onError={failed} onLoadedData={() => (asked.current = false)} />
+    <li className={wide ? "clip-card wide" : "clip-card"}>
+      <video src={src} poster={clip.thumbnailUrl ?? undefined} controls playsInline preload="metadata" aria-label={`Preview of ${clip.title}`} onError={failed} onLoadedData={() => (asked.current = false)} onLoadedMetadata={(event) => setWide(event.currentTarget.videoWidth > event.currentTarget.videoHeight)} />
       <h3>{clip.title}</h3>
       <p className="muted small clip-why">
         <span className="clip-length">{clipLength(clip.seconds)}</span>

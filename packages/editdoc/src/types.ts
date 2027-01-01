@@ -38,6 +38,8 @@ export interface Framing {
   layout: string;
   crop?: Record<string, Rect>;
   speaker?: string;
+  /** Where faces are on the frame: what is drawn beside a speaker keeps off them, in the preview as in the export. */
+  faces?: Rect[];
 }
 
 /** A layout of the frame, as the engine planned it (`ClipFile.layout_settings`). */

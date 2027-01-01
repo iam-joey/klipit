@@ -115,6 +115,7 @@ pub fn probe(file: &Path, source_start: f64) -> Result<Picture> {
             .map(str::to_string)
     };
     let number = |name: &str| text(name).and_then(|text| text.parse::<f64>().ok());
+    let (width, height) = crate::intake::media::upright(stream);
     let fps = text("avg_frame_rate")
         .as_deref()
         .and_then(fraction)
@@ -124,8 +125,8 @@ pub fn probe(file: &Path, source_start: f64) -> Result<Picture> {
     Ok(Picture {
         file: file.to_path_buf(),
         source_start,
-        width: stream["width"].as_u64().unwrap_or(0) as u32,
-        height: stream["height"].as_u64().unwrap_or(0) as u32,
+        width,
+        height,
         fps,
         first_frame_at: number("start_time").unwrap_or(0.0),
         colour: Colour {

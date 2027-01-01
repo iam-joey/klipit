@@ -289,11 +289,19 @@ fn zooms(kept: &[Span], words: &[Word], lines: &[(usize, usize)]) -> Vec<clips::
 }
 
 /// The 16:9 frame has one look: the whole picture (its middle, of a video of another shape), the captions near the bottom.
+/// A tall video is shown whole instead, in the middle with black at its sides: its middle band would lose the speaker's head.
 /// Gives it to the parts of `clip` that have no framing, and notes the clip as planned so that no layout is chosen for it.
 pub fn wide(clip: &mut ClipFile) {
     let (width, height) = (clip.video.width, clip.video.height);
     let even = |value: f64| ((value / 2.0).floor() as u32 * 2).max(2);
-    let crop = if u64::from(width) * 9 >= u64::from(height) * 16 {
+    let shape = clip.shape().height();
+    let tall_video = height > width;
+    let mut picture = Rect { x: 0, y: 0, width: 1080, height: shape };
+    let crop = if tall_video {
+        picture.width = even(f64::from(shape) * f64::from(width) / f64::from(height)).min(1080);
+        picture.x = (1080 - picture.width) / 2;
+        Rect { x: 0, y: 0, width, height }
+    } else if u64::from(width) * 9 >= u64::from(height) * 16 {
         let wide = even(f64::from(height) * 16.0 / 9.0).min(width);
         Rect { x: (width - wide) / 2, y: 0, width: wide, height }
     } else {
@@ -301,15 +309,27 @@ pub fn wide(clip: &mut ClipFile) {
         let tall = even(f64::from(width) * 9.0 / 16.0).min(height);
         Rect { x: 0, y: (height - tall) / 4, width, height: tall }
     };
-    // What a close-up closes in on: where a person talking to camera usually has their face.
-    let focus = Rect { x: crop.x + crop.width * 2 / 5, y: crop.y + crop.height / 5, width: (crop.width / 5).max(1), height: (crop.height * 7 / 20).max(1) };
+    // Where a person talking to camera usually has their face: what a close-up closes in on.
+    let focus = if tall_video {
+        Rect { x: crop.width / 4, y: crop.height / 8, width: (crop.width / 2).max(1), height: (crop.height * 3 / 10).max(1) }
+    } else {
+        Rect { x: crop.x + crop.width * 2 / 5, y: crop.y + crop.height / 5, width: (crop.width / 5).max(1), height: (crop.height * 7 / 20).max(1) }
+    };
+    // The same place on the frame, taken for the face: nothing looks for one in a wide video, and what is drawn beside the speaker keeps off it.
+    let on_frame = |value: u32, from: u32, to: u32| (u64::from(value) * u64::from(to) / u64::from(from.max(1))) as u32;
+    let face = Rect {
+        x: picture.x + on_frame(focus.x - crop.x, crop.width, picture.width),
+        y: on_frame(focus.y - crop.y, crop.height, picture.height),
+        width: on_frame(focus.width, crop.width, picture.width),
+        height: on_frame(focus.height, crop.height, picture.height),
+    };
     for part in clip.parts.iter_mut().filter(|part| part.layout == "auto" || part.crop.is_empty()) {
         part.layout = "speaker_focus".into();
         part.crop = BTreeMap::from([("picture".to_string(), crop), ("focus".to_string(), focus)]);
+        part.faces = vec![face];
     }
-    let shape = clip.shape().height();
     let settings = clip.layout_settings.entry("speaker_focus".into()).or_default();
-    settings.entry("placement".into()).or_insert_with(|| json!({"picture": {"x": 0, "y": 0, "width": 1080, "height": shape}}));
+    settings.entry("placement".into()).or_insert_with(|| json!({"picture": picture}));
     settings.entry("safe_zones".into()).or_insert_with(|| json!({"title": {"x": 90, "y": 30, "width": 900, "height": 110}, "captions": {"x": 90, "y": 440, "width": 900, "height": 130}}));
     clip.planned_for = Some(crate::layouts::plan::planned_for(clip.recipe.as_ref()));
 }
@@ -333,6 +353,9 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
     let mut recipe = json!({"name": "edit", "title": {"mode": "off"}});
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
+    } else if u64::from(info.height) * 5 >= u64::from(info.width) * 8 {
+        // A video that is already tall, about 9:16, fills the frame, with the captions on it: a picture above them would cut it off.
+        recipe["frame"] = json!("solo");
     }
     let design = settings.style.map(Style::design);
     match design {
