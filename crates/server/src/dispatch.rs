@@ -118,7 +118,7 @@ clipkit_app::command_table!(dispatch_table);
 /// The HTTP status of a failed command: the reason, as far as a status says it. The body is always the `Problem`.
 pub fn status_of(problem: &Problem) -> u16 {
     match problem.code {
-        Code::BadInput | Code::BadFile | Code::NotAVideo | Code::TooLong => 400,
+        Code::BadInput | Code::BadFile | Code::CutShort | Code::NotAVideo | Code::TooLong => 400,
         Code::NotFound => 404,
         Code::Busy | Code::Cancelled => 409,
         Code::NoInternet | Code::ServiceDown | Code::BadReply => 502,

@@ -118,10 +118,18 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
 
 /// An upload whose stated length runs a little past its sound or its picture (a stream that starts late or ends early, as
 /// phones and editors write them), with the talk reaching the very end: the video is still made and passes its checks.
+/// One that runs well past is refused, and said to be cut short.
 #[test]
 fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_reaches_the_end() {
-    // (name, how late the picture starts, how long the picture runs, how long the sound runs)
-    for (name, late, picture_for, sound_for) in [("late-picture", "0.04", "8", "8"), ("short-sound", "0", "8", "7.7"), ("short-picture", "0", "7.7", "8")] {
+    // (name, how late the picture starts, how long the picture runs, how long the sound runs, whether that is too much to make up)
+    let files = [
+        ("late-picture", "0.04", "8", "8", false),
+        ("short-sound", "0", "8", "7.7", false),
+        ("short-picture", "0", "7.7", "8", false),
+        ("much-short-sound", "0", "8", "6.8", true),
+        ("much-short-picture", "0", "6.8", "8", true),
+    ];
+    for (name, late, picture_for, sound_for, refused) in files {
         let root = std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
@@ -156,7 +164,11 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         assert!(cleaned["error"].is_null(), "{name}: {cleaned}");
 
         let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
-        assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{name}, said to be {stated} s: {rendered}");
+        if refused {
+            assert_eq!(rendered["error"]["code"], "cut_short", "{name}, said to be {stated} s: {rendered}");
+        } else {
+            assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{name}, said to be {stated} s: {rendered}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
