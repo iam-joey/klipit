@@ -954,6 +954,17 @@ class Start(unittest.TestCase):
         ):
             self.assertEqual(self.start(mine(**more)), (400, []), more)
 
+    def test_a_deployment_without_videos_from_an_idea_takes_none(self):
+        def start(**more):
+            began = []
+            raw = json.dumps(self.body(**more)).encode()
+            status, _ = orchestrator.handle_start("Bearer t", raw, "t", lambda *what: began.append(what), hosts="api.example.com", faceless=False)
+            return status, len(began)
+
+        self.assertEqual(start(**faceless_job()), (400, 0))
+        self.assertEqual(start(**faceless_job("faceless_script", 0.03)), (400, 0))
+        self.assertEqual(start(), (202, 1))
+
     def test_the_video_id_hint_is_taken_and_not_used(self):
         status, began = self.start(self.body(videoId="AAAAAAAAAAA"))
         self.assertEqual(status, 202)
@@ -1028,16 +1039,18 @@ class Cap(unittest.TestCase):
         self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
 
     def test_the_cap_is_300_unless_set(self):
-        def renders(cap):
-            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers)"
-            env = {key: value for key, value in os.environ.items() if key != "CLIPKIT_MAX_CONTAINERS"}
-            if cap:
-                env["CLIPKIT_MAX_CONTAINERS"] = cap
+        def renders(cap, faceless=None):
+            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers, sizes.total_containers())"
+            env = {key: value for key, value in os.environ.items() if key not in ("CLIPKIT_MAX_CONTAINERS", "CLIPKIT_FACELESS")}
+            env.update({key: value for key, value in (("CLIPKIT_MAX_CONTAINERS", cap), ("CLIPKIT_FACELESS", faceless)) if value})
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "126"])
-        self.assertEqual(renders("250"), ["250", "76"])
+        self.assertEqual(renders(None), ["300", "149", "300"])
+        self.assertEqual(renders("250"), ["250", "99", "250"])
+        # A video from an idea has containers of its own: the renders keep theirs.
+        self.assertEqual(renders(None, "1"), ["300", "149", "323"])
+        self.assertEqual(renders("227", "1"), ["227", "76", "250"])
         self.assertEqual(renders("50"), [])
 
 

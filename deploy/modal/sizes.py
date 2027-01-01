@@ -59,11 +59,18 @@ ORCHESTRATOR_JOBS_PER_CONTAINER = 50
 WEB_FUNCTIONS = 2
 WEB_CONTAINERS = 1
 
-#: The most containers over the whole app: the sum of every function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
+#: A video from a typed idea (`docs/phase3-faceless.md`) is deployed only when asked for, with `CLIPKIT_FACELESS=1`: without
+#: it none of these functions exists, and neither their secret (`clipkit-fal`) nor the voice's image is asked for.
+FACELESS = os.environ.get("CLIPKIT_FACELESS") == "1"
+#: Its functions. Their containers are a budget of their own, on top of the cap below: the renders give up none.
+FACELESS_FUNCTIONS = ("script", "say", "speak", "voice", "pictures")
+
+#: The most containers over the rest of the app: the sum of every other function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
 #: time. 100 people at once needed about 300; the Starter plan allows 250 in a workspace, the Team plan 10,000.
 GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 300)
 
-_others = sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
+_faceless = sum(SIZES[name].containers for name in FACELESS_FUNCTIONS)
+_others = sum(size.containers for size in SIZES.values()) - _faceless + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
 if GLOBAL_MAX_CONTAINERS <= _others:
     raise ValueError(f"CLIPKIT_MAX_CONTAINERS must be more than {_others}: that many are not renders")
 SIZES["render"] = replace(SIZES["render"], containers=GLOBAL_MAX_CONTAINERS - _others)
@@ -119,7 +126,9 @@ PROBES = (200, float(os.environ.get("CLIPKIT_PROBES_PER_MINUTE") or 120))
 
 
 def total_containers() -> int:
-    return sum(size.containers for size in SIZES.values()) + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
+    """Every container the deployed app may have at once."""
+    deployed = sum(size.containers for name, size in SIZES.items() if FACELESS or name not in FACELESS_FUNCTIONS)
+    return deployed + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
 
 
 def compute_cost(name: str, seconds: float, cpu_seconds: float = 0.0, memory_mb: float = 0.0) -> float:

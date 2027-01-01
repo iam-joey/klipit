@@ -2,6 +2,7 @@
 and `probe` web endpoints the API calls. All the thinking is in `orchestrator.py` and `runner.py`; this only says where each runs.
 
     modal deploy deploy/modal/app.py
+    CLIPKIT_FACELESS=1 modal deploy deploy/modal/app.py      # with videos from a typed idea
 
 See `deploy/modal/README.md` for the secrets it needs. Read first: docs/integrations/modal.md.
 """
@@ -49,21 +50,21 @@ def _engine_image() -> modal.Image:
 
 
 HERE = Path(__file__).resolve().parent
+#: What was chosen at deploy time. It goes into the images: every container reads this module again, and must find the
+#: same functions with the same secrets, or Modal does not start it.
+CHOSEN = {name: os.environ[name] for name in ("CLIPKIT_FACELESS", "CLIPKIT_PROXY_SECRET") if os.environ.get(name)}
+
+
+def _chosen(image: modal.Image) -> modal.Image:
+    return image.env(CHOSEN) if CHOSEN else image
+
+
 #: The engine's image has FastAPI too (`probe` is a web endpoint that runs `clipkit-step grant`): nothing is installed on
 #: top of it, which its user could not do.
-engine_image = _engine_image().add_local_python_source(*SOURCE)
+engine_image = _chosen(_engine_image()).add_local_python_source(*SOURCE)
 #: `start_job`'s: Python by digest, and every package by hash (`requirements-web.txt`).
 PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
-small_image = modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes").add_local_python_source(*SOURCE)
-#: The machine that speaks: the same Python, torch and the model's weights (`requirements-voice.txt`, `veena.py`).
-voice_image = (
-    modal.Image.from_registry(PYTHON)
-    .pip_install_from_requirements(str(HERE / "requirements-voice.txt"), extra_options="--require-hashes")
-    .env({"HF_HOME": "/models"})
-    .run_commands(veena.download())
-    .env({"HF_HUB_OFFLINE": "1"})
-    .add_local_python_source(*SOURCE)
-)
+small_image = _chosen(modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes")).add_local_python_source(*SOURCE)
 #: The API gives up after 25 s: what is left of it once a container has started.
 PROBE_WAIT = 22
 
@@ -187,33 +188,6 @@ def broll(step: str, payload: dict) -> dict:
 @app.function(**_on("hooks"))
 def hooks(step: str, payload: dict) -> dict:
     return _run("hooks", step, payload)
-
-
-@app.function(**_on("script"))
-def script(step: str, payload: dict) -> dict:
-    return _run("script", step, payload)
-
-
-@app.function(**_on("say"))
-def say(step: str, payload: dict) -> dict:
-    return _run("say", step, payload)
-
-
-# The voice, which is no `clipkit-step`: our own model, loaded once in a container and kept for the next job's lines.
-# It has no secret, and its files come by signed address.
-@app.function(**{**_on("speak"), "image": voice_image}, gpu=sizes.SIZES["speak"].gpu, scaledown_window=20)
-def speak(step: str, payload: dict) -> dict:
-    return veena.speak(payload, veena.loaded)
-
-
-@app.function(**_on("voice"))
-def voice(step: str, payload: dict) -> dict:
-    return _run("voice", step, payload)
-
-
-@app.function(**_on("pictures"))
-def pictures(step: str, payload: dict) -> dict:
-    return _run("pictures", step, payload)
 
 
 @app.function(**_on("fetch_big"))
@@ -343,17 +317,47 @@ STEP_FUNCTIONS = {
     "aiedit": aiedit,
     "broll": broll,
     "hooks": hooks,
-    "script": script,
-    "say": say,
-    "speak": speak,
-    "voice": voice,
-    "pictures": pictures,
     "fetch_big": fetch_big,
     "transcript_big": transcript_big,
     "pick_big": pick_big,
     "render_big": render_big,
     "probe_video": probe_video,
 }
+
+# A video from a typed idea (`docs/phase3-faceless.md`): only where it was asked for (`sizes.FACELESS`).
+if sizes.FACELESS:
+    #: The machine that speaks: the same Python, torch and the model's weights (`requirements-voice.txt`, `veena.py`).
+    voice_image = _chosen(
+        modal.Image.from_registry(PYTHON)
+        .pip_install_from_requirements(str(HERE / "requirements-voice.txt"), extra_options="--require-hashes")
+        .env({"HF_HOME": "/models"})
+        .run_commands(veena.download())
+        .env({"HF_HUB_OFFLINE": "1"})
+    ).add_local_python_source(*SOURCE)
+
+    @app.function(**_on("script"))
+    def script(step: str, payload: dict) -> dict:
+        return _run("script", step, payload)
+
+    @app.function(**_on("say"))
+    def say(step: str, payload: dict) -> dict:
+        return _run("say", step, payload)
+
+    # The voice, which is no `clipkit-step`: our own model, loaded once in a container and kept for the next job's lines.
+    # It has no secret, and its files come by signed address.
+    @app.function(**{**_on("speak"), "image": voice_image}, gpu=sizes.SIZES["speak"].gpu, scaledown_window=20)
+    def speak(step: str, payload: dict) -> dict:
+        return veena.speak(payload, veena.loaded)
+
+    @app.function(**_on("voice"))
+    def voice(step: str, payload: dict) -> dict:
+        return _run("voice", step, payload)
+
+    @app.function(**_on("pictures"))
+    def pictures(step: str, payload: dict) -> dict:
+        return _run("pictures", step, payload)
+
+    STEP_FUNCTIONS.update(script=script, say=say, speak=speak, voice=voice, pictures=pictures)
 
 
 # The engine's image for `clipkit-step grant`; no video is ever opened here.
@@ -399,6 +403,7 @@ def start_job():
             os.environ["MODAL_START_TOKEN"],
             lambda job, callback: jobs.append((job, callback)),
             hosts=os.environ.get("CLIPKIT_CALLBACK_HOSTS", ""),
+            faceless=sizes.FACELESS,
         )
         for job, callback in jobs:
             # The API asks again when it got no answer: one job is started once.

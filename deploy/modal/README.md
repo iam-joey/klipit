@@ -157,7 +157,7 @@ only when each is that person's own key.
 
 ## A video from an idea
 
-`docs/phase3-faceless.md` has the contract. `kind: "faceless_script"` is one step, `script`, which writes `script.json`.
+Off unless the app is deployed with it (see "Deploy"). `docs/phase3-faceless.md` has the contract. `kind: "faceless_script"` is one step, `script`, which writes `script.json`.
 `kind: "faceless"` reads the approved `script.json` and is told of as three steps:
 
 | told as | what runs |
@@ -236,12 +236,11 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 ## Deploy (needs a Modal account)
 
 1. `pip install --require-hashes -r deploy/modal/requirements-deploy.txt`, `modal token new`.
-2. Five secrets:
+2. Four secrets (and `clipkit-fal` for videos from an idea, step 4):
    - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
      `CLIPKIT_S3_SECRET_ACCESS_KEY`.
    - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY` for Groq, Deepgram and OpenRouter).
    - `clipkit-stock`: `CLIPKIT_PIXABAY_KEY`, `CLIPKIT_PEXELS_KEY` (may be empty; b-roll then finds only gallery footage).
-   - `clipkit-fal`: `CLIPKIT_FAL_KEY`, for the pictures of a video from an idea.
    - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and
@@ -249,6 +248,12 @@ are lines of their own and are not in these. Replace the guesses with the `compu
    `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 300; 250 on the Starter plan), and `CLIPKIT_PROXY_SECRET`
    names a secret with `CLIPKIT_YTDLP_PROXY` (and any other `CLIPKIT_YTDLP_*` of `docs/integrations/youtube-fetch.md`) for
    what asks YouTube (the fetches, the renders and `probe_video`).
+4. Videos from a typed idea, only when wanted: make the secret `clipkit-fal` (`CLIPKIT_FAL_KEY`) and deploy with
+   `CLIPKIT_FACELESS=1 modal deploy deploy/modal/app.py`, before turning on the API's `FACELESS_ENABLED`. That adds `script`,
+   `say`, `speak` (with the voice's GPU image), `voice` and `pictures`. Their containers (23 at the most) are their own,
+   on top of `CLIPKIT_MAX_CONTAINERS`, so the renders keep theirs: where the plan's limit counts (250 on Starter), set the
+   cap 23 under it. Without `CLIPKIT_FACELESS=1` none of it is deployed, no `clipkit-fal` is needed, and `start_job`
+   refuses those jobs. A later deploy without it takes them away again, so keep it in the deploy command.
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.

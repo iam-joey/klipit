@@ -1054,8 +1054,11 @@ def check_start(body, need_max: bool = True) -> tuple:
     return job, body["callbackUrl"]
 
 
-def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[dict, str], object], hosts: str = "", local: bool = False) -> tuple:
-    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once."""
+def handle_start(
+    authorization: str, raw: bytes, token: str, start: Callable[[dict, str], object], hosts: str = "", local: bool = False, faceless: bool = True
+) -> tuple:
+    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once. `faceless`:
+    whether this deployment has the functions of a video from an idea."""
     early = refused(authorization, raw, token)
     if early:
         return early
@@ -1063,6 +1066,8 @@ def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[di
         job, callback = check_start(parsed(raw))
         if not callback_allowed(callback, hosts, local):
             raise ValueError("callbackUrl is not an address events may be sent to")
+        if not faceless and job.get("kind") in FACELESS_KINDS:
+            raise ValueError("videos from an idea are not deployed here (CLIPKIT_FACELESS)")
     except ValueError as error:
         return 400, {"code": "bad_input", "message": str(error)}
     start(job, callback)

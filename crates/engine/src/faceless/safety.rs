@@ -57,13 +57,21 @@ fn pattern(cell: &'static OnceLock<Regex>, source: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(source).expect("a pattern of ours"))
 }
 
-/// Eight digits or more written as one number, however they are spaced. Years beside each other ("1914-1918") are not one.
+/// Whether the numbers written count up or down, one at a time: four or more of them, as one long number counts nothing.
+fn counting(numbers: &[&str]) -> bool {
+    numbers.len() > 3 && numbers.windows(2).all(|two| matches!((two[0].parse::<u64>(), two[1].parse::<u64>()), (Ok(a), Ok(b)) if a.abs_diff(b) == 1))
+}
+
+/// Eight digits or more written as one number, however they are spaced. Years beside each other ("1914-1918") and a count
+/// ("10 9 8 7 6 5 4 3 2 1") are not one, as the API has them too.
 fn number(text: &str) -> bool {
     static RUN: OnceLock<Regex> = OnceLock::new();
     static GROUP: OnceLock<Regex> = OnceLock::new();
     static WORDS: OnceLock<Regex> = OnceLock::new();
     let numbers = pattern(&RUN, r"\d(?:[ ().+/_\-]{0,3}\d){7,}").find_iter(text).any(|found| {
-        !pattern(&GROUP, r"\d+").find_iter(found.as_str()).all(|group| group.as_str().len() == 4 && (1000..=2100).contains(&group.as_str().parse::<u32>().unwrap_or(0)))
+        let groups: Vec<&str> = pattern(&GROUP, r"\d+").find_iter(found.as_str()).map(|group| group.as_str()).collect();
+        let years = groups.iter().all(|group| group.len() == 4 && (1000..=2100).contains(&group.parse::<u32>().unwrap_or(0)));
+        !years && (found.as_str().starts_with('+') || !counting(&groups))
     });
     numbers || pattern(&WORDS, r"(?i)\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple)[ ,.\-]+){6,}(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b").is_match(text)
 }
@@ -170,6 +178,8 @@ mod tests {
             "Akbar ke darbar mein nau ratan the.",
             "आसमान नीला क्यों है? 24/7 यही सवाल।",
             "One, two, three: go.",
+            "Countdown: 10 9 8 7 6 5 4 3 2 1, lift off.",
+            "Count with me: 1, 2, 3, 4, 5, 6, 7, 8, 9.",
         ] {
             assert_eq!(forbidden(text), None, "{text}");
         }
