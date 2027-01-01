@@ -64,6 +64,8 @@ export interface Placing {
   clearOfFaces?: boolean;
   /** The zone goes under the lowest face when it would touch one and there is room there; else it stays. */
   underFaces?: boolean;
+  /** Each face is taken to reach this share of its height further down. */
+  grow?: number;
   /** The zone is the widest free room level with the faces: at a side of them or between two of them; where none is wide enough for words, the place is as it is without this. */
   beside?: boolean;
   /**
@@ -104,6 +106,12 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   // (The red wall starts at the top of the picture, so that the head cuts into the letters from below, as its reel has it.)
   behind: { at: 0.45, behind: { share: 0.94, margin: 0.03, otherwise: 'banner', anchors: { red_wall: 0.08 } } },
 };
+
+/**
+ * `chest` in the clean look: a little under the middle, where its reels have their words, and just under the chin when a face is there. `room` is
+ * one line's, so that a face counts only where the words themselves would touch it. A punch-in brings the chin down by about `grow` of the face.
+ */
+export const CLEAN_CHEST: Placing = { at: 0.535, room: 170, underFaces: true, grow: 0.03 };
 
 /** Where the line of a big moment sits: low on the picture, and under the face when it would touch one. Not a place a person picks. */
 export const LINE_PLACE: Placing = { at: 0.8, room: 200, underFaces: true };

@@ -37,6 +37,7 @@ const MOUTH_WIDTH: f32 = 0.87;
 pub struct Finder {
     request: Retained<VNDetectFaceLandmarksRequest>,
     text: Retained<VNRecognizeTextRequest>,
+    title: Retained<VNRecognizeTextRequest>,
 }
 
 /// A line that Vision reads with less confidence than this is not text (a pattern in the picture, a face).
@@ -50,56 +51,73 @@ impl Finder {
         // Fast, and with no spelling correction: only where words are on the picture matters, not what they say.
         text.setRecognitionLevel(VNRequestTextRecognitionLevel::Fast);
         text.setUsesLanguageCorrection(false);
+        // Accurate, which the quick read is not good enough for: it misses letters as tall as a sixth of the picture.
+        let title = VNRecognizeTextRequest::new();
+        title.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+        title.setUsesLanguageCorrection(false);
         Ok(Self {
             request: unsafe { VNDetectFaceLandmarksRequest::new() },
             text,
+            title,
         })
     }
 
     /// Every line of text in `picture` that Vision reads with some confidence.
     pub fn texts(&self, picture: &Rgb) -> Result<Vec<Text>> {
-        let buffer = pixel_buffer(picture)?;
-        autoreleasepool(|_| {
-            let handler = unsafe {
-                VNImageRequestHandler::initWithCVPixelBuffer_options(
-                    VNImageRequestHandler::alloc(),
-                    &buffer,
-                    &NSDictionary::new(),
-                )
-            };
-            let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(self.text.clone()));
-            handler
-                .performRequests_error(&NSArray::from_retained_slice(&[request]))
-                .map_err(|error| anyhow!("Vision could not read the picture: {error:?}"))?;
-            let mut found = Vec::new();
-            let results = self.text.results();
-            let lines = results
-                .iter()
-                .flat_map(|all| (0..all.count()).map(|at| all.objectAtIndex(at)));
-            for line in lines {
-                let Some(best) = line.topCandidates(1).firstObject() else {
-                    continue;
-                };
-                if best.confidence() < TEXT_CONFIDENCE {
-                    continue;
-                }
-                let words = best.string().to_string().split_whitespace().count();
-                let at = unsafe { line.boundingBox() };
-                let text = Text {
-                    x: at.origin.x as f32 * picture.width as f32,
-                    y: (1.0 - at.origin.y as f32 - at.size.height as f32) * picture.height as f32,
-                    width: at.size.width as f32 * picture.width as f32,
-                    height: at.size.height as f32 * picture.height as f32,
-                    words,
-                };
-                // Lines of burned-in text run across: a tall narrow "line" is a face or a body that Vision took for a letter.
-                if text.width >= LEAST_WIDE * text.height {
-                    found.push(text);
-                }
-            }
-            Ok(found)
-        })
+        read(&self.text, picture)
     }
+
+    /// [`Self::texts`] read slowly and well, for the very large letters of a title card.
+    pub fn titles(&self, picture: &Rgb) -> Result<Vec<Text>> {
+        read(&self.title, picture)
+    }
+}
+
+fn read(reader: &Retained<VNRecognizeTextRequest>, picture: &Rgb) -> Result<Vec<Text>> {
+    let buffer = pixel_buffer(picture)?;
+    autoreleasepool(|_| {
+        let handler = unsafe {
+            VNImageRequestHandler::initWithCVPixelBuffer_options(
+                VNImageRequestHandler::alloc(),
+                &buffer,
+                &NSDictionary::new(),
+            )
+        };
+        let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(reader.clone()));
+        handler
+            .performRequests_error(&NSArray::from_retained_slice(&[request]))
+            .map_err(|error| anyhow!("Vision could not read the picture: {error:?}"))?;
+        let mut found = Vec::new();
+        let results = reader.results();
+        let lines = results
+            .iter()
+            .flat_map(|all| (0..all.count()).map(|at| all.objectAtIndex(at)));
+        for line in lines {
+            let Some(best) = line.topCandidates(1).firstObject() else {
+                continue;
+            };
+            if best.confidence() < TEXT_CONFIDENCE {
+                continue;
+            }
+            let words = best.string().to_string().split_whitespace().count();
+            let at = unsafe { line.boundingBox() };
+            let text = Text {
+                x: at.origin.x as f32 * picture.width as f32,
+                y: (1.0 - at.origin.y as f32 - at.size.height as f32) * picture.height as f32,
+                width: at.size.width as f32 * picture.width as f32,
+                height: at.size.height as f32 * picture.height as f32,
+                words,
+            };
+            // Lines of burned-in text run across: a tall narrow "line" is a face or a body that Vision took for a letter.
+            if text.width >= LEAST_WIDE * text.height {
+                found.push(text);
+            }
+        }
+        Ok(found)
+    })
+}
+
+impl Finder {
 
     /// Every face in `picture` that Vision gives at least `least_score`.
     pub fn detect(&self, picture: &Rgb, least_score: f32) -> Result<Vec<Detection>> {

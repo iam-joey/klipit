@@ -3320,10 +3320,12 @@ mod tests {
                     sink,
                     Arc::new(move |_, _, stage, cancel| {
                         // The line under test never lets go until it is stopped.
-                        while stage == held_line {
-                            entered.store(true, Ordering::Relaxed);
-                            cancel.check()?;
-                            std::thread::sleep(Duration::from_millis(5));
+                        if stage == held_line {
+                            loop {
+                                entered.store(true, Ordering::Relaxed);
+                                cancel.check()?;
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
                         }
                         Ok(())
                     }),
