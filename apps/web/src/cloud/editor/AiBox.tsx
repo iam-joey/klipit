@@ -19,6 +19,7 @@ export function AiBox({ state, editId, rev, onAsk, onStop, onApply, onDiscard, o
     <Card>
       <form className="stack" onSubmit={ask}>
         <h2>Ask for a change</h2>
+        <p className="muted small">Say it in your own words. You see what would change before anything does.</p>
         <textarea
           className="field"
           rows={2}

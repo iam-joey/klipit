@@ -4,6 +4,34 @@ import { join } from 'node:path';
 import { API_SECRETS, arguments_, check, GENERATED, isMain, load, names, newSecret, renderAll, save, SETUP_NEEDS } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
+/** The database, the files bucket with its rules, and the queue; with `backups`, their bucket too. What is there stays. */
+export function stores(tools, { n, folder, location = [], backups = true }) {
+  const { apply, log } = tools;
+  log('\nDatabase (D1)');
+  if (!tools.databaseId(n.D1_NAME)) tools.wrangler(['d1', 'create', n.D1_NAME, ...location], { cwd: folder });
+
+  log('\nFiles (R2)');
+  const bucket = (name) => {
+    if (apply && tools.wrangler(['r2', 'bucket', 'info', name], { cwd: folder, quiet: true, allowFail: true }).ok) return;
+    tools.wrangler(['r2', 'bucket', 'create', name, ...location], { cwd: folder });
+  };
+  bucket(n.FILES_BUCKET);
+  tools.wrangler(['r2', 'bucket', 'cors', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-cors.json'), '--force'], { cwd: folder });
+  tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-lifecycle.json'), '--force'], { cwd: folder });
+
+  if (backups) {
+    log('\nBackups (R2, a bucket of their own: copies cannot be deleted for 29 days, and go after 30)');
+    bucket(n.BACKUP_BUCKET);
+    tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lifecycle.json'), '--force'], { cwd: folder });
+    tools.wrangler(['r2', 'bucket', 'lock', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lock.json'), '--force'], { cwd: folder });
+  }
+
+  log('\nQueue');
+  if (!apply || !tools.wrangler(['queues', 'info', n.QUEUE], { cwd: folder, quiet: true, allowFail: true }).ok) {
+    tools.wrangler(['queues', 'create', n.QUEUE], { cwd: folder });
+  }
+}
+
 export async function setup(argv, log = console.log) {
   const { environment, apply, envFile } = arguments_(argv);
   const values = load(envFile);
@@ -30,27 +58,7 @@ export async function setup(argv, log = console.log) {
   const location = values.LOCATION ? ['--location', values.LOCATION] : [];
   const account = values.CLOUDFLARE_ACCOUNT_ID || '<account>';
 
-  log('\nDatabase (D1)');
-  if (!tools.databaseId(n.D1_NAME)) tools.wrangler(['d1', 'create', n.D1_NAME, ...location], { cwd: folder });
-
-  log('\nFiles (R2)');
-  const bucket = (name) => {
-    if (apply && tools.wrangler(['r2', 'bucket', 'info', name], { cwd: folder, quiet: true, allowFail: true }).ok) return;
-    tools.wrangler(['r2', 'bucket', 'create', name, ...location], { cwd: folder });
-  };
-  bucket(n.FILES_BUCKET);
-  tools.wrangler(['r2', 'bucket', 'cors', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-cors.json'), '--force'], { cwd: folder });
-  tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.FILES_BUCKET, '--file', join(folder, 'r2-lifecycle.json'), '--force'], { cwd: folder });
-
-  log('\nBackups (R2, a bucket of their own: copies cannot be deleted for 29 days, and go after 30)');
-  bucket(n.BACKUP_BUCKET);
-  tools.wrangler(['r2', 'bucket', 'lifecycle', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lifecycle.json'), '--force'], { cwd: folder });
-  tools.wrangler(['r2', 'bucket', 'lock', 'set', n.BACKUP_BUCKET, '--file', join(folder, 'backup-lock.json'), '--force'], { cwd: folder });
-
-  log('\nQueue');
-  if (!apply || !tools.wrangler(['queues', 'info', n.QUEUE], { cwd: folder, quiet: true, allowFail: true }).ok) {
-    tools.wrangler(['queues', 'create', n.QUEUE], { cwd: folder });
-  }
+  stores(tools, { n, folder, location });
 
   log('\nWebsite (Pages), its domain and DNS record');
   const projects = `/accounts/${account}/pages/projects`;

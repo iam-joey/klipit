@@ -331,7 +331,7 @@ fn part(
                 .map(|file| file.len());
             super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
         }
-        Source::Upload { key } => {
+        Source::Upload { key, .. } => {
             let format = video
                 .format
                 .as_deref()
@@ -366,6 +366,8 @@ fn part(
                 serde_json::to_string_pretty(&manifest)?,
             )?;
         }
+        // A video from an idea has its own render (`faceless::render`).
+        Source::Faceless => return Err(anyhow!("this job has no video")),
     }
     Ok(())
 }

@@ -51,6 +51,17 @@ function Tile({ footage, label, onUse, disabled }: { footage: BrollFootage; labe
   );
 }
 
+/** Tiles to come. */
+function Loading() {
+  return (
+    <div className="broll-grid" aria-hidden>
+      {[1, 2, 3].map((n) => (
+        <div key={n} className="skeleton broll-skeleton" />
+      ))}
+    </div>
+  );
+}
+
 type Finding = { at: "idle"; fault?: string } | { at: "working" } | { at: "found"; suggestion: BrollSuggestion };
 
 export function BrollBox({
@@ -77,7 +88,8 @@ export function BrollBox({
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ query: string; found: BrollResult[] } | null>(null);
-  const [clips, setClips] = useState<BrollClip[]>([]);
+  /** null until the list has come. */
+  const [clips, setClips] = useState<BrollClip[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState("");
   const [corner, setCorner] = useState(false);
@@ -89,7 +101,7 @@ export function BrollBox({
   const swapping = inserts.some((one) => one.id === swap) ? swap : null;
 
   useEffect(() => {
-    void api.clips().then(setClips, () => {});
+    void api.clips().then(setClips, () => setClips([]));
     // Leaving the editor stops a search for footage: its answer would have nowhere to be shown.
     return () => control.current?.abort();
   }, [api]);
@@ -111,7 +123,7 @@ export function BrollBox({
     const where = swapping ? { overlay: swapping } : { at: at.t, corner };
     void work(async () => {
       const clip = await get();
-      setClips((had) => [clip, ...had.filter((one) => one.asset !== clip.asset)]);
+      setClips((had) => [clip, ...(had ?? []).filter((one) => one.asset !== clip.asset)]);
       setSwap(null);
       onRun(swapping ? "Swap b-roll" : "Add b-roll", (now) => api.insert(now.id, now.rev, { asset: clip.asset, ...where }));
     });
@@ -128,7 +140,7 @@ export function BrollBox({
     if (file.size > MOST_UPLOAD) return setFault("That video is larger than 80 MB.");
     void work(async () => {
       const clip = await api.upload(file);
-      setClips((had) => [clip, ...had]);
+      setClips((had) => [clip, ...(had ?? [])]);
     });
   }
 
@@ -153,12 +165,13 @@ export function BrollBox({
     void api.discard(edit.id, suggestion.jobId).catch(() => {});
     setFinding({ at: "idle" });
   };
-  const place = swapping ? "Use here" : "Add";
+  const place = swapping ? "Use this one" : "Add to video";
 
   return (
     <Card inert={inert}>
       <div className="stack">
         <h2>B-roll</h2>
+        <p className="muted small">Short videos shown on top while the person keeps talking.</p>
         {finding.at === "working" ? (
           <div className="row spread">
             <span className="row" role="status">
@@ -219,7 +232,7 @@ export function BrollBox({
                 </Button>
                 <span className="row">
                   <Button type="button" aria-pressed={swapping === one.id} onClick={() => setSwap(swapping === one.id ? null : one.id)}>
-                    Swap
+                    Change footage
                   </Button>
                   <Button type="button" variant="danger" onClick={() => onRemove(one.id)}>
                     Remove
@@ -228,7 +241,9 @@ export function BrollBox({
               </li>
             ))}
           </ul>
-        ) : null}
+        ) : (
+          <p className="small">No b-roll in this video yet.</p>
+        )}
 
         <p className="muted small">
           {swapping ? "Choose the footage to show instead." : at.word ? `New footage starts at “${at.word}”, where the player is.` : "New footage starts where the player is."}
@@ -244,9 +259,12 @@ export function BrollBox({
           </Button>
         </form>
         {busy ? (
-          <span className="row" role="status">
-            <Spinner /> One moment…
-          </span>
+          <>
+            <span className="row" role="status">
+              <Spinner /> One moment…
+            </span>
+            {results ? null : <Loading />}
+          </>
         ) : null}
         {fault ? <p role="alert">{fault}</p> : null}
         {results ? (
@@ -272,7 +290,7 @@ export function BrollBox({
             }}
           />
         </label>
-        {clips.length ? (
+        {clips === null ? <Loading /> : clips.length ? (
           <>
             <h3>Your footage</h3>
             <div className="broll-grid" aria-label="Your footage" role="group">

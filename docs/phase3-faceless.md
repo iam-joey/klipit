@@ -1,4 +1,4 @@
-# Phase 3: a faceless video from a typed idea (API and website built, off; engine to come)
+# Phase 3: a faceless video from a typed idea (built, off; not yet tried on a GPU or with fal.ai)
 
 Idea, then a script the person approves, then a voice reads it, a picture is drawn for each line, motion and captions are
 added, and the person reviews and posts it, marked as made with AI. Background: `docs/research/faceless-videos.md`.
@@ -8,6 +8,7 @@ Voice: `docs/integrations/tts.md`. Pictures: `docs/integrations/fal.md`.
 
 - `FACELESS_ENABLED` (default `false`): the routes below (503 `not_yet` otherwise) and `faceless` in `GET /api/me`. Turn on
   once the engine does "Engine" below and has been tried.
+- The engine has them only when deployed with `CLIPKIT_FACELESS=1` (`deploy/modal/README.md`, "Deploy"): do that first.
 
 ## Two jobs
 
@@ -130,4 +131,4 @@ others. Never offers the pictures or the voice on their own.
 - The "Made with AI" mark: always on (as written here), or the person's choice where a platform does not ask for it?
 - A choice of voice and of drawing style, or one of each to start?
 - fal.ai account, and asking fal about selling the pictures. Listening to Veena before launch.
-- Before turning on: name fal.ai on the privacy page (the script's picture descriptions go to it).
+- Before turning on: have the lawyer check the privacy page and terms (they name fal.ai and the AI voice, marked "Draft").

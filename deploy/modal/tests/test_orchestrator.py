@@ -269,6 +269,13 @@ class AiEdits(unittest.TestCase):
         job, _ = orchestrator.check_start(body)
         self.assertEqual((job["kind"], job["ai"]), ("ai_edit", {"instruction": "make it punchier"}))
         self.assertNotIn("edit", job)
+        # Motion graphics only where the API says so, and the step is told.
+        on = {"instruction": "add motion graphics", "motion": True}
+        self.assertEqual(orchestrator.check_start({**body, "ai": on})[0]["ai"], on)
+        self.assertNotIn("motion", orchestrator.check_start({**body, "ai": {**on, "motion": "yes"}})[0]["ai"])
+        backend = Backend()
+        run(backend, **ai_job(ai=on))
+        self.assertEqual((backend.payloads[0]["instruction"], backend.payloads[0]["motion"]), ("add motion graphics", True))
         for bad in (
             {"ai": None},
             {"ai": {"instruction": ""}},
@@ -321,12 +328,20 @@ class AutoEdits(unittest.TestCase):
         self.assertEqual((job["kind"], job["autoEdit"]), ("edit_full", {"strength": "strong", "format": "16:9"}))
         self.assertNotIn("edit", job)
         self.assertNotIn("autoEdit", orchestrator.check_start({**body, "autoEdit": None})[0])
+        # The person's name for the file goes on to the steps: the video is titled by it.
+        named = {**body, "source": {**body["source"], "name": "My talk.mp4"}}
+        self.assertEqual(orchestrator.check_start(named)[0]["source"]["name"], "My talk.mp4")
+        for motion in (True, False):
+            asked = {**body["autoEdit"], "motion": motion}
+            self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
         for bad in (
             {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}},
             {"autoEdit": "strong"},
             {"autoEdit": {"strength": "hard"}},
             {"autoEdit": {"format": "1:1"}},
             {"autoEdit": {"captions": True}},
+            {"autoEdit": {"motion": "yes"}},
+            {"autoEdit": {"motion": 1}},
             {"edit": {"clip": 1}},
             {"ai": {"instruction": "x"}},
             {"kind": "clips"},
@@ -860,6 +875,151 @@ class Side(unittest.TestCase):
         self.assertEqual(running.close(), {})
 
 
+IDEA = {"language": "en", "seconds": 30, "maxLines": 8, "maxWords": 85, "maxChars": 600}
+
+
+def faceless_job(kind="faceless", max_usd=0.12, **more):
+    words = {"idea": "why the sky is blue"} if kind == "faceless_script" else {"scriptKey": "u/u1/j/j1/script.json"}
+    return {"kind": kind, "source": {"type": "faceless"}, "faceless": {**IDEA, **words}, "maxUsd": max_usd, "maxSeconds": 38, **more}
+
+
+class Making(Backend):
+    """The steps of a video from an idea; `once[step]` is what goes wrong the first time only."""
+
+    def __init__(self, fail=None, once=None, lines=5):
+        super().__init__(fail)
+        self.once, self.lines = dict(once or {}), lines
+
+    def run(self, function, step, payload):
+        if step in self.once:
+            self.calls.append((function, step))
+            self.payloads.append(payload)
+            return self.once.pop(step)
+        result = super().run(function, step, payload)
+        if not result["ok"]:
+            return result
+        if step == "say":
+            return ok({"lines": self.lines, "usage": [{"kind": "ai", "provider": "openrouter", "units": 1, "costUsd": 0.001}]})
+        if step == "pictures":
+            return ok({"pictures": self.lines, "usage": [{"kind": "pictures", "provider": "fal", "units": self.lines, "costUsd": self.lines * 0.005}]})
+        if step == "render":
+            return ok({"n": 7, "title": "Why the sky is blue", "seconds": 24.0, "key": "u/u9/x.mp4", "thumbKey": "u/u9/x.jpg", "usage": []})
+        return result
+
+
+def spent_of(events):
+    return sum(line.get("costUsd") or 0 for event in events for line in event.get("usage") or [] if line["kind"] != "storage")
+
+
+class Faceless(unittest.TestCase):
+    def test_a_script_job_is_one_step_and_makes_no_clip(self):
+        backend = Making()
+        outcome, events = run(backend, **faceless_job("faceless_script", 0.03))
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 0))
+        self.assertEqual(told(events), [("step_started", "script"), ("step_done", "script"), ("done", None)])
+        self.assertEqual(backend.calls, [("script", "script")])
+        self.assertEqual(backend.payloads[0]["spentUsd"], 0)
+
+    def test_a_video_is_the_voice_the_pictures_and_one_render(self):
+        backend = Making()
+        outcome, events = run(backend, **faceless_job())
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 1))
+        self.assertEqual(
+            told(events),
+            [
+                ("step_started", "voice"), ("step_done", "voice"), ("step_started", "pictures"), ("step_done", "pictures"),
+                ("step_started", "render"), ("clip_ready", "render"), ("step_done", "render"), ("done", None),
+            ],
+        )
+        self.assertEqual(len({event["seq"] for event in events}), len(events))
+        self.assertEqual(backend.calls, [("say", "say"), ("speak", "speak"), ("voice", "voice"), ("pictures", "pictures"), ("render", 1)])
+        clip = events[5]["clip"]
+        # The number and the keys are the job's, whatever the step said.
+        self.assertEqual((clip["n"], clip["key"], clip["thumbKey"], clip["score"]), (1, "u/u1/j/j1/clips/1.mp4", "u/u1/j/j1/clips/1.jpg", None))
+        # Each step is told what has been spent, which is everything the events tell of.
+        spent = [payload["spentUsd"] for payload in backend.payloads if "spentUsd" in payload]
+        self.assertEqual(spent, sorted(spent))
+        self.assertEqual(spent[0], 0)
+        self.assertGreater(spent[-1], 0.025)
+        self.assertLessEqual(spent[-1], spent_of(events) + 1e-6)
+        speak = backend.payloads[1]
+        self.assertTrue(orchestrator.LEAST_SPEAK_SECONDS <= speak["gpuSeconds"] <= sizes.SIZES["speak"].timeout - 30, speak["gpuSeconds"])
+        kinds = [line["kind"] for event in events for line in event.get("usage") or []]
+        self.assertIn("pictures", kinds)
+
+    def test_the_render_is_given_no_longer_than_the_money_left_pays_for(self):
+        for max_usd, most in ((0.12, sizes.SIZES["render"].timeout - 30), (0.075, 500), (0.06, orchestrator.LEAST_RENDER_SECONDS)):
+            backend = Making()
+            job = orchestrator.Job(common.job(**faceless_job(max_usd=max_usd)), backend, lambda event: None)
+            job.told_usd = 0.06
+            if max_usd == 0.12:
+                job.told_usd = 0.04
+            seconds = job.render_seconds()
+            self.assertTrue(orchestrator.LEAST_RENDER_SECONDS <= seconds <= most, (max_usd, seconds))
+        backend = Making(once={"render": no("crashed")})
+        run(backend, **faceless_job())
+        given = [payload["machineSeconds"] for (_, which), payload in zip(backend.calls, backend.payloads) if which == 1]
+        self.assertTrue(all(orchestrator.LEAST_RENDER_SECONDS <= seconds <= 870 for seconds in given), given)
+
+    def test_the_voices_machine_is_priced_with_its_gpu(self):
+        seconds = 100
+        self.assertAlmostEqual(
+            sizes.compute_cost("speak", seconds),
+            seconds * (2 * sizes.USD_PER_CORE_SECOND + 8 * sizes.USD_PER_GIB_SECOND + sizes.USD_PER_GPU_SECOND["L4"]),
+        )
+
+    def test_the_voice_is_not_started_without_the_money_for_it(self):
+        backend = Making()
+        # Enough for the pictures and the rest, and not for a minute and a half of the GPU.
+        outcome, events = run(backend, **faceless_job(max_usd=0.06))
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "voice", "spend_limit"))
+        self.assertEqual(backend.calls, [("say", "say")])
+        self.assertIn("ai", [line["kind"] for line in events[-1]["usage"]])
+
+    def test_a_voice_that_fails_once_is_tried_again_and_twice_fails_the_job(self):
+        backend = Making(once={"speak": no("service_down")})
+        self.assertEqual(run(backend, **faceless_job())[0]["status"], "done")
+        self.assertEqual([which for _, which in backend.calls].count("speak"), 2)
+        backend = Making({("speak", "speak"): no("service_down")})
+        outcome, events = run(backend, **faceless_job())
+        self.assertEqual((outcome["step"], outcome["error"]["code"]), ("voice", "service_down"))
+        self.assertEqual([which for _, which in backend.calls], ["say", "speak", "speak"])
+        self.assertEqual(events[-1]["step"], "voice")
+        # Both runs of the GPU are counted.
+        gpu = [line for line in events[-1]["usage"] if line["kind"] == "compute"]
+        self.assertGreater(gpu[0]["costUsd"], 2 * sizes.USD_PER_GPU_SECOND["L4"] * 0.9)
+
+    def test_what_may_not_be_made_is_not_tried_again(self):
+        for job, step, told_as in (
+            (faceless_job("faceless_script", 0.03), "script", "script"),
+            (faceless_job(), "say", "voice"),
+            (faceless_job(), "pictures", "pictures"),
+        ):
+            for code in ("not_allowed", "spend_limit", "bad_reply"):
+                with self.subTest(step=step, code=code):
+                    backend = Making({(step, step): no(code)})
+                    outcome, events = run(backend, **job)
+                    self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", told_as, code))
+                    self.assertEqual([which for _, which in backend.calls].count(step), 1)
+                    # What a killed or failed try paid for is asked after and told.
+                    self.assertIn(("spent", None), backend.asked)
+                    self.assertNotIn("clip_ready", [event["type"] for event in events])
+
+    def test_a_second_try_is_told_what_the_first_one_paid_for(self):
+        backend = Making(once={"pictures": no("crashed")})
+        self.assertEqual(run(backend, **faceless_job())[0]["status"], "done")
+        first, second = [payload["spentUsd"] for (_, which), payload in zip(backend.calls, backend.payloads) if which == "pictures"]
+        # `spent` says 0.02 of the first try, and its machine is added.
+        self.assertGreater(second, first + 0.02)
+
+    def test_a_render_that_fails_leaves_no_video(self):
+        backend = Making({("render", 1): no("bad_file")})
+        outcome, events = run(backend, **faceless_job())
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "render"))
+        self.assertNotIn("clip_ready", [event["type"] for event in events])
+        self.assertIn("pictures", [which for _, which in backend.calls])
+
+
 class Start(unittest.TestCase):
     def start(self, body, authorization="Bearer t", local=False):
         began = []
@@ -901,6 +1061,40 @@ class Start(unittest.TestCase):
             {"callbackUrl": "https://evil.example/internal/jobs/j1/events"},
         ):
             self.assertEqual(self.start(self.body(**more)), (400, []), more)
+
+    def test_a_video_from_an_idea_has_no_source_but_its_words_and_a_limit(self):
+        mine = lambda **more: self.body(**{**faceless_job(), **more})
+        status, began = self.start(mine())
+        job = began[0][0]
+        self.assertEqual((status, job["kind"], job["source"], job["maxUsd"], job["faceless"]["scriptKey"]), (202, "faceless", {"type": "faceless"}, 0.12, "u/u1/j/j1/script.json"))
+        script = self.body(**faceless_job("faceless_script", 0.03))
+        self.assertEqual(self.start(script)[0], 202)
+        for more in (
+            {"source": {"type": "upload", "key": "u/u1/uploads/a1/talk.mp4"}},
+            {"kind": "broll"},
+            {"kind": None},
+            {"maxUsd": None}, {"maxUsd": 0}, {"maxUsd": 5}, {"maxUsd": "0.1"},
+            {"maxSeconds": 600},
+            {"faceless": None},
+            {"faceless": {**IDEA, "scriptKey": "u/u2/j/j1/script.json"}},
+            {"faceless": {**IDEA, "scriptKey": "u/u1/j/j1/script.json", "idea": "two of them"}},
+            {"faceless": {**IDEA, "idea": "not a video's"}},
+            {"faceless": {**IDEA, "scriptKey": "u/u1/j/j1/script.json", "maxLines": 99}},
+            {"faceless": {**IDEA, "scriptKey": "u/u1/j/j1/script.json", "language": "xx"}},
+            {"edit": {"clip": 1}},
+        ):
+            self.assertEqual(self.start(mine(**more)), (400, []), more)
+
+    def test_a_deployment_without_videos_from_an_idea_takes_none(self):
+        def start(**more):
+            began = []
+            raw = json.dumps(self.body(**more)).encode()
+            status, _ = orchestrator.handle_start("Bearer t", raw, "t", lambda *what: began.append(what), hosts="api.example.com", faceless=False)
+            return status, len(began)
+
+        self.assertEqual(start(**faceless_job()), (400, 0))
+        self.assertEqual(start(**faceless_job("faceless_script", 0.03)), (400, 0))
+        self.assertEqual(start(), (202, 1))
 
     def test_the_video_id_hint_is_taken_and_not_used(self):
         status, began = self.start(self.body(videoId="AAAAAAAAAAA"))
@@ -976,16 +1170,18 @@ class Cap(unittest.TestCase):
         self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
 
     def test_the_cap_is_300_unless_set(self):
-        def renders(cap):
-            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers)"
-            env = {key: value for key, value in os.environ.items() if key != "CLIPKIT_MAX_CONTAINERS"}
-            if cap:
-                env["CLIPKIT_MAX_CONTAINERS"] = cap
+        def renders(cap, faceless=None):
+            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers, sizes.total_containers())"
+            env = {key: value for key, value in os.environ.items() if key not in ("CLIPKIT_MAX_CONTAINERS", "CLIPKIT_FACELESS")}
+            env.update({key: value for key, value in (("CLIPKIT_MAX_CONTAINERS", cap), ("CLIPKIT_FACELESS", faceless)) if value})
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "149"])
-        self.assertEqual(renders("250"), ["250", "99"])
+        self.assertEqual(renders(None), ["300", "149", "300"])
+        self.assertEqual(renders("250"), ["250", "99", "250"])
+        # A video from an idea has containers of its own: the renders keep theirs.
+        self.assertEqual(renders(None, "1"), ["300", "149", "323"])
+        self.assertEqual(renders("227", "1"), ["227", "76", "250"])
         self.assertEqual(renders("50"), [])
 
 

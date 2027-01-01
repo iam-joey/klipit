@@ -1,5 +1,6 @@
 import { audit } from "./audit";
 import { now, type Env } from "./env";
+import { revoke, type AccountRow } from "./posting/accounts";
 import { scrub } from "./scrub";
 
 /** Deletes every object under a folder of the bucket. */
@@ -17,6 +18,8 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     .bind(userId)
     .all<{ key: string; r2_upload_id: string }>();
   const prefix = `u/${userId}/`;
+  // The connected accounts, to tell their platforms once the rows are gone.
+  const { results: connected } = await env.DB.prepare("SELECT * FROM social_accounts WHERE user_id = ?1").bind(userId).all<AccountRow>();
   // The rows first, so that the account is gone at once; the folder is noted so that the cron finishes what fails here.
   // The ledger, the payments, the audit and the events (what was spent) stay: they hold ids and amounts, no address and no note. The rate limits'
   // rows are hashes and go within a day; what they limit must not be reset by deleting an account.
@@ -31,6 +34,10 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       "DELETE FROM sessions WHERE user_id = ?1",
       "DELETE FROM probe_failures WHERE user_id = ?1",
       "DELETE FROM templates WHERE user_id = ?1",
+      "DELETE FROM social_posts WHERE user_id = ?1",
+      "DELETE FROM social_uploads WHERE user_id = ?1",
+      "DELETE FROM social_accounts WHERE user_id = ?1",
+      "DELETE FROM social_states WHERE user_id = ?1",
       "DELETE FROM brand_kits WHERE user_id = ?1",
       "DELETE FROM broll_clips WHERE user_id = ?1",
       "DELETE FROM upload_links WHERE user_id = ?1",
@@ -44,6 +51,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       .concat(env.DB.prepare("INSERT OR REPLACE INTO purges (prefix, until) VALUES (?1, ?2)").bind(prefix, now() + 24 * 60 * 60)),
   );
   await audit(env, "account_delete", userId);
+  await revoke(env, connected);
   try {
     for (const upload of pending) await env.FILES.resumeMultipartUpload(upload.key, upload.r2_upload_id).abort();
     await deletePrefix(env, prefix);

@@ -126,7 +126,8 @@ describe("asking for an edit of a video", () => {
       jobId: job,
       kind: "edit_full",
       autoEdit: { strength: "normal", format: "9:16" },
-      source: { type: "upload", key },
+      // With the person's name for the file: the video is titled by it.
+      source: { type: "upload", key, name: "talk.mp4" },
       options: { contentType: "auto", language: "hi", maxClips: 1 },
     });
     // What the hold pays for, with the tenth to spare.
@@ -148,6 +149,58 @@ describe("asking for an edit of a video", () => {
     const paused = { MAX_RUNNING_PER_USER: "0" };
     for (let n = 0; n < 5; n++) expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(200);
     expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(429);
+  });
+});
+
+describe("motion graphics in an edit of a video", () => {
+  const MOTION_ON = { MOTION_ENABLED: "true" };
+  /** What the engine is told, for a person of their own (so that the job starts at once). */
+  const asked = async (autoEdit: object | undefined, more: Partial<Env>) => {
+    const who = await person();
+    outside.started.length = 0;
+    const key = await upload(who);
+    const response = await call("POST", "/api/jobs", request(key, autoEdit ? { autoEdit } : {}), as(who, more));
+    expect(response.status).toBe(200);
+    return (outside.started[0] as unknown as { body: Record<string, any> }).body.autoEdit;
+  };
+
+  it("are on unless turned off, only where they are switched on, and cost nothing more", async () => {
+    const who = await person(5000);
+    expect(await asked(undefined, MOTION_ON)).toEqual({ strength: "normal", format: "9:16", motion: true });
+    expect(await asked({ format: "16:9", motion: true }, MOTION_ON)).toEqual({ strength: "normal", format: "16:9", motion: true });
+    expect(await asked({ motion: false }, MOTION_ON)).toEqual({ strength: "normal", format: "9:16" });
+    // Switched off here, whatever is asked.
+    expect(await asked({ motion: true }, {})).toEqual({ strength: "normal", format: "9:16" });
+    for (const motion of ["on", 1, null]) {
+      expect((await call("POST", "/api/jobs", request(await upload(who), { autoEdit: { motion } }), as(who, MOTION_ON))).status, String(motion)).toBe(400);
+    }
+    const key = await upload(who);
+    for (const motion of [true, false]) {
+      expect(await read(await call("POST", "/api/jobs/estimate", request(key, { autoEdit: { motion } }), as(who, MOTION_ON)))).toMatchObject({ credits: 120 });
+    }
+    expect(await read(await call("GET", "/api/me", undefined, as(who, MOTION_ON)))).toMatchObject({ motion: true });
+    expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ motion: false });
+  });
+
+  it("open in the editor with each moment to change or take off", async () => {
+    const who = await person();
+    const job = await started(who);
+    const motion = {
+      m1: { kind: "side_text", from: { src: 1 }, to: { src: 3.5 }, text: "One habit" },
+      m2: { kind: "count", from: { src: 25 }, to: { src: 28 }, value: 40000, text: "people asked" },
+    };
+    await finished(who, job, { ...DOC, motion });
+    const edit = await read(await open(who, job));
+    expect(edit.doc.motion).toEqual(motion);
+
+    const patched = await call("PATCH", `/api/edits/${edit.id}`, { rev: edit.rev, patch: { motion: { m1: null, m2: { text: "asked" } } } }, as(who, MOTION_ON));
+    expect(patched.status).toBe(200);
+    outside.started.length = 0;
+    expect((await call("POST", `/api/edits/${edit.id}/render`, { rev: edit.rev + 1 }, as(who, MOTION_ON))).status).toBe(200);
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    const clip = await (await env.FILES.get(sent!.body.edit.clipKey))!.json<{ motion: unknown[] }>();
+    expect(clip.motion).toMatchObject([{ kind: "count", value: 40000, text: "asked" }]);
+    expect(clip.motion).toHaveLength(1);
   });
 });
 

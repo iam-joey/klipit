@@ -55,9 +55,12 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT colours_json, font, logo_type, logo_width, logo_height, logo_bytes, updated_at FROM brand_kits WHERE user_id = ?1",
       "SELECT name, style_json, is_default, created_at, updated_at FROM templates WHERE user_id = ?1 ORDER BY created_at, rowid",
       "SELECT asset, status, source, page, author, bytes, duration, created_at FROM broll_clips WHERE user_id = ?1 ORDER BY created_at, rowid",
+      // Without the tokens, which are the platforms' keys and not the person's data.
+      "SELECT platform, external_id, name, created_at FROM social_accounts WHERE user_id = ?1 ORDER BY created_at, rowid",
+      "SELECT platform, job_id, clip, title, text, options_json, state, post_at, url, created_at FROM social_posts WHERE user_id = ?1 ORDER BY created_at, rowid",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
-  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps, brand, templates, broll] = results.map((result) => result.results);
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps, brand, templates, broll, social, posts] = results.map((result) => result.results);
   const { free, held } = await balances(env, user.id);
   const prefix = `u/${user.id}/`;
   const body = {
@@ -126,6 +129,23 @@ export async function exportMe(context: Context): Promise<Response> {
       durationSeconds: row.duration,
       createdAt: date(row.created_at),
     })),
+    connectedAccounts: social!.map((row) => ({ platform: row.platform, id: row.external_id, name: row.name, connectedAt: date(row.created_at) })),
+    posts: posts!.map((row) => {
+      const options = parsed(row.options_json);
+      return {
+        platform: row.platform,
+        jobId: row.job_id,
+        clip: row.clip,
+        title: row.title,
+        text: row.text,
+        hashtags: options.hashtags,
+        privacy: options.privacy,
+        state: row.state,
+        postAt: date(row.post_at),
+        url: row.url,
+        createdAt: date(row.created_at),
+      };
+    }),
     uploads: uploads!.map((row) => ({
       id: row.id,
       name: row.name,

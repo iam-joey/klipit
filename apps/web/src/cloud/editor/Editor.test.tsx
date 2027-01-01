@@ -14,15 +14,23 @@ import tightened from "./fixtures/tightened.json";
 import type { EditDoc } from "@editdoc/index.ts";
 import { renderCloud } from "../testing";
 
+/** The moments a scene says have no room. The tests' browser has no canvas to lay a real one out on (packages/captions tests that). */
+const crowd = vi.hoisted(() => ({ places: null as number[] | null }));
+vi.mock("../../screens/studio/captionsKit", async (original) => {
+  const real = await original<typeof import("../../screens/studio/captionsKit")>();
+  const stub = () => ({ scene: { crowded: crowd.places, shown: [], keyAt: () => "", draw: () => {} } as never, problem: null });
+  return { ...real, sceneOf: (...given: Parameters<typeof real.sceneOf>) => (crowd.places ? stub() : real.sceneOf(...given)) };
+});
+
 const storage = () => {
   const kept = new Map<string, string>();
   return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
 };
 
 /** The editor of a clip, over a stand-in whose documents the test can reach too. */
-async function open(change?: (edits: EditsApi) => void) {
+async function open(change?: (edits: EditsApi) => void, brand?: NonNullable<Parameters<typeof renderCloud>[1]>["brand"]) {
   const kept = storage();
-  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
+  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}), ...(brand ? { brand } : {}) });
   // (The first test pays for loading the editor, which on a busy machine takes more than the usual second.)
   await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 10_000 });
   const other = createMockEdits(view.services.api, { storage: kept });
@@ -129,6 +137,44 @@ describe("the editor", () => {
       expect([doc.captions.style, doc.captions.off, doc.title?.lines]).toEqual(["box", true, ["A new title"]]);
     });
     await saved();
+  });
+
+  it("keeps to the clip's own seconds when the video opens with the best moment", async () => {
+    // A clip long enough to be opened with six seconds of its second part: the player's own seconds start with those.
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The second part's start, by the keyboard on the bar, then two seconds on.
+    partButtons()[1]!.focus();
+    await user.keyboard("{Enter}{ArrowRight}");
+    expect(document.body.textContent).toContain("0:11.4 of 0:29.2");
+    // The picture is at that moment: after the six seconds of the best moment, in a video of 35.2.
+    const picture = screen.getByRole("slider", { name: "Position in the clip" }) as HTMLInputElement;
+    await waitFor(() => expect(Math.round(Number(picture.value))).toBe(Math.round(((6 + 11.4) / 35.2) * 1000)));
+    await user.keyboard("s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    expect((await stored()).doc.video.segments.s2).toMatchObject({ in: 20.2, out: 22.2 });
+  });
+
+  it("acts on the picture that is seen while the best moment plays", async () => {
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The video's very start shows the best moment: the second 24 of the recording. One step of two seconds on, "here" is 26.
+    await user.keyboard("{ArrowRight}s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    const { segments } = (await stored()).doc.video;
+    expect(segments.s2!.out).toBeCloseTo(26);
   });
 
   const style = () => (screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value;
@@ -465,6 +511,105 @@ describe("the editor", () => {
     ]);
   });
 
+  /** Chooses one word of the transcript and puts a graphic over it. */
+  const addMotionAt = async (user: ReturnType<typeof userEvent.setup>, word: string) => {
+    await user.click(button(word));
+    await user.click(button("Add motion"));
+  };
+
+  it("adds a motion graphic over chosen words, changes it, moves its start and end, and deletes it", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    const made = async () => (await stored()).doc.motion ?? {};
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+    await addMotionAt(user, "motivation");
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", text: "motivation" }));
+    // It is marked on the bar, and open with its fields.
+    expect((await screen.findByRole("button", { name: /^Motion graphic at .*motivation/ })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    // There is one at those words now.
+    await addMotionAt(user, "motivation");
+    expect((await screen.findByRole("alert")).textContent).toContain("already a graphic");
+    const first = (await made()).m1!;
+    await user.click(button("End later"));
+    await waitFor(async () => expect((await made()).m1!.to).not.toEqual(first.to));
+    await user.click(button("Start later"));
+    await waitFor(async () => expect((await made()).m1!.from).not.toEqual(first.from));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show as" }), "count");
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "count", value: 100 }));
+    const target = await screen.findByRole("textbox", { name: "Count up to" });
+    await user.clear(target);
+    await user.type(target, "99,000");
+    await user.tab();
+    await waitFor(async () => expect((await made()).m1!.value).toBe(99000));
+    await user.selectOptions(screen.getByRole("combobox", { name: "After" }), "+");
+    await waitFor(async () => expect((await made()).m1!.suffix).toBe("+"));
+    expect(screen.getByRole("button", { name: /^Motion graphic at .*99,000\+/ })).toBeTruthy();
+    // A tap on its row closes it, and one on its mark opens it again.
+    const row = within(screen.getByRole("list", { name: "Motion graphics in this video" })).getByRole("button", { name: /99,000/ });
+    await user.click(row);
+    expect(screen.queryByRole("combobox", { name: "Show as" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    await user.click(button("Delete this graphic"));
+    await waitFor(async () => expect(await made()).toEqual({}));
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+  });
+
+  it("takes every motion graphic off at once, which Undo brings back, and switches them on when they are off", async () => {
+    const { stored, other } = await open();
+    const user = userEvent.setup();
+    const made = async () => Object.keys((await stored()).doc.motion ?? {});
+    await addMotionAt(user, "motivation");
+    await screen.findByRole("button", { name: /^Motion graphic at/ });
+    await user.click(button("Remove all motion"));
+    await waitFor(async () => expect(await made()).toEqual([]));
+    expect(screen.queryByRole("button", { name: "Remove all motion" })).toBeNull();
+    await user.click(button("Undo"));
+    await waitFor(async () => expect(await made()).toEqual(["m1"]));
+
+    // Switched off by someone else (the upload's choice, or the AI).
+    const now = await other.open("job1", 1);
+    await other.patch(now.id, now.rev, { motionOff: true }, "Motion off");
+    await user.click(await screen.findByRole("button", { name: /^Motion graphic at/ }));
+    await user.click(button("Start later"));
+    await user.click(await screen.findByRole("button", { name: "Keep the newer version" }));
+    await user.click(await screen.findByRole("button", { name: "Switch on" }));
+    await waitFor(async () => expect((await stored()).doc.motionOff).toBeUndefined());
+    expect(screen.queryByRole("button", { name: "Switch on" })).toBeNull();
+  });
+
+  it("says why a motion graphic with no room is not shown", async () => {
+    crowd.places = [0];
+    const { stored } = await open();
+    expect(screen.queryByText(/Not shown: there is no room/)).toBeNull();
+    await addMotionAt(userEvent.setup(), "motivation");
+    await screen.findByText(/Not shown: there is no room for it/);
+    expect(screen.getByRole("button", { name: /^Motion graphic at/ }).hasAttribute("data-off")).toBe(true);
+    await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
+    crowd.places = null;
+  });
+
+  it("asks the AI for motion graphics, and puts them on only on Apply", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    await user.click(button("Suggest from what is said"));
+    await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 3000 });
+    expect((await stored()).doc.motion).toBeUndefined();
+    await user.click(button("Apply"));
+    await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
+  });
+
+  it("has no motion graphics box where the server does not do it", async () => {
+    await open((edits) => {
+      const first = edits.open;
+      edits.open = async (...sent) => ({ ...(await first(...sent)), motion: false });
+    });
+    expect(screen.queryByRole("heading", { name: "Motion graphics" })).toBeNull();
+    await userEvent.click(button("motivation"));
+    expect(screen.queryByRole("button", { name: "Add motion" })).toBeNull();
+  });
+
   it("searches for footage, puts it in at the word the player is at, swaps it and takes it off", async () => {
     // Every insert's footage has a link, so that the preview draws it.
     const linked = (edit: Awaited<ReturnType<EditsApi["get"]>>) => ({ ...edit, files: Object.fromEntries(Object.keys(edit.doc.assets).map((asset) => [asset, "https://files.example/b.mp4"])) });
@@ -476,7 +621,7 @@ describe("the editor", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search footage" }), "city at night");
     await user.click(button("Search"));
     const results = await screen.findByRole("group", { name: "Search results" });
-    await user.click(within(results).getAllByRole("button", { name: "Add" })[0]!);
+    await user.click(within(results).getAllByRole("button", { name: "Add to video" })[0]!);
     await waitFor(async () => expect(Object.keys((await stored()).doc.overlays ?? {})).toEqual(["ins1"]));
     expect((await stored()).doc.overlays!.ins1).toMatchObject({ asset: "broll_pixabay_1", volume: 0, fit: "cover" });
     // Nothing before its word; at its start the preview shows it.
@@ -488,8 +633,8 @@ describe("the editor", () => {
       return found!;
     });
     expect(video.muted).toBe(true);
-    await user.click(within(list).getByRole("button", { name: "Swap" }));
-    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use here" })[1]!);
+    await user.click(within(list).getByRole("button", { name: "Change footage" }));
+    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use this one" })[1]!);
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_2"));
     await user.click(await within(list).findByRole("button", { name: "Remove" }));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
@@ -506,6 +651,52 @@ describe("the editor", () => {
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_9"));
     await user.click(button("Undo"));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
+  });
+
+  it("puts a colour look over the whole video or a stretch of it, with its strength", async () => {
+    const { stored, container } = await open();
+    const user = userEvent.setup();
+    const tile = (name: string) => within(screen.getByRole("group", { name: "Colour looks" })).getByRole("button", { name });
+    expect(tile("None").getAttribute("aria-pressed")).toBe("true");
+    await user.click(tile("Vintage"));
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage" }));
+    await waitFor(() => expect(tile("Vintage").getAttribute("aria-pressed")).toBe("true"));
+    const slider = screen.getByRole("slider", { name: "Strength of the colour look" });
+    fireEvent.change(slider, { target: { value: "60" } });
+    expect((await stored()).doc.look).toEqual({ name: "vintage" });
+    fireEvent.pointerUp(slider);
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage", strength: 0.6 }));
+    // The preview has the filter for that strength.
+    expect(container.querySelector("#studio-look-vintage-60")).not.toBeNull();
+
+    await user.click(button("Part of the video"));
+    await user.click(tile("Black and white"));
+    await waitFor(async () => expect(Object.values((await stored()).doc.effects ?? {})).toMatchObject([{ kind: "look", strength: 0.6, params: { name: "mono" } }]));
+    expect((await stored()).doc.look).toBeUndefined();
+    const list = await screen.findByRole("list", { name: "Looks on parts of the video" });
+    expect(list.textContent).toContain("0:00.0 to 0:05.0: Black and white");
+    await user.click(within(list).getByRole("button", { name: /^Remove/ }));
+    await waitFor(async () => expect((await stored()).doc.effects ?? {}).toEqual({}));
+  });
+
+  it("puts the person's logo on the video, moves it and takes it off", async () => {
+    const { stored, container } = await open(undefined, (brand) => brand.setLogo(new File(["x"], "logo.png", { type: "image/png" })));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Put logo on video" }));
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo).toMatchObject({ asset: "brand_logo" }));
+    expect(container.querySelector("img.studio-insert")).not.toBeNull();
+    const corner = (await stored()).doc.overlays!.brand_logo!.rect!;
+    await user.selectOptions(screen.getByRole("combobox", { name: "Where the logo goes" }), "bottom_left");
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo!.rect!.y).toBeGreaterThan(corner.y));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Where the logo goes" }) as HTMLSelectElement).value).toBe("bottom_left"));
+    await user.click(button("Take logo off"));
+    await waitFor(async () => expect((await stored()).doc.overlays?.brand_logo).toBeUndefined());
+  });
+
+  it("says how to add a logo when there is none", async () => {
+    await open();
+    expect(await screen.findByRole("link", { name: "Add your logo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Put logo on video" })).toBeNull();
   });
 
   it("has no b-roll box where the server does not do it", async () => {
@@ -626,16 +817,40 @@ describe("the editor", () => {
   });
 
   describe("on a phone", () => {
+    it("goes to the AI's tool when it is asked from another", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: "Motion" }));
+      await user.click(button("Suggest from what is said"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 5000 })).toBeTruthy();
+    });
+
     afterEach(() => vi.unstubAllGlobals());
 
     const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
     const tab = (name: string) => screen.getByRole("tab", { name });
 
+    it("shows a motion graphic's tool when one is added from the words, or tapped on the bar", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      await user.click(tab("Words"));
+      await user.click(button("motivation"));
+      await user.click(button("Add motion"));
+      await waitFor(() => expect(tab("Motion").getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByRole("combobox", { name: "Show as" })).toBeTruthy();
+      await user.click(tab("Trim"));
+      await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+      expect(tab("Motion").getAttribute("aria-selected")).toBe("true");
+    });
+
     it("has every tool, one tab at a time", async () => {
       onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Motion", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
       for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
       // The keys of a keyboard plugged in do what they do elsewhere.

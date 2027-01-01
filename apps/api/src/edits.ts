@@ -80,7 +80,13 @@ export async function own(context: Context): Promise<{ userId: string; edit: Edi
   return { userId: user.id, edit };
 }
 
-async function view(env: Env, userId: string, edit: EditRow): Promise<Response> {
+/** The style of the clip as it was made: the export keeps what a document cannot say (clipkit-step `edit.rs`), and so does the preview. */
+async function madeAs(env: Env, userId: string, edit: EditRow): Promise<unknown> {
+  return (await stored(env, `u/${userId}/j/${edit.job_id}/clips/${edit.clip}.json`))?.recipe;
+}
+
+/** `opened`: the answer to opening an edit, which alone carries `recipe` (it does not change with the document). */
+async function view(env: Env, userId: string, edit: EditRow, opened = false): Promise<Response> {
   const can = await env.DB.prepare("SELECT COALESCE(SUM(undone = 0), 0) AS done, COALESCE(SUM(undone), 0) AS undone FROM edit_steps WHERE edit_id = ?1")
     .bind(edit.id)
     .first<{ done: number; undone: number }>();
@@ -100,7 +106,9 @@ async function view(env: Env, userId: string, edit: EditRow): Promise<Response> 
       ai: env.AI_EDIT_ENABLED === "true",
       broll: brollOn(env),
       hooks: hooksOn(env),
+      motion: motionOn(env),
       files: Object.fromEntries(files),
+      ...(opened && { recipe: await madeAs(env, userId, edit) }),
     },
     200,
     { etag: `"${edit.rev}"` },
@@ -206,7 +214,7 @@ export async function createEdit(context: Context): Promise<Response> {
     .first<{ kind: string }>();
   if (!clip) throw notFound();
   const made = await find();
-  if (made) return view(env, user.id, made);
+  if (made) return view(env, user.id, made, true);
 
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
   const id = randomHex(16);
@@ -224,7 +232,7 @@ export async function createEdit(context: Context): Promise<Response> {
   // Two requests at once make one edit.
   await env.DB.batch(rows.statements);
   const edit = await find();
-  if (edit) return view(env, user.id, edit);
+  if (edit) return view(env, user.id, edit, true);
   const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
     .bind(user.id)
     .first<{ n: number; used: number }>();
@@ -236,7 +244,7 @@ export async function createEdit(context: Context): Promise<Response> {
 /** `GET /api/edits/:id` */
 export async function getEdit(context: Context): Promise<Response> {
   const { userId, edit } = await own(context);
-  return view(context.env, userId, edit);
+  return view(context.env, userId, edit, true);
 }
 
 interface PreviewWords {
@@ -351,6 +359,18 @@ function addStep(env: Env, userId: string, editId: string, mark: string, step: {
   ];
 }
 
+export const motionOn = (env: Env): boolean => env.MOTION_ENABLED === "true";
+
+/** A change of a moment that only lets go of a part that was cut away: `{from: {seg: null}}`, `{to: {seg: null}}` or both. */
+const unpins = (moment: object): boolean =>
+  Object.entries(moment).every(([end, anchor]) => (end === "from" || end === "to") && typeof anchor === "object" && anchor !== null && Object.entries(anchor).every(([key, value]) => key === "seg" && value === null));
+
+/** Whether a change puts motion graphics on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
+export function addsMotion(patch: unknown): boolean {
+  const motion = (patch as { motion?: unknown } | null)?.motion;
+  return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null && !(typeof moment === "object" && unpins(moment)));
+}
+
 /** What a browser may not change: what was measured of the source, and the clock the export counts by. */
 export function forbidden(patch: unknown): boolean {
   const asked = (typeof patch === "object" && patch !== null ? patch : {}) as Record<string, unknown>;
@@ -363,6 +383,7 @@ export async function patchEdit(context: Context): Promise<Response> {
   const { userId, edit, body, doc } = await change(context);
   const { env } = context;
   if (forbidden(body.patch)) throw badEdit([{ path: "assets", message: "what the source video is cannot be changed" }]);
+  if (!motionOn(env) && addsMotion(body.patch)) throw new Problem(503, "not_yet", "Motion graphics are not open yet.");
   const label = [...text(body.label).replace(/[\p{Cc}\p{Cf}]+/gu, " ")].slice(0, 80).join("").trim();
   // Who made the change is ours to say: the AI's when it is, to the letter, what the server keeps as its suggestion.
   const suggestion = suggestionOf(edit);

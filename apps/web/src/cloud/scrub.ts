@@ -8,7 +8,8 @@ export function cleanAddress(url: string): string {
   const { origin } = new URL(bare, location.origin);
   if (origin !== location.origin) return origin;
   return bare
-    .replace(/\/(jobs|uploads|edits)\/(?!estimate$)[^/]+/, "/$1/:id")
+    .replace(/\/(jobs|uploads|edits|posts)\/(?!estimate$)[^/]+/, "/$1/:id")
+    .replace(/\/social\/accounts\/[^/]+/, "/social/accounts/:id")
     .replace(/\/(faceless\/scripts|faceless)\/(?!scripts$|videos$)[^/]+/, "/$1/:id")
     .replace(/\/edit\/.*/, "/edit/:jobId/:clip");
 }

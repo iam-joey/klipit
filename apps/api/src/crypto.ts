@@ -55,3 +55,32 @@ export async function hmacMatches(secret: string, body: Uint8Array, hex: string)
   if (!secret || !/^[0-9a-f]{64}$/.test(hex)) return false;
   return crypto.subtle.verify("HMAC", await hmacKey(secret, "verify"), Buffer.from(hex, "hex"), body);
 }
+
+// Encryption of what is kept at rest and must be read again (the posting tokens): AES-256-GCM under a secret of ours.
+// `bound` names the row, so that what is sealed for one cannot be opened as another's.
+
+async function sealingKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", encoder.encode(secret)), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+export async function seal(secret: string, bound: string, value: string): Promise<string> {
+  const iv = randomBytes(12);
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(bound) }, await sealingKey(secret), encoder.encode(value));
+  return ["v1", iv.toString("base64url"), Buffer.from(sealed).toString("base64url")].join(".");
+}
+
+/** Null when it was not sealed by this secret for this row. */
+export async function unseal(secret: string, bound: string, sealed: string): Promise<string | null> {
+  const [version, iv, body] = sealed.split(".");
+  if (version !== "v1" || !iv || !body) return null;
+  try {
+    const opened = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: Buffer.from(iv, "base64url"), additionalData: encoder.encode(bound) },
+      await sealingKey(secret),
+      Buffer.from(body, "base64url"),
+    );
+    return new TextDecoder().decode(opened);
+  } catch {
+    return null;
+  }
+}

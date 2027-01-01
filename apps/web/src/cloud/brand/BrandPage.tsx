@@ -33,7 +33,7 @@ function Logo({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; onChange: 
       <label className="labelled">
         <span>{kit.logo ? "Replace it" : "Picture"}</span>
         <input type="file" accept={LOGO_TYPES.join(",")} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-        <small className="muted">PNG, JPEG or WebP, at most 2 MB.</small>
+        <small className="muted">PNG, JPEG or WebP, at most 2 MB. Put it on a video from its editor, under “Your logo”.</small>
       </label>
       <FormError problem={upload.problem ?? remove.problem} />
       <div className="row">
@@ -81,6 +81,7 @@ function ColoursAndFont({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; 
           ))}
         </select>
       </label>
+      <p className="muted small">The font is not shown on videos yet. Your colours can be picked for a template's end card.</p>
       <FormError problem={save.problem} />
       <div className="row">
         <Button type="submit" busy={save.busy}>
@@ -212,7 +213,6 @@ function Brand({ api }: { api: BrandApi }) {
           <Card>
             <div className="stack">
               <h2>Brand kit</h2>
-              <p className="notice small">Your videos do not show the logo or the font yet. They are kept here for when they can. Your colours can be picked for a template's end card.</p>
               <Logo api={api} kit={kit} onChange={setKit} />
               <ColoursAndFont api={api} kit={kit} onChange={setKit} />
             </div>

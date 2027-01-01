@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use clipkit_engine::clips;
+use clipkit_engine::faceless::{self, Spec};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::tighten;
 use serde::{Deserialize, Serialize};
@@ -33,9 +34,18 @@ pub struct Input {
     /// `aiedit`: what the person wants changed, in their words.
     #[serde(default)]
     pub instruction: Option<String>,
+    /// `aiedit`: motion graphics are switched on, and may be suggested.
+    #[serde(default)]
+    pub motion: bool,
     /// `cache`: "take" before `fetch`, "keep" after `transcript`.
     #[serde(default)]
     pub mode: Option<String>,
+    /// A video from an idea: what the job has spent so far, every step and machine of it.
+    #[serde(default, rename = "spentUsd")]
+    pub spent_usd: Option<f64>,
+    /// `speak`: how long the machine that speaks may run (the test voice does not look).
+    #[serde(default, rename = "gpuSeconds")]
+    pub gpu_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -51,13 +61,20 @@ pub struct Job {
     #[serde(default)]
     pub max_seconds: Option<f64>,
     /// "edit": render an edited clip of an earlier job (`edit` says which). "edit_full": make a whole recording tight
-    /// (`autoEdit` says how). Not given: make clips from a video.
+    /// (`autoEdit` says how). "faceless_script" and "faceless": write a script from an idea, and make its video
+    /// (`faceless` says of what). Not given: make clips from a video.
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
     pub edit: Option<Edit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_edit: Option<tighten::Settings>,
+    /// A video from an idea (`docs/phase3-faceless.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faceless: Option<Spec>,
+    /// A video from an idea: the most it may cost us, over all its steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_usd: Option<f64>,
 }
 
 /// The edited clip a job of kind "edit" renders (`docs/phase2-editing.md`). What the earlier job made is only read.
@@ -85,7 +102,14 @@ const MOST_ASSETS: usize = 40;
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Source {
     Youtube { url: String },
-    Upload { key: String },
+    Upload {
+        key: String,
+        /// The person's own name for the file, when it titles what is made of it (the key is the store's own).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// No video at all: one is made from an idea.
+    Faceless,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -113,6 +137,12 @@ pub struct ProbeInput {
     pub _for: Option<String>,
 }
 
+/// The job kinds that make a video from an idea.
+pub const SCRIPT_KIND: &str = "faceless_script";
+pub const VIDEO_KIND: &str = "faceless";
+/// No job of one video is given more than this to spend.
+const MOST_MAX_USD: f64 = 1.0;
+
 /// The most clips a job may ask for.
 pub const MOST_CLIPS: usize = 60;
 
@@ -132,7 +162,7 @@ impl Source {
             Source::Youtube { url } => {
                 youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video.").fix("Paste the link of one video."))?;
             }
-            Source::Upload { key } => {
+            Source::Upload { key, .. } => {
                 let pieces: Vec<&str> = key.split('/').collect();
                 let ["u", owner, "uploads", upload, name] = pieces[..] else {
                     return Err(bad("That upload's key is not one."));
@@ -144,6 +174,8 @@ impl Source {
                     return Err(bad("That upload's key is not one."));
                 }
             }
+            // Nothing to fetch, and nobody's.
+            Source::Faceless => {}
         }
         Ok(())
     }
@@ -179,6 +211,12 @@ impl Job {
         if self.auto_edit.is_some() && !self.whole() {
             return Err(bad("The kind of job is not one."));
         }
+        if matches!(self.kind.as_deref(), Some(SCRIPT_KIND | VIDEO_KIND)) {
+            return self.check_faceless();
+        }
+        if self.faceless.is_some() || self.max_usd.is_some() || matches!(self.source, Source::Faceless) {
+            return Err(bad("The kind of job is not one."));
+        }
         let edit = match (self.kind.as_deref(), &self.edit) {
             (None, None) => return Ok(()),
             (Some("edit_full"), None) if matches!(self.source, Source::Upload { .. }) => return Ok(()),
@@ -196,6 +234,25 @@ impl Job {
         }
         if !self.max_seconds.is_some_and(|most| most.is_finite() && most > 0.0) {
             return Err(bad("How long the edit may be was not said."));
+        }
+        Ok(())
+    }
+
+    /// A job that makes a video from an idea says what of, how long it may run and what it may cost.
+    fn check_faceless(&self) -> anyhow::Result<()> {
+        let (Some(spec), None, Source::Faceless) = (&self.faceless, &self.edit, &self.source) else {
+            return Err(bad("The kind of job is not one."));
+        };
+        let asked = match self.kind.as_deref() {
+            Some(SCRIPT_KIND) => spec.idea.is_some() && spec.script_key.is_none(),
+            _ => spec.idea.is_none() && spec.script_key.as_deref() == Some(self.key(faceless::SCRIPT_FILE).as_str()),
+        };
+        if !asked || !spec.sound() {
+            return Err(bad("What the video is to be was not said."));
+        }
+        let within = |value: Option<f64>, most: f64| value.is_some_and(|value| value > 0.0 && value <= most);
+        if !within(self.max_usd, MOST_MAX_USD) || !within(self.max_seconds, 120.0) {
+            return Err(bad("How long and how dear the video may be was not said."));
         }
         Ok(())
     }
@@ -257,7 +314,7 @@ impl Job {
     pub fn youtube_id(&self) -> Option<String> {
         match &self.source {
             Source::Youtube { url } => youtube_id(url),
-            Source::Upload { .. } => None,
+            Source::Upload { .. } | Source::Faceless => None,
         }
     }
 }
@@ -286,7 +343,7 @@ mod tests {
     use super::*;
 
     fn job(source: Source) -> Job {
-        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None, auto_edit: None }
+        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None, auto_edit: None, faceless: None, max_usd: None }
     }
 
     #[test]
@@ -381,9 +438,9 @@ mod tests {
 
     #[test]
     fn a_job_only_reaches_its_own_users_files() {
-        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into() }).check().is_ok());
+        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into(), name: None }).check().is_ok());
         for key in ["u/u2/uploads/a1/talk.mp4", "u/u1/uploads/../../u2/x", "u/u1/uploads/a1/b/c", "u/u1/j/other/audio"] {
-            assert!(job(Source::Upload { key: key.into() }).check().is_err(), "{key}");
+            assert!(job(Source::Upload { key: key.into(), name: None }).check().is_err(), "{key}");
         }
         let mut other = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
         assert!(other.check().is_ok());
@@ -396,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_probe_takes_only_one_video_or_one_upload() {
-        let upload = |key: &str| Source::Upload { key: key.into() }.check(None).is_ok();
+        let upload = |key: &str| Source::Upload { key: key.into(), name: None }.check(None).is_ok();
         assert!(upload("u/u9/uploads/a1/talk.mp4"));
         for key in ["u/u9/j/j1/audio", "cache/yt/x/audio", "u/../uploads/a1/x", "u/u9/uploads/../x", "u/u9/uploads/a1/b/c", ""] {
             assert!(!upload(key), "{key}");

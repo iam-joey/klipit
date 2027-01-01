@@ -214,6 +214,9 @@ pub fn part_size(width: u32, height: u32) -> (u32, u32) {
     (even(width), even(height))
 }
 
+/// The most seconds the last frame of a part is held for, where its picture ends early.
+const HELD: f64 = 2.0;
+
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
 /// (quickly, at near-lossless quality), since a copy could only start on a keyframe.
@@ -224,7 +227,10 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
-    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
+    // A file's picture can end before its sound does (or before the length it gives): the last frame is held to the end of
+    // what was asked for, and no further.
+    let filter = format!("scale={wide}:{high},tpad=stop_mode=clone:stop_duration={HELD}");
+    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &filter, "-r", &format!("{fps:.3}"), "-t", &format!("{length:.3}")]);
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
     let out = run(&mut command, None, LIMIT)?;

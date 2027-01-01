@@ -61,9 +61,10 @@ describe("the Templates page", () => {
     expect((await services.brand!.templates()).templates[0]!.style).toEqual({ ending: { card: { seconds: 2, colour: "#ff8800" } } });
   });
 
-  it("keeps a logo, colours and a font, and says they are not drawn yet", async () => {
+  it("keeps a logo, colours and a font, and says where each shows", async () => {
     const { services } = await open("/templates");
-    await screen.findByText(/do not show the logo or the font yet/);
+    await screen.findByText(/Put it on a video from its editor, under “Your logo”/);
+    screen.getByText(/^The font is not shown on videos yet/);
     const user = userEvent.setup({ applyAccept: false });
     await user.upload(screen.getByLabelText(/Picture/), new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }));
     await user.click(screen.getByRole("button", { name: "Upload logo" }));

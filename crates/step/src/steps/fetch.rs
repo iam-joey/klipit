@@ -47,7 +47,8 @@ pub fn bytes_under(folder: &Path) -> u64 {
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let video = match &job.source {
         Source::Youtube { .. } => youtube(job, store, work)?,
-        Source::Upload { key } => upload(job, key, store, work)?,
+        Source::Upload { key, name } => upload(job, key, name.as_deref(), store, work)?,
+        Source::Faceless => return Err(Problem::new(Code::BadInput, "There is no video to fetch.").into()),
     };
     store.put_json(&job.key("video.json"), &video, &work.scratch)?;
     Ok(json!({
@@ -129,8 +130,14 @@ pub(crate) fn stem_of(key: &str) -> (String, String) {
     (stem, extension)
 }
 
-fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
-    let (title, extension) = stem_of(key);
+/// The title of an upload: the person's name for the file without its ending, else the stored file's.
+fn title_of(key: &str, name: Option<&str>) -> String {
+    stem_of(name.filter(|name| !name.trim().is_empty()).unwrap_or(key)).0
+}
+
+fn upload(job: &Job, key: &str, name: Option<&str>, store: &Store, work: &Work) -> Result<Video> {
+    let extension = stem_of(key).1;
+    let title = title_of(key, name);
     let file = work.scratch.join(format!("upload.{extension}"));
     work.time("download", || store.get(key, &file))?;
     // The container is looked at before anything else is made of the file.
@@ -157,4 +164,19 @@ fn upload(job: &Job, key: &str, store: &Store, work: &Work) -> Result<Video> {
         language: None,
     };
     Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upload_is_titled_by_the_persons_name_for_it_not_the_stores() {
+        let source: Source = serde_json::from_str(r#"{"type":"upload","key":"u/u1/uploads/a1/video.mp4","name":"My talk.mov"}"#).unwrap();
+        let Source::Upload { key, name } = source else { panic!("an upload") };
+        assert_eq!(title_of(&key, name.as_deref()), "My talk");
+        assert_eq!((title_of(&key, None), title_of(&key, Some(" "))), ("video".to_string(), "video".to_string()));
+        // The stored file's ending is what the file is, whatever it was called.
+        assert_eq!(stem_of(&key).1, "mp4");
+    }
 }

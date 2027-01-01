@@ -103,15 +103,16 @@ function takeOut(video: Video, taken: Record<string, unknown>, asset: string, st
 
 /**
  * Puts a stretch that no segment shows back into the video: the segment that ends where it starts, or starts where it ends, grows over it (two that it
- * joins become one). With neither there, it becomes a segment of its own when `alone` allows that.
+ * joins become one). With neither there, it becomes a segment of its own when `alone` allows that. Where the two were moved apart, it goes with the one
+ * before unless `ahead` says it was taken from the start of the one after.
  */
-function putBack(video: Video, taken: Record<string, unknown>, asset: string, stretch: Stretch, alone: boolean): void {
+function putBack(video: Video, taken: Record<string, unknown>, asset: string, stretch: Stretch, alone: boolean, ahead = false): void {
   for (const gap of minus(stretch, shownOf(video, asset))) {
     const find = (test: (segment: Segment) => boolean) => video.order.find((id) => video.segments[id]!.asset === asset && test(video.segments[id]!));
     const before = find((segment) => Math.abs(segment.out - gap.in) <= HAIR);
     const after = find((segment) => Math.abs(segment.in - gap.out) <= HAIR);
-    if (before) {
-      const joins = after && video.order.indexOf(after) === video.order.indexOf(before) + 1;
+    const joins = before && after && video.order.indexOf(after) === video.order.indexOf(before) + 1;
+    if (before && (joins || !(ahead && after))) {
       video.segments[before] = { ...video.segments[before]!, out: joins ? video.segments[after]!.out : ms(gap.out) };
       if (joins) {
         video.order.splice(video.order.indexOf(after), 1);
@@ -240,7 +241,7 @@ export function bringBack(doc: EditDoc, id: string, heard: Heard[] = []): Patch 
   const from = [0, ...shown.map((segment) => segment.out)].find((edge) => edge < cut.in - HAIR && quiet(words, edge, cut.in)) ?? cut.in;
   const to = [...shown.map((segment) => segment.in), end].find((edge) => edge > cut.out + HAIR && quiet(words, cut.out, edge)) ?? cut.out;
   const video = copy(doc.video);
-  putBack(video, doc.video.segments, asset, { in: from, out: to }, true);
+  putBack(video, doc.video.segments, asset, { in: from, out: to }, true, cut.atStart);
   const added = newWords(doc, asset, cut.in, cut.out, heard);
   return { ...videoPatch(doc, video), cuts: { [id]: { keep: true } }, ...(Object.keys(added).length ? { captions: { words: added } } : {}) };
 }
@@ -262,7 +263,7 @@ export function cutAgain(doc: EditDoc, id: string): Patch | null {
  */
 export function cutWords(doc: EditDoc, ids: string[]): { patch: Patch; at: number } | null {
   const chosen = new Set(ids);
-  const holes: (Stretch & { asset: string; at: number })[] = [];
+  const holes: (Stretch & { asset: string; at: number; atStart: boolean })[] = [];
   for (const { part, words } of sections(doc)) {
     for (let first = 0; first < words.length; first++) {
       if (!chosen.has(words[first]![0])) continue;
@@ -272,7 +273,7 @@ export function cutWords(doc: EditDoc, ids: string[]): { patch: Patch; at: numbe
       const from = ms(before ? Math.max(Math.min(before.e + MARGIN, words[first]![1].s), before.e) : part.in);
       const to = ms(after ? Math.min(Math.max(after.s - MARGIN, words[last]![1].e), after.s) : part.out);
       const [a, b] = [Math.max(from, part.in), Math.min(to, part.out)];
-      if (b - a >= 0.05) holes.push({ asset: part.asset, in: a, out: b, at: part.start + (a - part.in) });
+      if (b - a >= 0.05) holes.push({ asset: part.asset, in: a, out: b, at: part.start + (a - part.in), atStart: !before && !!after });
       first = last;
     }
   }
@@ -280,10 +281,10 @@ export function cutWords(doc: EditDoc, ids: string[]): { patch: Patch; at: numbe
   const video = copy(doc.video);
   const moved = movedLike(doc.video);
   const records: Record<string, SpeechCut> = {};
-  for (const { asset, in: from, out } of holes) {
+  for (const { asset, in: from, out, atStart } of holes) {
     takeOut(video, doc.video.segments, asset, { in: from, out }, wordsIn(doc, asset), moved);
     const id = freeId({ ...doc.cuts, ...records }, "c");
-    records[id] = { ...(asset === mainAsset(doc) ? {} : { asset }), in: from, out, reason: "hand" };
+    records[id] = { ...(asset === mainAsset(doc) ? {} : { asset }), in: from, out, reason: "hand", ...(atStart ? { atStart } : {}) };
   }
   const patch = videoPatch(doc, video);
   return patch && { patch: { ...patch, cuts: records }, at: holes[0]!.at };
@@ -315,10 +316,12 @@ export function cutsTold(doc: EditDoc): Told[] {
       const out = leftOut(cut, shown);
       if (!out && !cut.keep) return [];
       const holding = out ? undefined : same.find((part) => part.in <= cut.in + HAIR && part.out > cut.in);
-      // Left out: it is where the part before it in the source ends (wherever that plays), else where the one after it starts.
+      // Left out: it is where the part before it in the source ends (wherever that plays), else where the one after it starts. One taken from the start of a
+      // part is where that part starts.
       const earlier = same.filter((part) => part.out <= cut.in + HAIR).sort((a, b) => b.out - a.out)[0];
       const later = same.filter((part) => part.in >= cut.out - HAIR).sort((a, b) => a.in - b.in)[0];
-      const at = holding ? holding.start + Math.max(0, cut.in - holding.in) : (earlier?.end ?? later?.start ?? 0);
+      const beside = cut.atStart ? (later?.start ?? earlier?.end) : (earlier?.end ?? later?.start);
+      const at = holding ? holding.start + Math.max(0, cut.in - holding.in) : (beside ?? 0);
       const said = saidIn(words, cut).map((word) => word.show ?? word.text);
       return [{ id, cut, out, words: said.join(" "), at }];
     });

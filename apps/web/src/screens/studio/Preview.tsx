@@ -2,7 +2,7 @@ import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useS
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, leadOfClip, leadSeconds, spanAt, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
 import type { Lead } from "@captions/played.ts";
-import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, partLookFilters, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
@@ -22,6 +22,8 @@ export interface PreviewHandle {
   seek(seconds: number): void;
   /** Where the player is now, in the same seconds. */
   time(): number;
+  /** Copies the picture as it is drawn now, without its look or its words, into `into` (a small picture of it); false when there is none yet. */
+  still(into: HTMLCanvasElement): boolean;
 }
 
 /** B-roll or a logo over the picture, from `start` to `end` seconds of the source, as the export lays it (`crates/engine/src/export/overlays.rs`). */
@@ -68,10 +70,10 @@ function placeInserts(frame: HTMLElement | null, inserts: PreviewInsert[], sourc
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
 /** The SVG that makes each colour look (hidden; the picture refers to it), with the one of this clip's part strength when it has one. */
-const LookFilters = memo(function LookFilters({ id, part }: { id?: string; part?: LookTable }) {
+const LookFilters = memo(function LookFilters({ parts }: { parts: [string, LookTable][] }) {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
-      {[...Object.entries(LOOKS), ...(id && part ? [[id, part] as const] : [])].map(([name, look]) => {
+      {[...Object.entries(LOOKS), ...parts].map(([name, look]) => {
         const table = (offset: number) => look.curve.map((v) => Math.min(1, Math.max(0, (v - 0.5) * look.contrast + 0.5 + offset)).toFixed(4)).join(" ");
         const toning = (
           <feComponentTransfer>
@@ -163,7 +165,7 @@ const IDLE: Driver = { request() {}, frame() {} };
  * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
  * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[] }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[]; /** Told which motion moments (places in the clip's `motion`) have no room to be drawn in. */ onCrowded?: (places: number[]) => void }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS, onCrowded }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -212,11 +214,16 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   logoArt.current = logo;
   // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
   const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
+  const crowded = useRef(onCrowded);
+  crowded.current = onCrowded;
+  useEffect(() => {
+    if (scene) crowded.current?.(scene.crowded);
+  }, [scene]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
   const cutMove = cutMoveOf(clip);
   // (The cuts are told in the clip's seconds; in the video they come after the lead, and the join of the lead and the clip is no cut.)
-  const part = useMemo(() => lookFilterOf(clip), [clip]);
+  const lookParts = useMemo(() => partLookFilters(clip), [clip]);
   const cuts = useMemo(() => (cutMove ? cutTimes(clip).map((at) => at + leadSeconds(lead)) : []), [cutMove, clip, lead]);
 
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
@@ -290,6 +297,13 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     },
     seek: (seconds) => seekTo(seconds),
     time: () => live.current.t,
+    still(into) {
+      const from = picture.current;
+      const context = into.getContext("2d");
+      if (!from?.width || !context || (latest.current.hasVideo && (video.current?.readyState ?? 0) < 2)) return false;
+      context.drawImage(from, 0, 0, into.width, into.height);
+      return true;
+    },
   }));
 
   // Play and pause.
@@ -445,8 +459,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.painted = player.frames;
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? { image: element, width: element.videoWidth } : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
         if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, scaled(slideArea(now, high), scale));
-        const name = lookOf(now);
-        put("filter", canvas, "filter", name ? `url(#studio-look-${lookFilterOf(now)!.id})` : "");
+        // (A look may be on a stretch of the clip only.)
+        const name = lookOf(now, source);
+        put("filter", canvas, "filter", name ? `url(#studio-look-${lookFilterOf(now, source)!.id})` : "");
         put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
@@ -567,7 +582,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const changed = () => driver.current.request();
   return (
     <div className="studio-preview">
-      <LookFilters id={part?.id} part={part?.table} />
+      <LookFilters parts={lookParts} />
       <div className="studio-stage" ref={stage} style={{ aspectRatio: `${FRAME.width} / ${frameHeight}` }}>
         <div className="studio-frame" ref={frame} style={{ height: frameHeight, transform: `scale(${width / FRAME.width})` }}>
           <canvas ref={picture} className="studio-picture" aria-label="The clip with the style you chose" role="img" />

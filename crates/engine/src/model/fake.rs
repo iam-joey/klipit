@@ -54,6 +54,40 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::tighten::ASKS) {
             return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
         }
+        // Motion graphics: a keyword on the first words, and a quote card on some words past the middle.
+        if prompt.starts_with(crate::tighten::MOTION_ASKS) {
+            let words = prompt.split_whitespace().filter_map(|word| word.split_once(':')?.0.parse::<usize>().ok()).max().unwrap_or(1);
+            let quoted = words * 3 / 5;
+            return Ok(json!({"moments": [
+                {"kind": "side_text", "from": 1, "to": 2, "mark": 9, "lines": ["Test words"]},
+                {"kind": "quote", "from": quoted.max(1), "to": (quoted + 6).min(words).max(1), "mark": 8},
+            ]}));
+        }
+        // A video from an idea: judged by a word, written to the asked length, each line read as written and drawn as a plain scene.
+        if prompt.starts_with(crate::faceless::safety::ASKS) {
+            let refused: Vec<usize> = prompt.lines().filter_map(|line| line.contains("refuse me").then(|| line.split('.').next().and_then(|number| number.parse().ok())).flatten()).collect();
+            return Ok(json!({"allowed": refused.is_empty(), "refused": refused}));
+        }
+        if prompt.starts_with(crate::faceless::script::ASKS) {
+            let lines = ["Have you ever wondered why the sky looks blue?", "Sunlight carries every colour at the same time.", "Blue light scatters far more than red light.", "So blue reaches your eyes from every direction.", "At sunset the red finally gets its turn."];
+            let most = schema.pointer("/properties/lines/maxItems").and_then(Value::as_u64).map_or(lines.len(), |most| most as usize);
+            let spoken = schema.pointer("/properties/lines/items/required").and_then(Value::as_array).is_some_and(|required| required.contains(&json!("say")));
+            let lines: Vec<Value> = lines.iter().take(most).map(|text| {
+                let mut line = json!({"text": text, "picture": "a wide sky over green hills"});
+                if spoken {
+                    line["say"] = json!(format!("{text} जी"));
+                }
+                line
+            }).collect();
+            return Ok(json!({"title": "Why the sky is blue", "lines": lines}));
+        }
+        if prompt.starts_with(crate::faceless::voice::ASKS) || prompt.starts_with(crate::faceless::pictures::ASKS) {
+            let pictures = prompt.starts_with(crate::faceless::pictures::ASKS);
+            let name = if pictures { "pictures" } else { "lines" };
+            let count = schema.pointer(&format!("/properties/{name}/minItems")).and_then(Value::as_u64).unwrap_or(1);
+            let items: Vec<String> = (1..=count).map(|n| if pictures { format!("a quiet valley, view {n}") } else { format!("पंक्ति {n}") }).collect();
+            return Ok(json!({ (name): items }));
+        }
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }

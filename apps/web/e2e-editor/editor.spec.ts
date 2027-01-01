@@ -207,6 +207,62 @@ test("parts are moved, and the preview plays them in the new order", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("a colour look is chosen from pictures of the clip, over all of it or a part", async ({ page, browserName }) => {
+  const errors = await openEditor(page, browserName);
+  const tiles = page.getByRole("group", { name: "Colour looks" });
+  await tiles.scrollIntoViewIfNeeded();
+  await expect(tiles.locator("canvas.skeleton")).toHaveCount(0);
+  if (video) {
+    // The looks really differ from the plain picture, in the tiles themselves.
+    const shot = (name: string) => tiles.getByRole("button", { name }).locator("canvas").screenshot();
+    const plain = await shot("None");
+    for (const name of ["Black and white", "Teal and orange"]) expect(Buffer.compare(await shot(name), plain), name).not.toBe(0);
+  }
+  await page.screenshot({ path: `test-results/editor-media/looks-${browserName}.png`, fullPage: true });
+  const picture = page.locator("canvas.studio-picture");
+  const filter = () => picture.evaluate((one: HTMLElement) => one.style.filter);
+  // On a part: from where the player is, for five seconds, and not after.
+  await page.getByRole("button", { name: "Part of the video" }).click();
+  await tiles.getByRole("button", { name: "Black and white" }).click();
+  await expect(page.getByRole("list", { name: "Looks on parts of the video" })).toContainText("0:00.0 to 0:05.0: Black and white");
+  await expect.poll(filter).toContain("studio-look-mono");
+  await page.getByRole("button", { name: "Part 2," }).press("Enter");
+  await expect.poll(filter).toBe("");
+  await page.getByRole("button", { name: "Whole video" }).click();
+  await tiles.getByRole("button", { name: "Vintage" }).click();
+  await expect.poll(filter).toContain("studio-look-vintage");
+  await expect(page.getByRole("list", { name: "Looks on parts of the video" })).toHaveCount(0);
+  await page.screenshot({ path: `test-results/editor-media/look-on-${browserName}.png` });
+  expect(errors).toEqual([]);
+});
+
+test("a motion graphic is added over words, drawn on the picture, marked on the bar, moved and all taken off", async ({ page, browserName }) => {
+  const errors = await openEditor(page, browserName);
+  const marks = page.getByRole("button", { name: /^Motion graphic at/ });
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "motivation", exact: true }).click();
+  await page.getByRole("button", { name: "Add motion" }).click();
+  await expect(marks).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Show as" })).toBeInViewport();
+  await expect.poll(() => drawn(page, "canvas.studio-captions")).toBeGreaterThan(1000);
+  await page.screenshot({ path: `test-results/editor-media/motion-${browserName}.png` });
+  const ends = page.getByText(/^Ends \d/);
+  const was = await ends.textContent();
+  await page.getByRole("button", { name: "End later" }).click();
+  await expect(ends).not.toHaveText(was!);
+  await page.getByRole("combobox", { name: "Show as" }).selectOption("quote");
+  await page.getByRole("textbox", { name: "Quote" }).fill("Start before you are ready");
+  await page.getByRole("textbox", { name: "Quote" }).blur();
+  await expect(page.getByRole("button", { name: /^Motion graphic at .*Start before/ })).toBeVisible();
+  await page.screenshot({ path: `test-results/editor-media/motion-quote-${browserName}.png` });
+  await page.getByRole("button", { name: "Remove all motion" }).click();
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(marks).toHaveCount(1);
+  expect(await fitsAcross(page)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 // Security review (SECURITY-REVIEW-reorder-phone.md, L1). States what must hold; it fails until fixed.
 // Android's on-screen keyboard makes the page itself lower (`interactive-widget=resizes-content`), which is what the change of height here stands for.
 test.describe("review: on a tablet held sideways, with a finger", () => {

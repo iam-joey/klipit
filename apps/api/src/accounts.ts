@@ -7,6 +7,7 @@ import { sendMail } from "./email";
 import { accountDeletedEmail, alreadyHaveAccountEmail, resetEmail, verifyEmail } from "./emails";
 import { now, type Env } from "./env";
 import { addressKey, badInput, clientIp, json, Problem, readJson, text, type Context } from "./http";
+import { enabledPlatforms } from "./posting/accounts";
 import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
 import { scrub } from "./scrub";
 import { report } from "./sentry";
@@ -271,9 +272,9 @@ export async function reset({ request, env }: Context): Promise<Response> {
 export async function getMe({ request, env }: Context): Promise<Response> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
-  // `editor`: whether the website shows the editor's pages (the brand kit and templates). `faceless`: the page for videos
-  // from an idea.
-  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true" });
+  // `posting`: where clips can be posted to. `editor`: whether the website shows the editor's pages (the brand kit and templates). `faceless`: the page for videos
+  // from an idea. `motion`: whether "Edit my video" offers motion graphics.
+  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", posting: enabledPlatforms(env) });
 }
 
 /** `DELETE /api/me {password?}`: the account, its rows and its files. An old session must give the password. */

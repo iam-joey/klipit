@@ -70,7 +70,7 @@ fn said(made: &Made) -> String {
 }
 
 fn at(strength: Strength) -> Settings {
-    Settings { strength, format: Format::Tall }
+    Settings { strength, ..Settings::default() }
 }
 
 /// No record that is in force at the chosen strength shows in any part that is kept.
@@ -161,7 +161,7 @@ fn a_reply_that_cannot_be_used_leaves_the_rules_own_cuts() {
 
 #[test]
 fn a_wide_video_is_framed_whole_and_needs_no_planning() {
-    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide }, None);
+    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide, motion: false }, None);
     assert_eq!(made.clip.shape(), crate::clips::Shape::Wide);
     assert_eq!(made.clip.parts[0].layout, "speaker_focus");
     assert_eq!(made.clip.parts[0].crop["picture"], Rect { x: 0, y: 0, width: 1920, height: 1080 });
@@ -212,7 +212,7 @@ fn review_hundreds_of_cuts_render() {
     let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
     run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
     run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
-    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide }, None).unwrap();
+    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide, motion: false }, None).unwrap();
     eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
     let clock = std::time::Instant::now();
     let picture = crate::export::source::probe(&video, 0.0).unwrap();
@@ -240,4 +240,114 @@ fn review_a_word_timed_past_the_end_of_the_video_does_not_fail_the_edit() {
     transcript.words.push(last);
     let made = run(&folder, &folder, &facts, &transcript, Settings::default(), None);
     assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}
+
+/// A model that cuts nothing, and answers the question about motion graphics with what `picks` makes of the numbered
+/// words; `asked` keeps that question.
+struct Graphics {
+    picks: fn(&dyn Fn(&str) -> usize) -> Value,
+    asked: std::sync::Mutex<Option<String>>,
+    fails: bool,
+}
+
+impl Graphics {
+    fn new(picks: fn(&dyn Fn(&str) -> usize) -> Value) -> Self {
+        Graphics { picks, asked: Default::default(), fails: false }
+    }
+}
+
+impl ModelProvider for Graphics {
+    fn id(&self) -> &str {
+        "openrouter"
+    }
+    fn label(&self) -> &str {
+        "The test model"
+    }
+    fn status(&self) -> ProviderStatus {
+        ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+    }
+    fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> anyhow::Result<Value> {
+        if !prompt.starts_with(motion::ASKS) {
+            return Ok(json!({"cuts": [], "key_lines": []}));
+        }
+        *self.asked.lock().unwrap() = Some(prompt.to_string());
+        if self.fails {
+            return Err(Problem::busy("The test model", "test").into());
+        }
+        let number = |word: &str| {
+            let tail = format!(":{word}");
+            prompt.split_whitespace().find_map(|token| token.strip_suffix(&tail)?.parse().ok()).unwrap_or_else(|| panic!("no {word} in {prompt}"))
+        };
+        Ok((self.picks)(&number))
+    }
+}
+
+const ADVICE: [(f64, &str); 7] = [
+    (0.1, "Here is one thing about your morning routine."),
+    (0.2, "Um, most people reach for a phone before getting up."),
+    (1.5, "The answer surprised nearly everyone on our whole team."),
+    (0.2, "We asked 40,000 people what they did instead."),
+    (0.2, "They sat by a window and drank some water."),
+    (2.0, "No screens, no news and nothing to read at all."),
+    (0.2, "You win the day by choosing what comes first."),
+];
+
+fn picks(number: &dyn Fn(&str) -> usize) -> Value {
+    json!({"moments": [
+        {"kind": "side_text", "from": number("Here"), "to": number("one"), "mark": 8, "lines": ["One habit"]},
+        {"kind": "count", "from": number("40,000"), "to": number("what"), "mark": 10, "number": 40000, "lines": ["people asked"]},
+        {"kind": "quote", "from": number("You"), "to": number("first."), "mark": 9},
+    ]})
+}
+
+#[test]
+fn motion_graphics_are_picked_from_the_words_that_are_left_and_are_the_same_in_the_video_and_the_document() {
+    let model = Graphics::new(picks);
+    let settings = Settings { motion: true, ..Settings::default() };
+    let made = made(&ADVICE, settings, Some(&model));
+    let asked = model.asked.lock().unwrap().clone().unwrap();
+    assert!(asked.contains(":40,000") && !asked.contains(":Um,"), "{asked}");
+    assert_eq!(made.summary.motion, 3, "{:?}", made.clip.motion);
+    let moments = made.doc["motion"].as_object().unwrap();
+    for (n, one) in made.clip.motion.iter().enumerate() {
+        let held = &moments[&format!("m{}", n + 1)];
+        assert_eq!((held["from"]["src"].as_f64(), held["to"]["src"].as_f64()), (Some(one.start), Some(one.end)));
+        assert!(held.get("start").is_none() && held.get("emoji").is_none());
+        // It starts on a word that is left.
+        assert!(made.clip.kept.iter().any(|span| one.start >= span.start && one.start < span.end), "{one:?}");
+    }
+    assert_eq!((moments["m2"]["kind"].as_str(), moments["m2"]["value"].as_f64(), moments["m2"]["text"].as_str()), (Some("count"), Some(40000.0), Some("people asked")));
+    assert_eq!(moments["m3"]["text"], "You win the day by choosing what comes first.");
+    // The clip file takes them.
+    crate::clips::save(&scratch("tighten-motion").join("1.json"), &made.clip).unwrap();
+}
+
+#[test]
+fn motion_graphics_are_only_asked_for_when_wanted_and_the_edit_is_made_without_them_when_that_fails() {
+    let model = Graphics::new(picks);
+    let plain = made(&ADVICE, Settings::default(), Some(&model));
+    assert!(model.asked.lock().unwrap().is_none() && plain.clip.motion.is_empty() && plain.doc.get("motion").is_none());
+    let settings = Settings { motion: true, ..Settings::default() };
+    assert!(made(&ADVICE, settings, None).clip.motion.is_empty());
+    for model in [Graphics { fails: true, ..Graphics::new(picks) }, Graphics::new(|_| json!({"moments": "none"})), Graphics::new(|_| json!({"moments": []}))] {
+        let made = made(&ADVICE, settings, Some(&model));
+        assert!(model.asked.lock().unwrap().is_some() && made.clip.motion.is_empty() && made.doc.get("motion").is_none());
+        assert!(made.summary.model_used);
+    }
+}
+
+#[test]
+fn both_questions_of_the_longest_recording_fit_within_the_money_for_one_edit() {
+    // Words no rule takes for a stumble: ten sentences of 145, about as much as a video of ten minutes says.
+    let said: Vec<String> = (0..10).map(|line| (0..145).map(|n| format!("{}{}ing", (b'a' + (n % 26) as u8) as char, (b'a' + ((n / 26 + line) % 26) as u8) as char)).collect::<Vec<_>>().join(" ")).collect();
+    let sentences: Vec<(f64, &str)> = said.iter().map(|line| (0.2, line.as_str())).collect();
+    let model = Graphics::new(|_| json!({"moments": []}));
+    let (transcript, _) = talk(&sentences);
+    let folder = scratch("tighten-motion-cost");
+    run(&folder, &folder, &info(700.0), &transcript, Settings { motion: true, ..Settings::default() }, Some(&model)).unwrap();
+    let question = model.asked.lock().unwrap().clone().unwrap();
+    // (Three bytes to a token is the budget's own, high, count; 1500 tokens of answer at Sonnet's 10 USD a million.)
+    let worst = (question.len() + 2500) as f64 / 3.0 * 2e-6 + 1500.0 * 10e-6;
+    // A first question of a long recording has been seen to cost under 0.035 USD.
+    assert!(worst + 0.035 <= MOST_USD, "{worst}");
 }

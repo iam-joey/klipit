@@ -76,6 +76,10 @@ export interface Env {
   FACELESS_ENABLED?: string;
   /** "true": the editor offers hooks, titles and thumbnails. Only once the engine does docs/phase2-editing.md, "Hooks, title and thumbnails". */
   HOOKS_ENABLED?: string;
+  /** "true": the editor offers motion graphics (moving text, counting numbers, meters, quote cards, emoji). */
+  MOTION_ENABLED?: string;
+  /** Set only on the test server (scripts/golive.mjs): `/api` then answers its front on the private network alone. */
+  FRONT_SECRET?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */
@@ -84,6 +88,16 @@ export interface Env {
   DODO_PRODUCT_SMALL?: string;
   DODO_PRODUCT_MEDIUM?: string;
   DODO_PRODUCT_LARGE?: string;
+  /** "true": clips can be posted to YouTube, TikTok or Facebook (docs/phase6-posting.md). Each also needs its app's keys and POSTING_TOKEN_KEY. */
+  YOUTUBE_POST_ENABLED?: string;
+  TIKTOK_POST_ENABLED?: string;
+  FACEBOOK_POST_ENABLED?: string;
+  /** "true": also ask Meta for the two permissions a custom cover needs, and set it. */
+  FACEBOOK_COVER_ENABLED?: string;
+  /** The ids of our developer apps. */
+  YOUTUBE_CLIENT_ID?: string;
+  TIKTOK_CLIENT_KEY?: string;
+  FACEBOOK_APP_ID?: string;
   /** "1" and a request to localhost: /__test/* and no real mail. Only ever in .dev.vars. */
   TEST_HOOKS?: string;
 
@@ -109,6 +123,12 @@ export interface Env {
   DODO_WEBHOOK_SECRET?: string;
   /** Opens `GET /api/admin/metrics` (at least 32 characters). Without it there is no such path. */
   ADMIN_SECRET?: string;
+  /** The secrets of our developer apps. */
+  YOUTUBE_CLIENT_SECRET?: string;
+  TIKTOK_CLIENT_SECRET?: string;
+  FACEBOOK_APP_SECRET?: string;
+  /** Encrypts the posting tokens (at least 32 characters). Changing it makes everyone connect again. */
+  POSTING_TOKEN_KEY?: string;
   /** Comma-separated addresses that may use it; empty: any address with the secret. */
   ADMIN_ALLOWED_IPS?: string;
 }

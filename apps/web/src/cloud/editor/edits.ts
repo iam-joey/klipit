@@ -1,7 +1,8 @@
 // What the editor asks of whoever keeps its documents: the edit endpoints of the API (docs/phase2-editing.md), one method each. A change names the rev it
 // was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. httpEdits.ts asks the API; mockEdits.ts stands in for it.
 
-import type { EditDoc, Patch } from "@editdoc/index.ts";
+import type { EditDoc, LogoPlace, Patch } from "@editdoc/index.ts";
+import type { PreviewClip } from "../../lib/studio";
 
 export interface Edit {
   id: string;
@@ -13,6 +14,10 @@ export interface Edit {
   canRedo: boolean;
   /** Links to the b-roll and logo the overlays show, by asset, for the preview. */
   files?: Record<string, string>;
+  /** The style of the clip as it was made: what of it a document cannot say is exported, and so is drawn. */
+  recipe?: NonNullable<PreviewClip["recipe"]>;
+  /** Motion graphics may be added (`MOTION_ENABLED`): the editor shows their box only then. */
+  motion?: boolean;
 }
 
 /** What the preview shows behind the words (`GET /api/edits/:id/media`): the engine's small video of the clip's stretch of the source, when it made one. */
@@ -137,6 +142,8 @@ export interface EditsApi {
    * `stop` gives up and stops the job. There only where the server does it (`AI_EDIT_ENABLED`): the editor shows its box only then.
    */
   aiEdit?(docId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion>;
+  /** `POST /api/edits/:id/logo {rev, place}`: the person's logo over the whole video, or moved there. Taking it off is a `patch`. */
+  addLogo(editId: string, rev: number, place: LogoPlace): Promise<Edit>;
   /** `DELETE /api/edits/:id/ai/:jobId`: the suggestion is not wanted. */
   discardAi?(docId: string, jobId: string): Promise<void>;
   /** There only where the server does it (`BROLL_ENABLED`). */

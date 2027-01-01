@@ -3,7 +3,7 @@ import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from 
 import { metrics } from "./admin";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
-import { randomHex } from "./crypto";
+import { randomHex, sameSecret } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import {
   acceptBroll, addClip, completeClip, discardBroll, findBroll, getBroll, insertBroll, listClips, previewStock, removeClip, searchBroll, uploadClip,
@@ -19,6 +19,9 @@ import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
 import { createCheckout, dodoWebhook } from "./payments";
+import { accountOptions, callback, connect, disconnect, listAccounts } from "./posting/accounts";
+import { answerPost, createPost, deletePost, listPosts, retryPost } from "./posting/posts";
+import { postDue } from "./posting/worker";
 import { adminAction } from "./adminActions";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
@@ -94,6 +97,16 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/ai", askAi)
   .on("GET", "/api/edits/:id/ai/:jobId", getAi)
   .on("DELETE", "/api/edits/:id/ai/:jobId", discardAi)
+  .on("GET", "/api/social", listAccounts)
+  .on("POST", "/api/social/:platform/connect", connect)
+  .on("GET", "/api/social/:platform/callback", callback)
+  .on("GET", "/api/social/accounts/:id/options", accountOptions)
+  .on("DELETE", "/api/social/accounts/:id", disconnect)
+  .on("GET", "/api/posts", listPosts)
+  .on("POST", "/api/posts", createPost)
+  .on("DELETE", "/api/posts/:id", deletePost)
+  .on("POST", "/api/posts/:id/retry", retryPost)
+  .on("POST", "/api/posts/:id/answer", answerPost)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/api/admin/metrics", metrics)
   .on("GET", "/__test/outbox", outbox)
@@ -114,6 +127,16 @@ function withCors(response: Response, request: Request, env: Env, url: URL): Res
   out.headers.set("access-control-expose-headers", "x-request-id");
   out.headers.append("vary", "origin");
   return out;
+}
+
+/**
+ * The test server's website is only on a private network, and its front there passes `/api` on with a secret. Without it
+ * this public address answers nothing under `/api`. (`/internal` stays open: the engine is outside that network, and what
+ * it sends is signed.)
+ */
+async function fromElsewhere(request: Request, env: Env, url: URL): Promise<boolean> {
+  if (!env.FRONT_SECRET || !url.pathname.startsWith("/api/")) return false;
+  return !(await sameSecret(request.headers.get("x-clipkit-front") ?? "", env.FRONT_SECRET));
 }
 
 /**
@@ -152,6 +175,7 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
       console.error("refusing to serve:", unsafe.join("; "));
       throw new Problem(503, "service_down", "Clipkit is not set up properly.", "Try again later.");
     }
+    if (await fromElsewhere(request, env, url)) throw notFound();
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -209,11 +233,17 @@ export default {
     batch.ackAll();
   },
   async scheduled(_controller, env) {
+    // A clip going up takes minutes: it holds up neither the tidying nor the watchdog.
+    const posting = watched(env, "cron", () => postDue(env));
     // The watchdog looks even when the tidying failed: that may be what it has to tell.
     try {
       await watched(env, "cron", () => maintain(env));
     } finally {
-      await watched(env, "cron", () => watch(env));
+      try {
+        await watched(env, "cron", () => watch(env));
+      } finally {
+        await posting;
+      }
     }
   },
 } satisfies ExportedHandler<Env, AdmitMessage>;

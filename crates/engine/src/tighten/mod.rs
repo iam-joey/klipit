@@ -4,10 +4,11 @@
 //! cut so that the editor can bring any of them back.
 //!
 //! [`rules`] finds what needs no judgement; [`model`] asks for the rest, within a small spending cap, and is left out
-//! when there is no model.
+//! when there is no model. [`motion`] asks, within the same cap, where motion graphics go, when the person wants them.
 
 mod doc;
 mod model;
+mod motion;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use crate::speech::{ms, Transcript, Word};
 
 pub use doc::framing;
 pub(crate) use model::ASKS;
+pub(crate) use motion::ASKS as MOTION_ASKS;
 pub use model::MOST_USD;
 
 /// The longest recording taken, and the longest video that may come of it (`packages/editdoc`, `MOST_SECONDS`).
@@ -73,6 +75,8 @@ pub enum Format {
 pub struct Settings {
     pub strength: Strength,
     pub format: Format,
+    /// Whether motion graphics are added (the API asks for them only when it has them on).
+    pub motion: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -105,6 +109,8 @@ pub struct Summary {
     pub cuts: BTreeMap<Reason, usize>,
     /// Whether the model's judgement is in it; without, only the rules' finds are.
     pub model_used: bool,
+    /// The motion graphics added.
+    pub motion: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -264,7 +270,7 @@ pub fn wide(clip: &mut ClipFile) {
 }
 
 /// The clip file of the whole recording with `kept` of it.
-fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>) -> Result<ClipFile> {
+fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>, moments: Vec<clips::Motion>) -> Result<ClipFile> {
     let cuts = kept
         .windows(2)
         .map(|pair| {
@@ -301,6 +307,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         zooms,
         effects: Vec::new(),
         overlays: Vec::new(),
+        motion: moments,
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
         voice: Some(clips::Voice::AI_EDIT),
@@ -409,13 +416,17 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         return Err(too_long("The edited video would be over 10 minutes long, which is more than can be made for now."));
     }
     let zooms = zooms(&kept, &words, &lines);
-    let clip = clip_file(info, transcript, kept, &found, settings, zooms)?;
+    let moments = match provider.filter(|provider| settings.motion && !crate::model::heuristic::is_offline(*provider)) {
+        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, provider),
+        None => Vec::new(),
+    };
+    let clip = clip_file(info, transcript, kept, &found, settings, zooms, moments)?;
     let doc = doc::document(&clip, info, &found, settings.strength);
     let mut counts = BTreeMap::new();
     for cut in found.iter().filter(|cut| cut.level <= settings.strength) {
         *counts.entry(cut.reason).or_insert(0) += 1;
     }
-    let summary = Summary { seconds: (seconds * 10.0).round() / 10.0, recording: duration, cuts: counts, model_used: reply.is_some() };
+    let summary = Summary { seconds: (seconds * 10.0).round() / 10.0, recording: duration, cuts: counts, model_used: reply.is_some(), motion: clip.motion.len() };
     Ok(Made { clip, doc, summary })
 }
 

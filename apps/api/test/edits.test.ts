@@ -136,6 +136,10 @@ describe("an edit", () => {
     expect(edit.doc.id).toBe(edit.id);
     expect(edit.doc.assets.main).toEqual({ kind: "video", width: 1920, height: 1080, duration: 1800, fps: 30 });
     expect((await opened(who)).id).toBe(edit.id);
+    // The style the clip was made in comes with opening it, for the preview; a change does not repeat it.
+    expect(edit.recipe).toEqual(CLIP.recipe);
+    expect((await read(await call("GET", `/api/edits/${edit.id}`, undefined, as(who)))).recipe).toEqual(CLIP.recipe);
+    expect((await read(await patch(who, edit.id, 0, title("New")))).recipe).toBeUndefined();
     expect(await count("SELECT COUNT(*) AS n FROM edits WHERE user_id = ?1", who.id)).toBe(1);
     // Nothing of the browser's goes into it.
     const again = await read(await call("POST", "/api/edits", { jobId: who.job, clip: 1, doc: { assets: {} }, duration: 1 }, as(who)));
@@ -435,13 +439,16 @@ describe("rendering an edit", () => {
     // A second click makes nothing and holds nothing.
     expect(await read(await render(who, id, 1))).toEqual({ jobId, credits: 0 });
     expect((await balance(who)).held).toBe(credits);
+    // The export is among the person's videos, so that it can be found again.
     const listed = await read(await call("GET", "/api/jobs", undefined, as(who)));
-    expect(listed.jobs.map((job: { jobId: string }) => job.jobId)).toEqual([who.job]);
+    expect(listed.jobs.map((job: { jobId: string; exported?: boolean }) => [job.jobId, job.exported])).toEqual([[jobId, true], [who.job, undefined]]);
 
     await event(jobId, { type: "clip_ready", step: "render", clip: { n: 1, title: "A better title", seconds: 30 }, usage: [{ costUsd: 0.01 }] });
     await event(jobId, { type: "done" });
     const job = await read(await call("GET", `/api/jobs/${jobId}`, undefined, as(who)));
-    expect(job).toMatchObject({ status: "done", clips: [{ n: 1, title: "A better title" }] });
+    expect(job).toMatchObject({ status: "done", exported: true, clips: [{ n: 1, title: "A better title" }] });
+    // It only renders.
+    expect(job.steps.map((step: { name: string }) => step.name)).toEqual(["render", "finish"]);
     expect(await balance(who)).toMatchObject({ held: 0, balance: before.balance - 3 });
     expect((await read(await render(who, id, 1))).jobId).toBe(jobId);
   });

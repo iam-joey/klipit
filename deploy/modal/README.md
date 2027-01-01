@@ -11,6 +11,7 @@
 | `runner.py` | runs one step, stops it under its memory or time limit |
 | `events.py` | signs and posts events |
 | `sizes.py` | the machine for each step, the cap on containers, compute prices |
+| `veena.py` | the voice of a video from an idea, on a GPU |
 | `local.py` | the same job with no Modal account |
 | `tests/` | the glue's tests |
 | `Dockerfile` | the image the steps run in |
@@ -58,8 +59,8 @@ For `wrangler dev` the endpoint is `http://127.0.0.1:8787/cdn-cgi/local/r2/s3`.
 
 A step is never given the bucket. The orchestrator asks `clipkit-step grant` for the files one step of one job may use and
 hands it those, each as a signed address for that one method, good for an hour (`crates/step/src/grant.rs`). The environment
-of a step is a short list (`runner.step_env`): no bucket or API keys anywhere, speech and AI keys only in `transcript` and
-`pick` (Groq's, Deepgram's and OpenRouter's, and no other's), the YouTube proxy only in `fetch`, `render` and `probe` of a link. In the image a step runs as user 10001, and the
+of a step is a short list (`runner.step_env`): no bucket or API keys anywhere, speech and AI keys only in the steps that call them,
+(Groq's, Deepgram's and OpenRouter's, and no other's), the YouTube proxy only in `fetch`, `render` and `probe` of a link. In the image a step runs as user 10001, and the
 Python process that holds the secrets is closed to it (not dumpable, another user).
 
 **A step that reads a stranger's media is not trusted.** It may have been taken over by it, so the orchestrator takes what it
@@ -77,6 +78,9 @@ what is transcribed is cut at what the job paid for (`maxSeconds`, at most 4 hou
 | `broll` | `clipkit-ai`, `clipkit-stock` | a clip's edit document and the gallery's list; it downloads stock video |
 | `hooks` | `clipkit-ai` | a clip's edit document: text only |
 | `finish` | none | nothing of theirs |
+| `script`, `say`, `voice` | `clipkit-ai` | the person's idea or approved script: text only |
+| `speak` | none | the lines to read aloud |
+| `pictures` | `clipkit-ai`, `clipkit-fal` | the script; it calls fal.ai and takes its pictures |
 | `probe_video` | the proxy, when named | what a YouTube page says of a video, or the person's upload |
 | `run_job` | `clipkit-api`, `clipkit-store` | no video |
 | `start_job` | `clipkit-api` | no video |
@@ -151,6 +155,29 @@ try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step,
 `clean`, one `render` on `render_big`, `finish`. Any other `kind` is refused. An edit's `assets` are passed to its render
 only when each is that person's own key.
 
+## A video from an idea
+
+Off unless the app is deployed with it (see "Deploy"). `docs/phase3-faceless.md` has the contract. `kind: "faceless_script"` is one step, `script`, which writes `script.json`.
+`kind: "faceless"` reads the approved `script.json` and is told of as three steps:
+
+| told as | what runs |
+|---|---|
+| `voice` | `say` (every text judged; what the voice reads), `speak` (Veena on a GPU, `veena.py`), `voice` (joined, levelled, word times) |
+| `pictures` | `pictures`: every description judged, then fal.ai Z-Image Turbo, one a line |
+| `render` | `render`: the pictures moving gently, the voice, captions, "Made with AI" in the corner and in the file; then `clip_ready` for clip 1 |
+
+Both kinds come with `maxUsd`. Each step is told what was spent (`spentUsd`) and refuses (`spend_limit`) what would pass it;
+`speak` is given no more GPU seconds than what is left pays for, and is not started with under 90. The render may run as long as what is left pays for, and no less than 240 s. A failed job tells what
+was used; the API gives the credits back. `usage` of kind `pictures` (provider `fal`) is $0.005 a picture asked for.
+
+The voice's container keeps the model for the next job (`scaledown_window` 20 s; it runs only our code, on up to 15 short
+lines). Its weights are in its image at pinned revisions and it fetches nothing. A first call includes the model's load in
+its seconds; the 20 s it waits idle are not counted.
+
+Fakes (`local.py` sets them): `CLIPKIT_FAKE_PICKER` (the script and the judge), `CLIPKIT_FAKE_VOICE` (a hum for each word, in
+place of `speak`), `CLIPKIT_FAKE_PICTURES` (a drawn landscape). "refuse me" in a text makes the fake judge refuse it, "flag me"
+in a picture description makes the fake painter flag it.
+
 ## Events
 
 Posted to `callbackUrl` with `X-Clipkit-Signature` = hex HMAC-SHA256 of the raw body:
@@ -209,7 +236,7 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 ## Deploy (needs a Modal account)
 
 1. `pip install --require-hashes -r deploy/modal/requirements-deploy.txt`, `modal token new`.
-2. Four secrets:
+2. Four secrets (and `clipkit-fal` for videos from an idea, step 4):
    - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
      `CLIPKIT_S3_SECRET_ACCESS_KEY`.
    - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY` for Groq, Deepgram and OpenRouter).
@@ -221,6 +248,12 @@ are lines of their own and are not in these. Replace the guesses with the `compu
    `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 300; 250 on the Starter plan), and `CLIPKIT_PROXY_SECRET`
    names a secret with `CLIPKIT_YTDLP_PROXY` (and any other `CLIPKIT_YTDLP_*` of `docs/integrations/youtube-fetch.md`) for
    what asks YouTube (the fetches, the renders and `probe_video`).
+4. Videos from a typed idea, only when wanted: make the secret `clipkit-fal` (`CLIPKIT_FAL_KEY`) and deploy with
+   `CLIPKIT_FACELESS=1 modal deploy deploy/modal/app.py`, before turning on the API's `FACELESS_ENABLED`. That adds `script`,
+   `say`, `speak` (with the voice's GPU image), `voice` and `pictures`. Their containers (23 at the most) are their own,
+   on top of `CLIPKIT_MAX_CONTAINERS`, so the renders keep theirs: where the plan's limit counts (250 on Starter), set the
+   cap 23 under it. Without `CLIPKIT_FACELESS=1` none of it is deployed, no `clipkit-fal` is needed, and `start_job`
+   refuses those jobs. A later deploy without it takes them away again, so keep it in the deploy command.
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
@@ -267,7 +300,8 @@ docker run --rm --network none -v "$PWD/deploy/modal:/repo/deploy/modal:ro" -v /
 ### Pins
 
 The image's base images are pinned by digest, Debian by the day of its archive (`DEBIAN_SNAPSHOT`), Python packages by hash
-(`requirements-*.txt`, made from `requirements-*.in` by the command at the top of each), esbuild and npm packages by lockfile,
+(`requirements-*.txt`, made from `requirements-*.in` by the command at the top of each), the voice's weights by revision
+(`veena.py`), esbuild and npm packages by lockfile,
 crates by `Cargo.lock`. `Dockerfile.dockerignore` lets in only what the image copies. To move a pin, change it, then:
 
 ```
@@ -277,6 +311,8 @@ uvx pip-audit --require-hashes --disable-pip -r deploy/modal/requirements-engine
 
 ## To check on a real account
 
+- The voice has never run on a GPU: the image of `speak` builds, Veena reads Hindi, Hinglish and English well in it, its
+  seconds per video, and whether 20 s of idle and the model's load make the GPU part cost what `compute_cost` says.
 - The image builds on Modal and a job runs end to end there (done on this computer only, see "Building the image").
 - YouTube: it often refuses downloads from data centres. A proxy can be set (above); uploads are not affected.
 - Modal takes `Dockerfile.dockerignore`, and a step there can switch to user 10001.

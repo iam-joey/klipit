@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Clip } from "../bridge/cloudApi";
 import { track } from "./analytics";
@@ -7,7 +7,7 @@ import { useServices } from "./services";
 import { clipLength } from "./words";
 
 /** One clip: the preview and the download. */
-export function ClipCard({ jobId, clip, editable, editLabel = "Edit", onStale }: { jobId: string; clip: Clip; editable: boolean; editLabel?: string; onStale: () => void }) {
+export function ClipCard({ jobId, clip, editable, editLabel = "Edit", onStale, children }: { jobId: string; clip: Clip; editable: boolean; editLabel?: string; onStale: () => void; /** Under the card's buttons: posting. */ children?: ReactNode }) {
   const { edits } = useServices();
   // Every answer signs the links afresh. The player keeps its first one, or it would start over every 2 seconds.
   const [src, setSrc] = useState(clip.previewUrl);
@@ -36,6 +36,7 @@ export function ClipCard({ jobId, clip, editable, editLabel = "Edit", onStale }:
           </a>
         </span>
       </div>
+      {children}
     </li>
   );
 }

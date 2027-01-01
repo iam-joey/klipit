@@ -9,7 +9,7 @@ import { creditsText } from "../lib/credits";
 import { toProblem } from "../lib/problem";
 import { Button, Card, Spinner } from "../ui";
 import { track } from "./analytics";
-import { creditsChanged, useCreditBalance } from "./credits";
+import { creditsChanged, editMinutes, useCreditBalance } from "./credits";
 import { FormError } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -22,6 +22,7 @@ const MOST_CLIPS = [5, 10, 20, 30];
 const KINDS: [JobKind, string][] = [["clips", "Clips"], ["edit_full", "Edit my video"]];
 const STRENGTHS: [AutoEdit["strength"], string][] = [["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]];
 const FORMATS: [AutoEdit["format"], string][] = [["9:16", "Tall (9:16)"], ["16:9", "Wide (16:9)"]];
+const ON_OFF: ["on" | "off", string][] = [["on", "On"], ["off", "Off"]];
 
 export function Segmented<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
   return (
@@ -73,7 +74,7 @@ function useEstimate(request: JobRequest | null): { estimate: Estimate | null; p
 
 export function NewVideo() {
   const { api, edits } = useServices();
-  const { editor } = useUser();
+  const { editor, motion } = useUser();
   const navigate = useNavigate();
   const { upload, start, used } = useUploads();
   const balance = useCreditBalance();
@@ -81,6 +82,8 @@ export function NewVideo() {
   const [maxClips, setMaxClips] = useState(10);
   const [kind, setKind] = useState<JobKind>("clips");
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
+  // Motion graphics are on until the person turns them off, where they are offered at all.
+  const [graphics, setGraphics] = useState(true);
   const [over, setOver] = useState(false);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<Problem | null>(null);
@@ -94,12 +97,12 @@ export function NewVideo() {
   const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key } : null;
   const source: JobSource | null = upload ? uploaded : url ? { type: "youtube", url } : null;
   const request: JobRequest | null = source
-    ? { source, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit } : {}) }
+    ? { source, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
     : null;
   const { estimate, problem, again } = useEstimate(request);
   const free = balance ? balance.balance - balance.held : null;
   const short = estimate !== null && free !== null && estimate.credits > free;
-  useEffect(() => setRefused(null), [link, upload?.key, maxClips, kind, autoEdit]);
+  useEffect(() => setRefused(null), [link, upload?.key, maxClips, kind, autoEdit, graphics]);
 
   // A file dropped beside the box must not open in place of the page.
   useEffect(() => {
@@ -143,6 +146,11 @@ export function NewVideo() {
     <Card>
       <form className="stack" style={{ gap: 16 }} onSubmit={make} noValidate>
         {offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
+        {offered && !request && free !== null && editMinutes(free) ? (
+          <p className="muted small">
+            Your {creditsText(free)} are enough for {editMinutes(free)}.
+          </p>
+        ) : null}
         {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most. The price is 120 credits for each 10 minutes of recording, by its length, and at least 10 credits.</p> : null}
         {upload || whole ? null : (
           <label className="labelled">
@@ -176,6 +184,12 @@ export function NewVideo() {
           <>
             <Segmented label="How tight" value={autoEdit.strength} options={STRENGTHS} onChange={(strength) => setAutoEdit({ ...autoEdit, strength })} />
             <Segmented label="Shape" value={autoEdit.format} options={FORMATS} onChange={(format) => setAutoEdit({ ...autoEdit, format })} />
+            {motion ? (
+              <>
+                <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} />
+                {graphics ? <p className="muted small">Numbers, key words and quotes are drawn over a few moments. You can change or remove each one in the editor.</p> : null}
+              </>
+            ) : null}
           </>
         ) : (
           <Segmented label="Clips, at most" value={maxClips} options={MOST_CLIPS.map((n): [number, string] => [n, String(n)])} onChange={setMaxClips} />
@@ -184,9 +198,10 @@ export function NewVideo() {
           <div className="price" role="status">
             {estimate ? (
               <>
-                <strong>{creditsText(estimate.credits)}</strong>
+                {/* "Edit my video" costs what it says; clips are charged by what they cost to make, never more than this. */}
+                <strong>{whole ? creditsText(estimate.credits) : `Up to ${creditsText(estimate.credits)}`}</strong>
                 <span className="muted">
-                  ready in {takes(estimate.etaSeconds)}
+                  {whole ? "" : "usually less · "}ready in {takes(estimate.etaSeconds)}
                   {free !== null ? ` · you have ${creditsText(free)}` : ""}
                 </span>
               </>

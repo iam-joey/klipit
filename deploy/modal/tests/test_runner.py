@@ -2,8 +2,10 @@
 `clipkit-step`."""
 
 import importlib.util
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -96,6 +98,12 @@ class Runner(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"the child is still running ({state})")
 
+    def test_what_the_orchestrator_allows_a_run_shortens_its_time(self):
+        began = time.monotonic()
+        result = runner.run_step("render", {"job": common.job("slow"), "machineSeconds": 1}, timeout=20)
+        self.assertEqual(result["error"]["code"], "took_too_long")
+        self.assertLess(time.monotonic() - began, 10)
+
     def test_a_step_that_never_stops_talking_is_stopped(self):
         with mock.patch.object(runner, "MOST_OUTPUT", 100_000):
             result = step("flood", timeout=20)
@@ -141,6 +149,18 @@ class Environment(unittest.TestCase):
             given = set(runner.step_env(step, {**others, **ours, **switches, **stock})) - {"CLIPKIT_MODE"}
             wanted = set(ours) | set(switches) if step in ("transcript", "pick", "aiedit", "broll", "hooks") else set()
             self.assertEqual(given, wanted | set(stock) if step == "broll" else wanted, step)
+
+    def test_the_steps_of_a_video_from_an_idea_get_their_keys_and_fake_switches(self):
+        ours = {"OPENROUTER_API_KEY": "ai", "CLIPKIT_FAL_KEY": "fal", "FAL_KEY": "fal", "CLIPKIT_FAKE_VOICE": "1", "CLIPKIT_FAKE_PICTURES": "1"}
+        fakes = {"CLIPKIT_FAKE_VOICE", "CLIPKIT_FAKE_PICTURES"}
+        for step in ("script", "say", "voice", "pictures", "speak", "render", "fetch", "pick", "broll", "grant", "spent"):
+            given = set(runner.step_env(step, ours)) - {"CLIPKIT_MODE"}
+            wanted = set(fakes)
+            if step in ("script", "say", "voice", "pictures", "pick", "broll"):
+                wanted.add("OPENROUTER_API_KEY")
+            if step == "pictures":
+                wanted |= {"CLIPKIT_FAL_KEY", "FAL_KEY"}
+            self.assertEqual(given, wanted, step)
 
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):
@@ -210,21 +230,55 @@ class Local(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("modal"), "the modal package is not installed")
 class Modal(unittest.TestCase):
+    def deployed(self, chosen):
+        """What `app.py` deploys with `chosen` in the environment, read in a process of its own."""
+        code = """
+import json, warnings
+warnings.simplefilter("ignore")
+import app, sizes
+specs = {name: function._spec_ for name, function in app.app.registered_functions.items()}
+print(json.dumps({
+    "secrets": {name: [repr(secret).split("'")[1] for secret in spec.secrets] for name, spec in specs.items()},
+    "gpus": sorted(name for name, spec in specs.items() if spec.gpus),
+    "steps": sorted(app.STEP_FUNCTIONS),
+    "single": {name: app._on(name)["single_use_containers"] for name in sizes.SIZES},
+    "restricted": app._on("render")["restrict_modal_access"],
+    "chosen": app.CHOSEN,
+}))
+"""
+        ours = ("CLIPKIT_FACELESS", "CLIPKIT_PROXY_SECRET")
+        env = {**{name: value for name, value in os.environ.items() if name not in ours}, **chosen}
+        folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
     def test_each_function_has_the_secrets_and_the_walls_it_should(self):
-        import app
         import sizes
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            specs = {name: function._spec_ for name, function in app.app.registered_functions.items()}
-        self.assertEqual(set(specs), set(sizes.SECRETS))
-        for name, spec in specs.items():
-            found = tuple(repr(secret).split("'")[1] for secret in spec.secrets)
-            self.assertEqual(found, sizes.SECRETS[name], name)
-        # What opens a stranger's file has no secret at all.
-        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video"})
-        self.assertEqual(app._on("render")["restrict_modal_access"], True)
-        self.assertEqual([app._on(name)["single_use_containers"] for name in ("fetch", "render_big", "finish")], [True, True, False])
+        found = self.deployed({"CLIPKIT_FACELESS": "1"})
+        self.assertEqual(found["secrets"], {name: list(secrets) for name, secrets in sizes.SECRETS.items()})
+        # What opens a stranger's file has no secret at all. Nor has the voice, which is our own model.
+        self.assertEqual({name for name, secrets in found["secrets"].items() if not secrets}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video", "speak"})
+        self.assertEqual(found["gpus"], ["speak"])
+        self.assertEqual({name for name, secrets in found["secrets"].items() if "clipkit-fal" in secrets}, {"pictures"})
+        self.assertTrue(found["restricted"])
+        self.assertEqual([found["single"][name] for name in ("fetch", "render_big", "finish", "script", "pictures", "speak")], [True, True, False, True, True, False])
+        self.assertEqual(set(found["steps"]), set(sizes.SIZES))
+        # A container reads the module again: the images carry what was chosen.
+        self.assertEqual(found["chosen"], {"CLIPKIT_FACELESS": "1"})
+
+    def test_without_videos_from_an_idea_nothing_of_theirs_is_deployed(self):
+        import sizes
+
+        found = self.deployed({})
+        self.assertEqual(set(found["secrets"]), set(sizes.SECRETS) - set(sizes.FACELESS_FUNCTIONS))
+        self.assertNotIn("clipkit-fal", [secret for secrets in found["secrets"].values() for secret in secrets])
+        self.assertEqual((found["gpus"], found["chosen"]), ([], {}))
+        self.assertEqual(set(found["steps"]), set(sizes.SIZES) - set(sizes.FACELESS_FUNCTIONS))
+        # The proxy's secret is chosen the same way.
+        proxied = self.deployed({"CLIPKIT_PROXY_SECRET": "clipkit-proxy"})
+        self.assertEqual((proxied["secrets"]["render"], proxied["chosen"]), (["clipkit-proxy"], {"CLIPKIT_PROXY_SECRET": "clipkit-proxy"}))
 
     def test_start_job_takes_a_request_and_spawns_the_job(self):
         from fastapi.testclient import TestClient

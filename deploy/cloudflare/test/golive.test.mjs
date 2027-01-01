@@ -197,7 +197,7 @@ test('setup and deploy make everything once, in order, and print no secret', asy
 
   // The engine was told the same secrets, and the API the engine's address.
   const engine = Object.fromEntries(all.filter((c) => c.name === 'modal' && c.args[1] === 'create' && c.args[0] === 'secret').map((c) => [c.args[2], Object.values(c.files)[0]]));
-  assert.deepEqual(Object.keys(engine).sort(), ['clipkit-ai', 'clipkit-api', 'clipkit-store']);
+  assert.deepEqual(Object.keys(engine).sort(), ['clipkit-ai', 'clipkit-api', 'clipkit-stock', 'clipkit-store']);
   assert.equal(engine['clipkit-api'].CLIPKIT_CALLBACK_SECRET, values.ENGINE_EVENTS_SECRET);
   assert.equal(engine['clipkit-api'].MODAL_START_TOKEN, values.MODAL_START_TOKEN);
   assert.equal(engine['clipkit-api'].CLIPKIT_CALLBACK_HOSTS, 'app.clipkit.test');
@@ -296,6 +296,14 @@ test('the template keeps up with apps/api/wrangler.toml', () => {
   assert.match(template, /^\[observability\.logs\]\nenabled = true\ninvocation_logs = false$/m);
   const vars = (text) => all(text.split('[vars]')[1].split(/^\[/m)[0], /^([A-Z0-9_]+) =/gm);
   for (const name of vars(local)) assert.ok(vars(template).includes(name), `${name} is not in the template`);
+});
+
+test('the engine is given every secret the Modal app names (without videos from an idea)', () => {
+  const sizes = readFileSync(join(ROOT, 'deploy/modal/sizes.py'), 'utf8');
+  const named = new Set(sizes.slice(sizes.indexOf('SECRETS = {')).split('\n}')[0].match(/clipkit-[a-z]+/g));
+  named.delete('clipkit-fal');
+  const deploy = readFileSync(join(HERE, 'lib/deploy.mjs'), 'utf8');
+  for (const name of named) assert.ok(deploy.includes(`'${name}': {`), `${name} is not made by deploy.mjs`);
 });
 
 test('rendered rules are the shapes wrangler takes, and a value cannot break a file', () => {
