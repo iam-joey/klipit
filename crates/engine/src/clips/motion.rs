@@ -122,9 +122,15 @@ impl Accent {
 }
 
 impl super::ClipFile {
+    /// Whether this is a whole recording made tight ("Edit my video"), not a clip picked out of it. Its title is only its
+    /// file's name.
+    pub fn whole(&self) -> bool {
+        self.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit")
+    }
+
     /// Whether this is "Edit my video" in the clean look: its zooms are punch-ins of its own, not the ones that hide jump cuts.
     pub fn clean(&self) -> bool {
-        self.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit") && self.motion_style.is_some_and(|style| style.look == Look::Clean)
+        self.whole() && self.motion_style.is_some_and(|style| style.look == Look::Clean)
     }
 }
 

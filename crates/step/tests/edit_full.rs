@@ -120,6 +120,13 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// How alike the cover is to the frame of the video a second in (ffmpeg's SSIM: 1 is the same); none when their sizes differ.
+fn cover_likeness(folder: &Path) -> Option<f64> {
+    let done = Command::new("ffmpeg").args(["-nostdin", "-ss", "1", "-i"]).arg(folder.join("clips/1.mp4")).arg("-i").arg(folder.join("clips/1.jpg"))
+        .args(["-lavfi", "ssim", "-frames:v", "1", "-f", "null", "-"]).output().unwrap();
+    String::from_utf8_lossy(&done.stderr).split("All:").nth(1)?.split_whitespace().next()?.parse().ok()
+}
+
 /// The clean look: the step reads the sound as well, the video opens with a few words, and its punch-ins are drawn where
 /// there is someone to come closer to (a 16:9 video is taken to have one; this 9:16 one shows no face).
 #[test]
@@ -161,6 +168,9 @@ fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
         // The document says what was drawn.
         let doc = read("doc.json");
         assert_eq!(doc["zooms"].as_object().map_or(0, |zooms| zooms.len()), usize::from(punched), "{format}: {doc}");
+        // The cover is a frame of the video itself: not the file's name over a face.
+        let alike = cover_likeness(&job_folder);
+        assert!(alike.is_some_and(|alike| alike > 0.9), "{format}: {alike:?}");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
