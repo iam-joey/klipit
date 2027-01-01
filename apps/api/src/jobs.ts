@@ -12,6 +12,7 @@ import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
+import { defaultTemplate } from "./templates";
 
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"] as const;
 
@@ -298,7 +299,10 @@ export async function createJob(context: Context): Promise<Response> {
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
   const id = randomHex(16);
-  await queueJob(env, user.id, { id, kind: "clips", source: asked.source, options: asked.options, credits, runSeconds });
+  // Kept with the job: a template changed later does not change videos already made.
+  const template = env.EDITOR_ENABLED === "true" ? await defaultTemplate(env, user.id) : null;
+  const source = template ? { ...asked.source, template } : asked.source;
+  await queueJob(env, user.id, { id, kind: "clips", source, options: asked.options, credits, runSeconds });
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }

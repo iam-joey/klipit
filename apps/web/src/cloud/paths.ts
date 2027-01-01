@@ -4,6 +4,7 @@ export const paths = {
   job: (id: string) => `/jobs/${encodeURIComponent(id)}`,
   edit: (jobId: string, clip: number) => `/edit/${encodeURIComponent(jobId)}/${clip}`,
   account: "/account",
+  templates: "/templates",
   signin: "/signin",
   signup: "/signup",
   checkEmail: "/check-email",

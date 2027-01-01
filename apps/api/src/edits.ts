@@ -6,7 +6,7 @@
 // - Undo and redo apply the stored inverses and patches, as new revs.
 // - A render lowers the document here (`toClipFile`) and queues a job like any other: a hold, fair share, the caps,
 //   and the clip charged when it is delivered.
-import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
+import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
@@ -19,6 +19,7 @@ import { limit } from "./ratelimit";
 import { fromClipFile, type Measured } from "./seed";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
+import type { Template } from "./templates";
 
 /** Far above a clip of ten minutes; a row of D1 holds 2 MB. */
 const MOST_DOC_BYTES = 1_000_000;
@@ -49,7 +50,7 @@ export interface EditRow {
 }
 
 /** Every edit route, while the website has no editor (`EDITOR_ENABLED`): after the sign-in check, so a stranger learns nothing. */
-function editorOn(env: Env): void {
+export function editorOn(env: Env): void {
   if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing is not open yet.");
 }
 
@@ -120,6 +121,16 @@ export async function sources(env: Env, userId: string, jobId: string, n: number
   return { clip, measured };
 }
 
+/** A template as a change to `doc`: the step it makes and the document after it; null when there is nothing to change or it does not fit. */
+function templated(doc: EditDoc, template: Template) {
+  const patch = stylePatch(doc, template.style);
+  if (!Object.keys(patch).length) return null;
+  const applied = applyPatch(doc, patch, OPTIONS);
+  if (!applied.ok) return { ok: false as const, errors: applied.errors };
+  const label = [...`Template: ${template.name}`].slice(0, 80).join("");
+  return { ok: true as const, doc: applied.doc, step: { by: "person" as const, label, patch: JSON.stringify(patch), inverse: JSON.stringify(applied.inverse) } };
+}
+
 /** `POST /api/edits {jobId, clip}`: the clip's document, made the first time it is asked for. */
 export async function createEdit(context: Context): Promise<Response> {
   const user = await requireUser(context);
@@ -146,26 +157,35 @@ export async function createEdit(context: Context): Promise<Response> {
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
   const { clip: file, measured } = await sources(env, user.id, jobId, n);
   const id = randomHex(16);
-  const doc = fromClipFile(file, id, measured);
+  let doc = fromClipFile(file, id, measured);
+  // The template that was the default when the video was made (jobs.ts): a step of its own, so that it can be undone.
+  const job = await env.DB.prepare("SELECT source_json FROM jobs WHERE id = ?1").bind(jobId).first<{ source_json: string }>();
+  const template = (JSON.parse(job?.source_json ?? "{}") as { template?: Template }).template;
+  const styledDoc = doc && template ? templated(doc, template) : null;
+  const step = styledDoc?.ok ? styledDoc.step : null;
+  if (styledDoc?.ok) doc = styledDoc.doc;
   const written = doc && JSON.stringify(doc);
   if (!written || bytes(written) > MOST_DOC_BYTES) throw new Problem(422, "cannot_edit", "This clip cannot be opened in the editor.");
+  const added = bytes(written) + (step ? bytes(step.patch) + bytes(step.inverse) : 0);
+  const mark = randomHex(8);
   // Two requests at once make one edit; none for a job whose files were just thrown away, and none over the account's
   // limits, which are looked at here so that requests at once cannot pass them together.
-  await env.DB.prepare(
-    `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
-     SELECT ?1, ?2, ?3, ?4, 0, ?5, '', ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL
-       AND (SELECT COUNT(*) FROM edits WHERE user_id = ?2) < ${MOST_EDITS} AND ${usedSql("?2")} + ?7 <= ${MOST_ACCOUNT_BYTES}
-     ON CONFLICT(job_id, clip) DO NOTHING`,
-  )
-    .bind(id, user.id, jobId, n, written, now(), bytes(written))
-    .run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?8, ?5, ?9, ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL
+         AND (SELECT COUNT(*) FROM edits WHERE user_id = ?2) < ${MOST_EDITS} AND ${usedSql("?2")} + ?7 <= ${MOST_ACCOUNT_BYTES}
+       ON CONFLICT(job_id, clip) DO NOTHING`,
+    ).bind(id, user.id, jobId, n, written, now(), added, doc!.rev, mark),
+    ...(step ? addStep(env, user.id, id, mark, step) : []),
+  ]);
   const edit = await find();
   if (edit) return view(env, edit);
   const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
     .bind(user.id)
     .first<{ n: number; used: number }>();
   if (held!.n >= MOST_EDITS) throw new Problem(429, "busy", "You have edited very many clips.", "Delete some edits.");
-  if (held!.used + bytes(written) > MOST_ACCOUNT_BYTES) throw full();
+  if (held!.used + added > MOST_ACCOUNT_BYTES) throw full();
   throw notFound();
 }
 

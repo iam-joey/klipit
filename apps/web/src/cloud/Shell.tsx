@@ -5,12 +5,14 @@ import { Brand } from "./Brand";
 import { useCreditBalance } from "./credits";
 import { LegalLinks } from "./LegalLinks";
 import { paths } from "./paths";
+import { useServices } from "./services";
 import { useUser } from "./session";
 
 /** The sidebar (a top bar on a narrow screen) around the signed-in pages. */
 export function Shell() {
   const { pathname } = useLocation();
-  const { email } = useUser();
+  const { email, editor } = useUser();
+  const { brand } = useServices();
   const credits = useCreditBalance();
   const free = credits ? credits.balance - credits.held : null;
   const item = (to: string, label: string, on: boolean) => (
@@ -26,6 +28,7 @@ export function Shell() {
           {APP_NAME}
         </Link>
         {item(paths.home, "Home", pathname === paths.home || pathname.startsWith("/jobs/"))}
+        {brand && editor ? item(paths.templates, "Templates", pathname === paths.templates) : null}
         {item(paths.account, "Account", pathname === paths.account)}
         {free !== null ? (
           <Link to={paths.account} className={`credits-badge${free <= 0 ? " out" : ""}`}>
