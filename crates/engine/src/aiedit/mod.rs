@@ -6,6 +6,7 @@
 //! what that list can make. Removing filler words and pauses, asked for in plain words, needs no model at all.
 
 pub(crate) mod ops;
+pub use ops::address as names_address;
 pub(crate) use ops::MARGIN;
 #[cfg(test)]
 mod tests;

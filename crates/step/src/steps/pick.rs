@@ -183,7 +183,7 @@ fn listed(summary: &Summary, n: usize) -> Result<Value> {
         "title": shown(&summary.title),
         "seconds": (summary.after * 10.0).round() / 10.0,
         "score": (card.total * 10.0).round() / 10.0,
-        "reason": card.reason,
+        "reason": render::why(&card.reason),
         "post": clip.post.as_deref().map(shown),
     }))
 }
