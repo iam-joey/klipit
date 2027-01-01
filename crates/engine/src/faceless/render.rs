@@ -245,7 +245,7 @@ pub fn render(input: &Input, home: &Path, work: &Path) -> Result<Made> {
     args.push(path(&video));
     ffmpeg(&args)?;
 
-    let report = check::check(&video, Expected { size: Size::P1080, shape: Default::default(), fps: f64::from(FPS), frames: i64::from(total), seconds }, &settings.checks)?;
+    let report = check::check(&video, Expected { size: Size::P1080, shape: Default::default(), fps: f64::from(FPS), frames: i64::from(total), seconds, sound: true }, &settings.checks)?;
     if !report.passed() {
         return Err(Problem::new(Code::Unexpected, "The video did not pass its checks.").fix("Try again.").detail(report.problems.join("; ")).into());
     }

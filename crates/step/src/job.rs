@@ -31,12 +31,18 @@ pub struct Input {
     /// `grant`: the step the addresses are for.
     #[serde(default, rename = "for")]
     pub grant_for: Option<String>,
+    /// `render` of a whole recording made tight, when it is made in pieces: which part of the work this run does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
     /// `aiedit`: what the person wants changed, in their words.
     #[serde(default)]
     pub instruction: Option<String>,
     /// `aiedit`: motion graphics are switched on, and may be suggested.
     #[serde(default)]
     pub motion: bool,
+    /// `sweep`: the job has failed or was cancelled, and what only a render in pieces had use for goes.
+    #[serde(default)]
+    pub ended: bool,
     /// `cache`: "take" before `fetch`, "keep" after `transcript`.
     #[serde(default)]
     pub mode: Option<String>,
@@ -46,6 +52,30 @@ pub struct Input {
     /// `speak`: how long the machine that speaks may run (the test voice does not look).
     #[serde(default, rename = "gpuSeconds")]
     pub gpu_seconds: Option<f64>,
+}
+
+/// One part of a long render that is made in pieces (`steps/pieces.rs`): the pictures of piece `n` of `of` (from 1), the
+/// whole video's sound, the editor's preview, and the join that puts the video together.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Piece {
+    Picture { n: usize, of: usize },
+    Sound,
+    Preview,
+    Join { of: usize },
+}
+
+impl Piece {
+    /// Whether the numbers are ones a clip can be cut into.
+    pub fn check(self) -> anyhow::Result<()> {
+        let most = clipkit_engine::export::split::MOST_PIECES;
+        match self {
+            Piece::Picture { n, of } if (1..=of).contains(&n) && (2..=most).contains(&of) => Ok(()),
+            Piece::Join { of } if (2..=most).contains(&of) => Ok(()),
+            Piece::Sound | Piece::Preview => Ok(()),
+            _ => Err(bad("There is no such piece.")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

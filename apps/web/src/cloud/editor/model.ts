@@ -279,7 +279,7 @@ export function highlight(doc: EditDoc, ids: string[], on: boolean): Patch | nul
 }
 
 /** How close a punch-in comes (`tighten::PUNCH`), and how long one added by hand holds, in seconds. */
-export const PUNCH = 1.12;
+export const PUNCH = 1.15;
 const PUNCH_HOLD = 5;
 
 const sourceOf = (anchor: Anchor) => ("src" in anchor ? anchor.src : null);

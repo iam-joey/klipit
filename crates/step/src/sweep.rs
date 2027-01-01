@@ -54,9 +54,17 @@ fn needs(job: &Job) -> (u64, u64) {
     }
 }
 
-pub fn run(job: &Job, store: &Store) -> Result<Value> {
-    let files = store.sizes(&job.key(""))?;
+/// `ended`: the job has failed or was cancelled, and the pieces of its render (`steps/pieces.rs`) will never be joined.
+pub fn run(job: &Job, ended: bool, store: &Store) -> Result<Value> {
+    let mut files = store.sizes(&job.key(""))?;
     let bytes: u64 = files.iter().map(|file| file.1).sum();
+    if ended {
+        let pieces = job.key("pieces/");
+        for (key, _) in files.iter().filter(|file| file.0.starts_with(&pieces)) {
+            store.remove(key)?;
+        }
+        files.retain(|file| !file.0.starts_with(&pieces));
+    }
     let (seconds, clips) = needs(job);
     let removed = too_much(files, seconds, clips);
     for (key, size) in &removed {
@@ -68,7 +76,26 @@ pub fn run(job: &Job, store: &Store) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_value, json};
+
     use super::*;
+
+    #[test]
+    fn the_pieces_of_a_job_that_ended_go_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("clipkit-step-sweep-ended-{}", std::process::id()));
+        let job: Job = from_value(json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" }, "kind": "edit_full" })).unwrap();
+        let files = ["pieces/1.mp4", "pieces/sound.m4a", "clips/1.json"].map(|name| root.join(job.key(name)));
+        for file in &files {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"x").unwrap();
+        }
+        let store = Store::Folder(root.clone());
+        run(&job, false, &store).unwrap();
+        assert!(files.iter().all(|file| file.is_file()));
+        run(&job, true, &store).unwrap();
+        assert_eq!(files.map(|file| file.is_file()), [false, false, true]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn over(files: &[(&str, u64)]) -> Vec<String> {
         let files = files.iter().map(|(key, size)| (format!("u/u1/j/j1/{key}"), size * MIB)).collect();

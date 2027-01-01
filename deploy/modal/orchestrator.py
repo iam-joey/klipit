@@ -4,6 +4,9 @@ they give it is a way to run a step (a backend) and a way to send an event.
 
 What a step says is not believed: a step that reads a stranger's media may have been taken over by it.
 
+Between those, a job says every few minutes that it is still at work (a `heartbeat`): the API gives up on one it has
+not heard from (`STUCK_JOB_MINUTES`), and a step may wait a long while for a machine.
+
 A backend has:
 
 * ``run(function, step, payload) -> result`` (see `runner.py`), on the machine `sizes.SIZES[function]`;
@@ -74,6 +77,11 @@ FINAL = {
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
     "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit", "not_allowed", "cut_short",
 }
+
+#: How often a running job says that it is.
+HEARTBEAT_SECONDS = 300.0
+#: The most pieces a whole recording made tight is rendered in (`MOST_PIECES` in the engine's `export::split`).
+MOST_PIECES = 10
 
 #: A source with more pixels than this is rendered on the big machine.
 BIG_PICTURE = 1920 * 1080 * 1.5
@@ -177,10 +185,16 @@ class Running:
         except Exception:  # noqa: BLE001 - it ends on its own
             log.warning("a step could not be stopped", exc_info=True)
 
-    def next(self) -> tuple:
-        """The next thing any of them says: (key, a clip told of, None) or (key, None, its result)."""
+    def next(self, stop: Optional[threading.Event] = None) -> tuple:
+        """The next thing any of them says: (key, a clip told of, None) or (key, None, its result). Raises `Cancelled`
+        as soon as `stop` is set, however long the next thing is in coming."""
         while True:
-            key, token, clip, result, error = self.came.get()
+            try:
+                key, token, clip, result, error = self.came.get(timeout=None if stop is None else 1.0)
+            except queue.Empty:
+                if stop.is_set():
+                    raise Cancelled()
+                continue
             if self.heard(key, token):
                 break
         if error is not None:
@@ -262,6 +276,24 @@ class Job:
         self.unsaid: List[dict] = []
         #: What the events have told of so far, in dollars.
         self.told_usd = 0.0
+        #: Set when a heartbeat was answered with "stop": nothing more is started.
+        self.cancelled = threading.Event()
+
+    def heartbeat(self, ended: threading.Event) -> None:
+        """Says the job is at work until `ended` is set. No usage goes with it, and it takes no event number: the API
+        only notes that it was heard from."""
+        while not ended.wait(HEARTBEAT_SECONDS):
+            try:
+                self.send({"jobId": self.job["jobId"], "ts": int(time.time()), "seq": 0, "type": "heartbeat"})
+            except Cancelled:
+                self.cancelled.set()
+                return
+            except Exception:  # noqa: BLE001 - the next one may get through
+                log.warning("a heartbeat was not sent", exc_info=True)
+
+    def going_on(self) -> None:
+        if self.cancelled.is_set():
+            raise Cancelled()
 
     def told(self) -> List[dict]:
         """What no event has told of, for the one being made."""
@@ -367,12 +399,13 @@ class Job:
             log.exception("%s could not be run", step)
             return None
 
-    def sweep(self) -> Optional[bool]:
+    def sweep(self, ended: bool = False) -> Optional[bool]:
         """Looks at what the job has in the store: a signed address cannot limit what is put there. False when
-        something was larger than the job can need (it has been removed), None when no look could be had."""
+        something was larger than the job can need (it has been removed), None when no look could be had. `ended`: the
+        job failed or was cancelled, and the pieces of a render that will not be joined go too."""
         for attempt in range(SWEEP_TRIES):
             time.sleep(SWEEP_PAUSE * attempt)
-            result = self.trusted("sweep")
+            result = self.trusted("sweep", **({"ended": True} if ended else {}))
             if result and result["ok"]:
                 self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
                 return not result["output"].get("removed")
@@ -419,6 +452,7 @@ class Job:
     def step(self, step: str, payload: dict, function: Optional[str] = None) -> dict:
         """Runs one step, with its second try. What both used is left in `unsaid`."""
         function = function or step
+        self.going_on()
         result = self.backend.run(function, step, payload)
         self.unsaid += self.usage_of(step, function, result)
         seconds = result["seconds"]
@@ -514,6 +548,7 @@ class Job:
         going: dict = {}
         picking_tries, picking_seconds, gave_up = 1, 0.0, None
         #: While the first clip's render is ahead of the word on it: the cut it renders, and its end if that came first.
+        self.going_on()
         early, held = None, None
         announced = False
         running = self.backend.running()
@@ -573,6 +608,7 @@ class Job:
             start("pick", "pick", "pick", self.payload("pick"))
             while going:
                 key, clip, result = running.next()
+                self.going_on()
                 if result is None:
                     # Only the number, the caption and which cut it is are taken from what the step tells: it reads a
                     # stranger's sound.
@@ -751,6 +787,67 @@ class Job:
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": 1, "failed": []}
 
+    def pieces(self) -> int:
+        """In how many pieces a whole recording made tight is rendered: 0 for one."""
+        result = self.trusted("weigh")
+        found = result["output"].get("pieces") if result and result["ok"] else None
+        return found if type(found) is int and 2 <= found <= MOST_PIECES else 0
+
+    def in_pieces(self, of: int) -> dict:
+        """A whole recording made tight, rendered in pieces: the pictures of each piece side by side, with the sound of
+        the whole video and the editor's preview beside them, and then the join that makes the one clip. A piece that
+        fails gets the second try any render gets. The preview is not worth one, and the video is told of without
+        waiting for it."""
+        self.going_on()
+        self.emit("step_started", "render")
+        began = time.monotonic()
+        pieces = {"sound": ("render", {"kind": "sound"}), "preview": ("render", {"kind": "preview"})}
+        pieces.update({f"picture-{n}": ("segment", {"kind": "picture", "n": n, "of": of}) for n in range(1, of + 1)})
+        running = self.backend.running()
+        going, tried, detail, clip = {}, set(), {}, None
+        since: dict = {}
+
+        def start(key: str, function: str) -> None:
+            going[key], since[key] = function, time.monotonic()
+            running.start(key, function, "render", self.payload("render", clip=1, piece=pieces[key][1]))
+
+        def heard(key: str, result: dict) -> None:
+            self.unsaid += self.usage_of("render", going.pop(key), result)
+            detail[key] = {"seconds": round(result["seconds"], 2), **((result.get("output") or {}).get("timings") or {})}
+
+        try:
+            for key, (function, _) in pieces.items():
+                start(key, function)
+            while going:
+                key, _, result = running.next(self.cancelled)
+                function = going[key]
+                heard(key, result)
+                self.going_on()
+                if not result["ok"]:
+                    second = None if key in tried or key == "preview" else self.second(function, "render", result)
+                    if second:
+                        tried.add(key)
+                        start(key, second)
+                    elif key != "preview":
+                        raise StepFailed("render", result["error"])
+                if key == "join" and result["ok"]:
+                    clip = self.clip(1, result["output"])
+                    self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
+                elif "join" not in pieces and not set(going) - {"preview"}:
+                    pieces["join"] = ("render", {"kind": "join", "of": of})
+                    start("join", "render")
+        finally:
+            # The ones stopped because the job is over: by what they said when they got to say it, else their machines
+            # until now. It reaches the daily caps this way.
+            ran = {key: min(time.monotonic() - since[key], SIZES[function].timeout) for key, function in going.items()}
+            ended = running.close()
+            for key in list(going):
+                heard(key, ended.get(key) or {"seconds": ran[key]})
+        self.timings["render"] = {"seconds": round(time.monotonic() - began, 2), "detail": detail}
+        self.swept("render")
+        self.emit("step_done", "render", usage=self.told())
+        return self.finish([clip], [])
+
     def export(self, machine: str) -> dict:
         """One render, of clip 1, and the result: an edit of an earlier job's clip, for which nothing is fetched whole,
         listened to, picked or shared, or a whole recording made tight."""
@@ -764,6 +861,8 @@ class Job:
         """Runs the job. Returns ``{"status": "done"|"partial"|"failed"|"cancelled", ...}``; never raises for a job's own
         failure."""
         step = "fetch"
+        ended = threading.Event()
+        threading.Thread(target=self.heartbeat, args=(ended,), daemon=True).start()
         try:
             if self.job.get("kind") == "edit":
                 step = "render"
@@ -795,7 +894,8 @@ class Job:
                 step = "clean"
                 self.simple("clean")
                 step = "render"
-                return self.export("render_big")
+                of = self.pieces()
+                return self.in_pieces(of) if of else self.export("render_big")
             step = "pick"
             video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
             big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
@@ -809,7 +909,7 @@ class Job:
             return self.finish(done, [n for n, _ in failed])
         except Cancelled:
             log.info("the API says this job is over: stopping")
-            self.sweep()
+            self.sweep(ended=True)
             self.close(step)
             return {"status": "cancelled"}
         except StepFailed as error:
@@ -817,11 +917,14 @@ class Job:
         except Exception:  # A bug or a lost container: the API is still told, so that it can give the credits back.
             log.exception("the job stopped unexpectedly in %s", step)
             return self.fail(step, {"code": "unexpected", "message": "Something went wrong while making the clips.", "fix": "Try again."})
+        finally:
+            ended.set()
 
     def close(self, step: str) -> None:
         """A cancelled job hears of nothing more, but the API still counts what ran: one last event when some of it
-        has not been told of."""
-        if not self.unsaid:
+        has not been told of. One stopped by the answer to a heartbeat always sends it: only by it does the API know
+        that nothing of the job is running any more."""
+        if not self.unsaid and not self.cancelled.is_set():
             return
         error = {"code": "cancelled", "message": "The job was cancelled.", "fix": None}
         try:
@@ -830,7 +933,7 @@ class Job:
             pass  # The answer to any event of a job that is over.
 
     def fail(self, step: str, error: dict) -> dict:
-        self.sweep()
+        self.sweep(ended=True)
         usage = self.told() + self.stored_usage() or None
         try:
             self.emit("failed", step=step, error=public_error(error), usage=usage)

@@ -21,7 +21,7 @@ mod voice;
 
 pub use library::{Kind, Library, Sound};
 pub use mix::{
-    loudness, mix, mix_for_export, mix_for_look, mix_voice, source_audio, voice_only, Mixed, Quick,
+    loudness, mix, mix_for_export, mix_for_look, mix_long, mix_voice, source_audio, voice_only, Mixed, Quick,
     TARGET_LUFS,
 };
 pub use place::{plan, starts};

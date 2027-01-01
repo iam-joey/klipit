@@ -7,7 +7,8 @@
 // for five minutes after its answer begins, little to read back.
 //
 // Waits (change with TIMED_AI_*): speech 1 s plus 4 s for each 10 minutes of sound; a model 1.5 s (Haiku) or 5 s (the
-// others) before the answer, then 80 tokens a second for an answer as long as a real one of that kind.
+// others) before the answer, then 80 tokens a second for an answer as long as a real one of that kind. TIMED_AI_SENTENCE_GAP
+// is the silence after each sentence (0.3 s), which "Edit my video" cuts.
 
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -39,7 +40,7 @@ function heard(seconds, from) {
       at += 0.45;
     }
     segments.push({ start: at - parts.length * 0.45, end: at, avg_logprob: -0.05, no_speech_prob: 0.01 });
-    at += 0.3;
+    at += number("SENTENCE_GAP", 0.3);
   }
   return { language: "english", text: text.join(" "), words, segments };
 }
@@ -77,6 +78,18 @@ function answer(prompt, schema) {
     .filter(Boolean)
     .map((found) => [Number(found[1]), found[2].split(":").reduce((total, part) => total * 60 + Number(part), 0)]);
   if (prompt.startsWith("What kind of video")) return ["kind", 60, { content_type: "podcast" }];
+  // "Edit my video": what to cut (nothing here), then motion graphics, one offered about every ten seconds.
+  if (prompt.startsWith("Tighten this recording.")) return ["tighten", 1500, filled(schema)];
+  if (prompt.startsWith("Pick motion graphics.")) {
+    const moments = [];
+    let next = 0;
+    for (const [, at, word] of prompt.matchAll(/^\[([\d.]+)\] (\d+):/gm)) {
+      if (Number(at) < next || moments.length === 30) continue;
+      next = Number(at) + 10;
+      moments.push({ kind: moments.length % 2 ? "quote" : "side_text", from: Number(word), to: Number(word) + 4, mark: 9, lines: ["test"] });
+    }
+    return ["motion", 1500, { moments }];
+  }
   // Only the sentences with a mis-hearing come back: few, so a short answer.
   if (schema?.properties?.fixes) return ["proofreading", 300, { fixes: [] }];
   if (prompt.includes("This is a quick first pass")) {

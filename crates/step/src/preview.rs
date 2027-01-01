@@ -24,11 +24,16 @@ const KEPT_BACK: Duration = Duration::from_secs(60);
 /// How long the preview may take in a step that is stopped after `budget` seconds (`CLIPKIT_STEP_SECONDS`, when the
 /// runner says) and has used `used`. None when there is too little left to try.
 pub fn time_for(budget: Option<&str>, used: Duration) -> Option<Duration> {
+    time_within(budget, used, LONGEST_TAKEN)
+}
+
+/// [`time_for`] of a preview that may take up to `most`.
+pub fn time_within(budget: Option<&str>, used: Duration, most: Duration) -> Option<Duration> {
     let Some(budget) = budget.and_then(|seconds| seconds.parse::<u64>().ok()) else {
-        return Some(LONGEST_TAKEN);
+        return Some(most);
     };
     let left = Duration::from_secs(budget).checked_sub(used + KEPT_BACK)?;
-    (left >= LEAST_WORTH).then(|| left.min(LONGEST_TAKEN))
+    (left >= LEAST_WORTH).then(|| left.min(most))
 }
 
 /// How far before and after the clip the words go.
@@ -54,9 +59,30 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
     // The picture round the clip, as far as the part that was fetched goes, and as the upload has one (`picture_end`).
     let from = (clip.0 - SECTION_PADDING).max(section.start).max(section.source_start).max(0.0);
     let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration).min(picture_end.unwrap_or(f64::MAX));
+    let part = folder.join(&section.file);
+    let part_path = part.display().to_string();
+    put(job, n, store, work, folder, clip, (from, to), (&part_path, section.source_start), (&part, section.source_start), limit)
+}
+
+/// [`write`] of a recording made in pieces: the picture is read straight from the upload at `link`, and so is the sound of
+/// the same stretch, at its full quality, so that it waits for no piece.
+#[allow(clippy::too_many_arguments)]
+pub fn whole(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), link: &str, limit: Duration) -> Result<()> {
+    let from = (clip.0 - SECTION_PADDING).max(0.0);
+    let to = (clip.1 + SECTION_PADDING).min(video.info.duration).min(video.picture_end.unwrap_or(f64::MAX));
+    let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;
+    let voice = work.scratch.join("preview-voice.m4a");
+    media::voice(link, format, (from, to - from), &voice)?;
+    put(job, n, store, work, folder, clip, (from, to), (link, 0.0), (&voice, from), limit)
+}
+
+/// Makes and puts up the preview of the source from `from` to `to`: the picture read from `picture`, which starts `origin`
+/// seconds into the video, the cleaned sounds from the file `sound`, which starts `heard` seconds into it.
+#[allow(clippy::too_many_arguments)]
+fn put(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: (f64, f64), (from, to): (f64, f64), (picture, origin): (&str, f64), (sound, heard): (&Path, f64), limit: Duration) -> Result<()> {
     let began = Instant::now();
     let small = work.scratch.join("preview.mp4");
-    let made = media::preview(&folder.join(&section.file), (from - section.source_start, to - from), &small, limit)?;
+    let made = media::preview(picture, (from - origin, to - from), &small, limit)?;
 
     work.bring(job, store, speech::TRANSCRIPT_FILE, folder)?;
     let said = speech::saved(folder).map(|transcript| transcript.words).unwrap_or_default();
@@ -74,7 +100,7 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
             break;
         }
         let file = work.scratch.join(format!("voice-{name}.m4a"));
-        sounds::voice_proxy(Voice { clean, level: true }, &folder.join(&section.file), (from - section.source_start, made.seconds), &file)?;
+        sounds::voice_proxy(Voice { clean, level: true }, sound, (from - heard, made.seconds), &file)?;
         store.put(&job.key(&format!("preview/{n}.voice-{name}.m4a")), &file)?;
     }
     Ok(())

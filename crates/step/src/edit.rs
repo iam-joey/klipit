@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::checked::{self, SPARE};
 use crate::job::{Edit, Job};
+use crate::steps::pieces;
 use crate::store::Store;
 use crate::work::{Video, Work};
 
@@ -48,6 +49,10 @@ fn bad(what: &str) -> anyhow::Error {
 /// What an edit's render has to do, for the orchestrator to choose its machine by: how much of the source is fetched, how
 /// often it goes back in it, how large its picture is and whether framing is left to plan. No media is opened.
 pub fn weigh(job: &Job, store: &Store, work: &Work) -> Result<Value> {
+    // A whole recording made tight: in how many pieces it is rendered.
+    if job.whole() {
+        return Ok(json!({ "pieces": pieces::count(job, store, work)? }));
+    }
     let edit = job.edit.as_ref().ok_or_else(|| bad("the job is not an edit"))?;
     let video = work.video(job, store)?;
     let file = work.scratch.join("edit.json");
@@ -86,14 +91,8 @@ pub fn clip(job: &Job, edit: &Edit, store: &Store, work: &Work, video: &Video) -
     Ok(clip)
 }
 
-/// The clip file the earlier render left at `file`, checked as every clip file is. Its history of changes is dropped first:
-/// it is not used, and it names the fields that changed as `/recipe` and the like, which is not told apart from a path.
+/// The clip file the earlier render left at `file`, checked as every clip file is.
 fn original_clip(file: &Path, video: &Video) -> Result<ClipFile> {
-    let mut value: Value = serde_json::from_slice(&std::fs::read(file)?)?;
-    if let Some(steps) = value.get_mut("steps") {
-        *steps = json!([]);
-    }
-    std::fs::write(file, value.to_string())?;
     crate::steps::render::trusted_clip(file, video)?;
     clips::load(file)
 }

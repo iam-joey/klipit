@@ -92,6 +92,80 @@ API p95 (ms): with 20 people, poll 60, sign in 900, create job 297. With 100, po
 A new sign-up gets no welcome credits past `SIGNUP_CREDITS_DAILY_CAP` (5,000 a day, so 50 people): raise it for a
 load test, and check it before a launch.
 
+### 100 people, "Edit my video" and YouTube clips (on `ce2accf`)
+
+60 uploaded a 3 to 15 minute recording for "Edit my video" (motion graphics on), 40 pasted a 20 to 90 minute YouTube
+link (10 clips, proxy on), all within 30 s. The real API and the real orchestrator over pretend containers
+(`tools/loadtest/modal_sim.py`). Step times come from real engine runs on the Mac with the timed AI stand-ins, CPU
+doubled; **nothing was measured on Modal**. Seconds from creating the job to the result, p50 / p95:
+
+| Caps | Edit my video | Clips (first clip) | Clips (all) | Failed |
+|---|---|---|---|---|
+| as on `ce2accf` (300 containers) | 1,767 / 3,392 | 402 / 510 | 541 / 642 | 3 edits, lost at `run_job`'s 1 hour limit |
+| now (400) | 752 / 1,197 | 280 / 428 | 425 / 588 | none |
+
+In the first run the local API's slow sign-in spread the arrivals over a few minutes, which flatters the old caps; in
+the second, people's links had already been looked at, so `probe_video` was asked for the uploads only.
+
+Most containers at once (and the p95 wait for one):
+
+| Function | Before | Now |
+|---|---|---|
+| `render` | 140 of 149 | 188 of 188 (14 s) |
+| `render_big` (every edit) | 10 of 10 (42 min) | 40 of 40 (6 min) |
+| `clean` | 10 of 10 (212 s) | 20 of 20 (35 s) |
+| `pick` | 20 of 20 (84 s) | 30 of 30 (57 s) |
+| `probe_video` | 20 of 20 (28 s: over `probe`'s 22 s, so a 503) | 17 of 30 (none) |
+| `fetch` | 30 of 30 (27 s) | 30 of 30 (68 s) |
+| `transcript` | 20 of 20 (21 s) | 20 of 20 (7 s) |
+
+The videos-from-an-idea functions were not in the mix (their 23 containers are on top of the cap).
+
+Cost per job at list prices, and what is charged:
+
+| | Edit my video (8.7 min) | Clips (48 min, 10 clips) |
+|---|---|---|
+| YouTube proxy ($4/GB) | | $1.12 (78%) |
+| AI | $0.049 | $0.226 |
+| Machines | $0.042 | $0.044 |
+| Speech (Groq; Deepgram is several times this) | $0.006 | $0.032 |
+| Storage | $0.003 | $0.003 |
+| **Job / minute of video** | **$0.10 / $0.0115** | **$1.43 / $0.029** |
+| Price | 120 credits per 10 min = $0.12 a minute | cost x 3 (about 428 credits) |
+| Margin | about 90% | about 67% |
+
+Not in these: container start-up (under 0.5%), the orchestrator and web containers, the payment service's fee.
+
+Fixed: the caps above, 200 jobs in the orchestrator (150 before, under the API's `MAX_RUNNING_GLOBAL`), `run_job` may
+run 4 hours, and an export with very many scalers gets fewer filter threads: a 15 minute recording with 155 cuts made a
+video 18 s short on this Mac's ffmpeg 9 and failed its check (the cloud image's ffmpeg 7.1 joins it whole).
+
+Left, the bigger ones:
+
+- The upload is encoded again first (about a fifth of a render).
+- The cloud exports take the voice from the job's `audio`, which `fetch` writes as 16 kHz mono for the speech service
+  (read from the code, not listened to on a real recording).
+- `DAILY_COST_CAP_USD` is 100 by default and this one burst costs about $63, most of it the proxy.
+
+### A 15 minute edit, in pieces
+
+An edit used to be one container's work from start to end. It is now cut into pieces (`deploy/modal/README.md`), the caps
+go by the Modal plan, the orchestrator says every 5 minutes that a job is still at work, and the 10 minute limit on the
+finished video is said before the upload.
+
+Seconds from the job's start to the video, p50 / p95, through the real orchestrator over pretend containers, each job a
+15 minute recording; **nothing was measured on Modal**:
+
+| | Before | In pieces |
+|---|---|---|
+| 5 to 8 at once, no queue | 926 / 1,003 | 234 / 246 (the preview: 246 / 252) |
+| 60 at once, Starter plan | 5,305 / 9,359 | 531 / 844 |
+| 60 at once, Team plan | not run | 396 / 563 |
+
+On the Mac (8 cores, kept busy by other work), a 15 minute 1080p recording with 243 cuts: one render 1,220 s; in pieces,
+each picture 53 to 107 s, the sound 35 s, the join 11 s, the preview 242 s. CPU time for a 6 minute recording: 903 s as one
+render, 928 s in 3 pieces, so an edit costs what it did.
+
 ## Time per job
 
 | Video | First clip | Done | fetch / transcript / pick / render | When |

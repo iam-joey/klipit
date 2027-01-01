@@ -89,6 +89,9 @@ pub fn video(video: Video, job: &Job) -> anyhow::Result<Video> {
     if video.format.as_deref().is_some_and(|format| format != "mov" && format != "matroska") {
         return Err(refused("an unknown container"));
     }
+    if video.picture_end.is_some_and(|end| !(end > 0.0 && end <= LONGEST + SPARE)) {
+        return Err(refused("a number is out of range"));
+    }
     let (kind, origin) = match (&job.source, job.youtube_id()) {
         (Source::Youtube { .. }, Some(id)) => (Kind::Link, format!("https://www.youtube.com/watch?v={id}")),
         _ => (Kind::File, "upload".to_string()),
@@ -115,7 +118,7 @@ pub fn video(video: Video, job: &Job) -> anyhow::Result<Video> {
         language: info.language.filter(|code| (1..=12).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
         description: info.description.map(|said| cut(&said, 5000)),
     };
-    Ok(Video { info, audio: video.audio, format: video.format })
+    Ok(Video { info, audio: video.audio, format: video.format, picture_end: video.picture_end })
 }
 
 #[cfg(test)]

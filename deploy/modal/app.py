@@ -52,7 +52,7 @@ def _engine_image() -> modal.Image:
 HERE = Path(__file__).resolve().parent
 #: What was chosen at deploy time. It goes into the images: every container reads this module again, and must find the
 #: same functions with the same secrets, or Modal does not start it.
-CHOSEN = {name: os.environ[name] for name in ("CLIPKIT_FACELESS", "CLIPKIT_PROXY_SECRET") if os.environ.get(name)}
+CHOSEN = {name: os.environ[name] for name in ("CLIPKIT_FACELESS", "CLIPKIT_PROXY_SECRET", "CLIPKIT_MODAL_PLAN", "CLIPKIT_MAX_CONTAINERS") if os.environ.get(name)}
 
 
 def _chosen(image: modal.Image) -> modal.Image:
@@ -216,6 +216,11 @@ def render_big(step: str, payload: dict) -> dict:
     return _run("render_big", step, payload)
 
 
+@app.function(**_on("segment"))
+def segment(step: str, payload: dict) -> dict:
+    return _run("segment", step, payload)
+
+
 @app.function(**_on("probe_video"))
 def probe_video(step: str, payload: dict) -> dict:
     return _run("probe_video", step, payload)
@@ -327,6 +332,7 @@ STEP_FUNCTIONS = {
     "transcript_big": transcript_big,
     "pick_big": pick_big,
     "render_big": render_big,
+    "segment": segment,
     "probe_video": probe_video,
 }
 
@@ -367,7 +373,7 @@ if sizes.FACELESS:
 
 
 # The engine's image for `clipkit-step grant`; no video is ever opened here.
-@app.function(image=engine_image, secrets=_secrets("run_job"), cpu=0.25, memory=512, timeout=3600, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
+@app.function(image=engine_image, secrets=_secrets("run_job"), cpu=0.25, memory=512, timeout=sizes.ORCHESTRATOR_TIMEOUT, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
 @modal.concurrent(max_inputs=sizes.ORCHESTRATOR_JOBS_PER_CONTAINER)
 def run_job(job: dict, callback_url: str) -> dict:
     secret = os.environ["CLIPKIT_CALLBACK_SECRET"]

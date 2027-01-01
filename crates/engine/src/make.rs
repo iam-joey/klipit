@@ -90,6 +90,8 @@ pub struct Options<'a> {
     pub only: &'a [String],
     /// Export again even what has not changed.
     pub force: bool,
+    /// Make the picture alone, with no sound: a piece of a long clip (see [`crate::export::split`]).
+    pub picture_only: bool,
     /// Stop once this phase (counting from 1) is done: the app's runner runs the first two phases (the download and the
     /// transcript) and then the first four (also the picks) of a video apart from the rest, so that the next video can be
     /// fetched and picked while another is being made. A later run finds those phases done.
@@ -828,6 +830,7 @@ fn run_phases(
         clip: options.clip,
         only: options.only,
         force: options.force,
+        picture_only: options.picture_only,
     };
     let exported = batch::run(
         &home,

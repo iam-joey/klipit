@@ -248,7 +248,9 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 ### Steps and events
 
 `fetch` (seq 10, 11), `transcript` (20, 21), `clean` (35, 36), `render` (40), `clip_ready {n: 1}` (1001),
-`step_done render` (5000), `finish` (5010, 5011), `done`. No `cache` for uploads. `render` runs on `render_big`.
+`step_done render` (5000), `finish` (5010, 5011), `done`. No `cache` for uploads. A video of about two minutes or more is
+rendered in pieces side by side (`deploy/modal/README.md`); a shorter one by one `render` on `render_big`. The events are the
+same either way.
 A `failed` job releases the hold, and `usage` is reported as for any job, also what the model cost in a step that failed.
 
 ### `clean` (`crates/engine/src/tighten`, `clipkit-step clean`)

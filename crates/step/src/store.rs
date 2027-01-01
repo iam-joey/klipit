@@ -30,7 +30,7 @@ pub struct Access {
 }
 
 /// How long a grant is good: each step is granted just before it runs, and none runs this long.
-const GRANT_TTL: Duration = Duration::from_secs(3600);
+pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 const TRIES: u64 = 3;
 const MIB: u64 = 1024 * 1024;
 
@@ -197,6 +197,11 @@ impl Store {
 
     /// The addresses of `key` for the methods asked, for a step's grant.
     pub fn grant(&self, key: &str, get: bool, put: bool) -> Result<Access> {
+        self.grant_lasting(key, get, put, GRANT_TTL)
+    }
+
+    /// [`grant`](Store::grant) whose addresses are good for `lasting`.
+    pub fn grant_lasting(&self, key: &str, get: bool, put: bool, lasting: Duration) -> Result<Access> {
         Store::check(key)?;
         Ok(match self {
             Store::Folder(root) => {
@@ -205,7 +210,7 @@ impl Store {
             }
             Store::Bucket { inner, prefix } => {
                 let full = format!("{prefix}{key}");
-                Access { get: get.then(|| inner.presigned_get(&full, GRANT_TTL, None)).transpose()?, put: put.then(|| inner.presigned_put(&full, GRANT_TTL)) }
+                Access { get: get.then(|| inner.presigned_get(&full, lasting, None)).transpose()?, put: put.then(|| inner.presigned_put(&full, lasting)) }
             }
             Store::Granted(_) => bail!("a grant cannot make another"),
         })

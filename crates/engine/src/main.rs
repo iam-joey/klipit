@@ -2261,6 +2261,7 @@ fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
         clip: args.clip.as_deref(),
         only: &[],
         force: args.force,
+        picture_only: false,
     };
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let size = export::size::choose(&manifest.info, options.size)?;

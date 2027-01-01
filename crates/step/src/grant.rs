@@ -2,6 +2,7 @@
 //! opens no one's video; the step gets the answer as `grant` in its input.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use clipkit_engine::faceless::{pictures, voice, MOST_LINES, SCRIPT_FILE};
@@ -9,10 +10,14 @@ use clipkit_engine::{broll as stock, cover, picks, speech};
 use serde_json::{json, Value};
 
 use crate::{carry, parts};
-use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, broll, clean, faceless, hooks};
-use crate::store::Store;
+use crate::job::{Input, Piece, Source, MOST_CLIPS};
+use crate::steps::{aiedit, broll, clean, faceless, hooks, pieces};
+use crate::store::{Store, GRANT_TTL};
 use crate::Step;
+
+/// How long the addresses of a piece of a render are good for: every piece is given its own at the start, and may wait for
+/// a machine as long as the orchestrator runs (`ORCHESTRATOR_TIMEOUT`, 4 h), then run as long as a step may.
+const PIECE_TTL: Duration = Duration::from_secs(5 * 3600);
 
 /// The files `step` reads (first) and writes (second).
 fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
@@ -80,6 +85,41 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         Step::Clean => {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
             writes.extend([own("clips/1.json"), own(clean::DOC_FILE)]);
+        }
+        // A whole recording rendered in pieces: each run is given what its piece reads and writes, and no more.
+        Step::Render if input.piece.is_some() => {
+            let piece = input.piece.ok_or_else(|| anyhow!("which piece was not said"))?;
+            piece.check()?;
+            if !job.whole() {
+                return Err(anyhow!("this job is not rendered in pieces"));
+            }
+            let Source::Upload { key, .. } = &job.source else {
+                return Err(anyhow!("only an upload is rendered in pieces"));
+            };
+            reads.extend([own("video.json"), own("clips/1.json")]);
+            match piece {
+                Piece::Picture { n, .. } => {
+                    reads.extend([key.clone(), own("audio"), own(speech::speakers::SPEAKERS_FILE), own(picks::PICKS_FILE)]);
+                    writes.extend(pieces::piece_files(n).map(|name| own(&name)));
+                    if n == 1 {
+                        writes.extend([own("clips/1.jpg"), own("thumbs/1.json")]);
+                        writes.extend((1..=cover::THUMBNAIL_FRAMES).map(|k| own(&format!("thumbs/1/{k}.jpg"))));
+                    }
+                }
+                Piece::Sound => {
+                    reads.push(key.clone());
+                    writes.push(own(pieces::SOUND_FILE));
+                }
+                Piece::Preview => {
+                    reads.extend([key.clone(), own(speech::TRANSCRIPT_FILE)]);
+                    writes.extend(["json", "mp4", "voice-light.m4a", "voice-strong.m4a"].map(|kind| own(&format!("preview/1.{kind}"))));
+                }
+                Piece::Join { of } => {
+                    let used: Vec<String> = (1..=of).flat_map(pieces::piece_files).chain([pieces::SOUND_FILE.to_string()]).map(|name| own(&name)).collect();
+                    reads.extend(used.iter().cloned().chain([own("clips/1.jpg"), own(clean::DOC_FILE)]));
+                    writes.extend(used.into_iter().chain([own("clips/1.mp4"), own("clips/1.json"), own(clean::DOC_FILE)]));
+                }
+            }
         }
         Step::Render => {
             let n = input.clip.filter(|n| (1..=MOST_CLIPS).contains(n)).ok_or_else(|| anyhow!("which clip was not said"))?;
@@ -152,15 +192,15 @@ pub fn probe(source: &Source, store: &Store) -> Result<Value> {
         Source::Upload { key, .. } => vec![key.clone()],
         Source::Youtube { .. } | Source::Faceless => Vec::new(),
     };
-    addresses(reads, Vec::new(), store)
+    addresses(reads, Vec::new(), store, GRANT_TTL)
 }
 
 pub fn run(step: Step, input: &Input, store: &Store) -> Result<Value> {
     let (reads, writes) = files(step, input)?;
-    addresses(reads, writes, store)
+    addresses(reads, writes, store, if input.piece.is_some() { PIECE_TTL } else { GRANT_TTL })
 }
 
-fn addresses(reads: Vec<String>, writes: Vec<String>, store: &Store) -> Result<Value> {
+fn addresses(reads: Vec<String>, writes: Vec<String>, store: &Store, lasting: Duration) -> Result<Value> {
     let mut wanted: BTreeMap<String, (bool, bool)> = BTreeMap::new();
     for key in reads {
         wanted.entry(key).or_default().0 = true;
@@ -170,7 +210,7 @@ fn addresses(reads: Vec<String>, writes: Vec<String>, store: &Store) -> Result<V
     }
     let mut grant = BTreeMap::new();
     for (key, (get, put)) in wanted {
-        let access = store.grant(&key, get, put)?;
+        let access = store.grant_lasting(&key, get, put, lasting)?;
         grant.insert(key, access);
     }
     Ok(json!({ "grant": grant }))

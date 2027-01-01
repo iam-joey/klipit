@@ -68,7 +68,7 @@ pub struct Stretch {
 }
 
 /// How long a punch-in of the clean look takes to come in or go out, in seconds.
-const EASE: f64 = 0.27;
+pub(super) const EASE: f64 = 0.27;
 
 /// What ffmpeg is to be run with.
 #[derive(Debug, Clone, PartialEq)]

@@ -19,6 +19,8 @@ export interface Run {
   pad?: number;
   /** The word keeps its own colour in a block whose letters are a blend of two. */
   plain?: boolean;
+  /** Only its outline is drawn, in its colour, over a little shade. */
+  hollow?: boolean;
 }
 
 /** How the whole block is dressed. */
@@ -81,6 +83,14 @@ function widthOf(ctx: Canvas2D, run: Run): number {
 
 /** The room a word needs beyond its own width, half at each side: for growing to its `peak` (about its middle, outline and all) and for the box it may be put on. */
 const growth = (run: Run, width: number, look: Look): number => ((run.peak ?? 1) - 1) * (width + 2 * (look.outline?.width ?? 0)) + 2 * (run.pad ?? 0);
+
+/** What is inside a hollow word, and its line. */
+const HOLLOW_SHADE = 'rgba(12,14,22,0.4)';
+function hollowLine(ctx: Canvas2D, run: Run, x: number, y: number, colour: string | CanvasGradient): void {
+  ctx.lineWidth = Math.max(2, run.size * 0.035);
+  ctx.strokeStyle = colour;
+  ctx.strokeText(run.text, x, y);
+}
 
 const spaces = new WeakMap<Canvas2D, Map<string, number>>();
 
@@ -239,7 +249,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     }
   };
   const stroked = (placed: Placed, x: number, y: number) => {
-    if (!look.outline || placed.run.image) return;
+    if (!look.outline || placed.run.image || placed.run.hollow) return;
     ctx.lineWidth = 2 * look.outline.width;
     ctx.strokeStyle = look.outline.colour;
     ctx.strokeText(placed.run.text, x, y);
@@ -257,9 +267,13 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
       ctx.shadowOffsetX = dx;
       ctx.shadowOffsetY = dy;
       ctx.fillStyle = look.outline?.colour ?? '#000000';
-      stroked(placed, x, y);
-      // Under a thin outline the word's own body casts the shadow too.
-      if ((look.outline?.width ?? 0) < 3) ctx.fillText(placed.run.text, x, y);
+      // A hollow word casts only its own line's shadow, so that it stays see-through.
+      if (placed.run.hollow) hollowLine(ctx, placed.run, x, y, placed.run.colour);
+      else {
+        stroked(placed, x, y);
+        // Under a thin outline the word's own body casts the shadow too.
+        if ((look.outline?.width ?? 0) < 3) ctx.fillText(placed.run.text, x, y);
+      }
       ctx.restore();
     });
   }
@@ -293,7 +307,14 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     } else {
       stroked(placed, x, y);
     }
-    ctx.fillStyle = stand?.colour ?? (blend && !placed.run.plain ? blend : placed.run.colour);
+    const ink = stand?.colour ?? (blend && !placed.run.plain ? blend : placed.run.colour);
+    if (placed.run.hollow) {
+      ctx.fillStyle = HOLLOW_SHADE;
+      ctx.fillText(placed.run.text, x, y);
+      hollowLine(ctx, placed.run, x, y, ink);
+      return;
+    }
+    ctx.fillStyle = ink;
     ctx.fillText(placed.run.text, x, y);
   });
   ctx.restore();

@@ -80,7 +80,7 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<Video> {
     let (format, _) = ffmpeg::container(&file)?;
     let mut info = manifest.info;
     info.duration = sound(job, store, work, &file, format, info.duration)?;
-    Ok(Video { info, audio: AUDIO.into(), format: None })
+    Ok(Video { info, audio: AUDIO.into(), format: None, picture_end: None })
 }
 
 /// Refuses an upload that cannot be clipped, or is like no real video.
@@ -123,6 +123,9 @@ fn upload(job: &Job, key: &str, name: Option<&str>, store: &Store, work: &Work) 
     // What the file claims is enough to refuse it; only what comes out of it is enough to take it.
     within(job, probe.duration)?;
     let duration = sound(job, store, work, &file, format, probe.duration)?;
+    // A whole recording may be rendered in pieces, and a piece sees only its own stretch: where the picture stops is looked
+    // for while the whole file is here.
+    let picture_end = if job.whole() { work.time("picture_end", || Ok(ffmpeg::picture_end(&file)))? } else { None };
     let info = VideoInfo {
         key: checked::video_key(job),
         kind: Kind::File,
@@ -138,7 +141,7 @@ fn upload(job: &Job, key: &str, name: Option<&str>, store: &Store, work: &Work) 
         description: None,
         language: None,
     };
-    Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()) })
+    Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()), picture_end })
 }
 
 #[cfg(test)]

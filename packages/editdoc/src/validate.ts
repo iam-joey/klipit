@@ -73,7 +73,7 @@ export const CUT_REASONS = ['filler', 'pause', 'false_start', 'retake', 'hand'];
 export const CUT_STRENGTHS = ['light', 'normal', 'strong'];
 /** The fonts a brand look may name: those that come with the captions (`packages/captions/fonts/fonts.json`, which a test holds this to). */
 export const FONTS = [
-  'Inter Bold', 'Inter Medium', 'Nunito Sans SemiBold', 'Nunito Sans Bold', 'Nunito Sans ExtraBold', 'League Gothic', 'Gelasio Bold', 'Gelasio SemiBold Italic',
+  'Inter Bold', 'Inter Medium', 'Nunito Sans SemiBold', 'Nunito Sans Bold', 'Nunito Sans ExtraBold', 'League Gothic', 'Anton', 'Gelasio Bold', 'Gelasio SemiBold Italic',
   'Great Vibes', 'Barlow Condensed Light', 'Quicksand Light', 'Noto Serif Condensed Bold',
 ];
 /** The most stretches of the source that the overlays of a document may come to: each is one more file the export reads. The engine holds a clip file to the same. */

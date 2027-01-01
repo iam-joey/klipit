@@ -43,7 +43,8 @@ class LocalBackend:
         self.env = {"CLIPKIT_FFMPEG_THREADS": str(max(2, cores // parallel))}
 
     def run(self, function: str, step: str, payload: dict, stop=None, told=None) -> dict:
-        name = step if step != "render" else f"render-{payload.get('clip')}"
+        piece = payload.get("piece") or {}
+        name = step if step != "render" else "-".join(str(part) for part in ("render", payload.get("clip"), piece.get("kind"), piece.get("n")) if part)
         # As long as on Modal, where a probe is stopped 30 s under its function's timeout.
         timeout = sizes.SIZES[function].timeout - 30 if step == "probe" else None
         if not self.logs:

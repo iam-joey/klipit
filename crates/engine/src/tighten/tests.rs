@@ -271,7 +271,7 @@ fn review_hundreds_of_cuts_render() {
     eprintln!("sound in {:?}", clock.elapsed());
     let rendered = crate::export::render(
         &folder.join("home"),
-        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: &voice, out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
+        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: Some(&voice), out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
         &crate::export::Cancel::default(),
         &mut |_| {},
     )
@@ -549,9 +549,10 @@ fn a_clean_video_opens_with_a_few_words_is_punched_in_and_has_no_graphics() {
     let clip = &made_clean.clip;
     assert!(clip.clean() && clip.motion.is_empty() && made_clean.doc.get("motion").is_none());
     assert_eq!(made_clean.doc["motionStyle"], json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"}));
-    let brand = clip.recipe.as_ref().and_then(|recipe| recipe.brand.as_ref()).unwrap();
-    assert_eq!((brand.font.as_deref(), brand.accent.as_deref()), (Some("League Gothic"), Some("#ffe23d")));
-    assert_eq!(clip.captions.style, "bold");
+    // Its words have their own font and colour, and sit on a picture that fills the frame.
+    let recipe = clip.recipe.as_ref().unwrap();
+    assert!(recipe.brand.is_none() && recipe.captions.place == Some(crate::clips::CaptionPlace::Chest) && recipe.fills_frame());
+    assert_eq!((clip.captions.style.as_str(), &made_clean.doc["captions"]["place"]), ("clean", &json!("chest")));
     assert_eq!(clip.hook_words.as_ref().map(|hook| (hook.text.as_str(), hook.seconds)), Some(("Build your morning first", 3.0)));
     assert_eq!(made_clean.doc["texts"]["hook"], json!({"kind": "text", "text": "Build your morning first", "from": {"t": 0}, "to": {"t": 3.0}, "x": 0.5, "y": 0.2}));
     // Punches, on words, in and out; the document holds the ones that are in.

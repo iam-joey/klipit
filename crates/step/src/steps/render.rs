@@ -8,7 +8,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, CutReason, OverlayKind, Shape};
+use clipkit_engine::clips::{self, ClipFile, Cut, CutReason, OverlayKind, Shape, Span};
+use clipkit_engine::export::batch::Exported;
 use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::job::{Edit, Input, Job, Source};
-use crate::steps::clean;
+use crate::steps::{clean, pieces};
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{checked, edit, media, parts, preview};
@@ -35,13 +36,16 @@ pub fn cut_of(file: &Path) -> Result<String> {
 }
 
 /// The stretch of the source a clip is made from.
-fn span(clip: &ClipFile) -> Option<(f64, f64)> {
+pub(super) fn span(clip: &ClipFile) -> Option<(f64, f64)> {
     let start = clip.kept.iter().map(|span| span.start).reduce(f64::min)?;
     let end = clip.kept.iter().map(|span| span.end).reduce(f64::max)?;
     Some((start, end))
 }
 
 pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
+    if let Some(piece) = input.piece {
+        return pieces::run(piece, input, store, work);
+    }
     let job = &input.job;
     let n = input
         .clip
@@ -94,49 +98,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         window = span(&clip).ok_or_else(media::no_picture)?;
     }
 
-    let out = work.scratch.join("out");
     let content_type = picks::saved_kind(&folder);
     if job.edit.is_some() {
         work.time("framing", || edit::frame(&file, work, &folder, content_type.as_deref().unwrap_or("podcast")))?;
     }
     let id = clip.id.clone();
-    let only = [id.clone()];
-    let options = make::Options {
-        saved_only: Some(&video.info.key),
-        only: &only,
-        content_type: content_type.as_deref(),
-        mode: Mode::Final,
-        // A 16:9 video has one size of its own.
-        size: (clip.shape() == Shape::Wide).then_some(Size::Wide),
-        out: Some(&out),
-        ..Default::default()
-    };
-    // How long each of the engine's phases took.
-    let mut began = Instant::now();
-    let made = make::run(
-        &video.info.origin,
-        &options,
-        &Cancel::default(),
-        &mut |event| match event {
-            make::Event::Starting { .. } => began = Instant::now(),
-            make::Event::Finished { number, .. } if number > 5 => {
-                work.took(make::PHASES[number - 1], began.elapsed().as_secs_f64());
-            }
-            _ => {}
-        },
-    )?;
-    let exported = made
-        .exported
-        .first()
-        .ok_or_else(|| anyhow!("no video came out"))?;
-    if !exported.report.passed() {
-        return Err(Problem::new(
-            Code::Unexpected,
-            "The clip's video did not pass its checks.",
-        )
-        .detail(exported.report.problems.join("; "))
-        .into());
-    }
+    let exported = make_one(work, &video, &clip, content_type.as_deref(), false)?;
     let (key, thumb) = (
         job.key(&format!("clips/{n}.mp4")),
         job.key(&format!("clips/{n}.jpg")),
@@ -182,9 +149,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // A whole recording's keeps all it kept, so that this render run again finds the same and says the same of what is
     // to be paid. Its video is what its document says, which is cut.
     if let Some((kept, cuts)) = uncut {
-        let mut whole = clips::load(&file)?;
-        (whole.kept, whole.cuts) = (kept, cuts);
-        clips::save(&file, &whole)?;
+        keep_all(&file, kept, cuts)?;
     }
     let key_of_clip = job.key(&format!("clips/{n}.json"));
     match &read {
@@ -215,6 +180,43 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     Ok(result)
 }
 
+/// Frames, captions and exports the one clip saved in the work folder, exactly as `clipkit make` does with saved picks, and holds
+/// the video to its checks. `picture_only`: a piece of a long clip, which has no sound of its own.
+pub(super) fn make_one(work: &Work, video: &Video, clip: &ClipFile, content_type: Option<&str>, picture_only: bool) -> Result<Exported> {
+    let out = work.scratch.join("out");
+    let only = [clip.id.clone()];
+    let options = make::Options {
+        saved_only: Some(&video.info.key),
+        only: &only,
+        content_type,
+        mode: Mode::Final,
+        // A 16:9 video has one size of its own.
+        size: (clip.shape() == Shape::Wide).then_some(Size::Wide),
+        out: Some(&out),
+        picture_only,
+        ..Default::default()
+    };
+    // How long each of the engine's phases took.
+    let mut began = Instant::now();
+    let made = make::run(
+        &video.info.origin,
+        &options,
+        &Cancel::default(),
+        &mut |event| match event {
+            make::Event::Starting { .. } => began = Instant::now(),
+            make::Event::Finished { number, .. } if number > 5 => {
+                work.took(make::PHASES[number - 1], began.elapsed().as_secs_f64());
+            }
+            _ => {}
+        },
+    )?;
+    let exported = made.exported.into_iter().next().ok_or_else(|| anyhow!("no video came out"))?;
+    if !exported.report.passed() {
+        return Err(Problem::new(Code::Unexpected, "The clip's video did not pass its checks.").detail(exported.report.problems.join("; ")).into());
+    }
+    Ok(exported)
+}
+
 /// Why a clip was picked, as it may be shown: in Roman letters, and not at all when it names an address of a place. The model that
 /// wrote it had read a stranger's video.
 pub fn why(reason: &str) -> Option<String> {
@@ -236,7 +238,7 @@ fn unshow(job: &Job, n: usize, store: &Store, work: &Work) -> Result<()> {
 }
 
 /// Puts up `thumbs/<n>/<k>.jpg`, the frames of the clip a thumbnail can be made from, and `thumbs/<n>.json`, where the face is in each.
-fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: &ClipFile) -> Result<()> {
+pub(super) fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: &ClipFile) -> Result<()> {
     let frames = cover::thumbnails(folder, &intake::open(folder)?, clip, &work.scratch.join("thumbs"))?;
     let mut faces = Vec::new();
     for (index, (file, moment)) in frames.iter().enumerate() {
@@ -251,7 +253,7 @@ fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, cl
 
 /// Ends the clip file at `file` where the upload's picture stops, `end` in seconds of the source; `last` is where the
 /// clip ended until now. A clip with next to nothing left is refused.
-fn end_at(file: &Path, end: f64, last: f64) -> Result<ClipFile> {
+pub(super) fn end_at(file: &Path, end: f64, last: f64) -> Result<ClipFile> {
     let mut clip = clips::load(file)?;
     let steps = clip.steps.len();
     clip.cut_range(end, last, CutReason::Hand).map_err(|_| media::no_picture())?;
@@ -264,9 +266,17 @@ fn end_at(file: &Path, end: f64, last: f64) -> Result<ClipFile> {
     Ok(clip)
 }
 
+/// Gives the clip file at `file`, ended where the picture stops ([`end_at`]), back all it kept.
+pub(super) fn keep_all(file: &Path, kept: Vec<Span>, cuts: Vec<Cut>) -> Result<()> {
+    let mut whole = clips::load(file)?;
+    (whole.kept, whole.cuts) = (kept, cuts);
+    clips::save(file, &whole)?;
+    Ok(())
+}
+
 /// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without), and its
 /// new end where the render had to bring that in.
-fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -> Result<()> {
+pub(super) fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -> Result<()> {
     let key = job.key(clean::DOC_FILE);
     let mut doc: Value = store.get_json(&key, &work.scratch)?;
     let clip = clips::load(file)?;
@@ -314,7 +324,9 @@ fn keep_caption(theirs: &Path, file: &Path) {
 }
 
 /// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and
-/// where the video came from is what the job says.
+/// where the video came from is what the job says. Its history of changes is dropped: nothing here uses it, and it names the
+/// fields that changed as `/recipe` and the like, which is not told apart from a path. A render writes its clip file back
+/// with such a history, and the same render run again, or an edit of the clip, reads that file.
 pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
     let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
     let bad = || {
@@ -329,6 +341,9 @@ pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
         return Err(bad().into());
     }
     clip["video"]["origin"] = json!(video.info.origin);
+    if let Some(steps) = clip.get_mut("steps") {
+        *steps = json!([]);
+    }
     checked::no_paths(&clip)?;
     std::fs::write(file, clip.to_string())?;
     Ok(())
@@ -357,7 +372,7 @@ fn assets(edit: &Edit, store: &Store, work: &Work, folder: &Path, clip: &mut Cli
 
 /// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides. Where an
 /// upload's picture stops well before the window does, says where (seconds of the source).
-fn part(
+pub(super) fn part(
     job: &Job,
     store: &Store,
     work: &Work,

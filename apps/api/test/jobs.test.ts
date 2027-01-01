@@ -209,6 +209,18 @@ describe("jobs", () => {
     expect(outside.started).toEqual([]);
   });
 
+  it("keeps a cancelled job's place through a heartbeat, which comes while its steps still run", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie });
+    const held = () => env.DB.prepare("SELECT stopping_until AS held FROM jobs WHERE id = ?1").bind(id).first<{ held: number | null }>();
+    expect(await read(await send(id, { seq: 0, type: "heartbeat" }))).toEqual({ ok: true, cancel: true });
+    expect((await held())!.held).not.toBeNull();
+    await send(id, { seq: 2, type: "failed", step: "fetch", usage: [], error: { code: "cancelled" } });
+    expect((await held())!.held).toBeNull();
+  });
+
   it("cancels, releases, and tells the engine to stop", async () => {
     const who = await account();
     const id = await create(who);
@@ -311,6 +323,26 @@ describe("jobs", () => {
     const id = await create(who);
     await send(id, { seq: 1, type: "done", usage: cost(1) });
     expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie, env: { DAILY_COST_CAP_USD: "1" } })).status).toBe(503);
+  });
+
+  it("does not give up on a job that says it is still at work, and tells one that is over to stop", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 10, type: "step_started", step: "fetch" });
+    const silent = () => env.DB.prepare("UPDATE jobs SET updated_at = unixepoch() - 70 * 60 WHERE id = ?1").bind(id).run();
+    const kept = () => env.DB.prepare("SELECT COUNT(*) AS n FROM job_events WHERE job_id = ?1").bind(id).first<{ n: number }>();
+    await silent();
+    // Sent again and again under no number of its own, and not kept.
+    for (let n = 0; n < 2; n++) expect(await read(await send(id, { seq: 0, type: "heartbeat" }))).toEqual({ ok: true });
+    await maintain(env);
+    expect((await job(who, id)).status).toBe("running");
+    expect((await kept())!.n).toBe(1);
+    // With nothing heard for that long, it is lost, and a late heartbeat is told to stop.
+    await silent();
+    await maintain(env);
+    expect((await job(who, id)).status).toBe("failed");
+    expect(await read(await send(id, { seq: 0, type: "heartbeat" }))).toEqual({ ok: true, cancel: true });
+    expect((await kept())!.n).toBe(1);
   });
 
   it("raises an alert once when 80% of the daily cost cap is spent", async () => {

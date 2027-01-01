@@ -213,6 +213,19 @@ impl Faces {
         None
     }
 
+    /// The very large lines of text in `picture`, as [`Self::texts`] but read slowly and well.
+    pub fn titles(&self, picture: &Rgb) -> Option<Vec<Text>> {
+        #[cfg(target_os = "macos")]
+        if let Some(vision) = &self.vision {
+            return vision
+                .titles(picture)
+                .map_err(|error| tracing::warn!("Vision could not read titles: {error:#}"))
+                .ok();
+        }
+        let _ = picture;
+        None
+    }
+
     /// Whether Vision is what looks for faces (and not only the model).
     pub fn uses_vision(&self) -> bool {
         #[cfg(target_os = "macos")]

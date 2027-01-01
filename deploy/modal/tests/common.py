@@ -147,7 +147,7 @@ class InTurn:
         self.heard += [(key, clip, None) for clip in tells(step, payload)]
         self.waiting.append((key, function, step, payload))
 
-    def next(self):
+    def next(self, stop=None):
         if self.heard:
             return self.heard.pop(0)
         at = next((at for at, (_, _, step, _) in enumerate(self.waiting) if step != "pick"), 0)
