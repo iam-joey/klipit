@@ -12,6 +12,8 @@ const SLIVER = 0.25;
 const LEFTOVER = 0.6;
 /** Two moments of the source this close are one. */
 const HAIR = 0.02;
+/** The most parts a document may hold (packages/editdoc/src/validate.ts, `video.order`). */
+export const MOST_PARTS = 500;
 const RANK: Record<CutStrength, number> = { light: 0, normal: 1, strong: 2 };
 
 interface Stretch {
@@ -215,13 +217,18 @@ export function setStrength(doc: EditDoc, strength: CutStrength): Patch | null {
   // All at once, and checked once. Only when the document's limits refuse that (too many cuts in one second) is it halved, so that the rest can be made.
   const take = (batch: typeof taken) => {
     const tried = copy(video);
-    for (const { asset, words, pieces } of batch) for (const piece of pieces) takeOut(tried, doc.video.segments, asset, piece, words, moved);
-    const next = videoPatch(doc, tried);
-    if (!next) return;
-    if (fits(doc, next)) {
+    // With more parts than a document may hold it is refused whatever else is in it: no more is made of it, and the document is not checked, which is what
+    // takes the time at thousands of cuts.
+    const tooMany = () => tried.order.length > MOST_PARTS;
+    for (const { asset, words, pieces } of batch) {
+      for (const piece of pieces) takeOut(tried, doc.video.segments, asset, piece, words, moved);
+      if (tooMany()) break;
+    }
+    const next = tooMany() ? null : videoPatch(doc, tried);
+    if (next && fits(doc, next)) {
       video = tried;
       patch = next;
-    } else if (batch.length > 1) {
+    } else if ((next || tooMany()) && batch.length > 1) {
       take(batch.slice(0, batch.length >> 1));
       take(batch.slice(batch.length >> 1));
     }

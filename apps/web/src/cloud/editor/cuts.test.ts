@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyPatch, parseEditDoc, type EditDoc, type Patch, type SpeechCut } from "@editdoc/index.ts";
-import { bringBack, bringBackAll, cutAgain, cutsTold, cutSummary, cutWords, heardAround, isOut, setStrength } from "./cuts";
+import { bringBack, bringBackAll, cutAgain, cutsTold, cutSummary, cutWords, heardAround, isOut, MOST_PARTS, setStrength } from "./cuts";
 import { move, parts, sections, split } from "./model";
 import { sampleDoc } from "./sample";
 
@@ -218,6 +218,16 @@ describe("telling what was cut", () => {
     expect(all.cuts).toEqual(each.cuts);
     expect(cutSummary(all)).toBe("Nothing is removed from the talk.");
     expect(bringBackAll(strong, [])).toBeNull();
+  });
+
+  it("cuts more only as far as a document has room for parts", () => {
+    // A thousand cuts one part could be made into a thousand and one.
+    const doc = sample();
+    const cuts = Object.fromEntries(Array.from({ length: 1000 }, (_, n) => [`c${n}`, { in: 10 + n * 0.5 + 0.25, out: 10 + n * 0.5 + 0.3, reason: "filler" as const, level: "strong" as const }]));
+    const long: EditDoc = { ...doc, assets: { main: { ...doc.assets.main!, duration: 600 } }, video: { order: ["s1"], segments: { s1: { asset: "main", in: 10, out: 510 } } }, title: undefined, opening: undefined, captions: { ...doc.captions, keywords: [], words: {} }, cuts };
+    const strong = apply(long, setStrength(long, "strong"));
+    expect(strong.video.order).toHaveLength(MOST_PARTS);
+    expect(strong.cutStrength).toBe("strong");
   });
 
   it("says what to play to hear a place with the cut and as it was said", () => {

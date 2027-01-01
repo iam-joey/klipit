@@ -30,7 +30,13 @@ export function useStretchPlayer(url: string | null, /** The moment of the sourc
       const element = (audio.current ??= new Audio());
       // (A link is signed afresh now and then: the newest is taken when something new is played.)
       if (element.getAttribute("src") !== url) element.src = url;
-      element.onerror = () => (stop(), setFailed(true));
+      const fail = () => {
+        stop();
+        setFailed(true);
+        // (An element keeps its error while its source stays the same: left without one, the next press asks for the file again.)
+        element.removeAttribute("src");
+      };
+      element.onerror = fail;
       const mine = run.current.n;
       const times = stretches.map(([from, to]) => [Math.max(0, from - start), Math.max(0, to - start)] as const);
       let at = 0;
@@ -38,7 +44,7 @@ export function useStretchPlayer(url: string | null, /** The moment of the sourc
         element.currentTime = times[at]![0];
         void element.play()?.catch(() => {
           // (One that was given up for another is not a failure.)
-          if (run.current.n === mine) (stop(), setFailed(true));
+          if (run.current.n === mine) fail();
         });
       };
       setFailed(false);

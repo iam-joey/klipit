@@ -9,7 +9,7 @@ describe("the page of an exported edit", () => {
   it("says a video is being exported, not that clips are being made", async () => {
     const { services } = await renderCloud("/jobs/exp", { signedIn: true });
     vi.spyOn(services.api, "job").mockResolvedValue(EXPORT);
-    await screen.findByRole("heading", { name: "Exporting your video" }, { timeout: 3000 });
+    await screen.findByRole("heading", { name: "Exporting your video" });
     screen.getByText("Make the video");
     expect(screen.queryByText("Pick the best moments")).toBeNull();
   });
@@ -18,7 +18,7 @@ describe("the page of an exported edit", () => {
     const { services } = await renderCloud("/", { signedIn: true });
     const listed: JobSummary[] = [{ jobId: "exp", kind: "clips", exported: true, status: "done", title: "talk.mp4", createdAt: null }];
     vi.spyOn(services.api, "jobs").mockResolvedValue(listed);
-    await screen.findByText("Exported edit", undefined, { timeout: 3000 });
+    await screen.findByText("Exported edit");
   });
 });
 

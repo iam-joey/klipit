@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CloudError } from "../bridge/cloudApi";
+import { createMockCloud } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
 import { youtubeLink } from "./words";
 
@@ -31,7 +32,9 @@ describe("a new video on the Cloud website", () => {
   });
 
   it("prices a link, then shows the job to its end", async () => {
-    await renderCloud("/", quick);
+    // The job moves only when the clock is moved here: by the real one a busy machine could miss a state altogether.
+    let at = Date.now();
+    await renderCloud("/", { signedIn: true, mock: createMockCloud({ queueMs: 1000, stepMs: 1000, now: () => at }) });
     await userEvent.type(await link(), "https://youtu.be/abcdefghijk");
     expect(button().disabled).toBe(true);
     // Clips are charged by what they cost to make: the price shown is the most.
@@ -40,8 +43,10 @@ describe("a new video on the Cloud website", () => {
     await waitFor(() => expect(button().disabled).toBe(false));
     await userEvent.click(button());
     await screen.findByText("You are 2nd in line");
+    at += 1500;
     await screen.findByRole("heading", { name: "Making your clips" });
-    await screen.findByRole("heading", { name: "3 clips" }, { timeout: 5000 });
+    at += 60_000;
+    await screen.findByRole("heading", { name: "3 clips" });
     expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(3);
   });
 
@@ -112,7 +117,7 @@ describe("a new video on the Cloud website", () => {
     await userEvent.type(await link(), "https://youtu.be/silent-vid1");
     await screen.findByText("12 credits", { exact: false });
     await userEvent.click(button());
-    await screen.findByText("No speech was found in this video.", {}, { timeout: 5000 });
+    await screen.findByText("No speech was found in this video.");
   });
 
   it("says when the video turned out longer than the credits pay for", async () => {
@@ -120,7 +125,7 @@ describe("a new video on the Cloud website", () => {
     await userEvent.type(await link(), "https://youtu.be/overrun-vid");
     await screen.findByText("12 credits", { exact: false });
     await userEvent.click(button());
-    await screen.findByText("This video is longer than your credits pay for.", {}, { timeout: 5000 });
+    await screen.findByText("This video is longer than your credits pay for.");
     expect(screen.getByText("Use a shorter video, or add credits.")).toBeTruthy();
   });
 

@@ -8,7 +8,7 @@ import { useServices } from "./services";
 export function CutSummary({ jobId }: { jobId: string }) {
   const { edits } = useServices();
   /** Undefined until it is known; null when there is nothing to say. */
-  const [told, setTold] = useState<{ text: string; changed: boolean } | null | undefined>(undefined);
+  const [told, setTold] = useState<{ text: string; edited: boolean } | null | undefined>(undefined);
   useEffect(() => {
     let current = true;
     // (The video's document was kept when it was made: opening it costs nothing. Its reading is the editor's, fetched here and not with the first page.)
@@ -16,7 +16,7 @@ export function CutSummary({ jobId }: { jobId: string }) {
     if (edits)
       void Promise.all([edits.open(jobId, 1), import("./editor/cuts")]).then(
         ([edit, { cutSummary }]) => {
-          if (current) setTold(Object.keys(edit.doc.cuts ?? {}).length ? { text: cutSummary(edit.doc), changed: edit.rev > 0 } : null);
+          if (current) setTold(Object.keys(edit.doc.cuts ?? {}).length ? { text: cutSummary(edit.doc), edited: edit.rev > 0 } : null);
         },
         () => {
           if (current) setTold(null);
@@ -32,7 +32,8 @@ export function CutSummary({ jobId }: { jobId: string }) {
     <div className="card row spread cut-told">
       <div>
         <strong>{told ? told.text : "Counting what was cut…"}</strong>
-        {told?.changed ? <p className="muted small">This counts your changes in the editor. Export there to get a video with them.</p> : null}
+        {/* (A newer version is not always the person's doing: a default template makes one too. So it is not said that they changed anything.) */}
+        {told?.edited ? <p className="muted small">If you changed the cuts in the editor, export there to get a video with them.</p> : null}
       </div>
       <Link className="btn" to={`${paths.edit(jobId, 1)}?view=cuts`} style={told ? undefined : { visibility: "hidden" }}>
         Check the cuts

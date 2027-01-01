@@ -22,7 +22,7 @@ async function open(change?: (edits: EditsApi) => void) {
   vi.stubGlobal("createImageBitmap", async () => ({ width: 1280, height: 720 }));
   const kept = storage();
   const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
-  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+  await screen.findByRole("heading", { name: "Edit clip 1" });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1) };
 }
@@ -120,7 +120,7 @@ describe("hooks, title and thumbnail", () => {
           "https://api.example",
         ),
     });
-    await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "Edit clip 1" });
     if (!on) return void expect(screen.queryByRole("button", { name: "Suggest hooks and titles" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Suggest hooks and titles" }));
