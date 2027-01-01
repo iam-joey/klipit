@@ -114,6 +114,9 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
     if !zooms.is_empty() {
         doc["zooms"] = Value::Object(zooms);
     }
+    if let Some(style) = clip.motion_style {
+        doc["motionStyle"] = json!(style);
+    }
     if !clip.motion.is_empty() {
         doc["motion"] = Value::Object(by_number("m", clip.motion.iter().map(moment)));
     }

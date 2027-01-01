@@ -1,6 +1,7 @@
 // The only way in for a document that came from outside (a browser, a model, a database): its version, its shape and bounds, and then what the shape
 // cannot say (that the things it names are there, and that the video it describes is one the engine can make).
 
+import { FONT_PAIRS, MOTION_LOOKS } from '../../captions/src/pairs.ts';
 import { arr, bool, isPlainObject, Issues, map, num, obj, oneOf, str, type Check, type Issue } from './schema.ts';
 import { at, layout, overlaySpans, range, sourceSpans, type Layout } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
@@ -185,6 +186,7 @@ const document = obj(
     effects: map(effect, 500),
     motion: map(motionMoment, MOST_MOTION),
     motionOff: bool,
+    motionStyle: obj({ look: oneOf(...MOTION_LOOKS), accent: colour, fonts: oneOf(...Object.keys(FONT_PAIRS)) }),
     look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
     cuts: map(speechCut, MOST_CUTS),
     cutStrength: oneOf(...CUT_STRENGTHS),

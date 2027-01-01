@@ -59,7 +59,9 @@ fn talk(sentences: &[(f64, &str)]) -> (Transcript, VideoInfo) {
 
 fn made(sentences: &[(f64, &str)], settings: Settings, provider: Option<&dyn ModelProvider>) -> Made {
     let (transcript, info) = talk(sentences);
-    let folder = scratch("tighten");
+    // A folder of its own: tests run side by side.
+    static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let folder = scratch(&format!("tighten-{}", TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     run(&folder, &folder, &info, &transcript, settings, provider).unwrap()
 }
 
@@ -161,7 +163,7 @@ fn a_reply_that_cannot_be_used_leaves_the_rules_own_cuts() {
 
 #[test]
 fn a_wide_video_is_framed_whole_and_needs_no_planning() {
-    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide, motion: false }, None);
+    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide, motion: false, style: None }, None);
     assert_eq!(made.clip.shape(), crate::clips::Shape::Wide);
     assert_eq!(made.clip.parts[0].layout, "speaker_focus");
     assert_eq!(made.clip.parts[0].crop["picture"], Rect { x: 0, y: 0, width: 1920, height: 1080 });
@@ -212,7 +214,7 @@ fn review_hundreds_of_cuts_render() {
     let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
     run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
     run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
-    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide, motion: false }, None).unwrap();
+    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide, motion: false, style: None }, None).unwrap();
     eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
     let clock = std::time::Instant::now();
     let picture = crate::export::source::probe(&video, 0.0).unwrap();
@@ -295,8 +297,8 @@ const ADVICE: [(f64, &str); 7] = [
 fn picks(number: &dyn Fn(&str) -> usize) -> Value {
     json!({"moments": [
         {"kind": "side_text", "from": number("Here"), "to": number("one"), "mark": 8, "lines": ["One habit"]},
-        {"kind": "count", "from": number("40,000"), "to": number("what"), "mark": 10, "number": 40000, "lines": ["people asked"]},
-        {"kind": "quote", "from": number("You"), "to": number("first."), "mark": 9},
+        {"kind": "count", "from": number("40,000"), "to": number("what"), "mark": 10, "number": 40000, "lines": ["survey size"]},
+        {"kind": "side_text", "from": number("You"), "to": number("first."), "mark": 9, "lines": ["Morning anchor"]},
     ]})
 }
 
@@ -316,8 +318,8 @@ fn motion_graphics_are_picked_from_the_words_that_are_left_and_are_the_same_in_t
         // It starts on a word that is left.
         assert!(made.clip.kept.iter().any(|span| one.start >= span.start && one.start < span.end), "{one:?}");
     }
-    assert_eq!((moments["m2"]["kind"].as_str(), moments["m2"]["value"].as_f64(), moments["m2"]["text"].as_str()), (Some("count"), Some(40000.0), Some("people asked")));
-    assert_eq!(moments["m3"]["text"], "You win the day by choosing what comes first.");
+    assert_eq!((moments["m2"]["kind"].as_str(), moments["m2"]["value"].as_f64(), moments["m2"]["text"].as_str()), (Some("count"), Some(40000.0), Some("survey size")));
+    assert_eq!(moments["m3"]["text"], "Morning anchor");
     // The clip file takes them.
     crate::clips::save(&scratch("tighten-motion").join("1.json"), &made.clip).unwrap();
 }
@@ -334,6 +336,22 @@ fn motion_graphics_are_only_asked_for_when_wanted_and_the_edit_is_made_without_t
         assert!(model.asked.lock().unwrap().is_some() && made.clip.motion.is_empty() && made.doc.get("motion").is_none());
         assert!(made.summary.model_used);
     }
+}
+
+#[test]
+fn a_video_with_a_design_carries_it_to_the_clip_and_the_document_and_a_clean_one_has_no_graphics() {
+    let style = |look| Some(crate::clips::MotionStyle { look, accent: "#22cc88".to_string().try_into().unwrap(), fonts: crate::clips::FontPair::Editorial });
+    let model = Graphics::new(picks);
+    let clean = made(&ADVICE, Settings { motion: true, style: style(crate::clips::Look::Clean), ..Settings::default() }, Some(&model));
+    assert!(model.asked.lock().unwrap().is_none() && clean.clip.motion.is_empty() && clean.doc.get("motion").is_none());
+    assert_eq!(clean.doc["motionStyle"], json!({"look": "clean", "accent": "#22cc88", "fonts": "editorial"}));
+    let brand = clean.clip.recipe.as_ref().and_then(|recipe| recipe.brand.as_ref()).unwrap();
+    assert_eq!((brand.font.as_deref(), brand.accent.as_deref()), (Some("Gelasio Bold"), Some("#22cc88")));
+    // Chapters has labels only, and asks for nothing else.
+    let labels = Graphics::new(|number| json!({"moments": [{"kind": "side_text", "from": number("You"), "to": number("first."), "mark": 9, "lines": ["Morning anchor"]}]}));
+    let chapters = made(&ADVICE, Settings { motion: true, style: style(crate::clips::Look::Chapters), ..Settings::default() }, Some(&labels));
+    assert!(!chapters.clip.motion.is_empty() && chapters.clip.motion.iter().all(|one| one.kind == crate::clips::MotionKind::SideText), "{:?}", chapters.clip.motion);
+    assert!(made(&ADVICE, Settings::default(), None).doc.get("motionStyle").is_none());
 }
 
 #[test]
