@@ -275,6 +275,25 @@ test('it goes live, on the tailnet only, and again without making anything twice
   assert.ok(usedUp.out.includes(invites[1].code));
   assert.equal(keychain()['clipkit-golive/INVITE_CODE'], invites[1].code);
   forget();
+  forget();
+
+  // The admin list is remembered from the run that gave it, and given as empty it is taken off the Worker.
+  const listed = () => Object.values(ran('wrangler', 'deploy')[0].files)[0].ADMIN_EMAILS;
+  await golive([], { ...given, ADMIN_EMAILS: 'founder@example.com' });
+  assert.equal(listed(), 'founder@example.com');
+  forget();
+  await golive([], given);
+  assert.equal(listed(), 'founder@example.com');
+  assert.equal(ran('wrangler', 'secret', 'delete').length, 0);
+  forget();
+  const emptied = await golive([], { ...given, ADMIN_EMAILS: '' });
+  assert.equal(emptied.code, 0, emptied.out);
+  assert.equal(listed(), undefined);
+  assert.deepEqual(ran('wrangler', 'secret', 'delete').map((call) => call.args[2]), ['ADMIN_EMAILS']);
+  forget();
+  await golive([], given);
+  assert.equal(listed(), undefined, 'still empty on the next run');
+  forget();
 });
 
 test('the installed front reads its secret from the Keychain', async () => {

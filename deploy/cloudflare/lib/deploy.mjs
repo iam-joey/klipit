@@ -246,7 +246,8 @@ export async function deploy(argv, log = console.log) {
     }
   }
   // A deploy keeps the secrets it is not given: one that the settings no longer name is deleted by itself.
-  for (const key of PREVIOUS.filter((key) => !values[key] && have.includes(key))) {
+  // So is the admin list: emptied, nobody is an admin.
+  for (const key of [...PREVIOUS, 'ADMIN_EMAILS'].filter((key) => !values[key] && have.includes(key))) {
     tools.wrangler(['secret', 'delete', key, '--name', n.API_WORKER], { cwd: folder });
   }
 

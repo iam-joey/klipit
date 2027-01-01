@@ -76,6 +76,12 @@ export const OURS_ALONE = blamed("ours");
 /** No new work for the engine: the pause switch, or the day's cost cap. */
 export const paused = () => new Problem(503, "busy", "Clipkit is not taking new videos right now.", "Try again later.");
 
+/** Whose doing a failure is, in words. A code we do not know could be either. */
+export function blameWords(code: string): "The video" | "Our side" | "Either" {
+  const blame = Object.hasOwn(FAILURES, code) ? FAILURES[code]![0] : "either";
+  return blame === "video" ? "The video" : blame === "ours" ? "Our side" : "Either";
+}
+
 export function failureWords(code: string): { code: string; message: string; fix: string } {
   const known = Object.hasOwn(FAILURES, code) ? FAILURES[code] : undefined;
   const [, message, fix] = known ?? ["either", "This video could not be processed.", "Try again, or try another video."];
