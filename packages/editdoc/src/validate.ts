@@ -22,6 +22,12 @@ export const MOST_STEPS_BACK = 20;
 export const MOST_READINGS = 8;
 /** The most stretches of the source that the effects, and the close-ups, of a document may come to: over moved segments one item is several. */
 export const MOST_LOWERED = 2000;
+/**
+ * The most colour looks on parts of the video, and the most stretches of the source they may come to (over moved segments one is two): each is work on every
+ * frame it covers. A look over the whole video is `look`, and then there are no others. The engine holds a clip file to the same (`clips/effects.rs`).
+ */
+export const MOST_LOOK_ITEMS = 8;
+export const MOST_LOOK_STRETCHES = 9;
 /** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
 export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
 /** The most that may be on the picture at once. */
@@ -32,7 +38,10 @@ export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 
  */
 export const MOST_STICKER_PICTURES = 1800;
 export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
-export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
+/** The looks that are our lookup tables (`crates/engine/src/export/looks`): they have a strength, and are drawn whole when none is said. */
+export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
+/** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
+export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
 const DAY = 86_400;
@@ -309,6 +318,9 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
   const effects = Object.entries(doc.effects ?? {});
   if (effects.filter(([, e]) => e.kind === 'progress_bar').length > 1) issues.add('effects', 'a video has one progress bar at most');
   const looks = effects.filter(([, e]) => e.kind === 'look');
+  if (looks.length > MOST_LOOK_ITEMS) issues.add('effects', `at most ${MOST_LOOK_ITEMS} colour looks on parts of the video`);
+  else if (looks.reduce((sum, [, e]) => sum + sourceSpans(lay, range(lay, e.from, e.to)?.source ?? []).length, 0) > MOST_LOOK_STRETCHES)
+    issues.add('effects', 'there are too many colour looks over moved segments');
   if (doc.look && looks.length) issues.add('effects', 'a video with a colour look over all of it has no other looks');
   const shown = looks.flatMap(([, e]) => range(lay, e.from, e.to) ?? []).sort((a, b) => a.start - b.start);
   if (shown.some((one, index) => index > 0 && one.start < shown[index - 1]!.end - 1e-6)) issues.add('effects', 'two colour looks overlap');
