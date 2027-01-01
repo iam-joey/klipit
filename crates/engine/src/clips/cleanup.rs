@@ -104,14 +104,16 @@ pub fn clean(
             .max((words[index].end + margin).min((words[index].end + next.start) / 2.0)),
         None => words[index].end + margin,
     };
-    // Whole milliseconds, like the word times they come from, so the files hold no 273.15999999999997.
+    // Whole milliseconds, like the word times they come from, so the files hold no 273.15999999999997. The video's own length
+    // need not be whole: rounding must not carry an end past it, which would leave a clip that cannot be opened.
+    let last_ms = (duration * 1000.0).floor() / 1000.0;
     let (start, end) = (
         ms(start_before(head).max(0.0)),
-        ms(end_after(tail).min(duration)),
+        ms(end_after(tail).min(last_ms)),
     );
     let before = Span {
         start: ms(start_before(from).max(0.0)),
-        end: ms(end_after(after - 1).min(duration)),
+        end: ms(end_after(after - 1).min(last_ms)),
     };
 
     let mut kept = Vec::new();
@@ -230,6 +232,9 @@ mod tests {
         assert_eq!(spans(&cleaned), [(1.05, 2.025)]);
         let whole = clean(&transcript, 1, 3, 3.02, &rules());
         assert_eq!(spans(&whole), [(0.0, 3.02)]);
+        // A length that is not whole milliseconds: the end is not rounded up past it.
+        let odd = clean(&transcript, 1, 3, 3.0199, &rules());
+        assert_eq!((odd.kept[0].end, odd.before.end), (3.019, 3.019));
     }
 
     #[test]
