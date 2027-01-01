@@ -108,10 +108,14 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     return json({ ok: true });
   }
   if (!job || !GOING.includes(job.status)) {
-    await env.DB.batch([
-      ...(event.type === "heartbeat" ? [] : [insert(null, null, "ON CONFLICT(job_id, seq) DO NOTHING")]),
-      env.DB.prepare("UPDATE jobs SET stopping_until = NULL WHERE id = ?1").bind(params.id!),
-    ]);
+    // A heartbeat is sent while steps still run: the job keeps its place and its cost held until the engine, which is
+    // told here to stop, sends what ran.
+    if (event.type !== "heartbeat") {
+      await env.DB.batch([
+        insert(null, null, "ON CONFLICT(job_id, seq) DO NOTHING"),
+        env.DB.prepare("UPDATE jobs SET stopping_until = NULL WHERE id = ?1").bind(params.id!),
+      ]);
+    }
     if (!job) throw notFound();
     ctx.waitUntil(admit(env));
     return json(job.status === "done" ? { ok: true, ignored: true } : { ok: true, cancel: true });

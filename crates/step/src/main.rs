@@ -114,7 +114,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         let work = work::Work::new()?;
         let result = match args.step {
             Step::Cache => cache::run(&input, &store, &work),
-            Step::Sweep => sweep::run(&input.job, &store),
+            Step::Sweep => sweep::run(&input.job, input.ended, &store),
             Step::Weigh => edit::weigh(&input.job, &store, &work),
             _ => carry::spent(&input.job, &store, &work),
         };

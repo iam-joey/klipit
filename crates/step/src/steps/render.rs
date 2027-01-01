@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, CutReason, OverlayKind, Shape};
+use clipkit_engine::clips::{self, ClipFile, Cut, CutReason, OverlayKind, Shape, Span};
 use clipkit_engine::export::batch::Exported;
 use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
@@ -146,9 +146,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // A whole recording's keeps all it kept, so that this render run again finds the same and says the same of what is
     // to be paid. Its video is what its document says, which is cut.
     if let Some((kept, cuts)) = uncut {
-        let mut whole = clips::load(&file)?;
-        (whole.kept, whole.cuts) = (kept, cuts);
-        clips::save(&file, &whole)?;
+        keep_all(&file, kept, cuts)?;
     }
     let key_of_clip = job.key(&format!("clips/{n}.json"));
     match &read {
@@ -255,6 +253,14 @@ pub(super) fn end_at(file: &Path, end: f64, last: f64) -> Result<ClipFile> {
     clip.steps.truncate(steps);
     clips::save(file, &clip)?;
     Ok(clip)
+}
+
+/// Gives the clip file at `file`, ended where the picture stops ([`end_at`]), back all it kept.
+pub(super) fn keep_all(file: &Path, kept: Vec<Span>, cuts: Vec<Cut>) -> Result<()> {
+    let mut whole = clips::load(file)?;
+    (whole.kept, whole.cuts) = (kept, cuts);
+    clips::save(file, &whole)?;
+    Ok(())
 }
 
 /// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without), and its

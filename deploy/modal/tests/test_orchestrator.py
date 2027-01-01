@@ -32,8 +32,12 @@ class Backend:
         #: What `weigh` finds of an edit, over a small one of this video.
         self.weighed = {}
 
+    #: How many sweeps were told that the job had ended.
+    ended_sweeps = 0
+
     def trusted(self, step, payload):
         if step == "sweep":
+            self.ended_sweeps += bool(payload.get("ended"))
             found = self.sweeps[min(self.swept, len(self.sweeps) - 1)]
             self.swept += 1
             if found is None:
@@ -417,6 +421,58 @@ class InPieces(unittest.TestCase):
             self.assertEqual(outcome["status"], "done")
             self.assertIn(("render_big", 1), backend.calls)
             self.assertNotIn(("segment", "picture1"), backend.calls)
+
+
+class StoppedPieces(unittest.TestCase):
+    """Pieces that go on until they are stopped, each on a thread of its own as on Modal."""
+
+    def backend(self, fails=None):
+        class Going(Backend):
+            def running(self):
+                def begin(function, step, payload, told):
+                    stopped = threading.Event()
+                    kind = f"{payload['piece']['kind']}{payload['piece'].get('n') or ''}"
+
+                    def wait():
+                        if kind == fails:
+                            time.sleep(0.2)
+                            return {"ok": False, "output": None, "error": {"code": "unexpected", "message": "x", "fix": None}, "oom": False, "seconds": 0.2}
+                        stopped.wait(30)
+                        raise RuntimeError("stopped")
+
+                    return wait, stopped.set
+
+                return orchestrator.Running(begin)
+
+        backend = Going()
+        backend.weighed = {"pieces": 3}
+        return backend
+
+    def units(self, events):
+        return sum(line["units"] for e in events if e["type"] == "failed" for line in e.get("usage") or [] if line["kind"] == "compute")
+
+    def test_the_ones_stopped_when_a_piece_fails_twice_are_counted_by_the_clock(self):
+        backend = self.backend(fails="picture2")
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual(outcome["status"], "failed")
+        # The two tries, and four other runs that had gone for as long as both took.
+        self.assertGreater(self.units(events), 2 * 0.2 + 4 * 0.35)
+        self.assertEqual(backend.ended_sweeps, 1)
+
+    def test_a_job_stopped_by_a_heartbeat_does_not_wait_for_a_piece_to_end(self):
+        def send(event):
+            events.append(event)
+            if event["type"] == "heartbeat":
+                raise Cancelled()
+
+        events, backend, began = [], self.backend(), time.monotonic()
+        with mock.patch.object(orchestrator, "HEARTBEAT_SECONDS", 0.3):
+            outcome, _ = run(backend, send, **auto_job())
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(events[-1]["type"], "failed")
+        self.assertGreater(self.units(events), 0)
+        self.assertEqual(backend.ended_sweeps, 1)
 
 
 class Heartbeats(unittest.TestCase):

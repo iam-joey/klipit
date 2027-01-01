@@ -194,6 +194,37 @@ fn scanned(lines: &str) -> Option<f64> {
     (seconds.is_finite() && seconds > 0.0).then_some(seconds)
 }
 
+/// Where the picture of a file here stops, in seconds from the file's start, by the packets that are really there (the file is
+/// read through and nothing is decoded). `None` when that could not be told.
+pub fn picture_end(file: &Path) -> Option<f64> {
+    let mut command = Command::new(tool("ffprobe").ok()?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-select_streams", "V:0"]);
+    command.args(["-show_entries", "packet=pts_time,duration_time:format=start_time", "-of", "csv"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(300)).ok().filter(|out| out.success)?;
+    picture_ends(&out.stdout)
+}
+
+/// From ffprobe's `packet,pts,duration` lines and its `format,start` line.
+fn picture_ends(lines: &str) -> Option<f64> {
+    let (mut start, mut end) = (0.0, f64::NEG_INFINITY);
+    for line in lines.lines() {
+        let mut fields = line.split(',');
+        let kind = fields.next();
+        let mut number = || fields.next().and_then(|field| field.trim().parse::<f64>().ok()).filter(|value| value.is_finite());
+        match kind {
+            Some("packet") => {
+                if let (Some(at), length) = (number(), number()) {
+                    end = end.max(at + length.unwrap_or(0.0).max(0.0));
+                }
+            }
+            Some("format") => start = number().unwrap_or(0.0),
+            _ => {}
+        }
+    }
+    let seconds = end - start;
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
 /// Looks at the upload at `source` (a signed address or a file): ffprobe reads only the pieces that say what is in it.
 pub fn look(source: &str) -> Result<Look> {
     let mut command = Command::new(tool("ffprobe")?);
@@ -224,6 +255,17 @@ pub fn part_fps(fps: f64) -> f64 {
 /// The most seconds the last frame of a part is held for, where its picture ends early.
 const HELD: f64 = 2.0;
 
+/// Two frames either way are the rounding of a cut.
+fn slack(fps: f64) -> f64 {
+    (2.0 / part_fps(fps)).max(0.1)
+}
+
+/// Whether a picture that stops at `picture_end` is too short for a clip that keeps the video up to `end`: by more than the
+/// last frame is held for. A clip made in pieces is then ended where [`cut`] would have a clip made in one end.
+pub fn falls_short(end: f64, picture_end: f64, fps: f64) -> bool {
+    end - picture_end > HELD + slack(fps)
+}
+
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
 /// (quickly, at near-lossless quality), since a copy could only start on a keyframe. The clip needs the picture for the
@@ -244,18 +286,9 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
     // filled with silence, so that it stays with the picture.
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
-    let out = run(&mut command, None, LIMIT)?;
-    if !out.success {
-        // What it said may name the signed address: it is not passed on.
-        return Err(match () {
-            () if out_of_reach(&out.stderr, source) => store_out_of_reach(),
-            () if undecodable(&out.stderr, source) => unknown_codec(),
-            () => Problem::new(Code::Unexpected, "That part of the video could not be read.").into(),
-        });
-    }
-    // Two frames either way are the rounding of the cut.
+    read_out(command, source)?;
     let reached = picture_seconds(dest)?;
-    if needed - reached <= (2.0 / fps).max(0.1) {
+    if needed - reached <= slack(fps) {
         return Ok(None);
     }
     // It fell short with the last frame held all it may be, so the picture itself ran that much less.
@@ -263,6 +296,33 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
         seconds if seconds > 0.0 => Ok(Some(seconds)),
         _ => Err(no_picture()),
     }
+}
+
+/// Runs the ffmpeg that reads part of the upload at `source`.
+fn read_out(mut command: Command, source: &str) -> Result<()> {
+    let out = run(&mut command, None, LIMIT)?;
+    if out.success {
+        return Ok(());
+    }
+    // What it said may name the signed address: it is not passed on.
+    Err(match () {
+        () if out_of_reach(&out.stderr, source) => store_out_of_reach(),
+        () if undecodable(&out.stderr, source) => unknown_codec(),
+        () => Problem::new(Code::Unexpected, "That part of the video could not be read.").into(),
+    })
+}
+
+/// The sound of seconds `start` to `start + length` of the upload at `source`, at its own rate and channels, made into an
+/// M4A that starts exactly there, as the sound of a part ([`cut`]) is: the voice of a video made in pieces and of its
+/// preview.
+pub fn voice(source: &str, format: &str, (start, length): (f64, f64), dest: &Path) -> Result<()> {
+    let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
+    command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
+    command.args(["-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k", "-t", &format!("{length:.3}")]);
+    command.arg(dest);
+    read_out(command, source)
 }
 
 /// There is no picture to make the clip of.
@@ -342,6 +402,13 @@ mod tests {
         assert_eq!(scanned("0.0,1.0\n0.0,1.0\n0.0,1.0\n"), Some(3.0));
         assert_eq!(scanned("10.0,N/A\n70.0,N/A\n"), Some(60.0));
         assert_eq!(scanned("N/A,N/A\n"), None);
+    }
+
+    #[test]
+    fn the_picture_ends_with_its_last_packet_counted_from_the_files_start() {
+        assert_eq!(picture_ends("packet,1.5,0.5\npacket,2.5,N/A\npacket,2.0,0.5,side\npacket,N/A,1.0\nformat,1.0\n"), Some(1.5));
+        assert_eq!(picture_ends("packet,0.0,0.04\nformat,N/A\n"), Some(0.04));
+        assert_eq!(picture_ends("format,0.0\n"), None);
     }
 
     #[test]

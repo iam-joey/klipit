@@ -344,3 +344,62 @@ fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so
     assert!(done["seconds"].as_f64().unwrap() <= paid + 0.1, "{done}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// The same for a recording that is still long enough for pieces once it is ended where its picture stops: every run ends it
+/// there before it is cut up.
+#[test]
+fn pieces_of_a_recording_whose_picture_stops_early_end_there() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    // 200 s of sound, 180 s of picture.
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=180", "-f", "lavfi", "-i", "sine=frequency=300:duration=200", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+
+    // A word every half second, to the end of the sound.
+    let words: Vec<Value> = (0..398).map(|n| json!({ "text": format!("word{n}."), "start": 0.5 + f64::from(n) * 0.5, "end": 0.9 + f64::from(n) * 0.5, "confidence": 0.95 })).collect();
+    let sentences: Vec<Value> = words.iter().enumerate().map(|(n, word)| json!({ "text": word["text"], "start": word["start"], "end": word["end"], "first_word": n, "word_count": 1 })).collect();
+    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+
+    let weighed = run(&root, "weigh", &json!({ "job": job }));
+    assert_eq!(weighed["pieces"], 2, "{weighed}");
+    let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+    let mut frames = 0;
+    for n in 1..=2 {
+        let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
+        assert!(picture["error"].is_null(), "{picture}");
+        frames += picture["frames"].as_i64().unwrap();
+    }
+    for step in [json!({ "kind": "sound" }), json!({ "kind": "preview" })] {
+        let done = granted(&root, "render", &piece(step));
+        assert!(done["error"].is_null(), "{done}");
+    }
+    let done = granted(&root, "render", &piece(json!({ "kind": "join", "of": 2 })));
+    assert!(done["error"].is_null(), "{done}");
+    let paid = done["recordingSeconds"].as_f64().unwrap_or_else(|| panic!("no recordingSeconds: {done}"));
+    assert!((178.0..182.0).contains(&paid), "{done}");
+    assert!((done["seconds"].as_f64().unwrap() - frames as f64 / 25.0).abs() < 0.06 && done["seconds"].as_f64().unwrap() <= paid + 0.1, "{done}");
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+    // The document and the preview end with the picture; the clip file keeps all it kept, to be ended again if run again.
+    let ends = |list: &Value| list.as_array().into_iter().flatten().chain(list.as_object().into_iter().flatten().map(|(_, value)| value)).filter_map(|part| part["out"].as_f64().or(part["end"].as_f64())).fold(0.0, f64::max);
+    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+    assert!(ends(&clip["kept"]) > 190.0, "{}", clip["kept"]);
+    assert!(ends(&doc["video"]["segments"]) <= paid + 0.05, "{}", doc["video"]);
+    assert!(ends(&doc["video"]["segments"]) > paid - 2.0, "{}", doc["video"]);
+    assert!(read("preview/1.json")["end"].as_f64().unwrap() <= paid + 0.1);
+    std::fs::remove_dir_all(root).unwrap();
+}

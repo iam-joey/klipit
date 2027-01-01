@@ -23,6 +23,10 @@ pub struct Video {
     /// For an upload: the container ffmpeg found (`mov`, `matroska`...), which `render` reads the file as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// For an upload of a whole recording to be made tight: where its picture stops, in seconds of the video, by the packets
+    /// that are there. None when that was not looked for or could not be told: such a recording is rendered in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_end: Option<f64>,
 }
 
 /// One cost of a step, in the shape the API's events carry.

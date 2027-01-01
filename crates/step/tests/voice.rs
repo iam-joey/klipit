@@ -123,3 +123,46 @@ fn a_delivered_video_keeps_the_recordings_rate_channels_and_highs() {
     full_band(&folder("j3").join("clips/1.mp4"), &source);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A long recording's video has its one sound made apart from its pictures (the "sound" piece), and it too is the
+/// recording's own, as are the preview's cleaned sounds.
+#[test]
+fn the_sound_of_a_video_made_in_pieces_is_the_recordings_own() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-voice-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let source = upload.join("video.mp4");
+    let sound = "anoisesrc=color=pink:amplitude=0.1:seed=5:duration=150:sample_rate=48000[n];[n]asplit[a][b];sine=frequency=12000:sample_rate=48000:duration=150[l];\
+                 sine=frequency=15000:sample_rate=48000:duration=150[r];[a][l]amix=normalize=0[x];[b][r]amix=normalize=0[y];[x][y]join=inputs=2:channel_layout=stereo[out]";
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=150", "-filter_complex", sound, "-map", "0:v", "-map", "[out]"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest"])
+        .arg(&source)
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    step(&root, "fetch", json!({ "job": job }));
+    // A word every half second, to the end.
+    let words: Vec<Value> = (0..290).map(|n| json!({ "text": format!("word{n}."), "start": 0.5 + f64::from(n) * 0.5, "end": 0.9 + f64::from(n) * 0.5, "confidence": 0.9 })).collect();
+    let sentences: Vec<Value> = words.iter().enumerate().map(|(n, word)| json!({ "text": word["text"], "start": word["start"], "end": word["end"], "first_word": n, "word_count": 1 })).collect();
+    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    step(&root, "clean", json!({ "job": job }));
+    assert_eq!(run(&root, "weigh", &json!({ "job": job }))["pieces"], 2);
+    for kind in ["sound", "preview"] {
+        step(&root, "render", json!({ "job": job, "clip": 1, "piece": { "kind": kind } }));
+    }
+    full_band(&folder.join("pieces/sound.m4a"), &source);
+    for name in ["light", "strong"] {
+        let file = folder.join(format!("preview/1.voice-{name}.m4a"));
+        let out = Command::new("ffprobe").args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0"]).arg(&file).output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().unwrap() >= 44_100, "{name}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

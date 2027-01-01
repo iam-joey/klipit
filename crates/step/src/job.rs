@@ -40,6 +40,9 @@ pub struct Input {
     /// `aiedit`: motion graphics are switched on, and may be suggested.
     #[serde(default)]
     pub motion: bool,
+    /// `sweep`: the job has failed or was cancelled, and what only a render in pieces had use for goes.
+    #[serde(default)]
+    pub ended: bool,
     /// `cache`: "take" before `fetch`, "keep" after `transcript`.
     #[serde(default)]
     pub mode: Option<String>,

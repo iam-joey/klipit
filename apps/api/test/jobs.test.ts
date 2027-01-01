@@ -199,6 +199,18 @@ describe("jobs", () => {
     expect(outside.started).toEqual([]);
   });
 
+  it("keeps a cancelled job's place through a heartbeat, which comes while its steps still run", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie });
+    const held = () => env.DB.prepare("SELECT stopping_until AS held FROM jobs WHERE id = ?1").bind(id).first<{ held: number | null }>();
+    expect(await read(await send(id, { seq: 0, type: "heartbeat" }))).toEqual({ ok: true, cancel: true });
+    expect((await held())!.held).not.toBeNull();
+    await send(id, { seq: 2, type: "failed", step: "fetch", usage: [], error: { code: "cancelled" } });
+    expect((await held())!.held).toBeNull();
+  });
+
   it("cancels, releases, and tells the engine to stop", async () => {
     const who = await account();
     const id = await create(who);

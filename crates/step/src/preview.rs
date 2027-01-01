@@ -61,22 +61,25 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
     let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration).min(picture_end.unwrap_or(f64::MAX));
     let part = folder.join(&section.file);
     let part_path = part.display().to_string();
-    put(job, n, store, work, folder, clip, (from, to), (&part_path, &part, section.source_start), limit)
+    put(job, n, store, work, folder, clip, (from, to), (&part_path, section.source_start), (&part, section.source_start), limit)
 }
 
-/// [`write`] of a recording made in pieces: the picture is read straight from the upload at `link`, and the sound from
-/// the whole sound already here, so that it waits for no piece.
+/// [`write`] of a recording made in pieces: the picture is read straight from the upload at `link`, and so is the sound of
+/// the same stretch, at its full quality, so that it waits for no piece.
 #[allow(clippy::too_many_arguments)]
 pub fn whole(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), link: &str, limit: Duration) -> Result<()> {
     let from = (clip.0 - SECTION_PADDING).max(0.0);
-    let to = (clip.1 + SECTION_PADDING).min(video.info.duration);
-    put(job, n, store, work, folder, clip, (from, to), (link, &folder.join(&video.audio), 0.0), limit)
+    let to = (clip.1 + SECTION_PADDING).min(video.info.duration).min(video.picture_end.unwrap_or(f64::MAX));
+    let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;
+    let voice = work.scratch.join("preview-voice.m4a");
+    media::voice(link, format, (from, to - from), &voice)?;
+    put(job, n, store, work, folder, clip, (from, to), (link, 0.0), (&voice, from), limit)
 }
 
-/// Makes and puts up the preview of the source from `from` to `to`: the picture read from `picture`, the sounds from the
-/// file `sound`, both of which start `origin` seconds into the video.
+/// Makes and puts up the preview of the source from `from` to `to`: the picture read from `picture`, which starts `origin`
+/// seconds into the video, the cleaned sounds from the file `sound`, which starts `heard` seconds into it.
 #[allow(clippy::too_many_arguments)]
-fn put(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: (f64, f64), (from, to): (f64, f64), (picture, sound, origin): (&str, &Path, f64), limit: Duration) -> Result<()> {
+fn put(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: (f64, f64), (from, to): (f64, f64), (picture, origin): (&str, f64), (sound, heard): (&Path, f64), limit: Duration) -> Result<()> {
     let began = Instant::now();
     let small = work.scratch.join("preview.mp4");
     let made = media::preview(picture, (from - origin, to - from), &small, limit)?;
@@ -97,7 +100,7 @@ fn put(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: (f6
             break;
         }
         let file = work.scratch.join(format!("voice-{name}.m4a"));
-        sounds::voice_proxy(Voice { clean, level: true }, sound, (from - origin, made.seconds), &file)?;
+        sounds::voice_proxy(Voice { clean, level: true }, sound, (from - heard, made.seconds), &file)?;
         store.put(&job.key(&format!("preview/{n}.voice-{name}.m4a")), &file)?;
     }
     Ok(())

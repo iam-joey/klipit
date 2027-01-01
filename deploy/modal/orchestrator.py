@@ -183,10 +183,16 @@ class Running:
         except Exception:  # noqa: BLE001 - it ends on its own
             log.warning("a step could not be stopped", exc_info=True)
 
-    def next(self) -> tuple:
-        """The next thing any of them says: (key, a clip told of, None) or (key, None, its result)."""
+    def next(self, stop: Optional[threading.Event] = None) -> tuple:
+        """The next thing any of them says: (key, a clip told of, None) or (key, None, its result). Raises `Cancelled`
+        as soon as `stop` is set, however long the next thing is in coming."""
         while True:
-            key, token, clip, result, error = self.came.get()
+            try:
+                key, token, clip, result, error = self.came.get(timeout=None if stop is None else 1.0)
+            except queue.Empty:
+                if stop.is_set():
+                    raise Cancelled()
+                continue
             if self.heard(key, token):
                 break
         if error is not None:
@@ -391,12 +397,13 @@ class Job:
             log.exception("%s could not be run", step)
             return None
 
-    def sweep(self) -> Optional[bool]:
+    def sweep(self, ended: bool = False) -> Optional[bool]:
         """Looks at what the job has in the store: a signed address cannot limit what is put there. False when
-        something was larger than the job can need (it has been removed), None when no look could be had."""
+        something was larger than the job can need (it has been removed), None when no look could be had. `ended`: the
+        job failed or was cancelled, and the pieces of a render that will not be joined go too."""
         for attempt in range(SWEEP_TRIES):
             time.sleep(SWEEP_PAUSE * attempt)
-            result = self.trusted("sweep")
+            result = self.trusted("sweep", **({"ended": True} if ended else {}))
             if result and result["ok"]:
                 self.stored = max(self.stored, number(result["output"].get("bytes"), 0, 1e15) or 0.0)
                 return not result["output"].get("removed")
@@ -795,9 +802,10 @@ class Job:
         pieces.update({f"picture-{n}": ("segment", {"kind": "picture", "n": n, "of": of}) for n in range(1, of + 1)})
         running = self.backend.running()
         going, tried, detail, clip = {}, set(), {}, None
+        since: dict = {}
 
         def start(key: str, function: str) -> None:
-            going[key] = function
+            going[key], since[key] = function, time.monotonic()
             running.start(key, function, "render", self.payload("render", clip=1, piece=pieces[key][1]))
 
         def heard(key: str, result: dict) -> None:
@@ -808,7 +816,7 @@ class Job:
             for key, (function, _) in pieces.items():
                 start(key, function)
             while going:
-                key, _, result = running.next()
+                key, _, result = running.next(self.cancelled)
                 function = going[key]
                 heard(key, result)
                 self.going_on()
@@ -826,8 +834,12 @@ class Job:
                     pieces["join"] = ("render", {"kind": "join", "of": of})
                     start("join", "render")
         finally:
-            for key, result in running.close().items():
-                heard(key, result)
+            # The ones stopped because the job is over: by what they said when they got to say it, else their machines
+            # until now. It reaches the daily caps this way.
+            ran = {key: min(time.monotonic() - since[key], SIZES[function].timeout) for key, function in going.items()}
+            ended = running.close()
+            for key in list(going):
+                heard(key, ended.get(key) or {"seconds": ran[key]})
         self.timings["render"] = {"seconds": round(time.monotonic() - began, 2), "detail": detail}
         self.swept("render")
         self.emit("step_done", "render", usage=self.told())
@@ -894,7 +906,7 @@ class Job:
             return self.finish(done, [n for n, _ in failed])
         except Cancelled:
             log.info("the API says this job is over: stopping")
-            self.sweep()
+            self.sweep(ended=True)
             self.close(step)
             return {"status": "cancelled"}
         except StepFailed as error:
@@ -907,8 +919,9 @@ class Job:
 
     def close(self, step: str) -> None:
         """A cancelled job hears of nothing more, but the API still counts what ran: one last event when some of it
-        has not been told of."""
-        if not self.unsaid:
+        has not been told of. One stopped by the answer to a heartbeat always sends it: only by it does the API know
+        that nothing of the job is running any more."""
+        if not self.unsaid and not self.cancelled.is_set():
             return
         error = {"code": "cancelled", "message": "The job was cancelled.", "fix": None}
         try:
@@ -917,7 +930,7 @@ class Job:
             pass  # The answer to any event of a job that is over.
 
     def fail(self, step: str, error: dict) -> dict:
-        self.sweep()
+        self.sweep(ended=True)
         usage = self.told() + self.stored_usage() or None
         try:
             self.emit("failed", step=step, error=public_error(error), usage=usage)

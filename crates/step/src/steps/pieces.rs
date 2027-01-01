@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, Shape};
+use clipkit_engine::clips::{self, ClipFile, Cut, Shape, Span};
 use clipkit_engine::export::check::{self, Expected};
 use clipkit_engine::export::{split, Settings, Size};
+use clipkit_engine::intake::SECTION_PADDING;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, picks, speech};
 use serde_json::{json, Value};
@@ -30,22 +31,35 @@ pub fn piece_files(n: usize) -> [String; 2] {
     [format!("pieces/{n}.mp4"), format!("pieces/{n}.json")]
 }
 
-/// The recording made tight, as `clean` wrote it, held to this job's video.
-fn whole_clip(job: &Job, store: &Store, work: &Work, video: &Video) -> Result<ClipFile> {
+/// A recording ended where its picture stops: where that is, and what its clip file kept before.
+type CutShort = Option<(f64, Vec<Span>, Vec<Cut>)>;
+
+/// The recording made tight, as `clean` wrote it, held to this job's video, and ended where the upload's picture stops
+/// when that is well before the clip does, as a render made in one ends it (`render::part`). Every run does this the same
+/// way, before the clip is cut up.
+fn whole_clip(job: &Job, store: &Store, work: &Work, video: &Video) -> Result<(ClipFile, CutShort)> {
     let file = work.scratch.join("whole.json");
     store.get(&job.key("clips/1.json"), &file)?;
     render::trusted_clip(&file, video)?;
-    clips::load(&file)
+    let clip = clips::load(&file)?;
+    let last = render::span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?.1;
+    match video.picture_end.filter(|end| media::falls_short(last, *end, video.info.fps)) {
+        Some(end) => {
+            let short = (end, clip.kept, clip.cuts);
+            Ok((render::end_at(&file, end, last)?, Some(short)))
+        }
+        None => Ok((clip, None)),
+    }
 }
 
 /// How many pieces the recording's render is done in: 0 when it is done in one.
 pub fn count(job: &Job, store: &Store, work: &Work) -> Result<usize> {
     let video = work.video(job, store)?;
-    // A link's picture is fetched once, not once for each piece.
-    if !job.whole() || !matches!(job.source, Source::Upload { .. }) {
+    // A link's picture is fetched once, not once for each piece. Where the picture stops has to be known.
+    if !job.whole() || !matches!(job.source, Source::Upload { .. }) || video.picture_end.is_none() {
         return Ok(0);
     }
-    Ok(split::pieces(&whole_clip(job, store, work, &video)?, media::part_fps(video.info.fps)).len())
+    Ok(split::pieces(&whole_clip(job, store, work, &video)?.0, media::part_fps(video.info.fps)).len())
 }
 
 pub fn run(piece: Piece, input: &Input, store: &Store, work: &Work) -> Result<Value> {
@@ -59,12 +73,11 @@ pub fn run(piece: Piece, input: &Input, store: &Store, work: &Work) -> Result<Va
     }
     let video = work.video(job, store)?;
     let folder = work.folder(&video, Vec::new())?;
-    let clip = whole_clip(job, store, work, &video)?;
+    let (clip, short) = whole_clip(job, store, work, &video)?;
     match piece {
         Piece::Picture { n, of } => picture((n, of), clip, job, store, work, &video, &folder),
-        Piece::Sound => sound(&clip, job, store, work, &video, &folder),
+        Piece::Sound => sound(&clip, upload, job, store, work, &video),
         Piece::Preview => {
-            work.audio(job, store, &video, &folder)?;
             let window = render::span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
             let budget = std::env::var("CLIPKIT_STEP_SECONDS").ok();
             let made = preview::time_within(budget.as_deref(), work.used_so_far(), PREVIEW_MOST)
@@ -76,7 +89,7 @@ pub fn run(piece: Piece, input: &Input, store: &Store, work: &Work) -> Result<Va
             }
             Ok(json!({ "preview": made.is_ok() }))
         }
-        Piece::Join { of } => join(of, clip, job, store, work, &video),
+        Piece::Join { of } => join(of, (clip, short), job, store, work, &video),
     }
 }
 
@@ -98,7 +111,14 @@ fn picture((n, of): (usize, usize), clip: ClipFile, job: &Job, store: &Store, wo
     std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER))?;
     clips::save(&file, &piece)?;
     let window = render::span(&piece).ok_or_else(|| anyhow!("the piece keeps nothing"))?;
-    work.time("download_part", || render::part(job, store, work, video, folder, window))?;
+    // The clip already ends where the picture does. A picture still short here has a gap at the end of this piece: it is
+    // read on to the clip's end, so that the frames before the gap are held over it, as in a render made in one.
+    if work.time("download_part", || render::part(job, store, work, video, folder, window))?.is_some() {
+        let end = render::span(&clip).ok_or_else(media::no_picture)?.1;
+        if work.time("download_part", || render::part(job, store, work, video, folder, (window.0, end)))?.is_some() {
+            return Err(media::no_picture());
+        }
+    }
     let content_type = picks::saved_kind(folder);
     let exported = render::make_one(work, video, &piece, content_type.as_deref(), true)?;
     let [video_key, clip_key] = piece_files(n);
@@ -119,17 +139,23 @@ fn picture((n, of): (usize, usize), clip: ClipFile, job: &Job, store: &Store, wo
     Ok(json!({ "n": n, "frames": exported.report.frames }))
 }
 
-fn sound(clip: &ClipFile, job: &Job, store: &Store, work: &Work, video: &Video, folder: &Path) -> Result<Value> {
-    let audio = work.audio(job, store, video, folder)?;
+/// The voice is read from the upload itself, at its full quality, as the parts of the picture are: never from the small
+/// copy made for speech to text.
+fn sound(clip: &ClipFile, upload: &str, job: &Job, store: &Store, work: &Work, video: &Video) -> Result<Value> {
+    let (first, last) = render::span(clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
+    let (from, to) = ((first - SECTION_PADDING).max(0.0), (last + SECTION_PADDING).min(video.info.duration));
+    let format = video.format.as_deref().ok_or_else(|| anyhow!("the upload's format is not known"))?;
+    let voice = work.scratch.join("voice.m4a");
+    work.time("download_audio", || media::voice(&store.link(upload)?, format, (from, to - from), &voice))?;
     let fps = media::part_fps(video.info.fps);
     let out = work.scratch.join("sound.m4a");
     let settings = Settings::load(&work.home)?;
-    work.time("mix", || split::sound(&work.home, clip, ((fps * 1000.0).round() as u32, 1000), (&audio, 0.0), &out, settings.finished.audio_kbps))?;
+    work.time("mix", || split::sound(&work.home, clip, ((fps * 1000.0).round() as u32, 1000), (&voice, from), &out, settings.finished.audio_kbps))?;
     work.time("upload", || store.put(&job.key(SOUND_FILE), &out))?;
     Ok(json!({ "bytes": std::fs::metadata(&out)?.len() }))
 }
 
-fn join(of: usize, clip: ClipFile, job: &Job, store: &Store, work: &Work, video: &Video) -> Result<Value> {
+fn join(of: usize, (clip, short): (ClipFile, CutShort), job: &Job, store: &Store, work: &Work, video: &Video) -> Result<Value> {
     let fps = media::part_fps(video.info.fps);
     let pieces = cut_up(&clip, fps, of)?;
     let (mut pictures, mut planned) = (Vec::with_capacity(of), Vec::with_capacity(of));
@@ -171,7 +197,13 @@ fn join(of: usize, clip: ClipFile, job: &Job, store: &Store, work: &Work, video:
     })?;
     let merged = work.scratch.join("merged.json");
     clips::save(&merged, &put_together(clip, planned))?;
-    render::framed(job, store, work, &merged, false)?;
+    render::framed(job, store, work, &merged, short.is_some())?;
+    // The clip file keeps all it kept, as a render made in one leaves it: run again, the join finds and says the same.
+    let mut recorded = None;
+    if let Some((end, kept, cuts)) = short {
+        render::keep_all(&merged, kept, cuts)?;
+        recorded = Some(end);
+    }
     store.put(&job.key("clips/1.json"), &merged)?;
     // The pieces have served: what they held is not kept with the job.
     let none = work.scratch.join("none");
@@ -183,7 +215,7 @@ fn join(of: usize, clip: ClipFile, job: &Job, store: &Store, work: &Work, video:
         }
     }
     let clip = clips::load(&merged)?;
-    Ok(json!({
+    let mut result = json!({
         "n": 1,
         "id": clip.id,
         "title": speech::roman::transliterate_text(&clip.hook.lines.join(" ")),
@@ -195,7 +227,12 @@ fn join(of: usize, clip: ClipFile, job: &Job, store: &Store, work: &Work, video:
         "bytes": report.bytes,
         "width": report.width,
         "height": report.height,
-    }))
+    });
+    // A recording that was ended where its picture stops is paid for only up to there.
+    if let Some(end) = recorded {
+        result["recordingSeconds"] = json!(end);
+    }
+    Ok(result)
 }
 
 /// The whole clip with the framing its pieces planned, each part of it from the piece it is in.

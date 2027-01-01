@@ -260,11 +260,14 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 ### A long edit is rendered in pieces
 
 A recording made tight whose video is about two minutes or more is cut into pieces of about 75 s (10 at most), where it
-is cut anyway or between two words (`crates/engine/src/export/split.rs`). The step `weigh` says how many; then the
+is cut anyway or between two words, never within a word or a motion graphic (`crates/engine/src/export/split.rs`). The step `weigh` says how many; then the
 orchestrator runs, side by side, each piece's pictures on `segment`, the sound of the whole video and the editor's preview
 on `render`, and then a join that copies the pictures and the sound into one file and runs the export's checks. The sound
-is one mix from end to end, so a join of pictures is never heard. A link, a short video and a clip file with an opening, an
-end card, a fade or music are rendered whole, as before.
+is one mix from end to end, so a join of pictures is never heard, and is read from the upload at its full quality. A
+recording whose picture stops early is ended there before it is cut up (`fetch` measures where that is), as a render in one
+ends it. A link, a short video and a clip file with an opening, an end card, a fade or music are rendered whole, as before.
+A piece's signed addresses are good for 5 hours, longer than the orchestrator runs. A job that is cancelled stops its
+pieces at once, counts their machines by the clock, and `sweep` removes what they left.
 
 While a job runs the orchestrator posts a `heartbeat` event every 5 minutes, so that one waiting for a container is not
 taken for dead (`STUCK_JOB_MINUTES`).

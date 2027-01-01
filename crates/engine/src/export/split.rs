@@ -108,9 +108,17 @@ pub fn on_frames(clip: &ClipFile, fps: f64) -> ClipFile {
     keeping(clip, &parts(clip, fps), fps)
 }
 
-/// The frame of the finished video to end a piece on, as near to `target` as can be without going further than `reach`
-/// from it: on a cut, else between two words of a long span, else at the target itself. Never within a motion graphic.
-fn boundary(clip: &ClipFile, parts: &[Part], fps: f64, target: i64, reach: i64) -> i64 {
+/// Whether a piece may end at `at`, a moment of the source inside a kept span: not within a word (a join is on a frame, so
+/// half a frame into one is its edge) and not within a motion graphic.
+fn quiet(clip: &ClipFile, fps: f64, at: f64) -> bool {
+    let half = 0.5 / fps;
+    !clip.words.iter().any(|word| word.start + half < at && at < word.end - half) && !clip.motion.iter().any(|motion| motion.start < at && motion.end > at)
+}
+
+/// The frame of the finished video to end a piece on, as near to `target` as can be: on a cut no further than `reach` from
+/// it, else between two words of a long span no further than that, else the nearest frame that is within no word and no
+/// motion graphic. None when there is no such frame within five times `reach`: the pieces on both sides are then one.
+fn boundary(clip: &ClipFile, parts: &[Part], fps: f64, target: i64, reach: i64) -> Option<i64> {
     let drawn_across = |from: f64, to: f64| clip.motion.iter().any(|motion| motion.start < from && motion.end > to);
     let mut ends = Vec::with_capacity(parts.len());
     let mut so_far = 0;
@@ -125,20 +133,31 @@ fn boundary(clip: &ClipFile, parts: &[Part], fps: f64, target: i64, reach: i64) 
         .filter(|(at, end)| (**end - target).abs() <= reach && !drawn_across(clip.kept[parts[*at].span].end, parts[at + 1].start))
         .map(|(_, end)| *end)
         .min_by_key(|end| (end - target).abs());
-    if let Some(cut) = cut {
+    if cut.is_some() {
         return cut;
     }
+    // Whether the video may be parted after `frame` of its frames.
+    let may = |frame: i64| {
+        let at = ends.partition_point(|end| *end <= frame).min(parts.len() - 1);
+        if at > 0 && ends[at - 1] == frame {
+            return !drawn_across(clip.kept[parts[at - 1].span].end, parts[at].start);
+        }
+        quiet(clip, fps, parts[at].start + (frame - (ends[at] - parts[at].frames)) as f64 / fps)
+    };
     let at = ends.partition_point(|end| *end <= target).min(parts.len() - 1);
     let (part, before) = (parts[at], ends[at] - parts[at].frames);
     let end = part.start + part.frames as f64 / fps;
     let wanted = part.start + (target - before) as f64 / fps;
-    clip.words
+    let gap = clip
+        .words
         .windows(2)
         .filter(|pair| pair[0].end <= pair[1].start)
         .map(|pair| (pair[0].end + pair[1].start) / 2.0)
-        .filter(|gap| *gap > part.start && *gap < end && ((gap - wanted) * fps).abs() <= reach as f64 && !drawn_across(*gap, *gap))
-        .min_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()))
-        .map_or(target, |gap| before + ((gap - part.start) * fps).round() as i64)
+        .filter(|gap| *gap > part.start && *gap < end && ((gap - wanted) * fps).abs() <= reach as f64)
+        .map(|gap| before + ((gap - part.start) * fps).round() as i64)
+        .filter(|frame| may(*frame))
+        .min_by_key(|frame| (frame - target).abs());
+    gap.or_else(|| (0..=reach * 5).flat_map(|away| [target - away, target + away]).find(|frame| (1..so_far).contains(frame) && may(*frame)))
 }
 
 /// The clip's pieces, in the order they play: none when it is not worth cutting up (or cannot be).
@@ -155,10 +174,13 @@ pub fn pieces(clip: &ClipFile, fps: f64) -> Vec<ClipFile> {
     let (count, second) = (count as i64, fps.round() as i64);
     let mut edges: Vec<i64> = Vec::new();
     for k in 1..count {
-        let edge = boundary(clip, &parts, fps, total * k / count, total / count / 5);
+        let Some(edge) = boundary(clip, &parts, fps, total * k / count, total / count / 5) else { continue };
         if edge > edges.last().copied().unwrap_or(0) + second && edge < total - second {
             edges.push(edge);
         }
+    }
+    if edges.is_empty() {
+        return Vec::new();
     }
     let mut groups: Vec<Vec<Part>> = vec![Vec::new(); edges.len() + 1];
     let mut at = 0;
@@ -303,6 +325,28 @@ mod tests {
         assert!(moved.iter().all(|piece| !piece.kept.iter().any(|span| span.end > at - 3.0 && span.end < at + 3.0)));
         // The graphic is drawn by the one piece it is in.
         assert_eq!(moved.iter().map(|piece| piece.motion.len()).sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn a_join_is_never_within_a_word_or_a_motion_graphic_however_far_that_takes_it() {
+        // Words with no gap between them, each 0.4 s, and a graphic over the whole reach of the first join.
+        let mut clip = long(1, 300.0);
+        for (n, word) in clip.words.iter_mut().enumerate() {
+            (word.start, word.end) = (n as f64 * 0.4, (n + 1) as f64 * 0.4);
+        }
+        let graphic = |start: f64, end: f64| Motion { kind: crate::clips::MotionKind::SideText, start, end, text: Some("x".into()), sub: None, value: None, prefix: None, suffix: None, emoji: None };
+        clip.motion = vec![graphic(50.0, 100.2)];
+        let cut = pieces(&clip, 30.0);
+        assert_eq!(cut.iter().map(|piece| frames(piece, 30.0)).sum::<i64>(), 9000);
+        assert_eq!(cut.len(), 4);
+        for piece in &cut[..cut.len() - 1] {
+            let end = piece.kept.last().unwrap().end;
+            assert!(!(50.0 < end && end < 100.2), "{end} is within the graphic");
+            assert!(clip.words.iter().all(|word| end <= word.start + 1.0 / 60.0 || end >= word.end - 1.0 / 60.0), "{end} is within a word");
+        }
+        // Nowhere to part it: it is made in one.
+        clip.motion = vec![graphic(0.0, 300.0)];
+        assert!(pieces(&clip, 30.0).is_empty());
     }
 
     #[test]
