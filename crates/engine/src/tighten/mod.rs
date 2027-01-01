@@ -325,11 +325,26 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         return Err(too_long("The recording is over 15 minutes long, which is more than can be edited for now."));
     }
     // Words in the order they are said, inside the video.
-    let words: Vec<Word> = transcript.words.iter().filter(|word| word.start >= 0.0 && word.start < duration && word.end >= word.start).cloned().collect();
+    // Speech services can time the last words a little past the end, or give a word an end before its start: such times
+    // are pulled inside the video (the word's place in the list is kept, as sentences point at it by number).
+    if !duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
+        return Err(Problem::new(Code::BadFile, "The words of this recording have broken times.").into());
+    }
+    let last = (duration - 0.01).max(0.0);
+    let words: Vec<Word> = transcript
+        .words
+        .iter()
+        .map(|word| {
+            let mut word = word.clone();
+            word.start = word.start.clamp(0.0, last);
+            word.end = word.end.clamp(word.start, duration.max(word.start));
+            word
+        })
+        .collect();
     if words.is_empty() {
         return Err(Problem::no_speech("Nothing is said in this recording.").into());
     }
-    if words.len() != transcript.words.len() || words.windows(2).any(|pair| pair[1].start < pair[0].start) {
+    if words.windows(2).any(|pair| pair[1].start < pair[0].start) {
         return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").into());
     }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
