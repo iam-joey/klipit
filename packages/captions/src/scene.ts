@@ -5,7 +5,7 @@ import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, pictureOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
-import { groupWords, type Group } from './group.ts';
+import { groupWords, pointOf, type Group } from './group.ts';
 import { played as playedClip } from './played.ts';
 import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { motionDrawing } from './motion.ts';
@@ -351,6 +351,7 @@ const STILL: Moves = { lit: false, wordPop: null, fade: 0 };
 /** `named`: the name of the caption style the clip is drawn in (a place can sit a style's words in its own way). */
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null, named: string): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
+  const clean = isClean(clip);
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
@@ -359,8 +360,10 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
     const behind = placing?.behind !== undefined && stands(clip, group.start, group.end);
     const zone = captionZone(clip, group.part, placing?.behind && !behind ? placing.behind.otherwise : where);
     const anchor = (behind ? placing?.behind?.anchors?.[named] : undefined) ?? style.anchor;
-    // The lit word stands out instead of the keyword.
-    const keyword = style.keyword && (moves.lit ? -1 : group.words.findIndex((word) => keywords.has(norm(word.text))));
+    // The lit word stands out instead of the keyword. The clean look highlights one word of every line: the one chosen for it,
+    // else the one its own rules find.
+    const chosen = group.words.findIndex((word) => keywords.has(norm(word.text)));
+    const keyword = style.keyword && (moves.lit ? -1 : chosen >= 0 || !clean ? chosen : pointOf(group.words.map((word) => word.text)));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
     // A style that lights words on a box puts its keyword on one too.
@@ -738,6 +741,11 @@ const round = (rects: Rect[]): Rect => {
   return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
 };
 
+/** "Edit my video" in the clean look (`ClipFile::clean` of the engine). */
+function isClean(clip: ClipFile): boolean {
+  return clip.recipe?.name === 'edit' && clip.motion_style?.look === 'clean';
+}
+
 /** The accent and fonts of the clip's motion design; the person's brand, where it has them, comes first. */
 function designOf(clip: ClipFile): { accent: string; display: string; text: string } | undefined {
   const design = clip.motion_style;
@@ -968,7 +976,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   }
   const grouped = stretches.map((stretch) => {
     const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour);
-    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, drawnAs, { parts, spans: time.spans }, snap) };
+    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: isClean(clip) && stretch.line < 0 }, { parts, spans: time.spans }, snap) };
   });
   // The last group of a stretch leaves when the next stretch comes.
   for (const [index, stretch] of grouped.entries()) {

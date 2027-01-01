@@ -8,7 +8,9 @@ import { now, type Env } from "../env";
 import { errorInfo, scrub } from "../scrub";
 import { accessToken, CONNECTORS, enabledPlatforms, markBroken, type AccountRow } from "./accounts";
 import { Later, Reconnect, Rejected, Unsure, type Options, type Progress, type Video } from "./platform";
-import { A_DAY, uploadsSql, type PostRow } from "./posts";
+import { A_DAY, uploadsSql, YOUTUBE_A_DAY_IN_ALL, type PostRow } from "./posts";
+import { attempt, unattempt } from "../ratelimit";
+import { wasDeleted } from "../tombstones";
 
 /** Longer than a worker can run, so that two are never on one post. */
 const LEASE_SECONDS = 20 * 60;
@@ -72,6 +74,7 @@ const finished = (state: "posted" | "failed" | "unsure", note: string | null, ur
 });
 
 async function advance(env: Env, post: Row): Promise<void> {
+  if (await wasDeleted(env, post.user_id)) return set(env, post, finished("failed", "The account was deleted."));
   const account = await env.DB.prepare("SELECT * FROM social_accounts WHERE id = ?1 AND user_id = ?2").bind(post.account_id, post.user_id).first<AccountRow>();
   if (!account) return set(env, post, finished("failed", "The account was disconnected."));
   const platform = CONNECTORS[post.platform];
@@ -82,14 +85,29 @@ async function advance(env: Env, post: Row): Promise<void> {
   const progress = (saved ? JSON.parse(saved) : {}) as Progress;
   const save = async () => set(env, post, { progress: await seal(env.POSTING_TOKEN_KEY!, bound, JSON.stringify(progress)) });
   const begin = async () => {
+    // YouTube's quota is all users' together. Counted apart from the accounts, so that deleting one gives none back.
+    const shared = post.platform === "youtube" ? await attempt(env.DB, "uploads:youtube", YOUTUBE_A_DAY_IN_ALL, 24 * 60 * 60) : undefined;
+    if (shared === null || (shared && shared.count >= YOUTUBE_A_DAY_IN_ALL * 0.8)) {
+      await raise(env, "youtube_quota", 24 * 60 * 60, { uploads: shared?.count ?? YOUTUBE_A_DAY_IN_ALL }, () =>
+        alertEmail(env.APP_URL, "YouTube's uploads for the day are nearly used up", [`At most ${YOUTUBE_A_DAY_IN_ALL} videos go to YouTube in 24 hours, everybody together. Later ones wait.`]),
+      );
+    }
+    if (shared === null) throw new Later("Today's uploads to YouTube are used up.", 6 * 60 * 60);
+    const giveBack = async () => void (shared && (await unattempt(env.DB, shared.id)));
     const counted = await env.DB.prepare(
       `INSERT INTO social_uploads (platform, external_id, user_id, at)
        SELECT ?1, ?2, ?3, ?4 WHERE ${uploadsSql("?1", "?2", "?3", "?4")} < ?5 RETURNING rowid AS id`,
     )
       .bind(post.platform, account.external_id, post.user_id, now(), A_DAY[post.platform])
       .first<{ id: number }>();
-    if (!counted) throw new Later("The day's uploads for this account are used up.", 6 * 60 * 60);
-    return async () => void (await env.DB.prepare("DELETE FROM social_uploads WHERE rowid = ?1").bind(counted.id).run());
+    if (!counted) {
+      await giveBack();
+      throw new Later("The day's uploads for this account are used up.", 6 * 60 * 60);
+    }
+    return async () => {
+      await env.DB.prepare("DELETE FROM social_uploads WHERE rowid = ?1").bind(counted.id).run();
+      await giveBack();
+    };
   };
   if (post.state === "waiting" && !post.progress && now() - post.post_at > LATE_SECONDS) {
     return set(env, post, finished("failed", "It could not be posted in time."));
@@ -141,6 +159,7 @@ async function claim(env: Env, id: string, lease: string): Promise<Row | null> {
   const taken = await env.DB.prepare(
     `UPDATE social_posts SET lease = ?2, lease_until = ?3 WHERE id = ?1 AND lease_until <= ?4 AND next_at <= ?4
        AND state IN ('waiting', 'sending', 'processing')
+       AND EXISTS (SELECT 1 FROM users u WHERE u.id = social_posts.user_id AND u.disabled = 0)
        AND NOT EXISTS (SELECT 1 FROM social_posts other WHERE other.account_id = social_posts.account_id AND other.lease_until > ?4)`,
   )
     .bind(id, lease, at + LEASE_SECONDS, at)
@@ -170,7 +189,7 @@ async function checkAccounts(env: Env, platforms: string): Promise<void> {
 
 export async function postDue(env: Env): Promise<void> {
   const platforms = enabledPlatforms(env);
-  if (!platforms.length) return;
+  if (!platforms.length || env.POSTING_PAUSED === "1") return;
   const began = Date.now();
   const wanted = JSON.stringify(platforms);
   // Each account's first before anybody's second, and none of an account that is busy: one backlog holds up no one else.

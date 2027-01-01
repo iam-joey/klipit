@@ -11,6 +11,7 @@ import { enabledPlatforms } from "./posting/accounts";
 import { attempt, forget, limit, tooMany, unattempt } from "./ratelimit";
 import { scrub } from "./scrub";
 import { report } from "./sentry";
+import { wasDeleted } from "./tombstones";
 import { clearedCookie, currentUser, endSession, notSignedIn, requireUser, sessionAge, startSession, type User } from "./session";
 import { isLoadTestIp } from "./testhooks";
 import { checkTurnstile } from "./turnstile";
@@ -238,7 +239,7 @@ export async function forgot({ request, env, ctx }: Context): Promise<Response> 
     (async () => {
       if ((await attempt(env.DB, `forgot:email:${email}`, 3, 60 * 60)) === null) return;
       const user = await env.DB.prepare("SELECT id, email FROM users WHERE email = ?1 AND disabled = 0").bind(email).first<{ id: string; email: string }>();
-      if (user) await sendLink(env, user, "reset");
+      if (user && !(await wasDeleted(env, user.id))) await sendLink(env, user, "reset");
     })().catch(logged(env, "reset email")),
   );
   return json({ ok: true });
@@ -273,8 +274,18 @@ export async function getMe({ request, env }: Context): Promise<Response> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
   // `posting`: where clips can be posted to. `editor`: whether the website shows the editor's pages (the brand kit and templates). `faceless`: the page for videos
-  // from an idea. `motion`: whether "Edit my video" offers motion graphics.
-  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", posting: enabledPlatforms(env) });
+  // from an idea. `motion`: whether "Edit my video" offers motion graphics. `clean`: whether it offers the clean look.
+  const wants = await env.DB.prepare("SELECT email_ready FROM users WHERE id = ?1").bind(user.id).first<{ email_ready: number }>();
+  return json({ ...who(user), emailReady: wants?.email_ready === 1, editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", clean: env.CLEAN_ENABLED === "true", posting: enabledPlatforms(env) });
+}
+
+/** `PATCH /api/me {emailReady}`: whether to be emailed when a video is ready. */
+export async function patchMe(context: Context): Promise<Response> {
+  const user = await requireUser(context);
+  const { emailReady } = await readJson(context.request);
+  if (typeof emailReady !== "boolean") throw badInput("Say true or false for emailReady.");
+  await context.env.DB.prepare("UPDATE users SET email_ready = ?2 WHERE id = ?1").bind(user.id, emailReady ? 1 : 0).run();
+  return json({ ok: true, emailReady });
 }
 
 /** `DELETE /api/me {password?}`: the account, its rows and its files. An old session must give the password. */

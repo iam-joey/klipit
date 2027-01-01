@@ -94,7 +94,7 @@ describe("asking for an edit of a video", () => {
     expect(off.status).toBe(503);
     expect(await read(off)).toMatchObject({ code: "not_yet" });
     expect((await post(request(key, { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" } }))).status).toBe(400);
-    for (const autoEdit of [{ strength: "off" }, { format: "1:1" }, { speed: 2 }, "strong", []]) {
+    for (const autoEdit of [{ strength: "off" }, { format: "1:1" }, { speed: 2 }, { style: "loud" }, { style: { look: "clean" } }, { style: true }, "strong", []]) {
       expect((await post(request(key, { autoEdit }))).status, JSON.stringify(autoEdit)).toBe(400);
     }
     expect((await post(request(key, { kind: "magic" }))).status).toBe(400);
@@ -183,6 +183,13 @@ describe("motion graphics in an edit of a video", () => {
     expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ motion: false });
   });
 
+  it("leave the clean look as it was asked for, and nothing asks for it unless told", async () => {
+    const CLEAN_ON = { CLEAN_ENABLED: "true" };
+    expect(await asked({ style: "clean" }, CLEAN_ON)).toEqual({ strength: "normal", format: "9:16", style: "clean" });
+    expect(await asked({ style: "clean", format: "16:9" }, { ...MOTION_ON, ...CLEAN_ON })).toEqual({ strength: "normal", format: "16:9", motion: true, style: "clean" });
+    expect(await asked({}, {})).not.toHaveProperty("style");
+  });
+
   it("are not asked for when they were switched off while the job waited in line", async () => {
     for (const [after, motion] of [[{}, undefined], [MOTION_ON, true]] as const) {
       const who = await person();
@@ -214,6 +221,36 @@ describe("motion graphics in an edit of a video", () => {
     const clip = await (await env.FILES.get(sent!.body.edit.clipKey))!.json<{ motion: unknown[] }>();
     expect(clip.motion).toMatchObject([{ kind: "count", value: 40000, text: "asked" }]);
     expect(clip.motion).toHaveLength(1);
+  });
+});
+
+describe("the clean look of an edit", () => {
+  const CLEAN_ON = { CLEAN_ENABLED: "true" };
+  const post = async (autoEdit: object, more: Partial<Env>) => {
+    const who = await person();
+    outside.started.length = 0;
+    const response = await call("POST", "/api/jobs", request(await upload(who), { autoEdit }), as(who, more));
+    return { status: response.status, who, sent: (outside.started[0] as unknown as { body: Record<string, any> } | undefined)?.body.autoEdit };
+  };
+
+  it("is taken only where it is switched on", async () => {
+    expect(await post({ style: "clean" }, CLEAN_ON)).toMatchObject({ status: 200, sent: { strength: "normal", format: "9:16", style: "clean" } });
+    expect((await post({}, CLEAN_ON)).sent).toEqual({ strength: "normal", format: "9:16" });
+    for (const style of ["loud", true, null]) expect((await post({ style }, CLEAN_ON)).status, String(style)).toBe(400);
+    const off = await post({ style: "clean" }, {});
+    expect(off).toMatchObject({ status: 400, sent: undefined });
+    expect(await read(await call("GET", "/api/me", undefined, as(off.who, CLEAN_ON)))).toMatchObject({ clean: true });
+    expect(await read(await call("GET", "/api/me", undefined, as(off.who)))).toMatchObject({ clean: false });
+  });
+
+  it("is not asked for when it was switched off while the job waited in line", async () => {
+    const who = await person();
+    outside.started.length = 0;
+    const key = await upload(who);
+    expect((await call("POST", "/api/jobs", request(key, { autoEdit: { style: "clean" } }), as(who, { ...CLEAN_ON, MAX_RUNNING_PER_USER: "0" }))).status).toBe(200);
+    await admit({ ...env, ...ON });
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    expect(sent!.body.autoEdit).toEqual({ strength: "normal", format: "9:16" });
   });
 });
 

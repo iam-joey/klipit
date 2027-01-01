@@ -120,6 +120,50 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// The clean look: the step reads the sound as well, the video opens with a few words, and its punch-ins are drawn where
+/// there is someone to come closer to (a 16:9 video is taken to have one; this 9:16 one shows no face).
+#[test]
+fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
+    for (format, punched) in [("16:9", true), ("9:16", false)] {
+        let root = std::env::temp_dir().join(format!("clipkit-step-clean-{}-{}", &format[..1], std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let upload = root.join("bucket/u/u1/uploads/a1");
+        std::fs::create_dir_all(&upload).unwrap();
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .arg(upload.join("video.mp4"))
+            .status();
+        // Without ffmpeg there is nothing to try.
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                          "kind": "edit_full", "autoEdit": { "format": format, "style": "clean" }, "maxSeconds": 60 });
+        let job_folder = root.join("bucket/u/u1/j/j1");
+        let fetched = granted(&root, "fetch", &json!({ "job": job }));
+        assert!(fetched["error"].is_null(), "{fetched}");
+        let words: Vec<Value> = (0..15).map(|n| json!({ "text": format!("word{n}"), "start": 0.2 + n as f64 * 0.5, "end": 0.6 + n as f64 * 0.5, "confidence": 0.9 })).collect();
+        let transcript = json!({ "language": "en", "model": "test", "words": words, "sentences": [{ "text": "word", "start": 0.2, "end": 7.6, "first_word": 0, "word_count": 15 }] });
+        std::fs::write(job_folder.join("transcript.json"), transcript.to_string()).unwrap();
+        let cleaned = granted(&root, "clean", &json!({ "job": job }));
+        assert!(cleaned["error"].is_null(), "{cleaned}");
+        let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
+        let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+        assert_eq!(doc["motionStyle"]["look"], "clean");
+        assert_eq!(doc["captions"]["style"], "bold");
+        assert_eq!(doc["texts"]["hook"]["text"], "Test opening words");
+        assert_eq!(clip["zooms"].as_array().unwrap().len(), 1, "{clip}");
+
+        let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+        assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{rendered}");
+        // The document says what was drawn.
+        let doc = read("doc.json");
+        assert_eq!(doc["zooms"].as_object().map_or(0, |zooms| zooms.len()), usize::from(punched), "{format}: {doc}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// An upload whose stated length runs a little past its sound or its picture (a stream that starts late or ends early, as
 /// phones and editors write them), with the talk reaching the very end: the video is still made and passes its checks.
 /// Missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; past that the

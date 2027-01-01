@@ -37,6 +37,8 @@ export interface Env {
   UPLOAD_URL_SECONDS?: string;
   /** "1": no new jobs are taken. */
   ADMISSION_PAUSED?: string;
+  /** "1": nothing queued is posted (set for a restore, deploy/cloudflare/RESTORE.md). */
+  POSTING_PAUSED?: string;
   DAILY_COST_CAP_USD?: string;
   /** The cap of one account that has been given or has bought credits. */
   USER_DAILY_COST_CAP_USD?: string;
@@ -78,6 +80,8 @@ export interface Env {
   HOOKS_ENABLED?: string;
   /** "true": the editor offers motion graphics (moving text, counting numbers, meters, quote cards, emoji). */
   MOTION_ENABLED?: string;
+  /** "true": "Edit my video" offers the clean look (`autoEdit.style`). Only once the engine makes it. */
+  CLEAN_ENABLED?: string;
   /** Set only on the test server (scripts/golive.mjs): `/api` then answers its front on the private network alone. */
   FRONT_SECRET?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */

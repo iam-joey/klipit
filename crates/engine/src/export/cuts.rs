@@ -179,7 +179,7 @@ mod tests {
     use crate::clips::{Part, Rect};
 
     fn stretch(first: i64, frames: i64, part: usize, zoom: f64) -> Stretch {
-        Stretch { first, frames, part, zoom }
+        Stretch { first, frames, part, zoom, ramp: None }
     }
 
     fn clip_with(parts: Vec<Part>) -> ClipFile {

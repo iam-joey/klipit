@@ -567,6 +567,20 @@ fn trimmed(moments: Vec<Moment>, kept: &[Span]) -> Vec<Moment> {
     inside
 }
 
+/// The words of `clip` the speaker says louder than the talk round them, each with how strongly, from the sound alone.
+pub(crate) fn stresses(home: &Path, speech: &Path, clip: &ClipFile) -> Result<Vec<(String, f32)>> {
+    let settings = settings::Settings::load(home)?;
+    let (from, to) = clip.extent();
+    let loudness = Loudness::read(speech, from, to)?;
+    let said = said_words(clip);
+    let found = words::emphasis(&said, &loudness, &words::Marks::default(), &settings.emphasis);
+    Ok(found
+        .iter()
+        .filter(|stress| stress.reasons.contains(&"louder"))
+        .flat_map(|stress| said.iter().filter(|one| one.word.start >= stress.start - 1e-6 && one.word.end <= stress.end + 1e-6).map(|one| (one.word.text.clone(), stress.strength)))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

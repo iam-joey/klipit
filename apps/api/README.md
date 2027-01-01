@@ -111,12 +111,16 @@ N1). Set spend limits at Groq, Deepgram, OpenRouter and Modal as the last wall.
 
 ## Admin actions
 
-`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable,delete}` (`src/adminActions.ts`), for
+`POST /internal/admin/{invite,invites,user,grant,refund,disable,enable,delete,deletions}` (`src/adminActions.ts`), for
 `tools/admin`: invite codes, credits, looking a person up, disabling or deleting an account. It is behind the same door as `GET /api/admin/metrics`
 (`requireAdmin`, `src/admin.ts`): `Authorization: Bearer <ADMIN_SECRET>`, and everything refused is a 404. That is so
 while the secret is not set, without a secret (not counted), with a wrong one (ten from an address stop it for 15
 minutes) and from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Every action and every
 refused secret is in the `audit` table. A grant is capped per call, not per day.
+
+A deleted account stays deleted through a restore of the database (`src/tombstones.ts`): the deletion leaves
+`deleted/<id>` in the files bucket, nothing is done for an account that has one, and the cron deletes it again
+(`deletions` does so at once). `POSTING_PAUSED=1` (a secret) posts nothing; `deploy/cloudflare/RESTORE.md` uses it.
 
 ### The admin page (`/admin` on the website)
 

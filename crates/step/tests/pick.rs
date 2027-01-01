@@ -327,6 +327,10 @@ fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
     let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
     assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
     assert_eq!(read(&root, key), other, "the early render wrote over the clip that took its place");
+    // SECURITY-REVIEW-clipsux.md. The job makes its clips from what `render` says, so the "why" has to be in it.
+    let why = &captioned["scorecard"]["reason"];
+    assert!(why.is_string(), "{captioned}");
+    assert_eq!(rendered.last().unwrap()["reason"], other["scorecard"]["reason"], "the render does not say why the clip was picked: {rendered:?}");
     std::fs::remove_dir_all(root).unwrap();
 }
 

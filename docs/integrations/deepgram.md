@@ -25,6 +25,9 @@ Read on 2027-01-01: https://developers.deepgram.com/docs/filler-words
 - Documented for the Nova, Nova-2 and Nova-3 general models, **in English only**. It writes uh, um, mhmm, mm-mm, uh-uh,
   uh-huh and nuh-uh (only uh and um are among the fillers we cut). The page does not mention `multi` or Hindi.
 - Sent for `language=en` and with `detect_language`. Not sent with `multi` (Hindi, Hinglish): not documented.
+- No documented setting keeps fillers for `hi` or `multi` (the filler words page lists English only). If Hinglish
+  fillers are wanted from a service: Sarvam `saaras:v4` with `mode=verbatim` documents kept fillers and word times
+  (₹29.40 an hour); not tried.
 - A request left to detect the language that is refused (HTTP 400) is tried once more without it.
 
 **To check with a real key:** the words and times for an English recording, and whether `multi` keeps any fillers.

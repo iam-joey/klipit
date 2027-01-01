@@ -228,12 +228,16 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 ```
 { ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean } }
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, style?: "clean" } }
 ```
 
 - `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
   `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below), as it stands when the job starts.
+- `style: "clean"` (left out unless asked for; refused unless `CLEAN_ENABLED` is on, where the upload screen offers it
+  as "Simple"): up to six opening words for 3 s, written by the model within the edit's cost cap (`doc.texts.hook`); the `bold` captions, two to four words with one highlighted;
+  punch-ins to 1.12 on sentence starts every 4 to 8 s (`doc.zooms`), none on a face that is already close;
+  `motionStyle` clean, so no graphics.
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
@@ -253,6 +257,8 @@ A `failed` job releases the hold, and `usage` is reported as for any job, also w
 
 Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
 (its `EditDoc`, `id` "edit", `rev` 0).
+With `style: "clean"` it also highlights the words the speaker stresses, from `audio`; `render`
+then keeps a punch-in only where one person is on screen and not already close, and eases it in over 0.27 s.
 
 - Rules, with no model: filler words, pauses (over 1.5 s light, 0.8 s normal, 0.45 s strong), stumbles and words said
   twice, sentences given up and begun again, lines said again (the better take is kept), "let me start over" and the like,
@@ -277,7 +283,11 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   voice held on one note with the mouth still, and no word that needs it. It is strict on purpose, since words are held
   sounds too, and it finds very little: 3 fillers on 82 minutes of real talk with 0.06 s of quiet asked for, of which 1 is
   left with 0.15 s. Most fillers run into the words beside them and cannot be told apart this way. Normal and strong cut what
-  it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`.
+  it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`: hesitation sounds only, never a word ("toh",
+  "matlab", "haan", "na" and "mhm" for "yes" stay). A hum right after a question is the answer and stays. In Hindi
+  "toh toh", "matlab matlab", "lekin lekin" and the like count as stumbles; "haan haan", "ek ek" are meant, two words
+  written alike ("ki ki", "main main", "the the") are both kept, and so is a phrase said again after a comma. Measured on 32 minutes of Hinglish with local Whisper and three prompts: 2 hesitation sounds
+  written each time, so no Hinglish prompt is sent.
 - A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
   lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words

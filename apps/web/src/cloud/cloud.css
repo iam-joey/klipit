@@ -253,6 +253,102 @@ a.btn {
   }
 }
 
+/* The two looks of "Edit my video", each with its moving sample. */
+.style-choice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 190px));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.style-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.style-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  text-align: center;
+  cursor: pointer;
+}
+
+.style-tile:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.style-tile input {
+  margin: 0 6px 0 0;
+}
+
+.style-sample {
+  width: 72px;
+  height: 128px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.style-line {
+  animation: style-first 4s step-end infinite;
+}
+
+.style-line.second {
+  opacity: 0;
+  animation-name: style-second;
+}
+
+.style-sample.simple .style-person {
+  transform-origin: 45px 90px;
+  animation: style-zoom 4s step-end infinite;
+}
+
+.style-opening {
+  animation: style-first 4s step-end infinite;
+}
+
+@keyframes style-first {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes style-second {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes style-zoom {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .style-line,
+  .style-opening,
+  .style-sample.simple .style-person {
+    animation: none;
+  }
+}
+
 .more-choices summary {
   cursor: pointer;
   color: var(--text-2);
@@ -303,8 +399,43 @@ a.btn {
   background: #000;
 }
 
-.clip-grid.one .spread {
+/* Why the moment was picked: two lines at most, so that the cards stand even. */
+.clip-why {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.clip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.clip-actions > .btn,
+.clip-actions > .clip-posts > .btn {
+  flex: 1;
+  justify-content: center;
+}
+
+/* Posting's button is one of the row; what was posted takes a line of its own under it. */
+.clip-posts {
+  display: contents;
+}
+
+.clip-posts > .post-lines {
+  flex-basis: 100%;
+}
+
+.clip-grid.one .clip-actions {
   order: -1;
+}
+
+.clip-grid video {
+  max-height: 62vh;
 }
 
 .clip-grid.one video {

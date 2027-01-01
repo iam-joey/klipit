@@ -11,8 +11,12 @@ export interface Me {
   faceless?: boolean;
   /** The API draws motion graphics (`MOTION_ENABLED`): "Edit my video" offers them. */
   motion?: boolean;
+  /** The API makes the clean look (`CLEAN_ENABLED`): "Edit my video" offers a style. */
+  clean?: boolean;
   /** Where clips can be posted to (`*_POST_ENABLED`). */
   posting?: string[];
+  /** Whether they are emailed when a video is ready. Left out by an API that sends no such email. */
+  emailReady?: boolean;
 }
 
 export type JobSource =
@@ -37,6 +41,8 @@ export interface AutoEdit {
   format: "9:16" | "16:9";
   /** Only sent where the API offers them. */
   motion?: boolean;
+  /** The clean look: opening words, captions with one word highlighted, punch-ins. Only sent where the API offers it. */
+  style?: "clean";
 }
 
 export interface JobRequest {
@@ -102,6 +108,8 @@ export interface Clip {
   previewUrl: string;
   downloadUrl: string;
   thumbnailUrl: string | null;
+  /** In a line, why this moment was picked; only clips picked from a longer video have it. */
+  reason?: string;
 }
 
 export interface Job {
@@ -206,6 +214,9 @@ export interface CloudApi {
   me(): Promise<Me | null>;
   /** The password again: a borrowed, signed-in browser must not be enough. */
   deleteAccount(password: string): Promise<void>;
+  setEmailReady(on: boolean): Promise<void>;
+  /** The link at the foot of that email: works signed out. */
+  unsubscribe(token: string): Promise<void>;
   /** The account's data and the list of its files, as the API puts it together. */
   exportData(): Promise<Record<string, unknown>>;
   createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
@@ -217,7 +228,8 @@ export interface CloudApi {
   estimate(request: JobRequest): Promise<Estimate>;
   createJob(request: JobRequest): Promise<{ jobId: string }>;
   jobs(): Promise<JobSummary[]>;
-  job(jobId: string): Promise<Job>;
+  /** `away`: nobody can learn from this asking that the job has ended (the tab is behind others and cannot say so), so the API still emails. */
+  job(jobId: string, away?: boolean): Promise<Job>;
   cancelJob(jobId: string): Promise<void>;
   credits(): Promise<Credits>;
   /** The address of the payment page for a pack. */
@@ -276,7 +288,7 @@ export function readJob(value: unknown): Job {
       .filter(isBody)
       // A link is only followed when it is a web address or a path: never `javascript:` or the like.
       .filter((clip) => webAddress(clip.previewUrl) && webAddress(clip.downloadUrl))
-      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null }))
+      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null, ...(text(clip.reason) && { reason: String(clip.reason) }) }))
       .sort((a, b) => a.n - b.n),
     error: problemOf(raw.error),
     title: text(raw.title),
@@ -370,13 +382,15 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(user.clean === true ? { clean: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}), ...(typeof user.emailReady === "boolean" ? { emailReady: user.emailReady } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;
       }
     },
     deleteAccount: (password) => nothing(request("DELETE", "/api/me", { password })),
+    setEmailReady: (on) => nothing(request("PATCH", "/api/me", { emailReady: on })),
+    unsubscribe: (token) => nothing(request("POST", "/api/unsubscribe", { token }, open)),
     exportData: () => request("POST", "/api/me/export"),
     async createUpload(file) {
       return (await request("POST", "/api/uploads", file)) as unknown as UploadPlan;
@@ -401,7 +415,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), kind: jobKind(job.kind), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt), ...(job.exported === true && { exported: true }) }))
         .filter((job) => job.jobId);
     },
-    job: async (jobId) => readJob(await request("GET", `/api/jobs/${id(jobId)}`)),
+    job: async (jobId, away) => readJob(await request("GET", `/api/jobs/${id(jobId)}${away ? "?away=1" : ""}`)),
     cancelJob: (jobId) => nothing(request("DELETE", `/api/jobs/${id(jobId)}`)),
     async credits() {
       const body = await request("GET", "/api/credits");

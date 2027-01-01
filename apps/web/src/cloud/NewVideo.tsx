@@ -1,7 +1,7 @@
 // The top of Home: the two things most people come for. Upload a video, which is edited as a whole where editing is on ("Edit my video") or else made
 // into clips, and paste a YouTube link, which is made into clips. Each says what it will cost before anything starts.
 
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AutoEdit, Estimate, JobKind, JobRequest } from "../bridge/cloudApi";
 import { VIDEO_ACCEPT } from "../bridge/cloudUpload";
@@ -12,12 +12,14 @@ import { Button, Card, Spinner } from "../ui";
 import { track } from "./analytics";
 import { creditsChanged, editMinutes, useCreditBalance } from "./credits";
 import { FormError } from "./form";
+import { askToNotifyOnce } from "./notify";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useUser } from "./session";
+import { StyleChoice } from "./StyleChoice";
 import { UploadPanel } from "./UploadPanel";
 import { useUploads } from "./uploads";
-import { takes, youtubeLink } from "./words";
+import { linkHelp, notALink, takes, youtubeLink } from "./words";
 
 const MOST_CLIPS = [5, 10, 20, 30];
 const KINDS: [JobKind, string][] = [["edit_full", "Edit my video"], ["clips", "Clips"]];
@@ -94,6 +96,7 @@ function useNewJob(request: JobRequest | null, started?: () => void) {
     setRefused(null);
     try {
       const { jobId } = await api.createJob(request);
+      askToNotifyOnce();
       track("job_started", { source: request.source.type, maxClips: request.options.maxClips, credits: estimate.credits });
       creditsChanged();
       started?.();
@@ -113,6 +116,9 @@ function useNewJob(request: JobRequest | null, started?: () => void) {
 /** What it costs and how long it takes, and what stands in the way. */
 function Quote({ job, whole }: { job: ReturnType<typeof useNewJob>; whole: boolean }) {
   const { request, estimate, problem, again, refused, free, short, selling } = job;
+  const shown = refused ?? problem;
+  // A link YouTube will not give us, or not yet: more is said of what to do.
+  const help = request?.source.type === "youtube" ? linkHelp(shown?.code) : null;
   return (
     <>
       {request ? (
@@ -133,7 +139,7 @@ function Quote({ job, whole }: { job: ReturnType<typeof useNewJob>; whole: boole
           )}
         </div>
       ) : null}
-      <FormError problem={refused ?? problem} />
+      <FormError problem={shown && help?.fix ? { ...shown, fix: help.fix } : shown} />
       {problem && PASSING.includes(problem.code) ? (
         <div>
           <Button onClick={again}>Try again</Button>
@@ -155,26 +161,28 @@ function Quote({ job, whole }: { job: ReturnType<typeof useNewJob>; whole: boole
 const Clips = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => <Segmented label="Clips, at most" value={value} options={MOST_CLIPS.map((n): [number, string] => [n, String(n)])} onChange={onChange} />;
 
 /** A file from the computer or the phone. */
-function UploadCard() {
+function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind: JobKind) => void; chooser: RefObject<HTMLInputElement | null> }) {
   const { edits } = useServices();
-  const { editor, motion } = useUser();
+  const { editor, motion, clean } = useUser();
   const { upload, start, used } = useUploads();
-  const [kind, setKind] = useState<JobKind>("edit_full");
   const [maxClips, setMaxClips] = useState(10);
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
   // Motion graphics are off until the person turns them on (founder, 2027-01-01: the looks wait for reels they pick).
   const [graphics, setGraphics] = useState(false);
+  // Where the clean look is offered it is what is chosen to begin with. It has no motion graphics.
+  const [simple, setSimple] = useState(true);
   const [over, setOver] = useState(false);
-  const chooser = useRef<HTMLInputElement>(null);
 
   const offered = !!edits && editor === true;
   const whole = offered && kind === "edit_full";
+  const styled = clean === true && simple;
+  const graphicsOffered = motion === true && !styled;
   // With the file taken away the box is as it was: it offers to edit the next one.
   useEffect(() => {
     if (!upload) setKind("edit_full");
-  }, [upload]);
+  }, [upload, setKind]);
   const request: JobRequest | null = upload?.key
-    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
+    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: { ...autoEdit, ...(motion ? { motion: graphicsOffered && graphics } : {}), ...(styled ? { style: "clean" as const } : {}) } } : {}) }
     : null;
   const job = useNewJob(request, used);
 
@@ -202,7 +210,7 @@ function UploadCard() {
         <div>
           <h2>Upload a video</h2>
           <p className="muted">
-            {whole ? `We cut the filler words and long pauses${motion ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
+            {whole ? `We cut the filler words and long pauses${graphicsOffered ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
           </p>
         </div>
         {upload ? (
@@ -225,14 +233,19 @@ function UploadCard() {
             const file = event.target.files?.[0];
             // The same file can be chosen again.
             event.target.value = "";
-            if (file) start(file);
+            if (file) {
+              start(file);
+              // (It may have been chosen from further down the page.)
+              chooser.current?.closest(".card")?.scrollIntoView?.({ block: "nearest" });
+            }
           }}
         />
         {upload && !upload.key && !upload.problem ? <p className="muted small">Keep this tab open while it uploads. The price shows when it is done.</p> : null}
         {upload && offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
         {whole ? (
           <>
-            {motion ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
+            {clean ? <StyleChoice simple={simple} onChange={setSimple} /> : null}
+            {graphicsOffered ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
             <details className="more-choices">
               <summary>More choices</summary>
               <div className="stack">
@@ -274,12 +287,16 @@ function UploadCard() {
   );
 }
 
-/** A video that is on YouTube already. */
-function LinkCard() {
+/** A video that is on YouTube already. `onFile`: the person takes up the offer to upload its file instead. */
+function LinkCard({ onFile }: { onFile: () => void }) {
+  const { upload } = useUploads();
   const [link, setLink] = useState("");
   const [maxClips, setMaxClips] = useState(10);
   const url = youtubeLink(link);
   const job = useNewJob(url ? { source: { type: "youtube", url }, options: { contentType: "auto", language: "auto", maxClips } } : null);
+  const refusal = job.refused ?? job.problem;
+  // With no video to be had there is no button to press: only what to do instead.
+  const startable = !!url && !(refusal && (linkHelp(refusal.code).fix || refusal.code === "too_long" || refusal.code === "bad_input"));
   return (
     <Card>
       <form className="stack" onSubmit={job.make} noValidate>
@@ -288,16 +305,27 @@ function LinkCard() {
           <p className="muted">We pick the best moments and make short clips.</p>
         </div>
         <input className="field auth-field" aria-label="YouTube link" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
-        {link.trim() && !url ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
-        {url ? <Clips value={maxClips} onChange={setMaxClips} /> : null}
+        {link.trim() && !url ? (
+          <p className="muted small" role="status">
+            {notALink(link)}
+          </p>
+        ) : null}
+        {startable ? <Clips value={maxClips} onChange={setMaxClips} /> : null}
         <Quote job={job} whole={false} />
-        {link.trim() ? (
+        {url && linkHelp(refusal?.code).byFile && !upload ? (
+          <div>
+            <Button variant="primary" onClick={onFile}>
+              Upload the video file
+            </Button>
+          </div>
+        ) : null}
+        {startable ? (
           <div>
             <Button variant="primary" large type="submit" busy={job.starting} disabled={!job.estimate || job.short}>
               Make clips
             </Button>
           </div>
-        ) : (
+        ) : link.trim() ? null : (
           <p className="muted small">You see the price before anything starts.</p>
         )}
       </form>
@@ -307,6 +335,9 @@ function LinkCard() {
 
 export function NewVideo() {
   const credits = useCreditBalance();
+  // What an upload is made into, and the file chooser: the link's box offers both when it cannot have a video.
+  const [kind, setKind] = useState<JobKind>("edit_full");
+  const chooser = useRef<HTMLInputElement>(null);
   return (
     <>
       {credits && credits.balance - credits.held <= 0 ? (
@@ -314,8 +345,14 @@ export function NewVideo() {
           You have no credits left, so nothing new can be started. {credits.packs.length ? <Link to={paths.account}>Get more credits</Link> : null}
         </div>
       ) : null}
-      <UploadCard />
-      <LinkCard />
+      <UploadCard kind={kind} setKind={setKind} chooser={chooser} />
+      <LinkCard
+        onFile={() => {
+          // They came for clips, so the file is made into clips too.
+          setKind("clips");
+          chooser.current?.click();
+        }}
+      />
     </>
   );
 }

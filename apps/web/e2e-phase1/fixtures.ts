@@ -58,7 +58,7 @@ export async function confirm(page: Page, password = PASSWORD): Promise<void> {
 }
 
 export async function signIn(page: Page, email: string, password = PASSWORD): Promise<void> {
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
@@ -68,7 +68,7 @@ export async function newAccount(page: Page, web = WEB, signedUp: () => Promise<
   const email = newEmail();
   await page.goto(`${web}/signup`);
   await page.getByLabel("Invite code").fill(INVITE);
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();

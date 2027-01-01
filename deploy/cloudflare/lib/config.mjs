@@ -80,9 +80,10 @@ export const DEFAULTS = {
   EDITOR_ENABLED: 'false',
   AI_EDIT_ENABLED: 'false',
   MOTION_ENABLED: 'false',
+  CLEAN_ENABLED: 'false',
 };
 /** What `deploy/modal/orchestrator.py` holds once the engine does what a flag offers. */
-const ENGINE_DOES = { EDIT_RENDERS: 'def check_edit', EDITOR_ENABLED: 'def check_edit', AI_EDIT_ENABLED: 'def check_ai', MOTION_ENABLED: 'def check_edit' };
+const ENGINE_DOES = { EDIT_RENDERS: 'def check_edit', EDITOR_ENABLED: 'def check_edit', AI_EDIT_ENABLED: 'def check_ai', MOTION_ENABLED: 'def check_edit', CLEAN_ENABLED: '("clean",)' };
 const DODO_LIVE = 'https://live.dodopayments.com';
 const DODO_SETTINGS = ['DODO_API_URL', 'DODO_API_KEY', 'DODO_WEBHOOK_SECRET', 'DODO_PRODUCT_SMALL', 'DODO_PRODUCT_MEDIUM', 'DODO_PRODUCT_LARGE'];
 
@@ -142,6 +143,7 @@ export function check(values, environment, have = []) {
   bad('EDITOR_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('AI_EDIT_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('MOTION_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
+  bad('CLEAN_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('PAYMENTS_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   if (values.PAYMENTS_ENABLED === 'true') missing.push(...DODO_SETTINGS.filter((key) => !values[key] && !have.includes(key)));
   bad('DODO_API_URL', (v) => [DODO_LIVE, 'https://test.dodopayments.com'].includes(v), `is ${DODO_LIVE} or https://test.dodopayments.com`);

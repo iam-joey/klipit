@@ -6,7 +6,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
 import guard from "./studioGuard.json";
-import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookFilterOf, lookOf, motionAt, partLookFilters, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookFilterOf, lookOf, motionAt, partLookFilters, motionTransform, moves, openingBoxes, openingShare, punchAt, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -293,5 +293,17 @@ describe("a look on a stretch of the clip", () => {
     expect([0, 3, 6, 9, 11].map((source) => lookOf(clip, source))).toEqual([null, "mono", null, "cinema", null]);
     expect(lookFilterOf(clip, 9)!.id).toBe("cinema-40");
     expect(partLookFilters(clip).map(([id]) => id)).toEqual(["cinema-40"]);
+  });
+});
+
+describe("a punch-in of the clean look", () => {
+  const clip = { kept: [{ start: 0, end: 10 }, { start: 12, end: 20 }], zooms: [{ at: 4, zoom: 1.12 }, { at: 12, zoom: 1 }], recipe: { name: "edit" }, motion_style: { look: "clean" } } as unknown as Parameters<typeof punchAt>[0];
+
+  it("eases in inside a part, is held, and lets go at once on a cut", () => {
+    expect(punchAt(clip, 4)).toBe(1);
+    expect(punchAt(clip, 4.135)).toBeCloseTo(1.06);
+    expect(punchAt(clip, 4.5)).toBe(1.12);
+    expect(punchAt(clip, 12)).toBe(1);
+    expect(punchAt({ ...clip, motion_style: undefined } as typeof clip, 4)).toBe(1.12);
   });
 });

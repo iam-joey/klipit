@@ -226,6 +226,8 @@ flag the engine in the checkout cannot serve. For each: set it in the env file, 
 - [ ] `AI_EDIT_ENABLED=true` (OpenRouter key and spend limit set): ask for one change; a suggestion comes; the charge is
   at most the price shown.
 - [ ] `MOTION_ENABLED=true`: ask for a count or a quote on screen; it shows in the preview and in the export.
+- [ ] `CLEAN_ENABLED=true`: edit a video with "Simple (captions + zooms)"; the result has opening words, highlighted
+  captions and punch-ins.
 
 ## 15. Production [F+C]
 

@@ -20,12 +20,14 @@ const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
 /** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. An export of an edit only renders. */
 const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, edit: ["render", "finish"], faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
-/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, and whether motion graphics are added to it. */
+/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, whether motion graphics are added to it, and its look. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
   /** Only ever `true`: left out, there are none. */
   motion?: true;
+  /** The clean look: opening words, captions with one word highlighted, punch-ins. Left out, the video is only cut tight. */
+  style?: "clean";
 }
 
 interface Source {
@@ -60,15 +62,16 @@ export function youtubeUrl(input: string): string | null {
 
 /**
  * `autoEdit` of the request, each choice in its words; what is left out is the default. Motion graphics are on unless turned
- * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked.
+ * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked. A style is refused while
+ * the clean look is switched off (`CLEAN_ENABLED`).
  */
-function autoEdit(value: unknown, motionOpen: boolean): AutoEdit {
+function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean): AutoEdit {
   const asked = value ?? {};
-  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, and motion graphics on or off.");
-  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion"].includes(key))) throw bad();
-  const { strength = "normal", format = "9:16", motion = true } = asked as Record<string, unknown>;
-  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean") throw bad();
-  return { strength, format, ...(motion && motionOpen && { motion: true }) } as AutoEdit;
+  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, motion graphics on or off, and the style clean or left out.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion", "style"].includes(key))) throw bad();
+  const { strength = "normal", format = "9:16", motion = true, style } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean" || (style !== undefined && (style !== "clean" || !cleanOpen))) throw bad();
+  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(style && { style }) } as AutoEdit;
 }
 
 /**
@@ -81,7 +84,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const asked = (body.options ?? {}) as Record<string, unknown>;
   const kind = body.kind === undefined ? "clips" : body.kind;
   if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
-  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true") : null;
+  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true", env.CLEAN_ENABLED === "true") : null;
   if (whole) {
     if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
     if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");
@@ -462,13 +465,18 @@ export async function getJob(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env } = context;
   const job = await own(env, user.id, context.params.id!);
+  // Its page is open: whoever has it needs no email when the job ends (ready.ts). A tab behind others that cannot tell its
+  // person says `away`. Written at most every 10 seconds, and once more after the end.
+  if (!context.url.searchParams.has("away")) {
+    await env.DB.prepare("UPDATE jobs SET seen_at = ?2 WHERE id = ?1 AND (seen_at IS NULL OR seen_at < ?2 - 10 OR seen_at < finished_at)").bind(job.id, now()).run();
+  }
   const { results: events } = await env.DB.prepare("SELECT type, step, clip FROM job_events WHERE job_id = ?1 ORDER BY seq")
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
   // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
-  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds, reason FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
     .bind(job.id, user.id)
-    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null }>();
+    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null; reason: string | null }>();
   // "Edit my video" ended where the recording's picture stops: how much of it the video is of, and how much there was.
   const kept = clips[0]?.recording_seconds;
   const of = (JSON.parse(job.source_json) as Source).seconds;
@@ -486,6 +494,7 @@ export async function getJob(context: Context): Promise<Response> {
         previewUrl: await downloadUrl(env, clip.video_key),
         downloadUrl: await downloadUrl(env, clip.video_key, job.kind === "edit_full" || job.kind === "faceless" ? "my-video.mp4" : `clip-${clip.n}.mp4`),
         thumbnailUrl: await downloadUrl(env, clip.thumb_key),
+        ...(clip.reason && { reason: clip.reason }),
       })),
     ),
     error: failure(job),

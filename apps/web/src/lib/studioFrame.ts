@@ -64,6 +64,21 @@ export function zoomAt(zooms: StudioPlan["zooms"], source: number): number {
   return zoom;
 }
 
+/** How long a punch-in of the clean look takes to come in or go out, in seconds (`export::plan::EASE`, in whole frames there). */
+const EASE = 0.27;
+
+/** The zoom at a moment: `zoomAt`, eased where a punch of the clean look changes inside a kept part (`export::plan::stretches`). */
+export function punchAt(clip: PreviewClip, source: number): number {
+  const zoom = zoomAt(clip.zooms, source);
+  const look = (clip as { motion_style?: { look?: string } }).motion_style?.look;
+  if ((clip.recipe as { name?: string } | undefined)?.name !== "edit" || look !== "clean") return zoom;
+  const step = [...clip.zooms].reverse().find((one) => one.at <= source + 1e-6);
+  if (!step || source - step.at >= EASE || !clip.kept.some((span) => span.start < step.at && step.at < span.end)) return zoom;
+  const from = zoomAt(clip.zooms, step.at - 1e-3);
+  const along = Math.max(0, (source - step.at) / EASE);
+  return from + (zoom - from) * along * along * (3 - 2 * along);
+}
+
 /** `crop` zoomed in by `zoom` with `focus` keeping its place inside it (`speaker_focus::zoomed`). */
 export function zoomed(crop: StudioRect, focus: StudioRect, zoom: number, size: { width: number; height: number }): StudioRect {
   const cx = focus.x + focus.width / 2;
@@ -82,7 +97,7 @@ export function framePlan(clip: PreviewClip, source: number): FramePlan {
   const placement = clip.layout_settings[layout]?.placement ?? {};
   const crops = part?.crop ?? {};
   const settings = clip.layout_settings[layout] as { corners?: Record<string, number>; rings?: Record<string, number> } | undefined;
-  const zoom = layout === SPEAKER_FOCUS ? zoomAt(clip.zooms, source) : 1;
+  const zoom = layout === SPEAKER_FOCUS ? punchAt(clip, source) : 1;
   const pieces: Piece[] = [];
   for (const [key, to] of Object.entries(placement)) {
     let from = crops[key];

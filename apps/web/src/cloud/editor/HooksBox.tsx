@@ -3,7 +3,7 @@
 
 import type { Canvas2D } from "@captions/canvas.ts";
 import { drawThumbnail, THUMBNAILS, type ThumbnailShape } from "@captions/thumbnail.ts";
-import { HOOK_TEXT, hookPatch, hookText, openingPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
+import { HOOK_TEXT, hookPatch, hookSeconds, hookText, openingPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { useEffect, useRef, useState } from "react";
 import { CloudError } from "../../bridge/cloudApi";
 import { loadCaptionFonts } from "../../screens/studio/captionsKit";
@@ -210,7 +210,7 @@ export function HooksBox({
         {fault ? <p role="alert">{fault}</p> : null}
 
         <label className="labelled">
-          <span>Words on the first 2 seconds (at most 8)</span>
+          <span>Words on the first {hookSeconds(edit.doc)} seconds (at most 8)</span>
           <input
             key={shown}
             className="field"

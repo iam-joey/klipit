@@ -516,6 +516,23 @@ describe("the editor", () => {
     ]);
   });
 
+  it("highlights chosen words and lets them go, and keeps the clean look's controls to clean videos", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    /** Chooses the word, unless it is chosen already. */
+    const choose = async () => {
+      if (!screen.queryByRole("button", { name: "Highlight" })) await user.click(button("motivation"));
+    };
+    await choose();
+    expect(button("Highlight").getAttribute("aria-pressed")).toBe("true");
+    await user.click(button("Highlight"));
+    await waitFor(async () => expect((await stored()).doc.captions.keywords).toEqual(["started"]));
+    await choose();
+    await user.click(button("Highlight"));
+    await waitFor(async () => expect((await stored()).doc.captions.keywords).toEqual(["started", "motivation"]));
+    expect(screen.queryByRole("heading", { name: "Zooms" })).toBeNull();
+  });
+
   /** Chooses one word of the transcript and puts a graphic over it. */
   const addMotionAt = async (user: ReturnType<typeof userEvent.setup>, word: string) => {
     await user.click(button(word));

@@ -14,14 +14,13 @@ const video = (name = "talk.mp4", type = "video/mp4") => new File([new Uint8Arra
 describe("a new video on the Cloud website", () => {
   it("knows a YouTube video link", () => {
     const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-    for (const good of [`${video}&t=4`, "youtu.be/dQw4w9WgXcQ?si=x", "https://youtube.com/shorts/dQw4w9WgXcQ/", "http://m.youtube.com/watch?v=dQw4w9WgXcQ"]) expect(youtubeLink(good), good).toBe(video);
+    for (const good of [`${video}&t=4`, "youtu.be/dQw4w9WgXcQ?si=x", "https://youtube.com/shorts/dQw4w9WgXcQ/", "https://www.youtube.com/live/dQw4w9WgXcQ?si=x", "http://m.youtube.com/watch?v=dQw4w9WgXcQ"]) expect(youtubeLink(good), good).toBe(video);
     for (const bad of [
       "",
       "hello",
       "https://vimeo.com/1",
       "https://youtube.com/",
       "https://youtube.com/@someone",
-      "https://youtube.com/live/dQw4w9WgXcQ",
       "https://youtube.com/embed/dQw4w9WgXcQ",
       "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
       "https://youtu.be/short",
@@ -80,6 +79,31 @@ describe("a new video on the Cloud website", () => {
     await renderCloud("/", quick);
     await userEvent.type(await link(), "https://youtu.be/private-vid");
     expect((await screen.findByRole("alert")).textContent).toContain("private");
+  });
+
+  it.each([
+    ["private-vid", "That video is private.", true],
+    ["age-limited", "That video is age-restricted.", true],
+    ["live-stream", "That stream is still live.", false],
+    ["missing-vid", "That video was not found.", false],
+    ["hours-video", "That video is more than 4 hours long", false],
+  ])("says what to do about a video it cannot take: %s", async (id, said, byFile) => {
+    await renderCloud("/", quick);
+    await userEvent.type(await link(), `https://youtu.be/${id}`);
+    expect((await screen.findByRole("alert")).textContent).toContain(said);
+    // A button that cannot be pressed would only puzzle; a file of one's own is offered where that helps.
+    expect(screen.queryByRole("button", { name: "Make clips" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Upload the video file" }) !== null).toBe(byFile);
+  });
+
+  it.each([
+    ["https://youtube.com/@someone", "a channel or a playlist"],
+    ["https://vimeo.com/123456", "Only YouTube links work here."],
+    ["my video", "not a link to a YouTube video"],
+  ])("says what is wrong with %s", async (given, said) => {
+    await renderCloud("/", quick);
+    await userEvent.type(await link(), given);
+    await screen.findByText(said, { exact: false });
   });
 
   it("puts what else there is in a small row, each only while it is offered", async () => {

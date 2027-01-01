@@ -32,6 +32,17 @@ const stillToComeSql = (env: Env, now: string, whose = "") => `(SELECT COALESCE(
   FROM jobs r WHERE (r.status IN ('starting', 'running')
     OR (r.stopping_until IS NOT NULL AND r.finished_at > ${now} - ${Math.round(watchLimits(env).stuckMinutes * 60)}))${whose})`;
 
+/**
+ * Writes down, as spent, what one account's running jobs may still cost: for a deletion, which takes the jobs away. The
+ * engine's next word of them is answered 404, and stops them.
+ */
+export const stillToCome = (env: Env, userId: string) =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO job_events (job_id, seq, type, cost_microusd, created_at)
+     SELECT r.id, -1, 'deleted', MAX(0, MIN(r.estimate_credits * ${microPerCredit(env)}, ${MAX_JOB_MICRO_USD}) - (SELECT COALESCE(SUM(cost_microusd), 0) FROM job_events WHERE job_id = r.id)), ?2
+     FROM jobs r WHERE r.user_id = ?1 AND (r.status IN ('starting', 'running') OR r.stopping_until > ?2)`,
+  ).bind(userId, now());
+
 /** Everything that counts against the cap in all, in millionths of a dollar. The arguments are the placeholders. */
 export const spentSql = (env: Env, now: string, probes: string) => `(
   (SELECT COALESCE(SUM(micro), 0) FROM

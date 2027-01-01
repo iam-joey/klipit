@@ -13,7 +13,7 @@ use clipkit_engine::export::batch::Exported;
 use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
-use clipkit_engine::{cover, make, picks, speech, tighten};
+use clipkit_engine::{aiedit, cover, make, picks, speech, tighten};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -165,6 +165,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "key": key,
         "thumbKey": thumb,
         "post": rendered.post.as_deref().map(speech::roman::transliterate_text),
+        "reason": rendered.scorecard.as_ref().and_then(|card| why(&card.reason)),
         "bytes": exported.report.bytes,
         "width": exported.report.width,
         "height": exported.report.height,
@@ -211,6 +212,13 @@ pub(super) fn make_one(work: &Work, video: &Video, clip: &ClipFile, content_type
         return Err(Problem::new(Code::Unexpected, "The clip's video did not pass its checks.").detail(exported.report.problems.join("; ")).into());
     }
     Ok(exported)
+}
+
+/// Why a clip was picked, as it may be shown: in Roman letters, and not at all when it names an address of a place. The model that
+/// wrote it had read a stranger's video.
+pub fn why(reason: &str) -> Option<String> {
+    let reason = speech::roman::transliterate_text(reason);
+    (!aiedit::names_address(&reason)).then_some(reason)
 }
 
 /// Puts "none" where the preview, its cleaned sounds and the thumbnail frames of clip `n` go: a words file without words,
@@ -270,6 +278,10 @@ pub(super) fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shorten
     let mut doc: Value = store.get_json(&key, &work.scratch)?;
     let clip = clips::load(file)?;
     (doc["framing"], doc["layouts"]) = tighten::framing(&clip);
+    // The framing drops a punch-in of the clean look where the person is close already: the document says what was drawn.
+    if clip.clean() {
+        doc["zooms"] = tighten::punched_zooms(&clip);
+    }
     if shortened {
         doc["video"] = tighten::video(&clip);
     }
@@ -422,4 +434,17 @@ pub(super) fn part(
         Source::Faceless => return Err(anyhow!("this job has no video")),
     }
     Ok(picture_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why;
+
+    #[test]
+    fn why_a_clip_was_picked_is_not_said_when_it_names_an_address() {
+        assert_eq!(why("Opens on a surprise, e.g. the price of 3.5 years.").as_deref(), Some("Opens on a surprise, e.g. the price of 3.5 years."));
+        for named in ["Follow it at example.com", "Write to me@example.org", "See https://x.y", "Files in /etc/passwd"] {
+            assert_eq!(why(named), None, "{named}");
+        }
+    }
 }

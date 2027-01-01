@@ -6,7 +6,9 @@
 //! [`rules`] finds what needs no judgement; [`model`] asks for the rest, within a small spending cap, and is left out
 //! when there is no model. [`motion`] asks, within the same cap, where motion graphics go, when the person wants them.
 
+mod clean;
 mod doc;
+mod hook;
 mod model;
 mod motion;
 mod rules;
@@ -27,7 +29,9 @@ use crate::model::ModelProvider;
 use crate::problem::{Code, Problem};
 use crate::speech::{ms, Transcript, Word};
 
-pub use doc::{framing, video};
+pub use clean::PUNCH;
+pub use doc::{framing, punched_zooms, video};
+pub(crate) use hook::ASKS as HOOK_ASKS;
 pub use sound::Sound;
 pub(crate) use model::ASKS;
 pub(crate) use motion::ASKS as MOTION_ASKS;
@@ -81,9 +85,28 @@ pub struct Settings {
     pub format: Format,
     /// Whether motion graphics are added (the API asks for them only when it has them on).
     pub motion: bool,
-    /// One design for the whole video. Nothing asks for one yet.
+    /// One design for the whole video. Without one it is cut and captioned as it always was.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub style: Option<clips::MotionStyle>,
+    pub style: Option<Style>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// A few opening words, two to four caption words with one highlighted, punch-ins on sentence starts.
+    Clean,
+}
+
+/// The seconds the clean look's opening words are on.
+const HOOK_SECONDS: f64 = 3.0;
+
+impl Style {
+    /// The accent and the fonts the words are drawn in.
+    fn design(self) -> clips::MotionStyle {
+        match self {
+            Self::Clean => clips::MotionStyle { look: clips::Look::Clean, accent: clips::Accent::YELLOW, fonts: clips::FontPair::Bold },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -296,7 +319,8 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
     }
-    if let Some(style) = settings.style {
+    let design = settings.style.map(Style::design);
+    if let Some(style) = design {
         recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent});
     }
     let start = kept.first().map_or(0.0, |span| span.start);
@@ -314,12 +338,12 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         layout_settings: BTreeMap::new(),
         planned_for: None,
         studio_choice: None,
-        captions: clips::Captions { style: clips::default_style("podcast").into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
+        captions: clips::Captions { style: if settings.style == Some(Style::Clean) { "bold" } else { clips::default_style("podcast") }.into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
         zooms,
         effects: Vec::new(),
         overlays: Vec::new(),
         motion: moments,
-        motion_style: settings.style,
+        motion_style: design,
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
         voice: Some(clips::Voice::AI_EDIT),
@@ -380,7 +404,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         hesitations = sound.hesitations(&mut words);
     }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
-    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
+    let mut found = rules::candidates(&words, &transcript.sentences, duration, &transcript.language, &rules, sound);
     // It is quiet on both sides, where the cut's edges go; never into a word's time.
     found.extend(hesitations.into_iter().map(|(from, to)| {
         let middle = (from + to) / 2.0;
@@ -449,12 +473,21 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     if seconds > MOST_SECONDS {
         return Err(too_long("The edited video would be over 10 minutes long, which is more than can be made for now."));
     }
-    let zooms = zooms(&kept, &words, &lines);
-    let moments = match provider.filter(|provider| settings.motion && !crate::model::heuristic::is_offline(*provider)) {
-        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, settings.style.map(|style| style.look), provider),
+    let zooms = match settings.style {
+        Some(Style::Clean) => clean::punches(&kept, &words, &transcript.sentences),
+        None => zooms(&kept, &words, &lines),
+    };
+    let asked = provider.filter(|provider| !crate::model::heuristic::is_offline(*provider));
+    let opening = asked.filter(|_| settings.style == Some(Style::Clean)).and_then(|provider| {
+        let said: Vec<&str> = words.iter().filter(|word| kept.iter().any(|span| word.start >= span.start && word.start < span.end)).map(|word| word.text.as_str()).collect();
+        hook::write(folder, &said.join(" "), provider)
+    });
+    let moments = match asked.filter(|_| settings.motion) {
+        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, settings.style.map(|style| style.design().look), provider),
         None => Vec::new(),
     };
-    let clip = clip_file(info, transcript, &words, kept, &found, settings, zooms, moments)?;
+    let mut clip = clip_file(info, transcript, &words, kept, &found, settings, zooms, moments)?;
+    clip.hook_words = opening.map(|text| clips::HookWords { text, seconds: HOOK_SECONDS });
     let doc = doc::document(&clip, info, &found, settings.strength);
     let mut counts = BTreeMap::new();
     for cut in found.iter().filter(|cut| cut.level <= settings.strength) {
@@ -462,6 +495,21 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     }
     let summary = Summary { seconds: (seconds * 10.0).round() / 10.0, recording: duration, cuts: counts, model_used: reply.is_some(), motion: clip.motion.len() };
     Ok(Made { clip, doc, summary })
+}
+
+/// Adds the words the speaker stresses to those the captions of the clean look highlight, from the recording's sound at
+/// `speech`. Sound that cannot be read leaves the highlights to the captions' own rules (a number, else a key word).
+pub fn stress(home: &Path, speech: &Path, made: &mut Made) {
+    if !made.clip.clean() {
+        return;
+    }
+    match crate::moments::clip::stresses(home, speech, &made.clip) {
+        Ok(found) => {
+            made.clip.captions.keywords = clean::highlights(found.iter().map(|(word, strength)| (word.as_str(), *strength)));
+            made.doc["captions"]["keywords"] = json!(made.clip.captions.keywords);
+        }
+        Err(error) => tracing::warn!("no stressed words: {}", crate::logging::redact(&format!("{error:#}"))),
+    }
 }
 
 fn too_long(what: &str) -> anyhow::Error {

@@ -40,10 +40,12 @@ interface Draft {
  * With the style's `mode` set to `word` a sentence is not cut into groups: each word has a group of its own, of that word and the ones
  * before it up to the style's `words`, which is on screen until the next word is said, so that what is on screen swaps with each word and
  * two groups are never on screen together.
+ *
+ * With `pairs` (the clean look) no word is left on screen by itself where the words round it, of its sentence, can take it or share with it.
  */
 export function groupWords(
   words: CaptionWord[],
-  style: Pick<CaptionStyle, 'words' | 'chars' | 'pause' | 'mode'>,
+  style: Pick<CaptionStyle, 'words' | 'chars' | 'pause' | 'mode'> & { pairs?: boolean },
   bounds: { parts: PartRun[]; spans: { start: number; end: number }[] },
   snap: (seconds: number) => number,
 ): Group[] {
@@ -64,6 +66,7 @@ export function groupWords(
     current.push(word);
   }
   if (current.length) runs.push(current);
+  if (style.pairs && !byWord) pair(runs, style.pause);
 
   const drafts: Draft[] = byWord
     ? runs.flatMap((run) => run.map((word, index): Draft => ({ words: run.slice(Math.max(0, index - style.words + 1), index + 1), from: word, to: word })))
@@ -73,12 +76,57 @@ export function groupWords(
     const { from, to } = draft;
     const span = bounds.spans[from.span]!;
     // The run of the word's part that is on when the word is said (a part whose moments were moved apart has several).
-    const part = bounds.parts.find((run) => run.part === from.part && run.end > from.start) ?? span;
+    const runOf = (word: CaptionWord) => bounds.parts.find((run) => run.part === word.part && run.end > word.start) ?? bounds.spans[word.span]!;
+    const part = runOf(from);
     const start = Math.max(0, from.start - LEAD, part.start, span.start);
     let end = to.end + LINGER;
     const next = drafts[index + 1];
     if (next) end = Math.min(end, Math.max(next.from.start - LEAD, byWord ? start : start + SHORTEST));
-    end = Math.min(end, part.end, span.end);
+    // (A joined group may run over a jump cut: it ends where its last word's part does.)
+    end = Math.min(end, runOf(to).end, bounds.spans[to.span]!.end);
     return { words: draft.words, at: from, start: snap(start), end: snap(end), part: from.part, span: from.span, speaker: from.speaker };
   });
+}
+
+/** Gives a word that is a group by itself a neighbour: it joins the group before or after, or takes a word of a full one. Never across a sentence's end. */
+function pair(runs: CaptionWord[][], pause: number): void {
+  const along = (a: CaptionWord, b: CaptionWord) => !'.?!'.includes(a.text.slice(-1)) && a.part === b.part && a.speaker === b.speaker && b.start - a.end <= pause * 2;
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]!;
+    if (run.length > 1) continue;
+    const word = run[0]!;
+    const before = runs[i - 1];
+    const after = runs[i + 1];
+    if (before && along(before[before.length - 1]!, word)) {
+      if (before.length >= 3) run.unshift(before.pop()!);
+      else {
+        before.push(word);
+        runs.splice(i--, 1);
+      }
+    } else if (after && along(word, after[0]!)) {
+      if (after.length >= 4) run.push(after.shift()!);
+      else {
+        after.unshift(word);
+        runs.splice(i--, 1);
+      }
+    }
+  }
+}
+
+const NUMBERS = new Set('zero two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion lakh crore half double triple percent hazaar'.split(' '));
+/** Words that say little on their own, in English and in Hindi written in Roman letters. */
+const SMALL = new Set(
+  ('a an the and or but if so of to in on at for from with by as is am are was were be been being do does did done have has had will would can could should may might must not no yes it its this that these those there here he she they them his her their we us our you your i me my mine ' +
+    'what which who whom when where why how all any some more most very just also then than too only even much many few lot like really actually basically literally going gonna want wanna got get gets make made know thing things something anything because about into over under out up down again still one mean obviously honestly personally definitely probably totally absolutely guys okay yeah well sure maybe kind sort feel guess think ' +
+    'hai hain ho hu hoon tha thi the ka ki ke ko se me mein par pe aur ya toh to bhi nahi nahin na ji haan kya kyu kyun kaise jab tab agar lekin magar phir fir ye yeh wo woh yah vah is us iss uss hum aap tum main mai mera meri mere apna apni apne aapka aapko aapke hamara unka unki unke uska uski uske jo koi kuch sab bahut bohot thoda ek liye wala wali wale waala raha rahe rahi kar karo karna karte karti karta kiya gaya gayi hoga hogi honge hota hoti hote sakta sakte sakti chahiye matlab yaani waise bas abhi').split(' '),
+);
+
+/** The word of a line that is highlighted in the clean look when nobody said which: a number, else its longest word that says something; -1 for none. */
+export function pointOf(words: string[]): number {
+  const plain = words.map((word) => word.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, ''));
+  const number = plain.findIndex((word) => /\p{N}/u.test(word) || NUMBERS.has(word));
+  if (number >= 0) return number;
+  let best = -1;
+  for (const [index, word] of plain.entries()) if (word.length >= 3 && !SMALL.has(word) && !word.includes("'") && word.length > (plain[best]?.length ?? 0)) best = index;
+  return best;
 }

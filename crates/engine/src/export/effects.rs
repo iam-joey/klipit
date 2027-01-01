@@ -180,6 +180,23 @@ fn perspective(prelude: &str, corners: [(String, String); 4], enable: &str) -> S
     out
 }
 
+/// A piece of `width` x `height` going from `from` times its size to `to` times over its first `frames` frames, the point
+/// `(px, py)` of it staying put.
+pub(super) fn ease_zoom((width, height): (u32, u32), (px, py): (f64, f64), (from, to): (f64, f64), frames: i64) -> String {
+    let (w, h) = (width, height);
+    let prelude = format!("st(0,1-1/({from:.5}+({to:.5}-{from:.5})*{}))", smooth(&format!("(on/{})", frames.max(1))));
+    perspective(
+        &prelude,
+        [
+            (format!("{px:.2}*ld(0)"), format!("{py:.2}*ld(0)")),
+            (format!("{w}-({w}-{px:.2})*ld(0)"), format!("{py:.2}*ld(0)")),
+            (format!("{px:.2}*ld(0)"), format!("{h}-({h}-{py:.2})*ld(0)")),
+            (format!("{w}-({w}-{px:.2})*ld(0)"), format!("{h}-({h}-{py:.2})*ld(0)")),
+        ],
+        "enable=1",
+    )
+}
+
 /// The point of the frame (in its pixels) the picture zooms toward for a moment of the source: the speaker's face when the
 /// layout has one on show, else the middle of the picture.
 pub fn focus(clip: &ClipFile, at: f64, size: Size) -> (f64, f64) {
