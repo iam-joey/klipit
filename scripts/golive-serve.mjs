@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // The test server's front on this Mac: the built website, and /api passed on to the Worker with the front's secret.
 // Listens on this computer only; `tailscale serve` shares it with the tailnet. Installed and started by golive.mjs.
-//   node golive-serve.mjs [config.json]   { port, host, api, secret, web }; `config.json` beside this file when not said.
+//   node golive-serve.mjs [config.json]   { port, host, api, web, keychain }; `config.json` beside this file when not said.
+// The secret is in the Keychain (service `keychain`, account FRONT_SECRET), in no file.
+import { execFileSync } from 'node:child_process';
 import { createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -129,5 +131,7 @@ export function front({ port, host, api, secret, web }) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const config = JSON.parse(readFileSync(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), 'config.json'), 'utf8'));
-  front(config).listen(config.port, '127.0.0.1', () => console.log(`serving ${config.web} on 127.0.0.1:${config.port}`));
+  // Not there, or the Keychain is shut: this ends, and launchd starts it again.
+  const secret = execFileSync(process.env.SECURITY_BIN ?? '/usr/bin/security', ['find-generic-password', '-s', config.keychain, '-a', 'FRONT_SECRET', '-w'], { encoding: 'utf8' }).trim();
+  front({ ...config, secret }).listen(config.port, '127.0.0.1', () => console.log(`serving ${config.web} on 127.0.0.1:${config.port}`));
 }

@@ -1,5 +1,17 @@
 # Security review: p1-golive (`scripts/golive.mjs`, the test server on the tailnet, `FRONT_SECRET`)
 
+
+## Re-check of the three lows (`p1-golive-lows` at 61c039a, base 77ba480)
+
+**PASS.** L1, L2 and L3 are fixed. Nothing medium or higher. One new low.
+
+- L1 fixed: SIGHUP, SIGINT and SIGTERM leave no `secrets.json` (SIGKILL cannot be caught).
+- L2 fixed: `config.json` holds the Keychain service name only; `serve.mjs` reads the secret with `security find-generic-password` (names on the command line, value on stdout) and does not log it. Writes go to `security -i` on stdin. In a full run against stand-ins no made secret or key was on any command line, and none was in any file apart from the stand-ins' own records.
+- L3 fixed: the code is kept in the Keychain and given again while it has uses left and has not expired. Past the newest 100 invites it is not found, and a new one is made.
+- New, low (L4): `deploy/cloudflare/lib/deploy.mjs:24-33`: the signal listeners act only at the next event-loop turn. `kill <pid>` of the script alone leaves no file, but the synchronous steps that follow (on to `tailscale serve`) still run before it exits 143. Ctrl-C reaches the running program too and stops it there. Fix if wanted: have the callers `await` one event-loop turn after `withSecretFile`.
+
+Checked: the deploy and admin script tests 28 passed; `--dry-run` with stand-ins only read the Keychain and `tailscale status` / `serve status`, and wrote nothing.
+
 ## Verdict: PASS (0 high, 0 medium, 3 low)
 
 Head `fa2003d` against `main` `9e72421` (a trial merge has no conflicts).

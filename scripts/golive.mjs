@@ -279,7 +279,7 @@ function installModal(tools) {
 }
 
 /** The built site and its front in the home folder (so that it outlives the checkout), started at login, on the tailnet. */
-function serveSite(tools, { dist, name, api, secret }) {
+function serveSite(tools, { dist, name, api }) {
   const folder = home();
   const plist = join(agents(), `${LABEL}.plist`);
   const xml = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
@@ -287,7 +287,8 @@ function serveSite(tools, { dist, name, api, secret }) {
     rmSync(join(folder, 'web'), { recursive: true, force: true });
     cpSync(dist, join(folder, 'web'), { recursive: true });
     cpSync(join(ROOT, 'scripts/golive-serve.mjs'), join(folder, 'serve.mjs'));
-    const config = { port: LOCAL_PORT, host: `${name}:${PUBLIC_PORT}`, api, secret, web: join(folder, 'web') };
+    // The front's secret is not in it: it reads that from the Keychain.
+    const config = { port: LOCAL_PORT, host: `${name}:${PUBLIC_PORT}`, api, web: join(folder, 'web'), keychain: SERVICE };
     writeFileSync(join(folder, 'config.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
     chmodSync(join(folder, 'config.json'), 0o600);
     mkdirSync(agents(), { recursive: true });
@@ -394,6 +395,25 @@ async function smoke(values, { site, api, bucket }) {
   return results.every(Boolean);
 }
 
+/** The code of the run before while it can still be used; a new one otherwise. */
+async function inviteCode(api, secret) {
+  const admin = (action, body) =>
+    ask(`${api}/internal/admin/${action}`, { method: 'POST', headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const before = kept(SERVICE, 'INVITE_CODE');
+  if (before) {
+    const listed = await admin('invites', {});
+    if (!listed.json?.invites) return { code: before, note: 'made before; it could not be looked up' };
+    const row = listed.json.invites.find((invite) => invite.code === before);
+    if (row && row.uses < row.max_uses && (row.expires_at === null || row.expires_at > Date.now() / 1000)) {
+      return { code: before, note: `${row.max_uses - row.uses} of ${row.max_uses} sign-ups left` };
+    }
+  }
+  const made = await admin('invite', { code: `clip-${newSecret().slice(0, 16)}`, maxUses: 5, days: 14, note: 'golive' });
+  if (!made.json?.code) return { code: null, note: `${made.status || made.why}` };
+  keep('INVITE_CODE', made.json.code);
+  return { code: made.json.code, note: '5 sign-ups, 14 days' };
+}
+
 // --- going live ---------------------------------------------------------------------------------------------------------
 
 export async function golive(argv) {
@@ -476,7 +496,8 @@ export async function golive(argv) {
   const have = apply ? tools.secretsOn(n.API_WORKER) : [];
   const made = [];
   for (const name of MADE) {
-    values[name] = process.env[name] || kept(SERVICE, name);
+    // From the Keychain alone: a value left in the shell would not be the one the front reads.
+    values[name] = kept(SERVICE, name);
     // The one the Worker holds is not made anew: addresses already hashed with it would no longer be found.
     if (!values[name] && !(name === 'SIGNUP_HASH_SECRET' && have.includes(name))) {
       values[name] = apply ? newSecret() : `<made:${name}>`;
@@ -524,13 +545,13 @@ export async function golive(argv) {
   );
 
   step(`8. Website on this Mac, shared with the tailnet only: ${site}`);
-  serveSite(tools, { dist, name: net.name, api, secret: values.FRONT_SECRET });
+  serveSite(tools, { dist, name: net.name, api });
 
   step('9. Smoke test');
   if (!apply) {
     say('  would check: the website and /api on the tailnet, database and files, that the public address serves no /api,');
     say('  that the admin routes and the engine are shut, uploads (CORS), and the engine reading a 3 second test video');
-    say('  would make an invite code');
+    say('  would make an invite code, or give the one from before while it can still be used');
     say('\nDry run done.');
     return 0;
   }
@@ -539,9 +560,9 @@ export async function golive(argv) {
     say('\nDeployed, but not everything passed. The first start can be slow: run this again.');
     return 1;
   }
-  const invite = await ask(`${api}/internal/admin/invite`, { method: 'POST', headers: { authorization: `Bearer ${values.ADMIN_SECRET}`, 'content-type': 'application/json' }, body: JSON.stringify({ maxUses: 5, days: 14, note: 'golive' }) });
+  const invite = await inviteCode(api, values.ADMIN_SECRET);
   say(`\nLive, on your tailnet only: ${site}`);
-  say(invite.json?.code ? `Invite code (5 sign-ups): ${invite.json.code}` : `No invite code was made (${invite.status}).`);
+  say(invite.code ? `Invite code: ${invite.code} (${invite.note})` : `No invite code was made (${invite.note}).`);
   if (values.MAIL_FROM.includes('@resend.dev')) say('Sign up with the email address of your Resend account: the test sender mails only that one.');
   return 0;
 }
