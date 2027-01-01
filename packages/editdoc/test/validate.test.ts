@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_BYTES, MOST_CUTS, parseEditDoc, type EditDoc } from '../src/index.ts';
+import { MAX_BYTES, MOST_CUTS, MOST_LOOK_ITEMS, parseEditDoc, type EditDoc } from '../src/index.ts';
 import { changed, example, lower, random, seeded } from './helpers.ts';
 
 const errors = (value: unknown, options = { reorder: true }): string[] => {
@@ -153,6 +153,18 @@ test('stickers and overlays are limited by what they cost to draw', () => {
   // Thirty pictures a second: a minute of sticker in all.
   assert.deepEqual(errors(stickers(4, 0, 15)), []);
   assert.deepEqual(errors(stickers(4, 0, 16)), ['effects: stickers can be on screen for 60 seconds in all']);
+});
+
+test('only so many colour looks, each on a part of the video', () => {
+  const looks = (count: number) => {
+    const d = example('podcast-clip');
+    delete d.look;
+    d.effects = Object.fromEntries(Array.from({ length: count }, (_, i) => [`l${i}`, { kind: 'look', from: { t: i }, to: { t: i + 0.5 }, params: { name: 'mono' } }]));
+    return parseEditDoc(d);
+  };
+  assert.equal(looks(MOST_LOOK_ITEMS).ok, true);
+  const over = looks(MOST_LOOK_ITEMS + 1);
+  assert.ok(!over.ok && over.errors.some((e) => e.message.includes('colour looks')), JSON.stringify(over));
 });
 
 test('records of cuts have a reason, a stretch of their video and a limit', () => {

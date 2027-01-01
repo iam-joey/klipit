@@ -179,6 +179,9 @@ pub(crate) fn effect_from(clip: &ClipFile, add: &Add, source_clock: bool) -> Res
         let (name, value) = parse_param(text)?;
         effect.params.insert(name, value);
     }
+    if add.strength.is_none() {
+        effect.draw_whole_table();
+    }
     Ok(effect)
 }
 

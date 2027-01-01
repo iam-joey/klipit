@@ -1,6 +1,7 @@
 // What the engine says about a job: `POST /internal/jobs/:id/events`, signed with HMAC-SHA256 over the body.
 import { admit } from "./admission";
 import { dropFiles, keepSuggestion } from "./aiedit";
+import { keepWhole } from "./edits";
 import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, type Context } from "./http";
@@ -103,8 +104,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     return json(job.status === "done" ? { ok: true, ignored: true } : { ok: true, cancel: true });
   }
 
-  // An AI edit makes no clips, whatever its engine says.
-  if (job.kind === "ai_edit" && event.clip) throw badInput("The event's clip is not right.");
+  // An AI edit makes no clips, and a whole recording made tight is its job's one.
+  if (event.clip && (job.kind === "ai_edit" || (job.kind === "edit_full" && event.clip.n !== 1))) throw badInput("The event's clip is not right.");
 
   const statements = [
     // The key (job, seq) makes a repeat fail here and undo the whole batch.
@@ -135,6 +136,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     // What the AI suggests is kept only when the editor would take it; if not, the job failed, and nothing is charged.
     const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : [];
     statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: "bad_reply" })));
+    // The video is delivered whatever becomes of its document, which the editor can still make when it is opened.
+    if (job.kind === "edit_full") statements.push(...(await keepWhole(env, job)));
   }
   if (event.type === "failed") statements.push(...finishStatements(env, job.id, "failed", { code: event.errorCode }));
 

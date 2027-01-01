@@ -66,6 +66,8 @@ interface MockJob {
   title: string;
   createdAt: number;
   clips: number;
+  /** An "Edit my video" job. */
+  whole: boolean;
   credits: number;
   canceled: boolean;
   fails: Failure;
@@ -81,6 +83,7 @@ const MOCK_PACKS = [
   { id: "large", credits: 2500, priceCents: 2500, currency: "USD" },
 ];
 const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
+const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
 const CLIP_TITLES = ["The part nobody tells you", "Why it took ten years", "He said it on air", "The one rule I keep", "What changed my mind", "Start before you are ready"];
 
 /** Why a mock job fails, in the API's codes and words (apps/api/src/failures.ts); null when it does not. */
@@ -129,15 +132,16 @@ export function createMockCloud(options: MockOptions = {}) {
     const { queueMs, stepMs } = settings;
     const elapsed = now() - job.createdAt;
     // The render step lasts one stepMs for each clip.
-    const lengths = STEPS.map((name) => (name === "render" ? stepMs * job.clips : stepMs));
+    const names = job.whole ? WHOLE_STEPS : STEPS;
+    const lengths = names.map((name) => (name === "render" ? stepMs * job.clips : stepMs));
     const total = queueMs + lengths.reduce((a, b) => a + b, 0);
     let start = queueMs;
     let failedAt = -1;
-    const steps = STEPS.map((name, i) => {
+    const steps = names.map((name, i) => {
       const from = start;
       start += lengths[i];
       // The engine finds a video too long as soon as it has it; the rest goes wrong later.
-      if (job.fails && name === (job.fails === "too_long_for_credits" ? "fetch" : "pick") && elapsed >= from) failedAt = i;
+      if (job.fails && i === (job.fails === "too_long_for_credits" ? 0 : 2) && elapsed >= from) failedAt = i;
       const state = failedAt === i ? "failed" : failedAt >= 0 ? "waiting" : elapsed >= start ? "done" : elapsed >= from ? "running" : "waiting";
       return { name, state };
     });
@@ -150,6 +154,7 @@ export function createMockCloud(options: MockOptions = {}) {
       if (user) user.balance += job.credits;
     }
     return {
+      kind: job.whole ? "edit_full" : "clips",
       status,
       editable: options.editable ?? true,
       title: job.title,
@@ -158,7 +163,7 @@ export function createMockCloud(options: MockOptions = {}) {
       steps,
       clips: Array.from({ length: job.canceled ? 0 : ready }, (_, i) => ({
         n: i + 1,
-        title: CLIP_TITLES[i % CLIP_TITLES.length],
+        title: job.whole ? job.title : CLIP_TITLES[i % CLIP_TITLES.length],
         seconds: 32 + ((i * 7) % 26),
         // Presigned links change with every answer, as these do.
         previewUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?sig=${now()}`,
@@ -262,7 +267,7 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok(who(user));
+    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true });
     if (route === "POST /api/me/export") {
       const mine = [...jobs.values()].filter((j) => j.userId === user.id).map((j) => ({ id: j.id, status: view(j).status, title: j.title }));
       const files = [...uploads.values()].filter((u) => u.userId === user.id && u.completed).map((u) => ({ path: u.key, bytes: u.size }));
@@ -318,19 +323,23 @@ export function createMockCloud(options: MockOptions = {}) {
       }
     }
     if (route === "POST /api/jobs/estimate" || route === "POST /api/jobs") {
+      const whole = (data as { kind?: string }).kind === "edit_full";
       const priced = price(data.source, user);
       if ("status" in priced) return priced;
+      // A file named "long" is a recording of over 15 minutes.
+      if (whole && (data.source as { type?: string }).type !== "upload") return fail(400, "bad_input", "Only a video you upload can be edited for now.", "Upload the file.");
+      if (whole && priced.title.includes("long")) return fail(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
       if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds });
       if (priced.credits > user.balance) return fail(402, "out_of_credits", "Out of credits.", `This video needs about ${priced.credits} credits; you have ${user.balance}.`);
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");
-      jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: Math.min(3, max), credits: priced.credits, canceled: false, fails: priced.fails, settled: false });
+      jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: whole ? 1 : Math.min(3, max), whole, credits: priced.credits, canceled: false, fails: priced.fails, settled: false });
       user.balance -= priced.credits;
       return ok({ jobId: id });
     }
     if (route === "GET /api/jobs") {
       const mine = [...jobs.values()].filter((j) => j.userId === user.id).reverse();
-      return ok({ jobs: mine.map((j) => ({ jobId: j.id, status: view(j).status, title: j.title, createdAt: Math.floor(j.createdAt / 1000) })) });
+      return ok({ jobs: mine.map((j) => ({ jobId: j.id, kind: j.whole ? "edit_full" : "clips", status: view(j).status, title: j.title, createdAt: Math.floor(j.createdAt / 1000) })) });
     }
     const jobRoute = /^\/api\/jobs\/([^/]+)$/.exec(path);
     if (jobRoute) {

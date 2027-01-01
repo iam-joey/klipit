@@ -6,7 +6,7 @@
 // - Undo and redo apply the stored inverses and patches, as new revs.
 // - A render lowers the document here (`toClipFile`) and queues a job like any other: a hold, fair share, the caps,
 //   and the clip charged when it is delivered.
-import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
+import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
@@ -19,6 +19,7 @@ import { limit } from "./ratelimit";
 import { fromClipFile, type Measured } from "./seed";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
+import type { Template } from "./templates";
 
 /** Far above a clip of ten minutes; a row of D1 holds 2 MB. */
 const MOST_DOC_BYTES = 1_000_000;
@@ -49,7 +50,7 @@ export interface EditRow {
 }
 
 /** Every edit route, while the website has no editor (`EDITOR_ENABLED`): after the sign-in check, so a stranger learns nothing. */
-function editorOn(env: Env): void {
+export function editorOn(env: Env): void {
   if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing is not open yet.");
 }
 
@@ -116,9 +117,65 @@ export async function sources(env: Env, userId: string, jobId: string, n: number
   const info = (video?.info ?? {}) as Record<string, unknown>;
   const measured: Measured = { duration: Number(info.duration), width: Number(info.width), height: Number(info.height), fps: Number(info.fps) || 30 };
   const sound = [measured.duration, measured.width, measured.height].every((value) => Number.isFinite(value) && value > 0);
-  if (!clip || !sound) throw new Problem(410, "clip_gone", "The files of this clip are not there any more.", "Make the clips of the video again.");
+  if (!clip || !sound) throw clipGone();
   return { clip, measured };
 }
+
+/** A template as a change to `doc`: the step it makes and the document after it; null when there is nothing to change or it does not fit. */
+function templated(doc: EditDoc, template: Template) {
+  const patch = stylePatch(doc, template.style);
+  if (!Object.keys(patch).length) return null;
+  const applied = applyPatch(doc, patch, OPTIONS);
+  if (!applied.ok) return { ok: false as const, errors: applied.errors };
+  const label = [...`Template: ${template.name}`].slice(0, 80).join("");
+  return { ok: true as const, doc: applied.doc, step: { by: "person" as const, label, patch: JSON.stringify(patch), inverse: JSON.stringify(applied.inverse) } };
+}
+
+/**
+ * The document of an `edit_full` job as its engine wrote it (`doc.json`, which alone has the records of what was cut),
+ * given the edit's own id. Undefined when the file is not there, null when it is not a document.
+ */
+async function wholeDoc(env: Env, userId: string, jobId: string, id: string): Promise<EditDoc | null | undefined> {
+  const made = await stored(env, `u/${userId}/j/${jobId}/doc.json`);
+  if (!made) return undefined;
+  const parsed = parseEditDoc({ ...made, id, rev: 0 }, OPTIONS);
+  return parsed.ok ? parsed.doc : null;
+}
+
+/**
+ * What makes the edit of a clip from its document: its row, and the template that was the default when the video was made
+ * (jobs.ts) as a step of its own, so that it can be undone. No row twice, none for a clip that is not there or a job whose
+ * files were just thrown away, and none over the account's limits, which are looked at inside the statement so that
+ * requests at once cannot pass them together. Null when the document is too big. `added`: the bytes it takes.
+ */
+async function newEdit(env: Env, userId: string, id: string, jobId: string, n: number, made: EditDoc) {
+  const job = await env.DB.prepare("SELECT source_json FROM jobs WHERE id = ?1").bind(jobId).first<{ source_json: string }>();
+  const template = (JSON.parse(job?.source_json ?? "{}") as { template?: Template }).template;
+  const styled = template ? templated(made, template) : null;
+  const doc = styled?.ok ? styled.doc : made;
+  const step = styled?.ok ? styled.step : null;
+  const written = JSON.stringify(doc);
+  if (bytes(written) > MOST_DOC_BYTES) return null;
+  const added = bytes(written) + (step ? bytes(step.patch) + bytes(step.inverse) : 0);
+  const mark = randomHex(8);
+  const row = env.DB.prepare(
+    `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
+     SELECT ?1, ?2, ?3, ?4, ?8, ?5, ?9, ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL
+       AND EXISTS (SELECT 1 FROM clips WHERE job_id = ?3 AND n = ?4)
+       AND (SELECT COUNT(*) FROM edits WHERE user_id = ?2) < ${MOST_EDITS} AND ${usedSql("?2")} + ?7 <= ${MOST_ACCOUNT_BYTES}
+     ON CONFLICT(job_id, clip) DO NOTHING`,
+  ).bind(id, userId, jobId, n, written, now(), added, doc.rev, mark);
+  return { added, statements: [row, ...(step ? addStep(env, userId, id, mark, step) : [])] };
+}
+
+/** For the `done` of an `edit_full` job, after what ends it: keeps its document as the edit of its video, when it can be kept. */
+export async function keepWhole(env: Env, job: { id: string; user_id: string }): Promise<D1PreparedStatement[]> {
+  const id = randomHex(16);
+  const doc = await wholeDoc(env, job.user_id, job.id, id);
+  return (doc && (await newEdit(env, job.user_id, id, job.id, 1, doc))?.statements) || [];
+}
+
+const clipGone = () => new Problem(410, "clip_gone", "The files of this clip are not there any more.", "Make the clips of the video again.");
 
 /** `POST /api/edits {jobId, clip}`: the clip's document, made the first time it is asked for. */
 export async function createEdit(context: Context): Promise<Response> {
@@ -134,38 +191,37 @@ export async function createEdit(context: Context): Promise<Response> {
       .bind(jobId, n, user.id)
       .first<EditRow>();
   const clip = await env.DB.prepare(
-    `SELECT 1 FROM clips c JOIN jobs j ON j.id = c.job_id
-     WHERE c.job_id = ?1 AND c.n = ?2 AND c.user_id = ?3 AND j.user_id = ?3 AND j.kind = 'clips' AND j.purged_at IS NULL`,
+    `SELECT j.kind FROM clips c JOIN jobs j ON j.id = c.job_id
+     WHERE c.job_id = ?1 AND c.n = ?2 AND c.user_id = ?3 AND j.user_id = ?3 AND j.kind IN ('clips', 'edit_full') AND j.purged_at IS NULL`,
   )
     .bind(jobId, n, user.id)
-    .first();
+    .first<{ kind: string }>();
   if (!clip) throw notFound();
   const made = await find();
   if (made) return view(env, made);
 
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
-  const { clip: file, measured } = await sources(env, user.id, jobId, n);
   const id = randomHex(16);
-  const doc = fromClipFile(file, id, measured);
-  const written = doc && JSON.stringify(doc);
-  if (!written || bytes(written) > MOST_DOC_BYTES) throw new Problem(422, "cannot_edit", "This clip cannot be opened in the editor.");
-  // Two requests at once make one edit; none for a job whose files were just thrown away, and none over the account's
-  // limits, which are looked at here so that requests at once cannot pass them together.
-  await env.DB.prepare(
-    `INSERT INTO edits (id, user_id, job_id, clip, rev, doc_json, mark, created_at, updated_at)
-     SELECT ?1, ?2, ?3, ?4, 0, ?5, '', ?6, ?6 FROM jobs WHERE id = ?3 AND purged_at IS NULL
-       AND (SELECT COUNT(*) FROM edits WHERE user_id = ?2) < ${MOST_EDITS} AND ${usedSql("?2")} + ?7 <= ${MOST_ACCOUNT_BYTES}
-     ON CONFLICT(job_id, clip) DO NOTHING`,
-  )
-    .bind(id, user.id, jobId, n, written, now(), bytes(written))
-    .run();
+  let doc: EditDoc | null | undefined;
+  if (clip.kind === "edit_full") {
+    doc = await wholeDoc(env, user.id, jobId, id);
+    if (doc === undefined) throw clipGone();
+  } else {
+    const { clip: file, measured } = await sources(env, user.id, jobId, n);
+    doc = fromClipFile(file, id, measured);
+  }
+  const rows = doc && (await newEdit(env, user.id, id, jobId, n, doc));
+  if (!rows) throw new Problem(422, "cannot_edit", "This clip cannot be opened in the editor.");
+  const { added } = rows;
+  // Two requests at once make one edit.
+  await env.DB.batch(rows.statements);
   const edit = await find();
   if (edit) return view(env, edit);
   const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
     .bind(user.id)
     .first<{ n: number; used: number }>();
   if (held!.n >= MOST_EDITS) throw new Problem(429, "busy", "You have edited very many clips.", "Delete some edits.");
-  if (held!.used + bytes(written) > MOST_ACCOUNT_BYTES) throw full();
+  if (held!.used + added > MOST_ACCOUNT_BYTES) throw full();
   throw notFound();
 }
 

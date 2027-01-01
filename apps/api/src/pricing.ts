@@ -80,6 +80,26 @@ export function aiEditPrice(env: Env): { credits: number; runSeconds: number } {
   return { credits: creditsFor(env, AI_EDIT_USD), runSeconds: 60 };
 }
 
+// "AI edit my video": a whole recording is listened to, asked about once or twice and rendered as one long video. An
+// estimate, not measured: speech at its dearest and the long render for an hour of recording; the model's cap
+// (docs/phase2-editing.md) and the starts for any recording.
+const WHOLE_USD_AN_HOUR = 0.9;
+const WHOLE_USD_A_JOB = 0.09;
+/** The longest recording that is edited (`crates/engine/src/tighten`, `MOST_RECORDING`), and what it may be over. */
+export const MOST_RECORDING_SECONDS = 15 * 60;
+export const MOST_RECORDING_SPARE = 1;
+
+/** What an edit of a whole recording is expected to cost, times the margin, and how long it is expected to run. */
+export function wholePrice(env: Env, seconds: number): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, (seconds / 3600) * WHOLE_USD_AN_HOUR + WHOLE_USD_A_JOB), runSeconds: Math.round(120 + seconds) };
+}
+
+/** The longest recording these credits pay for, with a tenth to spare, and never more than is edited. */
+export function wholePaidSeconds(env: Env, credits: number): number {
+  const covered = ((credits / (limits(env).margin * 100) - WHOLE_USD_A_JOB) / WHOLE_USD_AN_HOUR) * 3600;
+  return Math.min(MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE, Math.max(60, Math.ceil(covered * 1.1 - 0.01)));
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
   const usd = credits / (limits(env).margin * 100);

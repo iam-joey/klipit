@@ -1217,7 +1217,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
                 seconds,
             }),
             lead_frames as f64 / fps,
-        )
+        )?
     };
     // The progress bar goes over the captions, so it comes last of the picture's own; the fades and the end card go over all of it.
     let last = if tail.is_some() { "comp" } else { "vout" };

@@ -1,0 +1,248 @@
+// "Edit my video" (kind `edit_full`, docs/phase2-editing.md): an upload cut tight as one video. The engine is a fake: it
+// "wrote" the edit document below into the bucket, and its events are signed here.
+import { env } from "cloudflare:workers";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hmacHex } from "../src/crypto";
+import type { Env } from "../src/env";
+import { account, call, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
+
+beforeAll(fakeOutside);
+beforeEach(async () => {
+  outside.reset();
+  await env.DB.batch(["DELETE FROM rate_events", "DELETE FROM jobs WHERE status <> 'done' AND id NOT IN (SELECT job_id FROM edits)"].map((sql) => env.DB.prepare(sql)));
+});
+
+const ON: Partial<Env> = { EDITOR_ENABLED: "true", EDIT_RENDERS: "true" };
+const MEASURED = { duration: 600, width: 1920, height: 1080, fps: 30 };
+
+/** `doc.json` as the engine's `clean` step writes it, for a 16:9 video. */
+const DOC = {
+  format: "clipkit.edit",
+  version: 1,
+  id: "edit",
+  rev: 0,
+  canvas: { width: 1080, height: 608, fps: 30 },
+  assets: { main: { kind: "video", width: 1920, height: 1080, duration: 600, fps: 30 } },
+  video: { order: ["s1", "s2"], segments: { s1: { asset: "main", in: 0, out: 20 }, s2: { asset: "main", in: 23, out: 60 } } },
+  framing: { f1: { asset: "main", at: 0, layout: "speaker_focus" } },
+  layouts: { speaker_focus: {} },
+  captions: { style: "bold", keywords: [], words: { w1: { s: 1, e: 1.4, text: "Hello" }, w2: { s: 21, e: 21.3, text: "um" } } },
+  cuts: { c1: { in: 20, out: 23, reason: "filler", level: "light" }, c2: { in: 30, out: 31, reason: "filler", level: "strong" } },
+  cutStrength: "normal",
+};
+
+let uploads = 0;
+/** A finished upload of `who`'s, of `seconds` as the probe measured them. */
+async function upload(who: Account, seconds = 600): Promise<string> {
+  const id = `up${++uploads}-${who.id.slice(0, 8)}`;
+  const key = `u/${who.id}/uploads/${id}/video.mp4`;
+  await env.DB.prepare(
+    "INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at, duration_seconds) VALUES (?1, ?2, ?3, 'r', 'talk.mp4', 5, 'video/mp4', 5, 'complete', unixepoch(), ?4)",
+  )
+    .bind(id, who.id, key, seconds)
+    .run();
+  return key;
+}
+
+const as = (who: Account, more: Partial<Env> = {}): Options => ({ cookie: who.cookie, env: { ...ON, ...more } });
+const request = (key: string, more: object = {}) => ({ kind: "edit_full", source: { type: "upload", key }, ...more });
+
+async function person(credits = 1000): Promise<Account> {
+  const who = await account();
+  await grant(who.id, credits);
+  return who;
+}
+
+let seq = 0;
+async function event(job: string, body: object): Promise<Response> {
+  const text = JSON.stringify({ jobId: job, ts: Math.floor(Date.now() / 1000), seq: ++seq, ...body });
+  return call("POST", `/internal/jobs/${job}/events`, text, { env: ON, headers: { origin: "", "x-clipkit-signature": await hmacHex(env.ENGINE_EVENTS_SECRET, text) } });
+}
+
+const balance = async (who: Account) => read(await call("GET", "/api/credits", undefined, as(who)));
+const count = async (sql: string, ...values: unknown[]) => (await env.DB.prepare(sql).bind(...values).first<{ n: number }>())!.n;
+const ai = (costUsd: number) => [{ kind: "ai", provider: "openrouter", units: 1, costUsd }];
+
+async function started(who: Account, more: object = {}): Promise<string> {
+  const response = await call("POST", "/api/jobs", request(await upload(who), more), as(who));
+  expect(response.status).toBe(200);
+  return (await read(response)).jobId as string;
+}
+
+/** The engine's work on a job, up to its end. `doc`: what it writes as `doc.json`; null writes none. */
+async function finished(who: Account, job: string, doc: object | null = DOC): Promise<void> {
+  const prefix = `u/${who.id}/j/${job}/`;
+  await env.FILES.put(`${prefix}video.json`, JSON.stringify({ info: { key: "a-video-1", ...MEASURED } }));
+  await env.FILES.put(`${prefix}clips/1.json`, JSON.stringify({ video: { key: "a-video-1", language: "en" } }));
+  if (doc) await env.FILES.put(`${prefix}doc.json`, JSON.stringify(doc));
+  await event(job, { type: "step_started", step: "clean" });
+  await event(job, { type: "step_done", step: "clean", usage: ai(0.03) });
+  expect((await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 57 }, usage: ai(0.02) })).status).toBe(200);
+  expect((await event(job, { type: "done" })).status).toBe(200);
+}
+
+const open = (who: Account, jobId: string) => call("POST", "/api/edits", { jobId, clip: 1 }, as(who));
+
+describe("asking for an edit of a video", () => {
+  it("is refused before anything is held: off, a link, choices that are none, too long a recording", async () => {
+    const who = await person();
+    const key = await upload(who);
+    const post = (body: object, more: Partial<Env> = {}) => call("POST", "/api/jobs", body, as(who, more));
+
+    const off = await post(request(key), { EDITOR_ENABLED: "false" });
+    expect(off.status).toBe(503);
+    expect(await read(off)).toMatchObject({ code: "not_yet" });
+    expect((await post(request(key, { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" } }))).status).toBe(400);
+    for (const autoEdit of [{ strength: "off" }, { format: "1:1" }, { speed: 2 }, "strong", []]) {
+      expect((await post(request(key, { autoEdit }))).status, JSON.stringify(autoEdit)).toBe(400);
+    }
+    expect((await post(request(key, { kind: "magic" }))).status).toBe(400);
+    expect((await post(request(await upload(await person())))).status).toBe(404);
+
+    const long = await post(request(await upload(who, 902)));
+    expect(long.status).toBe(400);
+    expect(await read(long)).toMatchObject({ code: "too_long" });
+    expect((await call("POST", "/api/jobs/estimate", request(await upload(who, 902)), as(who))).status).toBe(400);
+    expect(await balance(who)).toMatchObject({ held: 0 });
+    expect(outside.started).toHaveLength(0);
+    expect(outside.probed).toHaveLength(0);
+    // A recording of 15 minutes is taken.
+    expect((await post(request(await upload(who, 900.5)))).status).toBe(200);
+  });
+
+  it("is priced by the recording's length, held, and sent to the engine as edit_full", async () => {
+    const who = await person();
+    const key = await upload(who);
+    const estimate = await read(await call("POST", "/api/jobs/estimate", request(key), as(who)));
+    expect(estimate).toMatchObject({ credits: 72, etaSeconds: 720 });
+    const job = (await read(await call("POST", "/api/jobs", request(key, { options: { language: "hi", maxClips: 30 } }), as(who)))).jobId as string;
+    expect(await balance(who)).toMatchObject({ held: 72 });
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    expect(sent!.body).toMatchObject({
+      jobId: job,
+      kind: "edit_full",
+      autoEdit: { strength: "normal", format: "9:16" },
+      source: { type: "upload", key },
+      options: { contentType: "auto", language: "hi", maxClips: 1 },
+    });
+    // What the hold pays for, with the tenth to spare.
+    expect(sent!.body.maxSeconds).toBeGreaterThan(600);
+    expect(sent!.body.maxSeconds).toBeLessThanOrEqual(901);
+    expect(sent!.body.edit).toBeUndefined();
+    const view = await read(await call("GET", `/api/jobs/${job}`, undefined, as(who)));
+    expect(view).toMatchObject({ kind: "edit_full", title: "talk.mp4" });
+    expect(view.steps.map((step: { name: string }) => step.name)).toEqual(["fetch", "transcript", "clean", "render", "finish"]);
+    expect((await read(await call("GET", "/api/jobs", undefined, as(who)))).jobs).toMatchObject([{ jobId: job, kind: "edit_full" }]);
+  });
+
+  it("is a job like another: refused without credits, and five wait at most", async () => {
+    const poor = await account();
+    await env.DB.prepare("DELETE FROM credit_ledger WHERE user_id = ?1").bind(poor.id).run().catch(() => {});
+    const dear = await call("POST", "/api/jobs", request(await upload(poor, 900)), as(poor, { CREDIT_MARGIN: "20" }));
+    expect(dear.status).toBe(402);
+    const who = await person(5000);
+    const paused = { MAX_RUNNING_PER_USER: "0" };
+    for (let n = 0; n < 5; n++) expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(200);
+    expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(429);
+  });
+});
+
+describe("a finished edit of a video", () => {
+  it("is a video to download, charged what it cost, and a document with its cuts", async () => {
+    const who = await person();
+    const job = await started(who, { autoEdit: { format: "16:9" } });
+    // An edit_full job has one clip.
+    expect((await event(job, { type: "clip_ready", step: "render", clip: { n: 2, title: "x", seconds: 5 } })).status).toBe(400);
+    await finished(who, job);
+
+    const view = await read(await call("GET", `/api/jobs/${job}`, undefined, as(who)));
+    expect(view).toMatchObject({ status: "done", editable: true, error: null });
+    expect(view.clips).toMatchObject([{ n: 1, seconds: 57 }]);
+    expect(view.clips[0].downloadUrl).toContain("my-video.mp4");
+    expect(view.steps.every((step: { state: string }) => step.state === "done")).toBe(true);
+    // $0.05 x 3.
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 15, held: 0 });
+
+    // The document is there as soon as the job is done, under an id of its own.
+    const row = await env.DB.prepare("SELECT id, rev, doc_json FROM edits WHERE job_id = ?1").bind(job).first<{ id: string; rev: number; doc_json: string }>();
+    expect(row).toMatchObject({ rev: 0 });
+    expect(JSON.parse(row!.doc_json)).toMatchObject({ id: row!.id, cuts: DOC.cuts, cutStrength: "normal", canvas: { height: 608 } });
+    const edit = await read(await open(who, job));
+    expect(edit).toMatchObject({ id: row!.id, clip: 1, rev: 0 });
+
+    // A cut brought back is an ordinary change, and an export an ordinary render of this job.
+    const patched = await call("PATCH", `/api/edits/${row!.id}`, { rev: 0, patch: { cuts: { c1: { keep: true } }, video: { segments: { s1: { out: 23 } } } } }, as(who));
+    expect(patched.status).toBe(200);
+    outside.started.length = 0;
+    const render = await call("POST", `/api/edits/${row!.id}/render`, { rev: 1 }, as(who));
+    expect(render.status).toBe(200);
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    expect(sent!.body).toMatchObject({ kind: "edit", edit: { sourcePrefix: `u/${who.id}/j/${job}/`, clip: 1 } });
+    expect(sent!.body.autoEdit).toBeUndefined();
+    const clip = (await env.FILES.get(sent!.body.edit.clipKey))!;
+    expect(await clip.json()).toMatchObject({ kept: [{ start: 0, end: 60 }], recipe: { size: "16:9" } });
+
+    // Theirs alone, and in the export of their data.
+    expect((await open(await person(), job)).status).toBe(404);
+    const data = await read(await call("POST", "/api/me/export", undefined, as(who)));
+    expect(data.jobs[0]).toMatchObject({ kind: "edit_full", autoEdit: { strength: "normal", format: "16:9" } });
+    expect(data.edits[0].document.cuts).toMatchObject(DOC.cuts);
+  });
+
+  it("takes the default template as a step that can be undone, like any clip", async () => {
+    const who = await person();
+    await call("POST", "/api/templates", { name: "Mine", style: { captions: { style: "bold", off: true } }, isDefault: true }, as(who));
+    const job = await started(who);
+    await finished(who, job);
+    const edit = await read(await open(who, job));
+    expect(edit).toMatchObject({ rev: 1, canUndo: true, doc: { rev: 1, captions: { off: true }, cuts: DOC.cuts } });
+    const undone = await read(await call("POST", `/api/edits/${edit.id}/undo`, { rev: 1 }, as(who)));
+    expect(undone.doc.captions.off).toBeUndefined();
+  });
+
+  it("is never charged more than was held", async () => {
+    const who = await person();
+    const job = await started(who);
+    await env.FILES.put(`u/${who.id}/j/${job}/doc.json`, JSON.stringify(DOC));
+    await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 57 }, usage: ai(5) });
+    await event(job, { type: "done" });
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 72, held: 0 });
+  });
+
+  it("stays delivered when its document cannot be kept, and makes it when it can", async () => {
+    const who = await person();
+    const bad = await started(who);
+    await finished(who, bad, { ...DOC, video: { order: ["s9"], segments: {} } });
+    expect(await read(await call("GET", `/api/jobs/${bad}`, undefined, as(who)))).toMatchObject({ status: "done", clips: [{ n: 1 }] });
+    expect(await count("SELECT COUNT(*) AS n FROM edits WHERE job_id = ?1", bad)).toBe(0);
+    expect(await read(await open(who, bad))).toMatchObject({ code: "cannot_edit" });
+
+    const missing = await started(who);
+    await finished(who, missing, null);
+    expect((await open(who, missing)).status).toBe(410);
+    await env.FILES.put(`u/${who.id}/j/${missing}/doc.json`, JSON.stringify(DOC));
+    const made = await read(await open(who, missing));
+    expect(made.doc.cutStrength).toBe("normal");
+    // Started over, it is the engine's document again.
+    await call("PATCH", `/api/edits/${made.id}`, { rev: 0, patch: { captions: { off: true } } }, as(who));
+    expect((await call("DELETE", `/api/edits/${made.id}`, { rev: 1 }, as(who))).status).toBe(200);
+    expect((await read(await open(who, missing))).doc.captions.off).toBeUndefined();
+  });
+
+  it("that fails gives the hold back and says why in words for a recording", async () => {
+    const who = await person();
+    const job = await started(who);
+    await event(job, { type: "failed", step: "clean", usage: ai(0.03), error: { code: "too_long" } });
+    const view = await read(await call("GET", `/api/jobs/${job}`, undefined, as(who)));
+    expect(view).toMatchObject({ status: "failed", error: { code: "too_long" } });
+    expect(view.error.message).toContain("10 once cut");
+    expect(await balance(who)).toMatchObject({ balance: 1100, held: 0 });
+    expect(await count("SELECT COUNT(*) AS n FROM edits WHERE job_id = ?1", job)).toBe(0);
+  });
+
+  it("is offered by /api/me only with the editor on", async () => {
+    const who = await person();
+    expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ editor: true });
+    expect(await read(await call("GET", "/api/me", undefined, as(who, { EDITOR_ENABLED: "false" })))).toMatchObject({ editor: false });
+  });
+});

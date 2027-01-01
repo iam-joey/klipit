@@ -44,7 +44,7 @@ interface ApiError {        // every answer that is not 2xx
 
 | Request | Body | 200 |
 |---|---|---|
-| `POST /api/edits` | `{ jobId: string, clip: number }` | `Edit` (made the first time, the same one afterwards) |
+| `POST /api/edits` | `{ jobId: string, clip: number }` | `Edit` (made the first time, the same one afterwards; `clip` 1 for an `edit_full` job) |
 | `GET /api/edits/:id` | | `Edit` |
 | `GET /api/edits/:id/media` | | `Media` |
 | `DELETE /api/edits/:id` | `{ rev: number }` | `{ ok: true }` (creating again starts the clip over, `rev` 0) |

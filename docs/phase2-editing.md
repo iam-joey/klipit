@@ -152,7 +152,7 @@ stopped or the job is cancelled (`spent` reads what was saved). Nothing is fetch
 The transcript and the instruction are untrusted text to the model. The most a hostile one can do is a valid, visible,
 undoable change to the person's own clip.
 
-## AI edit my video (`edit_full`: engine and Modal built, API and website to come)
+## AI edit my video (`edit_full`: engine, Modal, API and website built)
 
 A raw recording in, a post-ready video and its edit document out. No clips are picked: the whole recording is one video.
 
@@ -214,23 +214,73 @@ Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about 
 $0.30 an hour of recording plus machines. With Deepgram in place of Groq, speech alone is $0.26 an hour ($0.35 for mixed
 Hindi) and the total passes $0.30.
 
-### What the API needs (`apps/api`, not built)
+### API and website (built)
 
-1. Start: `POST /api/jobs` (or a route of its own) takes an upload with `kind: "edit_full"` and `autoEdit`, refuses links
-   and recordings over 15 minutes before any hold, stores the job's `kind`, and sends the body above. Price and hold it as a
-   job of that length, with its own margin for the model if wanted. The usual admission, limits and caps.
-2. Events: accept the step `clean`; `clip_ready` is clip 1, stored as a clip so it can be watched and downloaded.
-3. On `done`, or when the editor first opens it: make the edit of `(job, clip 1)` from `doc.json` (read with `parseEditDoc`,
-   given the edit's own `id`, size limit as for any edit) instead of `fromClipFile`. `doc.json` holds the cut records that
-   `fromClipFile` cannot make.
-4. `createEdit` and the render route must allow a job of kind `edit_full`, not only `clips`. A later export is a normal
-   `kind: "edit"` job with `sourcePrefix` this job and `clip` 1.
-5. `apps/api/src/seed.ts`: `fromClipFile` must map `recipe.size "16:9"` to height 608 (it gives 1920 today), and should
-   fill `cuts` (and `cutStrength`) from the clip file for ordinary clip edits, so their removed words and pauses can be
-   restored too.
-6. The website: the two choices (strength, format), and "what was cut" from `doc.cuts`.
+Behind `EDITOR_ENABLED`. **Deploy the engine image and the Modal app before turning it on**: the website offers "Edit my
+video" with it, and an older engine refuses the job.
 
-Deploy the engine image and Modal app before the API offers it: an older engine drops `kind` and would make clips.
+- `POST /api/jobs` and `/api/jobs/estimate` take `kind: "edit_full"`, `source: { type: "upload", key }`,
+  `options: { language? }` and `autoEdit`. A link, other choices and a recording over 15 minutes (as the probe measured
+  it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
+  the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
+- Price held (`pricing.ts`, estimates): $0.90 an hour of recording plus $0.09, times the margin; 10 minutes of recording
+  is 72 credits. Charged: what it cost times the margin, never more than held, when the video arrives. Admission, fair
+  share, the queue limit and the cost caps are those of any job. `maxSeconds` is what the hold pays for.
+- Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
+  `kind` and its steps; the list of videos has it too).
+- On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be
+  (missing, refused by `parseEditDoc`, no room), the job still succeeds; `POST /api/edits` tries again and says why.
+  Starting over reads `doc.json` again.
+- Export and "Tell the AI" are those of any edit.
+- `apps/api/src/seed.ts` also records the cuts of an ordinary clip (`cuts`, with no `level`) from its clip file.
+- Website: Home has "Clips" and "Edit my video"; the job page shows the progress, then "Open in editor" and "Download".
+  The editor does not yet show what was cut (`doc.cuts`).
+
+## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
+
+Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
+the data export and go with the account.
+
+| Request | Body | 200 |
+|---|---|---|
+| `GET /api/brand` | | `{ colours, font, fonts, logo: { url, type, width, height, bytes } \| null }` |
+| `PATCH /api/brand` | `{ colours?: string[], font?: string \| null }` | the same |
+| `POST /api/brand/logo` | `{ type, size }` | `{ url, headers }`: `PUT` the file there within 10 minutes |
+| `POST /api/brand/logo/complete` | | the brand kit |
+| `DELETE /api/brand/logo` | | the brand kit |
+| `GET /api/templates` | | `{ templates: [{ id, name, style, isDefault }], limit }` |
+| `POST /api/templates` | `{ name, style, isDefault? }` | the same |
+| `PATCH\|DELETE /api/templates/:id` | `{ name?, style?, isDefault? }` | the same |
+
+- Colours: at most 4, `#rrggbb`. Font: one of `packages/captions/fonts/fonts.json`; no font files from people.
+- Logo: one. PNG, JPEG or WebP, not animated, at most 2 MB, 16 to 4096 pixels a side; never SVG. 10 uploads a day.
+- Templates: 20, names of 1 to 40 characters, at most one the default.
+- A template's `style` (`packages/editdoc/src/style.ts`, checked by `parseStyle`): `captions { style, anim?, place?, off? }`,
+  `look { name | "none", strength? }`, `zoom` (1 to 2: how far the close-ups the clip already has go; 1 removes them),
+  `ending` (replaces the clip's; `{}` is none), `title: "off"`. What it does not say is left alone. Nothing in it names a
+  word, a time, a path or an asset.
+- The editor applies one with `stylePatch(doc, style)` through the ordinary `PATCH`, so it is one step to undo.
+- The default is copied into the job (`source_json.template`) when a video is made, and put on each of its clips as a step
+  when the clip is first opened in the editor. The first render, and so the clips as delivered, do not have it: that
+  needs the engine.
+
+### The logo: what is checked, and what the engine must do
+
+The browser uploads to one place per person (`u/<userId>/brand/upload`, size and type signed into the link).
+`complete` reads it, checks size and type and the file's structure (`apps/api/src/picture.ts`: header, dimensions, no
+animation, nothing after the end of a PNG), and writes those very bytes as `u/<userId>/brand/logo-<hex>.<ext>`, which
+no upload link reaches. An upload not completed is removed after a day. The Worker does not decode the pixels, so the
+file is still untrusted. Before the engine draws it, it must:
+
+1. Be given the key by the API in `start_job` (not built), and a grant to read that one object; fetch it with a 2 MB cap.
+2. Probe it itself: a single still picture whose real format is PNG, JPEG or WebP, 16 to 4096 a side. Name the input
+   format to ffmpeg (no guessing from content, no playlists or URLs: `-protocol_whitelist file`), with a time limit.
+3. Re-encode it to a new PNG (RGBA, no metadata, scaled down to what is drawn) and use only that file, as
+   `recipe.ending.logo.image`. Never pass the person's file to the renderer, and never accept SVG.
+4. A logo that fails these is left out of the clip; the clip is still made.
+
+Colours and font need the engine (and the caption styles) to take them; until then the website says they are only kept,
+and the colours are offered for a template's end card.
 
 ## Open (founder)
 

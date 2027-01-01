@@ -204,7 +204,7 @@ fn the_models_edits_become_one_patch_of_only_those_fields() {
             {"op": "remove_zooms"},
             {"op": "emphasis", "from": 8},
             {"op": "progress_bar"},
-            {"op": "look", "value": "punchy"},
+            {"op": "look", "value": "cinema"},
             {"op": "fade_out"},
         ]))],
         ..Default::default()
@@ -243,7 +243,7 @@ fn every_edit_makes_a_document_the_editor_takes() {
                 "caption_anim" => Some("popin".into()),
                 "caption_place" => Some("top".into()),
                 "swears" => Some("star".into()),
-                "look" => Some("warm".into()),
+                "look" => Some("warm_film".into()),
                 "fix_caption" => Some("Word".into()),
                 _ => None,
             };
@@ -379,7 +379,8 @@ fn the_lists_are_the_ones_the_packages_have() {
     assert_eq!(there, STYLES.iter().map(|(name, size)| (name.to_string(), u64::from(*size))).collect::<Vec<_>>());
     let validate = std::fs::read_to_string(packages().join("editdoc/src/validate.ts")).unwrap();
     let described = ops::described();
-    for list in ["LOOKS", "ANIMATIONS", "PLACES"] {
+    // Of the looks only the lookup tables are offered.
+    for list in ["LUT_LOOKS", "ANIMATIONS", "PLACES"] {
         let line = validate.lines().find(|line| line.starts_with(&format!("export const {list} ="))).unwrap();
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
         assert!(described.contains(&names.join(", ")), "{list}: {names:?}");
@@ -472,4 +473,25 @@ fn what_changes_nothing_is_neither_in_the_patch_nor_claimed() {
     for text in ["e.g. 3.5 times", "the U.S. and i.e. us", "wait... what?", "version 1.2.3"] {
         assert!(ops::note(text) == text, "{text}");
     }
+}
+
+#[test]
+fn a_look_is_asked_for_with_its_strength_and_said_as_it_is() {
+    let mut doc = talk();
+    doc.as_object_mut().unwrap().remove("look");
+    let read = Doc::read(&doc, None).unwrap();
+    let look = |value: &str, strength| Op { value: Some(value.into()), strength, ..Op::of(Kind::Look) };
+    let (patch, summary) = ops::compile(&read, &[look("cinema", Some(60))]).unwrap();
+    assert_eq!((&patch["look"], summary.as_deref()), (&json!({"name": "cinema", "strength": 0.6}), Some("Added the cinema colour look.")));
+    accepted(&[(&doc, &patch)]);
+
+    // Stronger, then whole again; the same once more changes nothing.
+    doc["look"] = patch["look"].clone();
+    let read = Doc::read(&doc, None).unwrap();
+    assert!(read.state().contains("colour look cinema at strength 60"));
+    let (patch, summary) = ops::compile(&read, &[look("cinema", None)]).unwrap();
+    assert_eq!((&patch["look"], summary.as_deref()), (&json!({"strength": null}), Some("Changed how strong the colour look is.")));
+    accepted(&[(&doc, &patch)]);
+    assert_eq!(ops::compile(&read, &[look("cinema", Some(60))]).unwrap(), (json!({}), None));
+    assert!(ops::compile(&read, &[look("cinema", Some(2))]).is_err() && ops::compile(&read, &[look("warm", None)]).is_err());
 }

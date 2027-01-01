@@ -22,6 +22,12 @@ export const MOST_STEPS_BACK = 20;
 export const MOST_READINGS = 8;
 /** The most stretches of the source that the effects, and the close-ups, of a document may come to: over moved segments one item is several. */
 export const MOST_LOWERED = 2000;
+/**
+ * The most colour looks on parts of the video, and the most stretches of the source they may come to (over moved segments one is two): each is work on every
+ * frame it covers. A look over the whole video is `look`, and then there are no others. The engine holds a clip file to the same (`clips/effects.rs`).
+ */
+export const MOST_LOOK_ITEMS = 8;
+export const MOST_LOOK_STRETCHES = 9;
 /** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
 export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
 /** The most that may be on the picture at once. */
@@ -32,13 +38,16 @@ export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 
  */
 export const MOST_STICKER_PICTURES = 1800;
 export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
+/** The looks that are our lookup tables (`crates/engine/src/export/looks`): they have a strength, and are drawn whole when none is said. */
+export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
+/** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
+export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
 /** Records of cuts: far more than the talk of the longest video has fillers and pauses. */
 export const MOST_CUTS = 2000;
 /** The shortest stretch a cut's record may name, in seconds. */
 export const SHORTEST_CUT = 0.01;
 export const CUT_REASONS = ['filler', 'pause', 'false_start', 'retake', 'hand'];
 export const CUT_STRENGTHS = ['light', 'normal', 'strong'];
-export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal'];
 export const ANIMATIONS = ['onebyone', 'twoatatime', 'popin', 'popline', 'buildup', 'highlight', 'fullline', 'softin', 'lightup'];
 export const PLACES = ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside', 'banner', 'behind'];
 const DAY = 86_400;
@@ -51,7 +60,7 @@ export interface Options {
 const id = str(64, { pattern: /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/ });
 const time = num(0, DAY);
 const share = num(0, 1);
-const colour = str(7, { pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ });
+export const colour = str(7, { pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ });
 const name = str(64, { pattern: /^[A-Za-z0-9_-]+$/ });
 
 /** A rectangle of a source picture, in whole pixels. */
@@ -92,6 +101,17 @@ const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(10
 const speechCut = obj({ in: time, out: time, reason: oneOf(...CUT_REASONS) }, { asset: id, level: oneOf(...CUT_STRENGTHS), keep: bool });
 const zoomKey = obj({ at: time, scale: num(1, 4) }, { ease: oneOf('linear', 'in', 'out', 'smooth', 'hold') });
 
+export const endingShape = obj(
+  {},
+  {
+    fade_out: num(0.05, 3),
+    audio_fade: num(0.05, 0.6),
+    card: obj({ seconds: num(0.5, 6) }, { text: str(80), colour }),
+    follow: obj({}, { text: str(40), seconds: num(0.8, 6) }),
+    logo: obj({ text: str(30) }, { place: oneOf('top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre') }),
+  },
+);
+
 const document = obj(
   {
     format: oneOf(FORMAT),
@@ -128,16 +148,7 @@ const document = obj(
         sfx: map(obj({ name, at: anchor }, { volume: num(0, 2) }), 200),
       },
     ),
-    ending: obj(
-      {},
-      {
-        fade_out: num(0.05, 3),
-        audio_fade: num(0.05, 0.6),
-        card: obj({ seconds: num(0.5, 6) }, { text: str(80), colour }),
-        follow: obj({}, { text: str(40), seconds: num(0.8, 6) }),
-        logo: obj({ text: str(30) }, { place: oneOf('top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre') }),
-      },
-    ),
+    ending: endingShape,
   },
 );
 
@@ -324,6 +335,9 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
   const effects = Object.entries(doc.effects ?? {});
   if (effects.filter(([, e]) => e.kind === 'progress_bar').length > 1) issues.add('effects', 'a video has one progress bar at most');
   const looks = effects.filter(([, e]) => e.kind === 'look');
+  if (looks.length > MOST_LOOK_ITEMS) issues.add('effects', `at most ${MOST_LOOK_ITEMS} colour looks on parts of the video`);
+  else if (looks.reduce((sum, [, e]) => sum + sourceSpans(lay, range(lay, e.from, e.to)?.source ?? []).length, 0) > MOST_LOOK_STRETCHES)
+    issues.add('effects', 'there are too many colour looks over moved segments');
   if (doc.look && looks.length) issues.add('effects', 'a video with a colour look over all of it has no other looks');
   const shown = looks.flatMap(([, e]) => range(lay, e.from, e.to) ?? []).sort((a, b) => a.start - b.start);
   if (shown.some((one, index) => index > 0 && one.start < shown[index - 1]!.end - 1e-6)) issues.add('effects', 'two colour looks overlap');

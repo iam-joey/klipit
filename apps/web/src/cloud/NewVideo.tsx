@@ -1,8 +1,8 @@
-// The top of Home: a link or a file, what it will cost, and the button.
+// The top of Home: a link or a file, what it will cost, and the button. With the editor on, a file can also be edited as a whole ("Edit my video").
 
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Estimate, JobRequest, JobSource } from "../bridge/cloudApi";
+import type { AutoEdit, Estimate, JobKind, JobRequest, JobSource } from "../bridge/cloudApi";
 import { VIDEO_ACCEPT } from "../bridge/cloudUpload";
 import type { Problem } from "../bridge/types";
 import { creditsText } from "../lib/credits";
@@ -13,11 +13,30 @@ import { creditsChanged, useCreditBalance } from "./credits";
 import { FormError } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
+import { useUser } from "./session";
 import { UploadPanel } from "./UploadPanel";
 import { useUploads } from "./uploads";
 import { takes, youtubeLink } from "./words";
 
 const MOST_CLIPS = [5, 10, 20, 30];
+const KINDS: [JobKind, string][] = [["clips", "Clips"], ["edit_full", "Edit my video"]];
+const STRENGTHS: [AutoEdit["strength"], string][] = [["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]];
+const FORMATS: [AutoEdit["format"], string][] = [["9:16", "Tall (9:16)"], ["16:9", "Wide (16:9)"]];
+
+function Segmented<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+  return (
+    <div className="labelled">
+      <span>{label}</span>
+      <div className="segmented" role="group" aria-label={label}>
+        {options.map(([option, words]) => (
+          <button key={option} type="button" aria-pressed={value === option} onClick={() => onChange(option)}>
+            {words}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Refusals that may pass by themselves, so the price can be asked again. */
 const PASSING = ["service_down", "offline", "server_error"];
@@ -53,26 +72,34 @@ function useEstimate(request: JobRequest | null): { estimate: Estimate | null; p
 }
 
 export function NewVideo() {
-  const { api } = useServices();
+  const { api, edits } = useServices();
+  const { editor } = useUser();
   const navigate = useNavigate();
   const { upload, start, used } = useUploads();
   const balance = useCreditBalance();
   const [link, setLink] = useState("");
   const [maxClips, setMaxClips] = useState(10);
+  const [kind, setKind] = useState<JobKind>("clips");
+  const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
   const [over, setOver] = useState(false);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<Problem | null>(null);
   const chooser = useRef<HTMLInputElement>(null);
 
-  const url = youtubeLink(link);
+  const offered = !!edits && editor === true;
+  const whole = offered && kind === "edit_full";
+  // "Edit my video" takes a file only.
+  const url = whole ? null : youtubeLink(link);
   // A chosen file is what gets made, until it is removed.
   const uploaded: JobSource | null = upload?.key ? { type: "upload", key: upload.key } : null;
   const source: JobSource | null = upload ? uploaded : url ? { type: "youtube", url } : null;
-  const request: JobRequest | null = source ? { source, options: { contentType: "auto", language: "auto", maxClips } } : null;
+  const request: JobRequest | null = source
+    ? { source, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit } : {}) }
+    : null;
   const { estimate, problem, again } = useEstimate(request);
   const free = balance ? balance.balance - balance.held : null;
   const short = estimate !== null && free !== null && estimate.credits > free;
-  useEffect(() => setRefused(null), [link, upload?.key, maxClips]);
+  useEffect(() => setRefused(null), [link, upload?.key, maxClips, kind, autoEdit]);
 
   // A file dropped beside the box must not open in place of the page.
   useEffect(() => {
@@ -115,18 +142,20 @@ export function NewVideo() {
   return (
     <Card>
       <form className="stack" style={{ gap: 16 }} onSubmit={make} noValidate>
-        {upload ? null : (
+        {offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
+        {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most.</p> : null}
+        {upload || whole ? null : (
           <label className="labelled">
             <span>YouTube link</span>
             <input className="field auth-field" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
           </label>
         )}
-        {link.trim() && !url && !upload ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
+        {link.trim() && !url && !upload && !whole ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
         {upload ? (
           <UploadPanel />
         ) : (
           <div className={`drop ${over ? "over" : ""}`} onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={drop}>
-            <span>Or drop a video file here</span>
+            <span>{whole ? "Drop your video here" : "Or drop a video file here"}</span>
             <Button onClick={() => chooser.current?.click()}>Choose a file…</Button>
           </div>
         )}
@@ -143,16 +172,14 @@ export function NewVideo() {
             if (file) start(file);
           }}
         />
-        <div className="labelled">
-          <span>Clips, at most</span>
-          <div className="segmented" role="group" aria-label="Clips, at most">
-            {MOST_CLIPS.map((n) => (
-              <button key={n} type="button" aria-pressed={maxClips === n} onClick={() => setMaxClips(n)}>
-                {n}
-              </button>
-            ))}
-          </div>
-        </div>
+        {whole ? (
+          <>
+            <Segmented label="How tight" value={autoEdit.strength} options={STRENGTHS} onChange={(strength) => setAutoEdit({ ...autoEdit, strength })} />
+            <Segmented label="Shape" value={autoEdit.format} options={FORMATS} onChange={(format) => setAutoEdit({ ...autoEdit, format })} />
+          </>
+        ) : (
+          <Segmented label="Clips, at most" value={maxClips} options={MOST_CLIPS.map((n): [number, string] => [n, String(n)])} onChange={setMaxClips} />
+        )}
         {request ? (
           <div className="price" role="status">
             {estimate ? (
@@ -186,7 +213,7 @@ export function NewVideo() {
         ) : null}
         <div>
           <Button variant="primary" large type="submit" busy={starting} disabled={!estimate || short}>
-            Make clips
+            {whole ? "Edit video" : "Make clips"}
           </Button>
         </div>
       </form>

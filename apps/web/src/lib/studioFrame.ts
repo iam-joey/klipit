@@ -7,6 +7,7 @@ import { clamp, easeOutCubic, smoothstep } from "@captions/ease.ts";
 import { EDGE, JUMP } from "@captions/leak.ts";
 import exportSettings from "../../../../crates/engine/src/export/settings.json";
 import type { StudioPlan, StudioRect } from "../bridge/types";
+import { LUT_LOOKS } from "./lutLooks";
 import type { Opening, PreviewClip } from "./studio";
 
 export const FRAME = { width: 1080, height: 1920 } as const;
@@ -242,6 +243,8 @@ export interface LookTable {
   balance?: [number[], number[], number[]];
   /** The corners are darkened, as the export's `vignette=angle=…` (radians) does: see `vignetteOf`. */
   vignette?: number;
+  /** The export draws it at the effect's strength (the lookup tables, `lutLooks.ts`). */
+  blends?: boolean;
 }
 
 type Triple = [number, number, number];
@@ -271,6 +274,7 @@ const curveOf = (f: (x: number) => number) => Array.from({ length: 17 }, (_, i) 
  * the export bends lightness only (YUV), the filter bends each colour.
  */
 export const LOOKS: Record<string, LookTable> = {
+  ...LUT_LOOKS,
   warm: { curve: curveOf((x) => wave(x, 0.12)), saturate: 1.08, cast: [0.02, 0, -0.025], contrast: 1.02 },
   cool: { curve: curveOf((x) => wave(x, 0.12)), saturate: 1.02, cast: [-0.02, 0, 0.03], contrast: 1.02 },
   punchy: { curve: curveOf((x) => wave(x, 0.3)), saturate: 1.14, cast: [0, 0, 0], contrast: 1.03 },
@@ -294,6 +298,23 @@ export function vignetteOf(angle: number): string {
     return `rgba(0,0,0,${(1 - Math.cos(angle * d) ** 4).toFixed(4)}) ${(d * 100).toFixed(1)}%`;
   });
   return `radial-gradient(circle at 50% 50%, ${stops.join(", ")})`;
+}
+
+/** A look that blends, at `strength` (0 to 1): that share of its tint and of its change of colour. */
+export const atStrength = (look: LookTable, strength: number): LookTable => ({
+  ...look,
+  saturate: 1 + (look.saturate - 1) * strength,
+  // (The tint is put on before the colour is changed, so it is kept right for the colour kept now.)
+  balance: look.balance?.map((steps) => steps.map((v) => v * strength)) as LookTable["balance"],
+});
+
+/** The name of the filter that draws the clip's look, and the table for it when the look is drawn at part strength (the others are always there). */
+export function lookFilterOf(clip: PreviewClip): { id: string; table?: LookTable } | null {
+  const name = lookOf(clip);
+  if (!name) return null;
+  const strength = (clip.effects ?? []).find((one) => one.kind === "look")?.strength ?? 1;
+  if (!LOOKS[name]!.blends || strength >= 1) return { id: name };
+  return { id: `${name}-${Math.round(strength * 100)}`, table: atStrength(LOOKS[name]!, Math.max(0, strength)) };
 }
 
 /** The look an effect list puts on the clip, if one is on. */
