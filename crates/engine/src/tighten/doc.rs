@@ -115,6 +115,9 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
         "cuts": records,
         "cutStrength": strength,
     });
+    if let Some(place) = clip.recipe.as_ref().and_then(|recipe| recipe.captions.place) {
+        doc["captions"]["place"] = json!(place);
+    }
     if let Some(voice) = clip.voice {
         doc["audio"] = json!({ "voice": voice });
     }

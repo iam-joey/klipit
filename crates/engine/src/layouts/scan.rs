@@ -265,6 +265,52 @@ pub fn scan(
     Ok(done)
 }
 
+/// Adds the very large text of the picture to the scan's looks, read once a second: the source's own title cards, which the quick
+/// read of [`scan`] misses. Nothing is added where text cannot be read (no Vision). The saved scan is left as it was.
+pub(super) fn read_titles(scan: &mut Scan, folder: &Path, manifest: &Manifest, height: u32, faces: &Faces) -> Result<()> {
+    /// Wide enough for letters this large, and much quicker to read than the picture the faces are looked for in.
+    const WIDE: u32 = 640;
+    /// A line shorter than this share of the picture is not a title's.
+    const LEAST_TALL: f32 = 0.06;
+    if !faces.uses_vision() {
+        return Ok(());
+    }
+    let part = part_for(folder, manifest, scan.from, scan.to, height)?;
+    let (wide, high) = frames::even_grid(WIDE, scan.width, scan.height);
+    let filter = format!("fps=1,scale={wide}:{high}:flags=area,showinfo");
+    let to_source = scan.width as f32 / wide as f32;
+    let mut read = Vec::new();
+    let out = stream_chunks(&mut ffmpeg(&part, scan.to - scan.from, &filter, "rgb24")?, wide * high * 3, SCAN_TIME, |chunk| {
+        let picture = Rgb { width: wide, height: high, data: chunk };
+        let lines = faces.titles(&picture).unwrap_or_default();
+        read.push(
+            lines
+                .into_iter()
+                .filter(|line| line.height >= LEAST_TALL * high as f32)
+                .map(|line| TextBox {
+                    x: line.x * to_source,
+                    y: line.y * to_source,
+                    width: line.width * to_source,
+                    height: line.height * to_source,
+                    words: line.words as u32,
+                })
+                .collect::<Vec<_>>(),
+        );
+        Ok(())
+    })?;
+    if !out.success {
+        return Err(bad_picture(&out));
+    }
+    for (t, lines) in frame_times(&out.stderr).into_iter().zip(read) {
+        let t = t + part.source_start;
+        let look = scan.samples.iter_mut().filter(|sample| sample.texts.is_some()).min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()));
+        if let Some(texts) = look.and_then(|sample| sample.texts.as_mut()) {
+            texts.extend(lines);
+        }
+    }
+    Ok(())
+}
+
 /// ffmpeg printing `length` seconds of the part, from its start, as raw pictures of `filter` in `pixels`.
 /// The log includes each frame's time when the filter ends in `showinfo`.
 pub(super) fn ffmpeg(part: &Part, length: f64, filter: &str, pixels: &str) -> Result<Command> {

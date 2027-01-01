@@ -323,7 +323,7 @@ fn plan_clip(
     let began = Instant::now();
     let mut clip = clip.clone();
     let (from, to) = window(&clip);
-    let scan = scan::scan(
+    let mut scan = scan::scan(
         folder,
         manifest,
         &clip.id,
@@ -332,6 +332,9 @@ fn plan_clip(
         settings,
         faces,
     )?;
+    if clip.clean() {
+        scan::read_titles(&mut scan, folder, manifest, options.quality, faces)?;
+    }
     let camera = if looks_for_camera(options) {
         camera_for(
             folder,
@@ -409,7 +412,10 @@ impl<'a> Replanner<'a> {
     pub fn new(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &'a ClipFile) -> Result<Self> {
         let settings = Settings::load(home)?;
         let mut faces = Faces::new(settings.scan.face_finder);
-        let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+        let mut scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+        if clip.clean() {
+            scan::read_titles(&mut scan, folder, manifest, 1080, &faces)?;
+        }
         let voices = speakers::read(folder);
         let shared = plan::Shared::of(clip, &scan, &settings, &voices);
         // A layout that shows the camera is given the one the clip would be planned with, as far as that is known without looking at the picture again.

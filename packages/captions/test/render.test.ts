@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, availableParallelism, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -132,11 +132,16 @@ test('the caption pictures of a 40 second clip are made in a few seconds', async
   const clip = fixture('gaming');
   const seconds = clip.kept.reduce((sum, span) => sum + span.end - span.start, 0);
   assert.ok(seconds > 38 && seconds < 45, `${seconds} s`);
-  const started = performance.now();
+  const [started, used] = [performance.now(), process.cpuUsage()];
   const rendered = await renderClip(clip, styles, folder());
   const took = (performance.now() - started) / 1000;
-  console.log(`# ${seconds.toFixed(1)} s clip: ${rendered.frames.filter((frame) => frame.file !== 'blank.png').length} pictures in ${took.toFixed(2)} s`);
-  assert.ok(took < 8, `took ${took} s`);
+  const spent = process.cpuUsage(used);
+  const cpu = (spent.user + spent.system) / 1e6;
+  console.log(`# ${seconds.toFixed(1)} s clip: ${rendered.frames.filter((frame) => frame.file !== 'blank.png').length} pictures in ${took.toFixed(2)} s, ${cpu.toFixed(1)} s of processor`);
+  // The work itself, whatever else the machine is doing: about 12 s of processor time over all its threads, so twice that is real slowness.
+  assert.ok(cpu < 25, `took ${cpu} s of processor time`);
+  // The time on the clock says something only when there are processors free: it would fail a busy machine, not slow code.
+  if (loadavg()[0]! < availableParallelism()) assert.ok(took < 8, `took ${took} s`);
 });
 
 test('the program prints one line about each clip, and a problem as JSON on stderr when it cannot', () => {

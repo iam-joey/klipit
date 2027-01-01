@@ -730,6 +730,7 @@ mod tests {
     fn the_bubble_is_the_circle_most_parts_agree_on_and_parts_that_show_something_else_do_not_hide_it() {
         let bubble = (0.878, 0.281, 0.316);
         // Four parts were looked at; the bubble is in two (the others are an intro and a cutaway with no bubble): it is the camera.
+        #[allow(clippy::approx_constant)] // (a measure of a circle, not 1/pi)
         let found = [bubble, (0.880, 0.279, 0.318)];
         let agreed = agreed_circle(&found, 4).unwrap();
         assert!((agreed.0 - 0.879).abs() < 1e-9 && (agreed.1 - 0.280).abs() < 1e-9 && (agreed.2 - 0.317).abs() < 1e-9, "{agreed:?}");

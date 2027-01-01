@@ -231,9 +231,10 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const { off, anim, place } = doc.captions;
   // (608 tall in the 1080 wide frame is 16:9, exported at 1920 x 1080.)
   const size = doc.canvas.height === 1080 ? '1:1' : doc.canvas.height === 1350 ? '4:5' : doc.canvas.height === 608 ? '16:9' : undefined;
-  // The motion design's accent and first font are the words' too; what the brand kit says comes first.
+  // The motion design's accent and first font are the words' too; what the brand kit says comes first. The clean look's words
+  // have their own, in their caption style.
   const design = doc.motionStyle;
-  const brand = { ...(design && { font: FONT_PAIRS[design.fonts][0], accent: design.accent }), ...doc.brand };
+  const brand = { ...(design && design.look !== 'clean' && { font: FONT_PAIRS[design.fonts][0], accent: design.accent }), ...doc.brand };
   const recipe = given({
     name: 'edit',
     captions: given({ off, anim, place }),
