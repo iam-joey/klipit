@@ -131,6 +131,8 @@ export interface Env {
   POSTING_TOKEN_KEY?: string;
   /** Comma-separated addresses that may use it; empty: any address with the secret. */
   ADMIN_ALLOWED_IPS?: string;
+  /** Comma-separated email addresses of the accounts that may open the website's admin page (adminWeb.ts). Empty: nobody. */
+  ADMIN_EMAILS?: string;
 }
 
 function number(text: string | undefined, fallback: number): number {

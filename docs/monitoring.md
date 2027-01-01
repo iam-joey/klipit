@@ -153,6 +153,12 @@ anyone there shows as paid.
 Uploads kept or waiting are over `STORAGE_ALERT_BYTES` (500 GB). Find the accounts in `uploads` and disable what is
 abuse; the files are removed after 7 days.
 
+### "credits added from the admin page" (`admin_grant:…`)
+
+Sent for every addition at `/admin`. If neither founder did it: change that account's password (reset link on the sign-in
+page, which ends every session), take the address out of `ADMIN_EMAILS`, and take the credits back with
+`admin.mjs credits grant`, a negative number.
+
 ### Daily summary
 
 Counts only: jobs new, done, failed (by reason), cancelled, running, waiting; clips delivered; spend against the cap;

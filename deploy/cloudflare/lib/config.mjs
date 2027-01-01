@@ -57,6 +57,7 @@ export const API_SECRETS = [
   'ADMIN_SECRET',
   'DODO_API_KEY',
   'DODO_WEBHOOK_SECRET',
+  'ADMIN_EMAILS',
 ];
 /** Set only while a key is being changed: the value before the new one (docs/security/incident-plan.md). */
 export const PREVIOUS = ['MODAL_START_TOKEN_PREVIOUS', 'ENGINE_EVENTS_SECRET_PREVIOUS'];
