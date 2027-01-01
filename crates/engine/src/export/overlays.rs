@@ -24,6 +24,8 @@ pub const FOLDER: &str = "assets";
 pub const MOST_VIDEO_BYTES: u64 = 80 * 1024 * 1024;
 pub const MOST_PICTURE_BYTES: u64 = 2 * 1024 * 1024;
 const SIDES: std::ops::RangeInclusive<u32> = 16..=4096;
+/// The most pixels ffmpeg decodes of a picture (4096 x 4096): a file's header can say less than its frame holds.
+const MOST_PIXELS: [&str; 2] = ["-max_pixels", "16777216"];
 /// How long an insert takes to come and to go, in seconds.
 const FADE: f64 = 0.15;
 
@@ -103,7 +105,7 @@ fn picture(asset: &str, file: &Path, dest: &Path) -> Result<()> {
     };
     // The size is asked first, so that a picture that would unpack to gigabytes is never decoded.
     let mut ask = Command::new(media::tool("ffprobe")?);
-    ask.args(OPEN_ONLY).args(["-v", "error", "-f", reader, "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(file);
+    ask.args(OPEN_ONLY).args(MOST_PIXELS).args(["-v", "error", "-f", reader, "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(file);
     let said = run(&mut ask, None, Duration::from_secs(30))?;
     let sides: Vec<u32> = said.stdout.trim().split(',').filter_map(|side| side.parse().ok()).collect();
     if !said.success || sides.len() != 2 || !sides.iter().all(|side| SIDES.contains(side)) {
@@ -111,7 +113,7 @@ fn picture(asset: &str, file: &Path, dest: &Path) -> Result<()> {
     }
     let _ = std::fs::remove_file(dest);
     let mut redraw = Command::new(media::tool("ffmpeg")?);
-    redraw.args(["-nostdin", "-v", "error", "-y"]).args(OPEN_ONLY).args(["-f", reader, "-i"]).arg(file);
+    redraw.args(["-nostdin", "-v", "error", "-y"]).args(OPEN_ONLY).args(MOST_PIXELS).args(["-f", reader, "-i"]).arg(file);
     redraw.args(["-frames:v", "1", "-vf", "scale='min(iw,1080)':'min(ih,1920)':force_original_aspect_ratio=decrease,format=rgba", "-map_metadata", "-1", "-c:v", "png", "-f", "image2", "-update", "1"]).arg(dest);
     let drawn = run(&mut redraw, None, Duration::from_secs(30))?;
     if !drawn.success || !dest.is_file() {
@@ -168,7 +170,8 @@ pub fn layers(clip: &ClipFile, assets: Option<&Path>, stage: &Stage) -> Result<V
             OverlayKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), stage.fps_text.into(), "-t".into(), format!("{seconds:.6}"), "-i".into(), file],
         };
         let fit = match overlay.fit {
-            Fit::Cover => format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=rgba"),
+            // Cut to the box's shape first: enlarging a thin picture to cover, then cutting, would hold gigabytes.
+            Fit::Cover => format!("crop='max(2,min(iw,ih*{w}/{h}))':'max(2,min(ih,iw*{h}/{w}))',scale={w}:{h}:flags=lanczos,format=rgba"),
             Fit::Contain => format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0"),
         };
         let mut chain = format!("setpts=PTS-STARTPTS,fps={},{fit},setsar=1,scale=out_color_matrix={}:out_range=tv,format=yuva420p", stage.fps_text, stage.matrix);
@@ -278,7 +281,7 @@ mod tests {
         assert!(layers(&clip, None, &stage(0.0, 10.0, 0.0)).is_err());
     }
 
-    // Security review (SECURITY-REVIEW-overlays.md). These two fail until fixed.
+    // Security review (SECURITY-REVIEW-overlays.md).
 
     #[cfg(unix)]
     extern "C" {
