@@ -136,6 +136,10 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
+    // A clip rendered while the picking goes on may have been given its caption since it was read.
+    if job.edit.is_none() {
+        keep_caption(store, &job.key(&format!("clips/{n}.json")), &work.scratch.join("latest.json"), &file);
+    }
     store.put(&job.key(&format!("clips/{n}.json")), &file)?;
     let rendered = clips::load(&file)?;
     Ok(json!({
@@ -152,6 +156,22 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "width": exported.report.width,
         "height": exported.report.height,
     }))
+}
+
+/// Puts the caption of the clip file now in the store into `file`, when that has none. A file that cannot be had is done
+/// without.
+fn keep_caption(store: &Store, key: &str, copy: &Path, file: &Path) {
+    let read = |path: &Path| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if store.get(key, copy).is_err() {
+        return;
+    }
+    let (Some(mut ours), Some(theirs)) = (read(file), read(copy)) else { return };
+    if ours["post"].is_null() && theirs["post"].is_string() && ours.is_object() {
+        ours["post"] = theirs["post"].clone();
+        if let Err(error) = std::fs::write(file, ours.to_string()) {
+            tracing::warn!("the caption written meanwhile was not kept: {error:#}");
+        }
+    }
 }
 
 /// The clip file, held to this job's video: its own name is a plain one, it is about this video, it names no path, and

@@ -24,6 +24,8 @@ pub const FOLDER: &str = "assets";
 pub const MOST_VIDEO_BYTES: u64 = 80 * 1024 * 1024;
 pub const MOST_PICTURE_BYTES: u64 = 2 * 1024 * 1024;
 const SIDES: std::ops::RangeInclusive<u32> = 16..=4096;
+/// The most pixels ffmpeg decodes of a picture (4096 x 4096): a file's header can say less than its frame holds.
+const MOST_PIXELS: [&str; 2] = ["-max_pixels", "16777216"];
 /// How long an insert takes to come and to go, in seconds.
 const FADE: f64 = 0.15;
 
@@ -103,7 +105,7 @@ fn picture(asset: &str, file: &Path, dest: &Path) -> Result<()> {
     };
     // The size is asked first, so that a picture that would unpack to gigabytes is never decoded.
     let mut ask = Command::new(media::tool("ffprobe")?);
-    ask.args(OPEN_ONLY).args(["-v", "error", "-f", reader, "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(file);
+    ask.args(OPEN_ONLY).args(MOST_PIXELS).args(["-v", "error", "-f", reader, "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(file);
     let said = run(&mut ask, None, Duration::from_secs(30))?;
     let sides: Vec<u32> = said.stdout.trim().split(',').filter_map(|side| side.parse().ok()).collect();
     if !said.success || sides.len() != 2 || !sides.iter().all(|side| SIDES.contains(side)) {
@@ -111,7 +113,7 @@ fn picture(asset: &str, file: &Path, dest: &Path) -> Result<()> {
     }
     let _ = std::fs::remove_file(dest);
     let mut redraw = Command::new(media::tool("ffmpeg")?);
-    redraw.args(["-nostdin", "-v", "error", "-y"]).args(OPEN_ONLY).args(["-f", reader, "-i"]).arg(file);
+    redraw.args(["-nostdin", "-v", "error", "-y"]).args(OPEN_ONLY).args(MOST_PIXELS).args(["-f", reader, "-i"]).arg(file);
     redraw.args(["-frames:v", "1", "-vf", "scale='min(iw,1080)':'min(ih,1920)':force_original_aspect_ratio=decrease,format=rgba", "-map_metadata", "-1", "-c:v", "png", "-f", "image2", "-update", "1"]).arg(dest);
     let drawn = run(&mut redraw, None, Duration::from_secs(30))?;
     if !drawn.success || !dest.is_file() {
@@ -168,7 +170,8 @@ pub fn layers(clip: &ClipFile, assets: Option<&Path>, stage: &Stage) -> Result<V
             OverlayKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), stage.fps_text.into(), "-t".into(), format!("{seconds:.6}"), "-i".into(), file],
         };
         let fit = match overlay.fit {
-            Fit::Cover => format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=rgba"),
+            // Cut to the box's shape first: enlarging a thin picture to cover, then cutting, would hold gigabytes.
+            Fit::Cover => format!("crop='max(2,min(iw,ih*{w}/{h}))':'max(2,min(ih,iw*{h}/{w}))',scale={w}:{h}:flags=lanczos,format=rgba"),
             Fit::Contain => format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0"),
         };
         let mut chain = format!("setpts=PTS-STARTPTS,fps={},{fit},setsar=1,scale=out_color_matrix={}:out_range=tv,format=yuva420p", stage.fps_text, stage.matrix);
@@ -276,5 +279,97 @@ mod tests {
         assert!(led[0].chain.ends_with("PTS+4.000000/TB") && led[1].chain.ends_with("PTS+0.000000/TB"), "{led:?}");
 
         assert!(layers(&clip, None, &stage(0.0, 10.0, 0.0)).is_err());
+    }
+
+    // Security review (SECURITY-REVIEW-overlays.md).
+
+    #[cfg(unix)]
+    extern "C" {
+        /// `who` -1 is `RUSAGE_CHILDREN`; the fifth number of a 64-bit `rusage` is the most memory one of them had.
+        fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
+    }
+
+    #[cfg(unix)]
+    /// Runs `work` in a process of its own (this test again) and gives the most memory, in MB, of a program it ran.
+    fn peak_of(test: &str, work: impl FnOnce()) -> Option<i64> {
+        if std::env::var("CLIPKIT_PEAK").is_ok_and(|name| name == test) {
+            work();
+            let mut usage = [0i64; 18];
+            assert_eq!(unsafe { getrusage(-1, &mut usage) }, 0);
+            println!("PEAK {}", usage[4] / if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 10 });
+            return None;
+        }
+        let path = format!("export::overlays::tests::{test}");
+        let out = Command::new(std::env::current_exe().unwrap()).args([path.as_str(), "--exact", "--nocapture"]).env("CLIPKIT_PEAK", test).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{said}");
+        said.split("PEAK ").nth(1).and_then(|rest| rest.split_whitespace().next()).and_then(|number| number.parse().ok())
+    }
+
+    #[cfg(unix)]
+    /// A 46-byte WebP that says 100 x 100 (which the API's look takes) and holds a frame of 12000 x 12000.
+    fn lying_webp() -> Vec<u8> {
+        let (mut bits, mut length) = (0u64, 0);
+        let mut put = |value: u64, count: u32| {
+            bits |= value << length;
+            length += count;
+        };
+        // Width, height, alpha, version; no transform, cache or second code; five codes of one symbol, so a pixel takes no bits.
+        for (value, count) in [(11_999, 14), (11_999, 14), (0, 1), (0, 3), (0, 1), (0, 1), (0, 1)] {
+            put(value, count);
+        }
+        for _ in 0..5 {
+            put(1, 1);
+            put(0, 3);
+        }
+        let chunk = |name: &[u8], data: &[u8]| {
+            let mut chunk = [name, &(data.len() as u32).to_le_bytes(), data].concat();
+            chunk.resize(chunk.len() + data.len() % 2, 0);
+            chunk
+        };
+        let canvas = [0, 0, 0, 0, 99, 0, 0, 99, 0, 0];
+        let frame = [&[0x2f], &bits.to_le_bytes()[..(length as usize).div_ceil(8)]].concat();
+        let chunks = [&b"WEBP"[..], &chunk(b"VP8X", &canvas), &chunk(b"VP8L", &frame)].concat();
+        [&b"RIFF"[..], &(chunks.len() as u32).to_le_bytes(), &chunks].concat()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_that_would_unpack_huge_is_refused_before_it_is_decoded() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let peak = peak_of("a_picture_that_would_unpack_huge_is_refused_before_it_is_decoded", || {
+            let folder = scratch("export-bomb");
+            std::fs::write(folder.join("a.webp"), lying_webp()).unwrap();
+            assert!(picture("a", &folder.join("a.webp"), &folder.join("a.png")).is_err());
+        });
+        if let Some(megabytes) = peak {
+            assert!(megabytes < 150, "refusing it took {megabytes} MB");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_thin_picture_over_the_whole_frame_is_not_first_made_huge() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let peak = peak_of("a_thin_picture_over_the_whole_frame_is_not_first_made_huge", || {
+            // A logo of 1080 x 16 is taken, and a change of the document may set its fit to `cover`.
+            let folder = scratch("export-thin");
+            assert!(make("color=c=red:s=1080x16,format=rgba", &folder.join("thin.png")));
+            let clock = Clock::new(&[FrameSpan { first: 0, count: 250, from: 20.0 }], 25.0);
+            let stage = Stage { width: 1080, height: 1920, fps: 25.0, fps_text: "25", matrix: "bt709", clock: &clock, lead: 0.0, from: 0.0, seconds: 10.0 };
+            let mut clip = crate::clips::tests::made();
+            clip.overlays = vec![over("thin", OverlayKind::Image, 20.0, 30.0)];
+            let layer = layers(&clip, Some(&folder), &stage).unwrap().remove(0);
+            let mut draw = Command::new(media::tool("ffmpeg").unwrap());
+            draw.args(["-v", "error", "-loop", "1", "-i"]).arg(folder.join("thin.png")).args(["-vf", &layer.chain, "-frames:v", "1", "-f", "null", "-"]);
+            assert!(draw.status().unwrap().success());
+        });
+        if let Some(megabytes) = peak {
+            assert!(megabytes < 200, "one frame took {megabytes} MB");
+        }
     }
 }

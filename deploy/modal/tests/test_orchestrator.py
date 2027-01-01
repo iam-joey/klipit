@@ -577,6 +577,38 @@ class ClipsWhilePicking(unittest.TestCase):
         )
         self.assertEqual(len({e["seq"] for e in events}), len(events))
 
+    def test_a_caption_told_after_its_clip_goes_with_the_clip(self):
+        backend = Telling([{"n": 1}, {"n": 1, "post": "A caption #clips" + "x" * 5000}, {"n": 2}, {"n": 2, "post": ["not words"]}])
+        outcome, events = run(backend)
+        self.assertEqual(outcome["status"], "done")
+        clips = {e["clip"]["n"]: e["clip"] for e in events if e["type"] == "clip_ready"}
+        self.assertEqual((clips[1]["post"][:16], len(clips[1]["post"])), ("A caption #clips", 4000))
+        self.assertIsNone(clips[2]["post"])
+        self.assertEqual(sorted(which for _, which in backend.calls if type(which) is int), [1, 2, 3])
+
+    def test_a_caption_told_after_its_clip_was_made_is_in_the_jobs_result(self):
+        # The picking is still going when the render ends: its caption comes after.
+        class Late(common.InTurn):
+            def next(self):
+                key, clip, result = super().next()
+                if result is not None and key == 1:
+                    self.heard.append(("pick", {"n": 1, "post": "A late caption"}, None))
+                return key, clip, result
+
+        backend = Telling([{"n": 1}])
+        backend.running = lambda: Late(backend)
+        self.assertEqual(run(backend)[0]["status"], "done")
+        finished = next(payload for payload, (_, which) in zip(backend.payloads, backend.calls) if which == "finish")
+        self.assertEqual(finished["clips"][0]["post"], "A late caption")
+
+    def test_a_clip_told_early_may_come_on_top_of_the_clips_asked_for(self):
+        backend = Telling([{"n": 1}], clips=4)
+        outcome, _ = run(backend, options={"maxClips": 3})
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 4))
+        backend = Backend(clips=7)
+        outcome, _ = run(backend, options={"maxClips": 3})
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "pick"))
+
     def test_a_second_try_of_pick_tells_the_same_clips_and_they_are_not_started_again(self):
         backend = Telling(fail={("pick", "pick"): no("out_of_memory", oom=True)})
         outcome, events = run(backend)
