@@ -9,6 +9,7 @@
 mod doc;
 mod model;
 mod rules;
+mod sound;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::{ms, Transcript, Word};
 
 pub use doc::framing;
+pub use sound::Sound;
 pub(crate) use model::ASKS;
 pub use model::MOST_USD;
 
@@ -264,7 +266,7 @@ pub fn wide(clip: &mut ClipFile) {
 }
 
 /// The clip file of the whole recording with `kept` of it.
-fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>) -> Result<ClipFile> {
+fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>) -> Result<ClipFile> {
     let cuts = kept
         .windows(2)
         .map(|pair| {
@@ -290,7 +292,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         parts: vec![Part { start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None, picked: false, faces: Vec::new(), backdrop: None, burned: Vec::new() }],
         kept,
         cuts,
-        words: transcript.words.iter().map(|word| ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence.clamp(0.0, 1.0), fix: None }).collect(),
+        words: words.iter().map(|word| ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence.clamp(0.0, 1.0), fix: None }).collect(),
         hook_words: None,
         hook: clips::Hook { lines: vec![if title.is_empty() { "My video".into() } else { title }], highlight: Vec::new(), short: None },
         patches: Vec::new(),
@@ -322,8 +324,9 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
 }
 
 /// Makes the recording tight. `home` holds the filler lists; what the model uses is counted in `folder`, as for every job.
-/// Without a `provider` only the rules cut.
-pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
+/// Without a `provider` only the rules cut. With the recording's `sound`, cuts land where it is quiet, and talk that the
+/// words do not have is not taken for a pause.
+pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, sound: Option<&Sound>, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
     if info.duration > MOST_RECORDING + 1.0 {
         return Err(too_long("The recording is over 15 minutes long, which is more than can be edited for now."));
     }
@@ -334,11 +337,11 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     // Words in the order they are said, inside the video.
     // Speech services can time the last words a little past the end, or give a word an end before its start: such times
     // are pulled inside the video (the word's place in the list is kept, as sentences point at it by number).
-    if !duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
+    if !info.duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
         return Err(Problem::new(Code::BadFile, "The words of this recording have broken times.").into());
     }
     let last = (duration - 0.01).max(0.0);
-    let words: Vec<Word> = transcript
+    let mut words: Vec<Word> = transcript
         .words
         .iter()
         .map(|word| {
@@ -354,8 +357,11 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     if words.windows(2).any(|pair| pair[1].start < pair[0].start) {
         return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").into());
     }
+    if let Some(sound) = sound {
+        sound.retime(&mut words);
+    }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
-    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules);
+    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
     let reply = match provider.filter(|provider| !crate::model::heuristic::is_offline(*provider)) {
         Some(provider) => model::ask(folder, &words, &transcript.sentences, provider)?,
         None => None,
@@ -380,6 +386,9 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         }
     }
     for cut in &mut found {
+        if let Some(sound) = sound {
+            rules::snap(cut, &words, sound);
+        }
         (cut.from, cut.to) = (ms(cut.from.max(0.0)), ms(cut.to).min(duration));
     }
     found.retain(|cut| cut.to - cut.from >= 0.05);
@@ -413,7 +422,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         return Err(too_long("The edited video would be over 10 minutes long, which is more than can be made for now."));
     }
     let zooms = zooms(&kept, &words, &lines);
-    let clip = clip_file(info, transcript, kept, &found, settings, zooms)?;
+    let clip = clip_file(info, transcript, &words, kept, &found, settings, zooms)?;
     let doc = doc::document(&clip, info, &found, settings.strength);
     let mut counts = BTreeMap::new();
     for cut in found.iter().filter(|cut| cut.level <= settings.strength) {

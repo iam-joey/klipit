@@ -227,12 +227,18 @@ A `failed` job releases the hold, and `usage` is reported as for any job, also w
 
 ### `clean` (`crates/engine/src/tighten`, `clipkit-step clean`)
 
-Reads `video.json` and `transcript.json`, writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
+Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
 (its `EditDoc`, `id` "edit", `rev` 0).
 
 - Rules, with no model: filler words, pauses (over 1.5 s light, 0.8 s normal, 0.45 s strong), stumbles and words said
   twice, sentences given up and begun again, lines said again (the better take is kept), "let me start over" and the like,
   and at strong, padding words set off by commas.
+- The sound decides where a cut lands (`tighten/sound.rs`). Speech to text puts words a few tenths off and now and then
+  leaves talk out, so: each word's times are moved to where it is heard; a pause is only what is quiet, and a sound of
+  over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet. 0.3 s
+  of quiet is left after a sentence, 0.24 s within one.
+- A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
+  lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words
   by number from a fixed list (`retake`, `false_start`, `aside`, key lines), as in AI edit: it writes no change, and its
   answer is checked (at most 150 words a cut and 35% of all). It spends at most $0.065 a recording. With no model, no

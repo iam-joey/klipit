@@ -6,20 +6,38 @@ use crate::aiedit::MARGIN;
 use crate::clips::Rules;
 use crate::speech::{Sentence, Word};
 
-use super::{Candidate, Reason, Strength};
+use super::{Candidate, Reason, Sound, Strength};
 
 /// A silence longer than this is shortened, from each strength on.
 const PAUSES: [(f64, Strength); 3] = [(1.5, Strength::Light), (0.8, Strength::Normal), (0.45, Strength::Strong)];
+/// The silence left after a sentence and before the next, which is more than within one: a sentence needs a breath.
+const AFTER_SENTENCE: (f64, f64) = (0.18, 0.12);
+/// A sound this long inside a pause is talk the words do not have (or a laugh), and stays. A shorter one (a breath, an
+/// "um" nobody wrote down, a knock) goes with the pause.
+const TALK: f64 = 0.7;
+/// A sound this close to a word is the word: its end or its start was timed short.
+const TOUCHING: f64 = 0.08;
 /// The longest run of words looked for twice over.
 const MOST_REPEATED: usize = 4;
 /// A single word said twice is only a stumble when it is one of these: "very very" and "no no" are said on purpose.
 const STUMBLES: [&str; 22] = ["i", "the", "a", "an", "we", "it", "and", "to", "of", "is", "but", "in", "that", "this", "he", "she", "they", "you", "so", "my", "was", "if"];
+/// Of those, the ones that can also end a clause: "but with it, it teleported me" is one "it" and then another, unless
+/// the first opens the sentence or follows a joining word ("and it, it was").
+const ENDS_A_CLAUSE: [&str; 4] = ["it", "that", "this", "you"];
+const JOINS: [&str; 6] = ["and", "but", "so", "because", "then", "like"];
 /// How much of two sentences must be the same words, in order, for one to be another take of the other.
 const SAME_TAKE: f64 = 0.7;
 /// How many sentences on another take is looked for.
 const TAKES_AHEAD: usize = 3;
+/// How much of the take that goes must be said again by the one that stays, unless it broke off: "I want you to be happy.
+/// I want you to be healthy." is two things said, and both stay.
+const SAID_AGAIN: f64 = 0.9;
+/// How far an edge of a cut of words moves to find quiet.
+const SNAP: f64 = 0.18;
 /// What is said to ask for another take; the sentence that says it goes.
-const AGAIN: [&str; 9] = ["let me start over", "let me start again", "let me try that again", "let me redo", "let me say that again", "take two", "take three", "scratch that", "one more time"];
+const AGAIN: [&str; 6] = ["let me start over", "let me start again", "let me try that again", "let me redo", "let me say that again", "scratch that"];
+/// The same, only as the last words of their sentence: "take two eggs" and "one more time I was wrong" are talk.
+const AGAIN_LAST: [&str; 3] = ["take two", "take three", "one more time"];
 /// Words that are only padding when they stand between two commas ("it was, like, huge").
 const PADDING: [&str; 5] = ["like", "you know", "i mean", "basically", "literally"];
 
@@ -52,17 +70,33 @@ pub(super) fn around(words: &[Word], (first, last): (usize, usize), duration: f6
     (from, to.min(duration))
 }
 
+/// Moves the edges of a cut of words to where it is quiet, so that it starts after the word before has died away and
+/// ends before the next one starts. The words that stay keep their middles, and what goes is still all but gone.
+pub(super) fn snap(cut: &mut Candidate, words: &[Word], sound: &Sound) {
+    let Some((first, last)) = cut.words else { return };
+    let middle = |word: &Word| (word.start + word.end) / 2.0;
+    let before = first.checked_sub(1).map_or(0.0, |before| middle(&words[before]));
+    let after = words.get(last + 1).map_or(f64::INFINITY, middle);
+    // Never far into what goes: a short "uh" run into its neighbours is quietest in its own middle.
+    let quarter = |word: &Word| (word.end - word.start) / 4.0;
+    let from = sound.quiet_near(cut.from, (cut.from - SNAP).max(before), (cut.from + SNAP).min(words[first].start + quarter(&words[first])));
+    let to = sound.quiet_near(cut.to, (cut.to - SNAP).max(words[last].end - quarter(&words[last])), (cut.to + SNAP).min(after));
+    if to > from {
+        (cut.from, cut.to) = (from, to);
+    }
+}
+
 fn of_words(words: &[Word], range: (usize, usize), duration: f64, reason: Reason, level: Strength) -> Candidate {
     let (from, to) = around(words, range, duration);
     Candidate { from, to, reason, level, words: Some(range) }
 }
 
 /// Everything the rules find.
-pub(super) fn candidates(words: &[Word], sentences: &[Sentence], duration: f64, rules: &Rules) -> Vec<Candidate> {
+pub(super) fn candidates(words: &[Word], sentences: &[Sentence], duration: f64, rules: &Rules, sound: Option<&Sound>) -> Vec<Candidate> {
     let filler: Vec<bool> = words.iter().map(|word| rules.is_filler(&word.text)).collect();
     let mut found = Vec::new();
     fillers(words, &filler, duration, &mut found);
-    pauses(words, &filler, duration, &mut found);
+    pauses(words, &filler, duration, sound, &mut found);
     repeats(words, &filler, duration, &mut found);
     takes(words, sentences, &filler, duration, &mut found);
     padding(words, duration, &mut found);
@@ -85,30 +119,58 @@ fn fillers(words: &[Word], filler: &[bool], duration: f64, found: &mut Vec<Candi
     }
 }
 
+/// The quiet stretches of the gap between two words, from `from` to `to`: all of it when nothing is known of the sound.
+fn quiet(sound: Option<&Sound>, mut from: f64, mut to: f64) -> Vec<(f64, f64)> {
+    let mut found = Vec::new();
+    if let Some(sound) = sound {
+        let mut sounds = sound.sounds(from, to);
+        if let Some(&(_, end)) = sounds.first().filter(|(start, _)| from > 0.0 && *start <= from + TOUCHING) {
+            from = end;
+            sounds.remove(0);
+        }
+        if let Some(&(start, _)) = sounds.last().filter(|(_, end)| *end >= to - TOUCHING) {
+            to = start;
+            sounds.pop();
+        }
+        for (start, end) in sounds.into_iter().filter(|(start, end)| end - start > TALK) {
+            found.push((from, start));
+            from = end;
+        }
+    }
+    found.push((from, to));
+    found
+}
+
 /// Silences between two words that stay, and before the first and after the last. (One beside a filler goes with it.)
-fn pauses(words: &[Word], filler: &[bool], duration: f64, found: &mut Vec<Candidate>) {
-    let mut add = |gap: f64, from: f64, to: f64| {
-        if let Some((_, level)) = PAUSES.iter().find(|(longer, _)| gap > *longer) {
-            if to - from >= 0.05 {
-                found.push(Candidate { from, to, reason: Reason::Pause, level: *level, words: None });
+fn pauses(words: &[Word], filler: &[bool], duration: f64, sound: Option<&Sound>, found: &mut Vec<Candidate>) {
+    // `left` and `right`: the silence kept at the gap's two ends.
+    let mut add = |(start, end): (f64, f64), (left, right): (f64, f64)| {
+        let stretches = quiet(sound, start, end);
+        for (from, to) in stretches {
+            if let Some((_, level)) = PAUSES.iter().find(|(longer, _)| to - from > *longer) {
+                let left = if from <= 0.0 { 0.0 } else { left };
+                let right = if to >= duration { 0.0 } else { right };
+                let (from, to) = (from + left, to - right);
+                if to - from >= 0.05 {
+                    found.push(Candidate { from, to, reason: Reason::Pause, level: *level, words: None });
+                }
             }
         }
     };
     let (Some(first), Some(last)) = (words.first(), words.last()) else { return };
     if !filler[0] {
-        add(first.start, 0.0, first.start - MARGIN);
+        add((0.0, first.start), (0.0, MARGIN));
     }
     // Two people may speak at once: the silence starts when the last of the words so far has ended.
     let mut heard_to = 0.0f64;
     for (index, pair) in words.windows(2).enumerate() {
         heard_to = heard_to.max(pair[0].end);
         if !filler[index] && !filler[index + 1] {
-            add(pair[1].start - heard_to, heard_to + MARGIN, pair[1].start - MARGIN);
+            add((heard_to, pair[1].start), if ends_sentence(&pair[0].text) { AFTER_SENTENCE } else { (MARGIN, MARGIN) });
         }
     }
     if !filler[words.len() - 1] {
-        let end = heard_to.max(last.end);
-        add(duration - end, end + MARGIN, duration);
+        add((heard_to.max(last.end), duration), (MARGIN, 0.0));
     }
 }
 
@@ -123,11 +185,17 @@ fn repeats(words: &[Word], filler: &[bool], duration: f64, found: &mut Vec<Candi
                 && said[at..at + run] == said[at + run..at + 2 * run]
                 && said[at..at + run].iter().all(|word| !word.is_empty())
                 && (run > 1 || STUMBLES.contains(&said[at].as_str()))
+                // "connected to retinas, the retinas, the telescope" names them again; nothing was stumbled over.
+                && !(run > 1 && words[spoken[at]].text.ends_with(',') && ["the", "a", "an"].contains(&said[at + run - 1].as_str()))
                 // Said twice with a full stop between, or long after, is said on purpose.
                 && !spoken[at..at + run].iter().any(|&index| ends_sentence(&words[index].text))
                 && words[spoken[at + run]].start - words[spoken[at + run - 1]].end < 2.0
         });
-        match run {
+        let two_clauses = run == Some(1)
+            && ENDS_A_CLAUSE.contains(&said[at].as_str())
+            && words[spoken[at]].text.ends_with(',')
+            && spoken[at].checked_sub(1).is_some_and(|before| !ends_sentence(&words[before].text) && !JOINS.contains(&plain(&words[before].text).as_str()));
+        match run.filter(|_| !two_clauses) {
             Some(run) => {
                 let range = (spoken[at], spoken[at + run] - 1);
                 let level = if run == 1 { Strength::Light } else { Strength::Normal };
@@ -174,7 +242,8 @@ fn takes(words: &[Word], sentences: &[Sentence], filler: &[bool], duration: f64,
     let mut gone = vec![false; sentences.len()];
     for (index, one) in said.iter().enumerate() {
         let joined = format!(" {} ", one.join(" "));
-        if one.len() <= 8 && AGAIN.iter().any(|cue| joined.contains(&format!(" {cue} "))) {
+        let asks = AGAIN.iter().any(|cue| joined.contains(&format!(" {cue} "))) || AGAIN_LAST.iter().any(|cue| joined.ends_with(&format!(" {cue} ")));
+        if one.len() <= 8 && asks {
             gone[index] = true;
             found.push(of_words(words, range(index), duration, Reason::Retake, Strength::Normal));
         }
@@ -198,6 +267,9 @@ fn takes(words: &[Word], sentences: &[Sentence], filler: &[bool], duration: f64,
             }
             // The later take is kept, unless it broke off and the earlier one did not.
             let worse = if !given_up && breaks_off(&sentences[later].text) && !breaks_off(&sentences[index].text) { later } else { index };
+            if !given_up && !breaks_off(&sentences[worse].text) && (shared(one, other) as f64) < SAID_AGAIN * said[worse].len() as f64 {
+                continue;
+            }
             gone[worse] = true;
             let reason = if given_up { Reason::FalseStart } else { Reason::Retake };
             found.push(of_words(words, range(worse), duration, reason, Strength::Normal));

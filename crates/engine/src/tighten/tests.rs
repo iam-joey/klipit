@@ -59,8 +59,10 @@ fn talk(sentences: &[(f64, &str)]) -> (Transcript, VideoInfo) {
 
 fn made(sentences: &[(f64, &str)], settings: Settings, provider: Option<&dyn ModelProvider>) -> Made {
     let (transcript, info) = talk(sentences);
-    let folder = scratch("tighten");
-    run(&folder, &folder, &info, &transcript, settings, provider).unwrap()
+    // One each: tests run side by side.
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let folder = scratch(&format!("tighten-{}", MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    run(&folder, &folder, &info, &transcript, None, settings, provider).unwrap()
 }
 
 /// The words a video of these parts says.
@@ -186,10 +188,10 @@ fn a_very_choppy_recording_stays_within_what_a_document_holds() {
 fn a_recording_too_long_or_with_nothing_said_is_refused() {
     let folder = scratch("tighten-refused");
     let (transcript, _) = talk(&SPOKEN);
-    let long = run(&folder, &folder, &info(1000.0), &transcript, Settings::default(), None).unwrap_err();
+    let long = run(&folder, &folder, &info(1000.0), &transcript, None, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&long).code, Code::TooLong);
     let silent = Transcript { words: Vec::new(), sentences: Vec::new(), ..transcript };
-    let silent = run(&folder, &folder, &info(30.0), &silent, Settings::default(), None).unwrap_err();
+    let silent = run(&folder, &folder, &info(30.0), &silent, None, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&silent).code, Code::NoSpeech);
 }
 
@@ -212,7 +214,7 @@ fn review_hundreds_of_cuts_render() {
     let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
     run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
     run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
-    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide }, None).unwrap();
+    let made = run(&folder, &folder, &facts, &transcript, None, Settings { strength: Strength::Strong, format: Format::Wide }, None).unwrap();
     eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
     let clock = std::time::Instant::now();
     let picture = crate::export::source::probe(&video, 0.0).unwrap();
@@ -238,6 +240,52 @@ fn review_a_word_timed_past_the_end_of_the_video_does_not_fail_the_edit() {
     let mut last = transcript.words[transcript.words.len() - 1].clone();
     (last.start, last.end) = (facts.duration + 0.05, facts.duration + 0.3);
     transcript.words.push(last);
-    let made = run(&folder, &folder, &facts, &transcript, Settings::default(), None);
+    let made = run(&folder, &folder, &facts, &transcript, None, Settings::default(), None);
     assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}
+
+/// A sound that is heard in `heard` and silent elsewhere, `seconds` long.
+fn sound(seconds: f64, heard: &[(f64, f64)]) -> Sound {
+    let samples: Vec<f32> = (0..(seconds * 16_000.0) as usize)
+        .map(|index| {
+            let at = index as f64 / 16_000.0;
+            let loud = heard.iter().any(|&(from, to)| at >= from && at < to);
+            if loud && index % 2 == 0 { 0.2 } else if loud { -0.2 } else { 0.0 }
+        })
+        .collect();
+    Sound::of(&samples)
+}
+
+#[test]
+fn talk_the_words_do_not_have_is_not_taken_for_a_pause() {
+    let (transcript, info) = talk(&[(0.0, "We start here now."), (4.0, "And this ends it.")]);
+    let mut heard: Vec<(f64, f64)> = transcript.words.iter().map(|word| (word.start, word.end)).collect();
+    // Two seconds of talk in the gap that no word was made of.
+    heard.push((2.5, 4.5));
+    let sound = sound(info.duration, &heard);
+    let folder = scratch("tighten-sound");
+    let made = run(&folder, &folder, &info, &transcript, Some(&sound), Settings::default(), None).unwrap();
+    assert!(made.clip.kept.iter().any(|span| span.start <= 2.5 && span.end >= 4.5), "{:?}", made.clip.kept);
+    // The silence on both sides of it goes.
+    assert_eq!(made.summary.cuts[&Reason::Pause], 2, "{:?}", made.clip.kept);
+    // Without the sound the words' times are all there is, and it all goes.
+    let blind = run(&folder, &folder, &info, &transcript, None, Settings::default(), None).unwrap();
+    assert!(!blind.clip.kept.iter().any(|span| span.start <= 2.5 && span.end >= 4.5));
+    consistent(&made);
+}
+
+#[test]
+fn things_said_alike_on_purpose_are_all_kept() {
+    let made = made(
+        &[
+            (0.0, "I want you to be happy."),
+            (0.2, "I want you to be healthy."),
+            (0.2, "These connect to retinas, the retinas, the telescope."),
+            (0.2, "Take two eggs."),
+            (0.2, "But with it, it took me there."),
+        ],
+        at(Strength::Normal),
+        None,
+    );
+    assert_eq!(said(&made), "I want you to be happy. I want you to be healthy. These connect to retinas, the retinas, the telescope. Take two eggs. But with it, it took me there.");
 }
