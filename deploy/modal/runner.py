@@ -30,7 +30,7 @@ BASE = frozenset(
     "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER CLIPKIT_MAX_UPLOAD_BYTES".split()
 )
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
-AI_STEPS = ("transcript", "pick", "aiedit")
+AI_STEPS = ("transcript", "pick", "clean", "aiedit")
 #: The only services whose keys a step is handed, under the names the engine reads them by. Another key of the operator's
 #: in the environment (Anthropic's, Gemini's) goes to no step.
 KEYS = frozenset(form.format(service) for service in ("GROQ", "DEEPGRAM", "OPENROUTER") for form in ("{}_API_KEY", "CLIPKIT_{}_API_KEY", "CLIPKIT_SECRET_{}"))
@@ -204,6 +204,11 @@ def run_step(
     Setting `stop` (a `threading.Event`) ends it. `told(clip)` is called, from another thread, as the step tells of each
     clip."""
     began = time.monotonic()
+    # The API's word on the proxy travels with the job; no step reads it.
+    job = payload.get("job")
+    terms = job.get("proxy") if isinstance(job, dict) else None
+    if terms is not None:
+        payload = {**payload, "job": {name: value for name, value in job.items() if name != "proxy"}}
     source = (payload.get("job") or payload).get("source") or {}
     user = as_step_user()
     given = step_env(step, {**os.environ, **(env or {})}, link=source.get("type") != "upload")
@@ -212,6 +217,9 @@ def run_step(
         given["CLIPKIT_STEP_SECONDS"] = str(int(timeout))
     if user:
         given["HOME"] = "/tmp"
+    # Switched off by the API: no proxy, whatever this deployment holds.
+    if terms is not None and terms.get("on") is False:
+        given.pop("CLIPKIT_YTDLP_PROXY", None)
     try:
         process = subprocess.Popen(
             [binary(), step],

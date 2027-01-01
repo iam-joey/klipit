@@ -162,6 +162,28 @@ async function refund(env: Env, body: Body) {
   return { userId: job.user_id, jobId, credits, already: false };
 }
 
+/**
+ * Starts an account's limit on unpaid cost again (jobs.ts, `lostTooMuch`): a grant of nothing, which marks the place in
+ * the ledger that the count begins at.
+ */
+async function unpaid(env: Env, body: Body) {
+  const found = await person(env, body);
+  const { reason, ref } = reasonAndRef(body);
+  const key = `admin:unpaid:${ref}`;
+  const before = await env.DB.prepare("SELECT user_id FROM credit_ledger WHERE key = ?1").bind(key).first<{ user_id: string }>();
+  if (before && before.user_id !== found.id) throw conflict("That reference was used for something else.");
+  if (!before) {
+    await env.DB.prepare(
+      `INSERT INTO credit_ledger (user_id, delta, kind, key, detail_json, created_at)
+       VALUES (?1, 0, 'grant', ?2, ?3, ?4)`,
+    )
+      .bind(found.id, key, JSON.stringify({ by: "admin", unpaidReset: true, reason }), now())
+      .run();
+    await audit(env, "admin_unpaid", found.id);
+  }
+  return { userId: found.id, already: Boolean(before) };
+}
+
 /** Shuts an account out: sessions and emailed links end, jobs are cancelled (their holds released). */
 async function disable(env: Env, body: Body, ctx: ExecutionContext) {
   const found = await person(env, body);
@@ -203,6 +225,7 @@ const ACTIONS: Record<string, (env: Env, body: Body, ctx: ExecutionContext) => P
   user,
   grant,
   refund,
+  unpaid,
   disable,
   enable,
   delete: remove,

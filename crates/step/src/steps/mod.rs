@@ -2,6 +2,7 @@
 //! back to the store and returns a small JSON answer.
 
 pub mod aiedit;
+pub mod clean;
 pub mod fetch;
 pub mod finish;
 pub mod pick;

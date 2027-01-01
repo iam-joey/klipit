@@ -22,6 +22,12 @@ export async function attempt(db: D1Database, name: string, max: number, windowS
   return null;
 }
 
+/** How many attempts are kept under a name in the window. */
+export async function recent(db: D1Database, name: string, windowSeconds: number): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE key = ?1 AND at > ?2").bind(await sha256Hex(name), now() - windowSeconds).first<{ n: number }>();
+  return row!.n;
+}
+
 export const tooMany = () =>
   new Problem(429, "busy", "Too many attempts.", "Wait a few minutes and try again.", {}, { "retry-after": "300" });
 

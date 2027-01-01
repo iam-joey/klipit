@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
 import { maintain } from "../src/maintenance";
+import { watch } from "../src/watch";
 import { account, call, dodo, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
 
 beforeAll(fakeOutside);
@@ -241,7 +242,8 @@ describe("refunds and disputes", () => {
     refund(id, 472);
     await send("refund.succeeded", id);
     expect(await balance(who)).toBe(WELCOME);
-    expect(outside.mails.filter((mail) => mail.to === "founder@example.com")).toHaveLength(1);
+    // Each further refund is told of once.
+    expect(outside.mails.filter((mail) => mail.to === "founder@example.com")).toHaveLength(2);
   });
 
   it("gives nothing when the refund is heard of before the payment, and nothing back after", async () => {
@@ -339,5 +341,51 @@ describe("the account's records", () => {
     expect((await send("payment.succeeded", late)).status).toBe(200);
     expect(await rows("SELECT id FROM payments WHERE user_id = ?1", who.id)).toEqual([{ id }]);
     expect(outside.mails.at(-1)!.subject).toMatch(/deleted account paid/i);
+  });
+});
+
+// The whole-system review, round 2: M2 (a broken webhook is told of) and L4 (nothing waiting starts on money taken back).
+describe("the founder is told when payment messages go wrong", () => {
+  const owner: Env = { ...env, ...ON };
+  const subjects = () => outside.mails.filter((mail) => mail.to === "founder@example.com").map((mail) => mail.subject);
+  beforeEach(async () => {
+    await env.DB.batch(["DELETE FROM payment_events", "DELETE FROM checkouts", "DELETE FROM checks"].map((sql) => env.DB.prepare(sql)));
+  });
+
+  it("when signatures are refused over and over", async () => {
+    for (let n = 0; n < 3; n++) expect((await send("payment.succeeded", "pay_x", { signature: "v1,wrong" })).status).toBe(401);
+    await watch(owner);
+    expect(subjects().some((subject) => subject.includes("signatures are being refused"))).toBe(true);
+  });
+
+  it("when a signed message cannot be handled", async () => {
+    dodo.status = 500;
+    expect((await send("payment.succeeded", "pay_x")).status).toBeGreaterThanOrEqual(500);
+    await watch(owner);
+    expect(subjects().some((subject) => subject.includes("could not be handled"))).toBe(true);
+  });
+
+  it("when checkouts are opened and no message comes at all", async () => {
+    const who = await account();
+    for (let n = 0; n < 3; n++) await paid(who);
+    await env.DB.prepare("UPDATE checkouts SET created_at = created_at - 7200").run();
+    await watch(owner);
+    expect(subjects().some((subject) => subject.includes("no payment webhook"))).toBe(true);
+  });
+});
+
+describe("money taken back", () => {
+  it("cancels what waits in line", async () => {
+    const who = await account();
+    const id = await paid(who);
+    await send("payment.succeeded", id);
+    await spend(who, WELCOME + 400);
+    const made = await call("POST", "/api/jobs", { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" }, options: { maxClips: 3 } }, as(who, { MAX_RUNNING_PER_USER: "0" }));
+    expect(made.status).toBe(200);
+    const job = (await read(made)).jobId as string;
+    expect((await rows("SELECT status FROM jobs WHERE id = ?1", job))[0]!.status).toBe("queued");
+    refund(id, 590);
+    await send("refund.succeeded", id);
+    expect((await rows("SELECT status FROM jobs WHERE id = ?1", job))[0]!.status).toBe("cancelled");
   });
 });

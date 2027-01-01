@@ -1,0 +1,93 @@
+//! "AI edit my video" (`kind: "edit_full"`): a whole recording is fetched as any upload is, and `clean` makes it tight from
+//! its words: one clip file for `render`, and the edit document with a record of every cut. The model is the test model.
+
+#![cfg(unix)]
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+fn run(root: &Path, name: &str, input: &Value) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clipkit-step"));
+    command.arg(name).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", root).env("CLIPKIT_STEP_WORK", root.join("work"));
+    command.env("CLIPKIT_STEP_STORE", format!("fs:{}", root.join("bucket").display())).env("CLIPKIT_FAKE_PICKER", "1");
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+/// The step, with no bucket but the addresses `grant` gives it: what it needs and no more.
+fn granted(root: &Path, name: &str, input: &Value) -> Value {
+    let mut asked = input.clone();
+    asked["for"] = json!(name);
+    let mut input = input.clone();
+    input["grant"] = run(root, "grant", &asked)["grant"].clone();
+    assert!(input["grant"].is_object(), "no grant for {name}");
+    run(root, name, &input)
+}
+
+/// "Um today we talk about money. (2 s) It matters a lot."
+fn transcript() -> Value {
+    let said = [("Um", 0.5), ("today", 0.9), ("we", 1.3), ("talk", 1.7), ("about", 2.1), ("money.", 2.5), ("It", 5.0), ("matters", 5.4), ("a", 5.8), ("lot.", 6.2)];
+    let words: Vec<Value> = said.iter().map(|(text, start)| json!({ "text": text, "start": start, "end": start + 0.3, "confidence": 0.9 })).collect();
+    json!({
+        "language": "en", "model": "test", "words": words,
+        "sentences": [
+            { "text": "Um today we talk about money.", "start": 0.5, "end": 2.8, "first_word": 0, "word_count": 6 },
+            { "text": "It matters a lot.", "start": 5.0, "end": 6.5, "first_word": 6, "word_count": 4 },
+        ],
+    })
+}
+
+#[test]
+fn a_recording_is_made_tight_into_one_clip_and_its_document() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-edit-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "strength": "normal", "format": "16:9" }, "maxSeconds": 60 });
+    let job_folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    std::fs::write(job_folder.join("transcript.json"), transcript().to_string()).unwrap();
+
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+    assert_eq!(cleaned["clips"], 1);
+    assert_eq!(cleaned["cuts"], json!({ "filler": 1, "pause": 2 }), "{cleaned}");
+    assert_eq!(cleaned["modelUsed"], true);
+
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
+    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+    assert_eq!(clip["recipe"]["size"], "16:9");
+    assert_eq!(clip["kept"].as_array().unwrap().len(), doc["video"]["order"].as_array().unwrap().len());
+    assert_eq!(doc["format"], "clipkit.edit");
+    assert_eq!(doc["canvas"]["height"], 608);
+    assert_eq!(doc["cutStrength"], "normal");
+    assert_eq!(doc["captions"]["words"].as_object().unwrap().len(), 10);
+    for cut in doc["cuts"].as_object().unwrap().values() {
+        assert!(cut["out"].as_f64().unwrap() - cut["in"].as_f64().unwrap() >= 0.01 && cut["level"].is_string(), "{cut}");
+    }
+
+    // Only a whole recording is cleaned, and it is never picked from.
+    let clips_job = json!({ "jobId": "j2", "userId": "u1", "r2Prefix": "u/u1/j/j2/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" } });
+    assert_eq!(run(&root, "clean", &json!({ "job": clips_job }))["error"]["code"], "bad_input");
+    assert_eq!(run(&root, "pick", &json!({ "job": job }))["error"]["code"], "bad_input");
+    // A link is not taken, and nor is a recording that is too long.
+    let mut link = job.clone();
+    link["source"] = json!({ "type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ" });
+    assert_eq!(run(&root, "fetch", &json!({ "job": link }))["error"]["code"], "bad_input");
+    std::fs::remove_dir_all(root).unwrap();
+}

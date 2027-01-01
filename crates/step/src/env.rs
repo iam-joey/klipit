@@ -10,7 +10,7 @@ const SECRET_WORDS: [&str; 6] = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRA
 /// Named like secrets, and only say where the engine would look.
 const NOT_SECRET: [&str; 2] = ["CLIPKIT_SECRET_STORE", "CLIPKIT_KEYCHAIN_SERVICE"];
 
-/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick` and `aiedit` keep the speech and AI keys.
+/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick`, `clean` and `aiedit` keep the speech and AI keys.
 pub fn unwanted(step: Step, name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     if NEVER.iter().any(|start| name.starts_with(start)) || name.starts_with("R2_") {
@@ -20,7 +20,7 @@ pub fn unwanted(step: Step, name: &str) -> bool {
     if name.contains("PROXY") {
         return !matches!(step, Step::Fetch | Step::Probe | Step::Render);
     }
-    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit) {
         return false;
     }
     !NOT_SECRET.contains(&name.as_str()) && SECRET_WORDS.iter().any(|word| name.contains(word))
@@ -52,7 +52,7 @@ mod tests {
             }
             assert!(!unwanted(step, "CLIPKIT_SECRET_STORE") && !unwanted(step, "PATH") && !unwanted(step, "CLIPKIT_FFMPEG"));
         }
-        for step in [Step::Pick, Step::AiEdit] {
+        for step in [Step::Pick, Step::Clean, Step::AiEdit] {
             assert!(!unwanted(step, "CLIPKIT_OPENROUTER_API_KEY"));
         }
         for step in [Step::Fetch, Step::Probe, Step::Render] {

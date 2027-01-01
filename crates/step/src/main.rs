@@ -34,6 +34,8 @@ pub enum Step {
     Transcript,
     /// The best moments, as clip files.
     Pick,
+    /// A whole recording made tight ("AI edit my video"): the clip file and the edit document. Opens no media.
+    Clean,
     /// One clip: its part of the video, framing, cut, captions, export.
     Render,
     /// The job's result.
@@ -84,6 +86,11 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit) {
         return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
     }
+    // A whole recording is cut by `clean`, never picked from; and only it is.
+    let whole = input.job.whole();
+    if (whole && matches!(args.step, Step::Pick | Step::Cache | Step::AiEdit)) || (!whole && matches!(args.step, Step::Clean)) {
+        return Err(Problem::new(Code::BadInput, "This job has no such step.").into());
+    }
     // Run where the bucket's keys are, on the orchestrator's machine: they take no grant.
     if matches!(args.step, Step::Cache | Step::Spent | Step::Sweep | Step::Weigh) {
         let store = store::Store::from_env()?;
@@ -110,6 +117,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Fetch => steps::fetch::run(&input.job, &store, &work),
         Step::Transcript => steps::transcript::run(&input.job, &store, &work),
         Step::Pick => steps::pick::run(&input.job, &store, &work),
+        Step::Clean => steps::clean::run(&input.job, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
         Step::AiEdit => steps::aiedit::run(&input, &store, &work),

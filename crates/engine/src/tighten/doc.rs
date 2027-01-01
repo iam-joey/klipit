@@ -1,0 +1,103 @@
+//! The edit document (`packages/editdoc`) of a tightened recording: the clip as the editor changes it, with a record of
+//! every cut. It says what the API's reading of the clip file would (`apps/api/src/seed.ts`), and the cuts besides.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Map, Value};
+
+use crate::clips::ClipFile;
+use crate::intake::VideoInfo;
+
+use super::{Candidate, Strength};
+
+/// The most a document records (`packages/editdoc`, `MOST_CUTS`).
+pub(super) const MOST_CUTS: usize = 2000;
+/// The id the engine gives: the API gives the document its own.
+const ID: &str = "edit";
+
+/// One line of at most `most` characters.
+fn line(text: &str, most: usize) -> String {
+    text.replace(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'), " ").chars().take(most).collect::<String>().trim().to_string()
+}
+
+fn by_number(prefix: &str, items: impl IntoIterator<Item = Value>) -> Map<String, Value> {
+    items.into_iter().enumerate().map(|(index, item)| (format!("{prefix}{}", index + 1), item)).collect()
+}
+
+/// The `framing` and `layouts` of a document from the clip's parts and layout settings. A clip not framed yet is said to
+/// be on the speaker.
+pub fn framing(clip: &ClipFile) -> (Value, Value) {
+    let mut layouts: BTreeMap<String, Value> = clip
+        .layout_settings
+        .iter()
+        .map(|(name, settings)| {
+            let kept: Map<String, Value> = ["placement", "safe_zones", "corners", "measures", "enlargement"]
+                .iter()
+                .filter_map(|key| Some((key.to_string(), settings.get(*key).filter(|value| !value.is_null())?.clone())))
+                .collect();
+            (name.clone(), Value::Object(kept))
+        })
+        .collect();
+    let mut starts = BTreeSet::new();
+    let parts = clip.parts.iter().filter(|part| part.start <= clip.video.duration && starts.insert((part.start.max(0.0) * 1000.0).round() as i64)).map(|part| {
+        let layout = if part.layout == "auto" { "speaker_focus" } else { &part.layout };
+        layouts.entry(layout.to_string()).or_insert_with(|| json!({}));
+        let mut framed = json!({"asset": "main", "at": part.start.max(0.0), "layout": layout});
+        if !part.crop.is_empty() {
+            framed["crop"] = json!(part.crop);
+        }
+        if let Some(speaker) = part.speaker.as_deref().map(|speaker| line(speaker, 40)).filter(|speaker| !speaker.is_empty()) {
+            framed["speaker"] = json!(speaker);
+        }
+        framed
+    });
+    let parts = by_number("f", parts.collect::<Vec<_>>());
+    (Value::Object(parts), json!(layouts))
+}
+
+/// The document of `clip`, a tightened recording of the video `info`, with its `cuts` at the chosen `strength`.
+pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], strength: Strength) -> Value {
+    let fps = if info.fps.is_finite() && info.fps > 0.0 { info.fps } else { 30.0 };
+    let segments = by_number("s", clip.kept.iter().map(|span| json!({"asset": "main", "in": span.start, "out": span.end})));
+    let order: Vec<&String> = {
+        let mut order: Vec<&String> = segments.keys().collect();
+        order.sort_by_key(|id| id[1..].parse::<usize>().unwrap_or(0));
+        order
+    };
+    let words = by_number(
+        "w",
+        clip.words.iter().filter_map(|word| {
+            let text = line(&word.text, 100);
+            let start = word.start.max(0.0);
+            (!text.is_empty() && start <= clip.video.duration).then(|| json!({"s": start, "e": word.end.max(start), "text": text}))
+        }),
+    );
+    let records = by_number("c", cuts.iter().map(|cut| json!({"in": cut.from, "out": cut.to, "reason": cut.reason, "level": cut.level})));
+    let end = clip.kept.iter().map(|span| span.end).fold(0.0, f64::max);
+    let zooms = by_number(
+        "z",
+        clip.zooms.iter().enumerate().filter_map(|(index, step)| {
+            let to = clip.zooms.get(index + 1).map_or(end, |next| next.at);
+            (step.zoom > 1.0 && to > step.at).then(|| json!({"from": {"src": step.at}, "to": {"src": to}, "keys": [{"at": 0, "scale": step.zoom}]}))
+        }),
+    );
+    let (framing, layouts) = framing(clip);
+    let mut doc = json!({
+        "format": "clipkit.edit",
+        "version": 1,
+        "id": ID,
+        "rev": 0,
+        "canvas": {"width": 1080, "height": clip.shape().height(), "fps": fps.clamp(1.0, 60.0)},
+        "assets": {"main": {"kind": "video", "width": clip.video.width, "height": clip.video.height, "duration": clip.video.duration, "fps": fps.clamp(1.0, 240.0)}},
+        "video": {"order": order, "segments": segments},
+        "framing": framing,
+        "layouts": layouts,
+        "captions": {"style": clip.captions.style, "keywords": clip.captions.keywords, "words": words},
+        "cuts": records,
+        "cutStrength": strength,
+    });
+    if !zooms.is_empty() {
+        doc["zooms"] = Value::Object(zooms);
+    }
+    doc
+}

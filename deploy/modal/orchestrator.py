@@ -41,6 +41,8 @@ SEQ = {
     ("step_done", "transcript"): 21,
     ("step_started", "pick"): 30,
     ("step_done", "pick"): 31,
+    ("step_started", "clean"): 35,
+    ("step_done", "clean"): 36,
     ("step_started", "render"): 40,
     ("step_done", "render"): 5000,
     ("step_started", "finish"): 5010,
@@ -74,7 +76,7 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "aiedit", "spent")
+MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "spent")
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
@@ -229,6 +231,10 @@ class Job:
     def proxy_usage(self, step: str, result: dict) -> List[dict]:
         """What one run of a step took through the proxy. A run of a link's step that failed or was stopped is billed
         what was seen of it, and at least the page: it may have said nothing."""
+        terms = self.job.get("proxy") or {}
+        # Off: the runner gives no step a proxy, so there is nothing to bill.
+        if terms.get("on") is False:
+            return []
         said = [number(line.get("units")) for line in used_lines(result) if line.get("kind") == "proxy"]
         said = [gb for gb in said if gb is not None]
         self.proxied = result.get("proxied", self.proxied)
@@ -243,7 +249,7 @@ class Job:
         gb = min(sum(said), most, PROXY_GB_PER_JOB - self.proxy_gb)
         self.proxy_gb += gb
         # The price is ours, not the step's.
-        return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(gb * USD_PER_PROXY_GB, 6)}]
+        return [{"kind": "proxy", "provider": "proxy", "units": round(gb, 6), "costUsd": round(min(gb * terms.get("usdPerGb", USD_PER_PROXY_GB), MOST_USD), 6)}]
 
     def emit(self, kind: str, step: Optional[str] = None, clip: Optional[dict] = None, usage=None, error=None, seq=None):
         # The API takes an event only with its job's id and the time it was made.
@@ -369,12 +375,12 @@ class Job:
         """A step after its last try: its time is noted, and a failure is raised with what it had paid for."""
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
-            if step in ("transcript", "pick", "aiedit"):
+            if step in ("transcript", "pick", "clean", "aiedit"):
                 self.spent()
             raise StepFailed(step, result["error"])
 
     def spent(self) -> None:
-        """What `transcript`, `pick` or `aiedit` paid for in tries that failed, were killed or were stopped."""
+        """What `transcript`, `pick`, `clean` or `aiedit` paid for in tries that failed, were killed or were stopped."""
         told = self.trusted("spent")
         if told and told["ok"]:
             self.unsaid += model_usage(told)
@@ -560,11 +566,11 @@ class Job:
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": 0, "failed": []}
 
-    def export(self) -> dict:
-        """An edit of an earlier job's clip: one render, of clip 1, and the result. Nothing is fetched whole, listened to,
-        picked or shared."""
+    def export(self, machine: str) -> dict:
+        """One render, of clip 1, and the result: an edit of an earlier job's clip, for which nothing is fetched whole,
+        listened to, picked or shared, or a whole recording made tight."""
         self.emit("step_started", "render")
-        clip = self.clip(1, self.step("render", self.payload("render", clip=1), self.edit_machine())["output"])
+        clip = self.clip(1, self.step("render", self.payload("render", clip=1), machine)["output"])
         self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
         self.emit("step_done", "render", usage=[])
         return self.finish([clip], [])
@@ -576,7 +582,7 @@ class Job:
         try:
             if self.job.get("kind") == "edit":
                 step = "render"
-                return self.export()
+                return self.export(self.edit_machine())
             if self.job.get("kind") == "ai_edit":
                 step = "aiedit"
                 return self.ai_edit()
@@ -593,6 +599,12 @@ class Job:
             else:
                 self.simple("transcript")
                 self.keep()
+            if self.job.get("kind") == "edit_full":
+                # The recording is made tight into one clip: nothing is picked, and its long render has the big machine.
+                step = "clean"
+                self.simple("clean")
+                step = "render"
+                return self.export("render_big")
             step = "pick"
             video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
             big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
@@ -786,6 +798,13 @@ def check_options(options) -> dict:
     return options
 
 
+def check_proxy(terms) -> dict:
+    """The API's word on the YouTube proxy: whether this job may use one, and what a GB of it costs."""
+    if not isinstance(terms, dict) or type(terms.get("on")) is not bool or number(terms.get("usdPerGb"), 0, 1000) is None:
+        raise ValueError("proxy is {on, usdPerGb}")
+    return {"on": terms["on"], "usdPerGb": terms["usdPerGb"]}
+
+
 def check_edit(body: dict) -> dict:
     """The edited clip that an edit job renders. A job of any other kind is refused: run as a new video it would be made,
     and paid for, as one."""
@@ -816,6 +835,19 @@ def check_ai(body: dict) -> dict:
     return {"instruction": instruction}
 
 
+def check_auto_edit(body: dict) -> dict:
+    """The fields of a job that makes a whole recording tight ("AI edit my video")."""
+    if body["source"]["type"] != "upload" or body.get("edit") is not None or body.get("ai") is not None:
+        raise ValueError("an edit_full job is of an upload, with no edit and no ai")
+    asked = body.get("autoEdit")
+    if asked is None:
+        return {"kind": "edit_full"}
+    allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9")}
+    if not isinstance(asked, dict) or not all(name in allowed and value in allowed[name] for name, value in asked.items()):
+        raise ValueError("autoEdit is strength (light, normal or strong) and format (9:16 or 16:9)")
+    return {"kind": "edit_full", "autoEdit": dict(asked)}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -844,10 +876,15 @@ def check_start(body, need_max: bool = True) -> tuple:
     if (need_max or most is not None) and not number(most, 1e-9, 1e9):
         raise ValueError("maxSeconds is a number of seconds")
     job = {name: body.get(name) for name in JOB_FIELDS}
+    # Kept with the job up to the runner, which takes it out before a step reads the job.
+    if body.get("proxy") is not None:
+        job["proxy"] = check_proxy(body["proxy"])
     job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
     job["options"] = options
     if body.get("kind") == "ai_edit":
         job.update(ai=check_ai(body), kind="ai_edit")
+    elif body.get("kind") == "edit_full":
+        job.update(check_auto_edit(body))
     elif any(body.get(name) is not None for name in ("kind", "edit", "ai")):
         job.update(edit=check_edit(body), kind="edit")
     return job, body["callbackUrl"]
