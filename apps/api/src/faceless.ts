@@ -47,12 +47,25 @@ const YEARS = /(?<!\p{Nd})(?:1\d{3}|20\d{2})\s*[-–]\s*(?:1\d{3}|20\d{2})(?!\p{
 
 /** Five pairs in a row, as some write a number. */
 const PAIRS = /(?:(?<!\p{Nd})\p{Nd}{2}(?!\p{Nd})[\s.-]?){5}/u;
+/** A digit's value in any script: the ten of a script follow one another, zero first. */
+function digit(value: string): number {
+  const point = value.codePointAt(0)!;
+  let zero = point;
+  while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--;
+  return (point - zero) % 10;
+}
+/** Whether the numbers written count up or down, one at a time. */
+function counting(run: string): boolean {
+  const numbers = (run.match(/\p{Nd}+/gu) ?? []).map((group) => [...group].reduce((sum, one) => sum * 10 + digit(one), 0));
+  // Four or more of them: one long number alone counts nothing.
+  return numbers.length > 3 && numbers.every((number, at) => at === 0 || Math.abs(number - numbers[at - 1]!) === 1);
+}
 /**
  * Ten digits or more, written as a number is: after a "+", with a group of three, or in pairs. Spans of years and a
- * countdown are none of these.
+ * count up or down are none of these.
  */
 const hasPhone = (value: string) =>
-  (value.replace(YEARS, ",").match(/\+?(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => run.startsWith("+") || /\p{Nd}{3}/u.test(run) || PAIRS.test(run));
+  (value.replace(YEARS, ",").match(/\+?(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => run.startsWith("+") || (!counting(run) && (/\p{Nd}{3}/u.test(run) || PAIRS.test(run))));
 
 const hasContact = (...values: (string | undefined)[]) =>
   values.some((value) => value !== undefined && (hasPhone(value) || CONTACT.some((form) => form.test(value))));

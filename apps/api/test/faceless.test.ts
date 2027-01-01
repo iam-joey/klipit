@@ -175,9 +175,10 @@ describe("the script", () => {
     const innocent = [
       "5 Ways To Drive Better", "Top 10 Hard Drive secrets", "In 1666, London's St Paul's burned", "1857 The Grand Trunk Road",
       "The wars: 1914-1918 (1939-1945)", "10 9 8 7 6 5 4 3 2 1 go",
+      "Count with me 20 19 18 17 16 15 14 13 12 11 10 9", "२० १९ १८ १७ १६ १५ १४ चलो", "100 99 98 97 96 95 go",
     ];
     const who = await person(100);
-    const script = { title: innocent[0], lines: innocent.slice(1, 6).map((line) => ({ text: line })) };
+    const script = { title: innocent[0], lines: innocent.slice(1).map((line) => ({ text: line })) };
     const jobId = await drafted(who, script);
     expect(await look(who, jobId)).toMatchObject({ status: "ready", ...script });
     // A script that is given is paid for.
