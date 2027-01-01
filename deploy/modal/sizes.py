@@ -16,6 +16,8 @@ class Size:
     timeout: int
     #: The most containers of this function at once.
     containers: int
+    #: The GPU it has, as Modal names it; none for most.
+    gpu: str = ""
 
 
 #: One entry for each Modal function that runs a step. `*_big` is where a step goes when it ran out of memory (and where
@@ -35,6 +37,13 @@ SIZES = {
     "broll": Size(cpu=0.5, memory=1024, limit=2048, timeout=600, containers=5),
     # Opening lines, titles and thumbnail words for an edit: one model call, no media.
     "hooks": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=5),
+    # A video from an idea: its script, what its voice reads, the voice on a GPU, the lines put together, and the
+    # pictures (asked of fal.ai, and waited for).
+    "script": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=5),
+    "say": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=5),
+    "speak": Size(cpu=2, memory=8192, limit=16384, timeout=330, containers=3, gpu="L4"),
+    "voice": Size(cpu=1, memory=1024, limit=2048, timeout=600, containers=5),
+    "pictures": Size(cpu=0.25, memory=512, limit=1024, timeout=900, containers=5),
     # Before a job: somebody is waiting for the price. The step is stopped 30 s under the timeout, so after 18 s.
     "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=20),
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
@@ -72,6 +81,13 @@ SECRETS = {
     # `clipkit-stock` holds the stock video services' keys, which no other step is handed.
     "broll": ("clipkit-ai", "clipkit-stock"),
     "hooks": ("clipkit-ai",),
+    "script": ("clipkit-ai",),
+    "say": ("clipkit-ai",),
+    # The voice is our own model on our own machine: it is given no key at all.
+    "speak": (),
+    "voice": ("clipkit-ai",),
+    # `clipkit-fal` holds the picture service's key, which no other step is handed.
+    "pictures": ("clipkit-ai", "clipkit-fal"),
     "fetch_big": (),
     "transcript_big": ("clipkit-ai",),
     "pick_big": ("clipkit-ai",),
@@ -83,12 +99,14 @@ SECRETS = {
     "probe": ("clipkit-api", "clipkit-store"),
 }
 #: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
-#: next: every one that reads something of theirs.
-SINGLE_USE = ("fetch", "transcript", "pick", "clean", "render", "probe", "aiedit", "broll", "hooks")
+#: next: every one that reads something of theirs. Not `speak`, which runs only code of ours on a few lines of text, and
+#: whose model takes a minute to load.
+SINGLE_USE = ("fetch", "transcript", "pick", "clean", "render", "probe", "aiedit", "broll", "hooks", "script", "say", "voice", "pictures")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131
 USD_PER_GIB_SECOND = 0.00000222
+USD_PER_GPU_SECOND = {"L4": 0.000206}
 #: What a GB through the YouTube proxy costs (docs/integrations/youtube-fetch.md: $2 to $4 residential).
 USD_PER_PROXY_GB = float(os.environ.get("CLIPKIT_PROXY_USD_PER_GB") or 4.0)
 
@@ -110,4 +128,5 @@ def compute_cost(name: str, seconds: float, cpu_seconds: float = 0.0, memory_mb:
     size = SIZES[name]
     core_seconds = max(size.cpu * seconds, cpu_seconds)
     gib_seconds = max(size.memory, memory_mb) / 1024 * seconds
-    return core_seconds * USD_PER_CORE_SECOND + gib_seconds * USD_PER_GIB_SECOND
+    gpu = USD_PER_GPU_SECOND[size.gpu] * seconds if size.gpu else 0.0
+    return core_seconds * USD_PER_CORE_SECOND + gib_seconds * USD_PER_GIB_SECOND + gpu

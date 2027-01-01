@@ -30,6 +30,7 @@ pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value>
             let seconds = seconds.ok_or_else(|| Problem::new(Code::LiveStream, "This video has no length yet: it is live, or has not started."))?;
             Ok(json!({ "durationSeconds": seconds, "title": info["title"], "width": info["width"], "height": info["height"] }))
         }
+        Source::Faceless => Err(Problem::new(Code::BadInput, "There is no video to look at.").into()),
         Source::Upload { key } => {
             let store = store.ok_or_else(|| Problem::new(Code::BadInput, "No object store is set."))?;
             if !store.exists(key)? {

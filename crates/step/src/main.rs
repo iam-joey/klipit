@@ -48,6 +48,16 @@ pub enum Step {
     Broll,
     /// Opening lines, titles and thumbnail words for a clip. Opens no media.
     Hooks,
+    /// The script of a video from an idea.
+    Script,
+    /// What the voice of a video from an idea reads, every text judged first.
+    Say,
+    /// The test voice (`CLIPKIT_FAKE_VOICE`); the real one runs on a machine of its own.
+    Speak,
+    /// The spoken lines put together, and when each word is said.
+    Voice,
+    /// The picture of each line of a video from an idea.
+    Pictures,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
     /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
@@ -87,6 +97,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     }
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
+    steps::faceless::allowed(&input.job, args.step)?;
     // An edit is one render of what an earlier job made: nothing is fetched whole, listened to or picked for it.
     if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit | Step::Broll | Step::Hooks) {
         return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
@@ -123,7 +134,13 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Transcript => steps::transcript::run(&input.job, &store, &work),
         Step::Pick => steps::pick::run(&input.job, &store, &work),
         Step::Clean => steps::clean::run(&input.job, &store, &work),
+        Step::Render if input.job.faceless.is_some() => steps::faceless::render(&input, &store, &work),
         Step::Render => steps::render::run(&input, &store, &work),
+        Step::Script => steps::faceless::script(&input, &store, &work),
+        Step::Say => steps::faceless::say(&input, &store, &work),
+        Step::Speak => steps::faceless::speak(&input, &store, &work),
+        Step::Voice => steps::faceless::voice(&input, &store, &work),
+        Step::Pictures => steps::faceless::pictures(&input, &store, &work),
         Step::Finish => steps::finish::run(&input, &store, &work),
         Step::AiEdit => steps::aiedit::run(&input, &store, &work),
         Step::Broll => steps::broll::run(&input, &store, &work),
@@ -143,13 +160,16 @@ fn usable<T>(read: serde_json::Result<T>) -> Result<T> {
 /// `probe`, and the grant for it.
 fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
     input.source.check(input.user_id.as_deref())?;
+    if matches!(input.source, job::Source::Faceless) {
+        return Err(Problem::new(Code::BadInput, "There is no video to look at.").into());
+    }
     if matches!(step, Step::Grant) {
         return grant::probe(&input.source, &store::Store::from_env()?);
     }
     // A link needs no store at all. The store is opened before the environment is scrubbed, as for the other steps.
     let store = match &input.source {
         job::Source::Upload { .. } => Some(store::Store::open(input.grant.as_ref())?),
-        job::Source::Youtube { .. } => None,
+        job::Source::Youtube { .. } | job::Source::Faceless => None,
     };
     env::scrub(step);
     let work = work::Work::new()?;

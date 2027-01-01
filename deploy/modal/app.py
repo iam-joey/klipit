@@ -26,12 +26,13 @@ import events  # noqa: E402
 import orchestrator  # noqa: E402
 import runner  # noqa: E402
 import sizes  # noqa: E402
+import veena  # noqa: E402
 
 app = modal.App("clipkit-engine")
 log = logging.getLogger("clipkit.app")
 
 #: The modules of this folder, which every container imports.
-SOURCE = ("events", "orchestrator", "runner", "sizes")
+SOURCE = ("events", "orchestrator", "runner", "sizes", "veena")
 
 
 def _engine_image() -> modal.Image:
@@ -54,6 +55,15 @@ engine_image = _engine_image().add_local_python_source(*SOURCE)
 #: `start_job`'s: Python by digest, and every package by hash (`requirements-web.txt`).
 PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
 small_image = modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes").add_local_python_source(*SOURCE)
+#: The machine that speaks: the same Python, torch and the model's weights (`requirements-voice.txt`, `veena.py`).
+voice_image = (
+    modal.Image.from_registry(PYTHON)
+    .pip_install_from_requirements(str(HERE / "requirements-voice.txt"), extra_options="--require-hashes")
+    .env({"HF_HOME": "/models"})
+    .run_commands(veena.download())
+    .env({"HF_HUB_OFFLINE": "1"})
+    .add_local_python_source(*SOURCE)
+)
 #: The API gives up after 25 s: what is left of it once a container has started.
 PROBE_WAIT = 22
 
@@ -177,6 +187,33 @@ def broll(step: str, payload: dict) -> dict:
 @app.function(**_on("hooks"))
 def hooks(step: str, payload: dict) -> dict:
     return _run("hooks", step, payload)
+
+
+@app.function(**_on("script"))
+def script(step: str, payload: dict) -> dict:
+    return _run("script", step, payload)
+
+
+@app.function(**_on("say"))
+def say(step: str, payload: dict) -> dict:
+    return _run("say", step, payload)
+
+
+# The voice, which is no `clipkit-step`: our own model, loaded once in a container and kept for the next job's lines.
+# It has no secret, and its files come by signed address.
+@app.function(**{**_on("speak"), "image": voice_image}, gpu=sizes.SIZES["speak"].gpu, scaledown_window=20)
+def speak(step: str, payload: dict) -> dict:
+    return veena.speak(payload, veena.loaded)
+
+
+@app.function(**_on("voice"))
+def voice(step: str, payload: dict) -> dict:
+    return _run("voice", step, payload)
+
+
+@app.function(**_on("pictures"))
+def pictures(step: str, payload: dict) -> dict:
+    return _run("pictures", step, payload)
 
 
 @app.function(**_on("fetch_big"))
@@ -306,6 +343,11 @@ STEP_FUNCTIONS = {
     "aiedit": aiedit,
     "broll": broll,
     "hooks": hooks,
+    "script": script,
+    "say": say,
+    "speak": speak,
+    "voice": voice,
+    "pictures": pictures,
     "fetch_big": fetch_big,
     "transcript_big": transcript_big,
     "pick_big": pick_big,

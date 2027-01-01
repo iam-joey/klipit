@@ -142,6 +142,18 @@ class Environment(unittest.TestCase):
             wanted = set(ours) | set(switches) if step in ("transcript", "pick", "aiedit", "broll", "hooks") else set()
             self.assertEqual(given, wanted | set(stock) if step == "broll" else wanted, step)
 
+    def test_the_steps_of_a_video_from_an_idea_get_their_keys_and_fake_switches(self):
+        ours = {"OPENROUTER_API_KEY": "ai", "CLIPKIT_FAL_KEY": "fal", "FAL_KEY": "fal", "CLIPKIT_FAKE_VOICE": "1", "CLIPKIT_FAKE_PICTURES": "1"}
+        fakes = {"CLIPKIT_FAKE_VOICE", "CLIPKIT_FAKE_PICTURES"}
+        for step in ("script", "say", "voice", "pictures", "speak", "render", "fetch", "pick", "broll", "grant", "spent"):
+            given = set(runner.step_env(step, ours)) - {"CLIPKIT_MODE"}
+            wanted = set(fakes)
+            if step in ("script", "say", "voice", "pictures", "pick", "broll"):
+                wanted.add("OPENROUTER_API_KEY")
+            if step == "pictures":
+                wanted |= {"CLIPKIT_FAL_KEY", "FAL_KEY"}
+            self.assertEqual(given, wanted, step)
+
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):
             seen = runner.run_step("render", {"job": common.job("env")}, env={"PATH": os.environ["PATH"]})["output"]["env"]
@@ -222,9 +234,14 @@ class Modal(unittest.TestCase):
             found = tuple(repr(secret).split("'")[1] for secret in spec.secrets)
             self.assertEqual(found, sizes.SECRETS[name], name)
         # What opens a stranger's file has no secret at all.
-        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video"})
+        # Nor has the voice, which is our own model.
+        self.assertEqual({name for name in specs if not sizes.SECRETS[name]}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video", "speak"})
+        self.assertEqual({name for name, size in sizes.SIZES.items() if size.gpu}, {"speak"})
+        self.assertTrue(specs["speak"].gpus and not specs["render"].gpus)
+        self.assertEqual({name for name in specs if "clipkit-fal" in sizes.SECRETS[name]}, {"pictures"})
         self.assertEqual(app._on("render")["restrict_modal_access"], True)
-        self.assertEqual([app._on(name)["single_use_containers"] for name in ("fetch", "render_big", "finish")], [True, True, False])
+        self.assertEqual([app._on(name)["single_use_containers"] for name in ("fetch", "render_big", "finish", "script", "pictures", "speak")], [True, True, False, True, True, False])
+        self.assertIs(app.STEP_FUNCTIONS["voice"], app.voice)
 
     def test_start_job_takes_a_request_and_spawns_the_job(self):
         from fastapi.testclient import TestClient

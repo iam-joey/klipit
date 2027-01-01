@@ -12,8 +12,9 @@ const SECRET_WORDS: [&str; 6] = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRA
 /// Named like secrets, and only say where the engine would look.
 const NOT_SECRET: [&str; 2] = ["CLIPKIT_SECRET_STORE", "CLIPKIT_KEYCHAIN_SERVICE"];
 
-/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick`, `clean`, `aiedit`, `broll` and `hooks`
-/// keep the speech and AI keys, and only `broll` those of the stock video services.
+/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick`, `clean`, `aiedit`, `broll`, `hooks`,
+/// `script`, `say`, `voice` and `pictures` keep the speech and AI keys, only `broll` those of the stock video services, and only
+/// `pictures` that of the picture service.
 pub fn unwanted(step: Step, name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     if NEVER.iter().any(|start| name.starts_with(start)) || name.starts_with("R2_") {
@@ -26,7 +27,11 @@ pub fn unwanted(step: Step, name: &str) -> bool {
     if name == broll::PEXELS_KEY || name == broll::PIXABAY_KEY {
         return !matches!(step, Step::Broll);
     }
-    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks) {
+    // The key of the picture service is for the step that draws alone.
+    if name == "CLIPKIT_FAL_KEY" || name == "FAL_KEY" {
+        return !matches!(step, Step::Pictures);
+    }
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks | Step::Script | Step::Say | Step::Voice | Step::Pictures) {
         return false;
     }
     !NOT_SECRET.contains(&name.as_str()) && SECRET_WORDS.iter().any(|word| name.contains(word))
@@ -61,6 +66,16 @@ mod tests {
         for step in [Step::Pick, Step::Clean, Step::AiEdit, Step::Broll, Step::Hooks] {
             assert!(!unwanted(step, "CLIPKIT_OPENROUTER_API_KEY"));
         }
+        for name in ["CLIPKIT_FAL_KEY", "FAL_KEY"] {
+            assert!(!unwanted(Step::Pictures, name));
+            for step in [Step::Script, Step::Say, Step::Speak, Step::Voice, Step::Render, Step::Pick, Step::Broll] {
+                assert!(unwanted(step, name), "{step:?} {name}");
+            }
+        }
+        for step in [Step::Script, Step::Say, Step::Voice, Step::Pictures] {
+            assert!(!unwanted(step, "CLIPKIT_OPENROUTER_API_KEY"), "{step:?}");
+        }
+        assert!(unwanted(Step::Speak, "CLIPKIT_OPENROUTER_API_KEY"));
         for name in [broll::PEXELS_KEY, broll::PIXABAY_KEY] {
             assert!(!unwanted(Step::Broll, name));
             for step in [Step::Transcript, Step::Pick, Step::Clean, Step::AiEdit, Step::Render] {

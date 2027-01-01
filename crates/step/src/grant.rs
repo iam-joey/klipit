@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Result};
+use clipkit_engine::faceless::{pictures, voice, MOST_LINES, SCRIPT_FILE};
 use clipkit_engine::{broll as stock, cover, picks, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, broll, clean, hooks};
+use crate::steps::{aiedit, broll, clean, faceless, hooks};
 use crate::store::Store;
 use crate::Step;
 
@@ -28,8 +29,35 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     if job.edit.is_some() && !matches!(step, Step::Render | Step::Finish) {
         return Err(anyhow!("an edit has no such step"));
     }
+    faceless::allowed(job, step)?;
     let (mut reads, mut writes) = (Vec::new(), Vec::new());
+    // The files there is one of for each line of a video from an idea.
+    let lines = |file: fn(usize) -> String| (1..=MOST_LINES).map(move |n| own(&file(n)));
     match step {
+        Step::Script => writes.push(own(SCRIPT_FILE)),
+        Step::Say => {
+            reads.push(own(SCRIPT_FILE));
+            writes.push(own(voice::LINES_FILE));
+        }
+        Step::Speak => {
+            reads.push(own(voice::LINES_FILE));
+            writes.extend(lines(voice::line_file));
+        }
+        Step::Voice => {
+            reads.extend([own(SCRIPT_FILE), own(voice::LINES_FILE)]);
+            reads.extend(lines(voice::line_file));
+            writes.extend([own(voice::VOICE_FILE), own(voice::TIMES_FILE)]);
+        }
+        Step::Pictures => {
+            reads.push(own(SCRIPT_FILE));
+            reads.extend(lines(pictures::picture_file));
+            writes.extend(lines(pictures::picture_file));
+        }
+        Step::Render if job.faceless.is_some() => {
+            reads.extend([own(SCRIPT_FILE), own(voice::VOICE_FILE), own(voice::TIMES_FILE)]);
+            reads.extend(lines(pictures::picture_file));
+            writes.extend(["json", "mp4", "jpg"].map(|kind| own(&format!("clips/1.{kind}"))));
+        }
         Step::Fetch => {
             writes.extend([own("video.json"), own("audio")]);
             if let Source::Upload { key } = &job.source {
@@ -105,7 +133,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks | Step::Script | Step::Say | Step::Voice | Step::Pictures) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -118,7 +146,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
 pub fn probe(source: &Source, store: &Store) -> Result<Value> {
     let reads = match source {
         Source::Upload { key } => vec![key.clone()],
-        Source::Youtube { .. } => Vec::new(),
+        Source::Youtube { .. } | Source::Faceless => Vec::new(),
     };
     addresses(reads, Vec::new(), store)
 }
