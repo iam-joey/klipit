@@ -10,6 +10,7 @@ mod env;
 mod grant;
 mod job;
 mod media;
+mod parts;
 mod preview;
 mod steps;
 mod store;
@@ -147,6 +148,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Hooks => steps::hooks::run(&input, &store, &work),
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => unreachable!("answered above"),
     };
+    work.count_proxied();
     if result.is_err() {
         *spent = work.used("proxy");
     }
@@ -173,7 +175,9 @@ fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
     };
     env::scrub(step);
     let work = work::Work::new()?;
-    steps::probe::run(&input.source, store.as_ref(), &work).map(|output| work.report(output))
+    let result = steps::probe::run(&input.source, store.as_ref(), &work);
+    work.count_proxied();
+    result.map(|output| work.report(output))
 }
 
 /// An error as the API knows it: the engine's `Problem`, and the one code of the API's own.

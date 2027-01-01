@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -65,6 +65,38 @@ const FILE_MARK: &str = "CLIPKIT_FILE|";
 
 pub struct YtDlp;
 
+/// What has gone through a proxy since it was last taken, in bytes: every try, whether or not it worked.
+static PROXIED: AtomicU64 = AtomicU64::new(0);
+/// About what reading a video's page takes.
+const PAGE_BYTES: u64 = 1_500_000;
+
+/// The bytes that went through a proxy since this was last asked, where every one is paid for.
+pub fn take_proxied() -> u64 {
+    PROXIED.swap(0, Ordering::SeqCst)
+}
+
+fn count(route: &Route, bytes: u64) {
+    if route.proxied() {
+        PROXIED.fetch_add(bytes, Ordering::SeqCst);
+    }
+}
+
+/// The bytes of the files in `folder` whose names start with `stem` and a dot: what a download has saved, whole or part.
+fn saved(dest: &Path) -> Vec<(PathBuf, u64)> {
+    let (Some(folder), Some(stem)) = (dest.parent(), dest.file_name().and_then(|name| name.to_str())) else { return Vec::new() };
+    let stem = format!("{stem}.");
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with(&stem)))
+        .filter_map(|entry| entry.metadata().ok().filter(|found| found.is_file()).map(|found| (entry.path(), found.len())))
+        .collect()
+}
+
+fn saved_bytes(dest: &Path) -> u64 {
+    saved(dest).iter().map(|file| file.1).sum()
+}
+
 /// A flag that is never set, for the downloads that cannot be stopped.
 static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -81,7 +113,7 @@ impl Downloader for YtDlp {
         folder: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf> {
-        let out = download(url, &NEVER, on_progress, &|command, route| {
+        let out = download(url, &NEVER, &folder.join("audio"), on_progress, &|command, route| {
             command.args([
                 "-f",
                 audio_format(route.proxied()),
@@ -116,11 +148,14 @@ impl Downloader for YtDlp {
         let configure = |command: &mut Command, _: &Route| {
             // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
             let _ = std::fs::remove_file(dest);
+            for (left, _) in saved(&dest.with_extension("")) {
+                let _ = std::fs::remove_file(left);
+            }
             command.args(["-f", &format, "--merge-output-format", "mp4"]);
             command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
             command.arg("-o").arg(dest.with_extension("%(ext)s"));
         };
-        download(url, cancel, on_progress, &configure, &|| {
+        download(url, cancel, &dest.with_extension(""), on_progress, &configure, &|| {
             if !dest.is_file() {
                 return Err(anyhow!(
                     "yt-dlp finished without saving that part of the video."
@@ -140,7 +175,7 @@ impl Downloader for YtDlp {
         // The "-orig" track is the speech as spoken; the plain one can be a translation.
         let tracks = [format!("{language}-orig"), language.to_string()];
         let base = dest.with_extension("");
-        download(url, &NEVER, &mut |_| {}, &|command, _| {
+        download(url, &NEVER, &base, &mut |_| {}, &|command, _| {
             command.args([
                 "--skip-download",
                 "--write-auto-subs",
@@ -208,10 +243,11 @@ fn section_format(want: Want) -> String {
 ///
 /// The details saved by [`YtDlp::info`] are tried first, which skips a round
 /// trip to the site. If they have gone stale the site is asked again. `check`
-/// looks at what a try saved: one it finds cut off is made again.
+/// looks at what a try saved: one it finds cut off is made again. `dest` is where it saves, without the ending.
 fn download(
     url: &str,
     cancel: &AtomicBool,
+    dest: &Path,
     on_progress: &mut dyn FnMut(Progress),
     configure: &dyn Fn(&mut Command, &Route),
     check: &dyn Fn() -> Result<()>,
@@ -219,14 +255,15 @@ fn download(
     ensure_link(url)?;
     let net = Net::from_env();
     persist(&net, url, |route| {
-        let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
+        let mut attempt = |page: u64, source: &dyn Fn(&mut Command)| -> Result<Output> {
             let mut command = base_command(route)?;
             // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
             command.args(["--progress", "--newline", "--progress-template"]);
             command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
             configure(&mut command, route);
             source(&mut command);
-            let out = run_watched(
+            let before = saved_bytes(dest);
+            let ran = run_watched(
                 &mut command,
                 net.download_limit(url, Duration::from_secs(2 * 3600)),
                 STALL_AFTER,
@@ -240,7 +277,10 @@ fn download(
                         });
                     }
                 },
-            )?;
+            );
+            // Counted however the try ended: what arrived is paid for.
+            count(route, page + saved_bytes(dest).saturating_sub(before));
+            let out = ran?;
             if out.success {
                 Ok(out)
             } else {
@@ -250,7 +290,7 @@ fn download(
         let details = details_file(url);
         let mut saved = None;
         if age(&details).is_some_and(|age| age < DETAILS_LAST) {
-            match attempt(&|command| {
+            match attempt(0, &|command| {
                 command.arg("--load-info-json").arg(&details);
             }) {
                 Ok(out) => saved = Some(out),
@@ -263,7 +303,7 @@ fn download(
         }
         let out = match saved {
             Some(out) => out,
-            None => attempt(&|command| {
+            None => attempt(PAGE_BYTES, &|command| {
                 // After `--` it is a link and nothing else, whatever it looks like.
                 command.arg("--").arg(url);
             })?,
@@ -412,6 +452,7 @@ pub fn details(url: &str) -> Result<Value> {
     let out = persist(&net, url, |route| {
         let mut command = base_command(route)?;
         command.args(["--dump-single-json", "--"]).arg(url);
+        count(route, PAGE_BYTES);
         let out = run(&mut command, None, net.details_limit(url, Duration::from_secs(180)))?;
         if !out.success {
             return Err(route.explain(&out.stderr).into());
@@ -509,7 +550,9 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
         .args(["--"])
         .arg(url);
     let failed = || mark_chat_failed(folder);
-    let out = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {}).inspect_err(|error| {
+    let ran = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {});
+    count(&route, PAGE_BYTES + saved_bytes(&folder.join("chat")));
+    let out = ran.inspect_err(|error| {
         // A stop is not a failure of the fetch.
         if !Problem::is_cancelled(error) {
             failed();

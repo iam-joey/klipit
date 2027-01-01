@@ -191,7 +191,7 @@ export async function deploy(argv, log = console.log) {
   const engine = !skipModal && existsSync(resolve(ROOT, modalApp()));
   const state = check(values, environment, have);
   if (!engine) state.missing.push(...['MODAL_START_URL', 'MODAL_PROBE_URL'].filter((key) => !values[key]));
-  state.missing.push(...['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'].filter((key) => !values[key] && !have.includes(key)).map((key) => `${key} (setup.sh makes it)`));
+  state.missing.push(...['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'DELETION_NOTE_KEY', 'ADMIN_SECRET'].filter((key) => !values[key] && !have.includes(key)).map((key) => `${key} (setup.sh makes it)`));
   const complete = report(log, envFile, state);
   if (apply && !complete) return 1;
   if (apply && environment === 'production' && !allowDirty && execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim()) {

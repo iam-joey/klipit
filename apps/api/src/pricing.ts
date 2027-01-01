@@ -1,4 +1,5 @@
 // What a video costs and, the other way round, how long a video an amount pays for.
+import shared from "../../../crates/engine/limits.json";
 import { limits, type Env } from "./env";
 
 // What the engine reports, and so what is charged: speech and AI (docs/cloud-ai-and-credits.md) and the machines on Modal
@@ -86,9 +87,11 @@ const WHOLE_CREDITS_PER_10_MINUTES = 120;
 const WHOLE_SECONDS_A_CREDIT = 600 / WHOLE_CREDITS_PER_10_MINUTES;
 /** A recording of a few seconds still costs the model's and the machines' starts. */
 const WHOLE_LEAST_CREDITS = 10;
-/** The longest recording that is edited (`crates/engine/src/tighten`, `MOST_RECORDING`), and what it may be over. */
-export const MOST_RECORDING_SECONDS = 15 * 60;
-export const MOST_RECORDING_SPARE = 1;
+/**
+ * The longest recording that is taken, which is also the longest stretch of one that an export may need. From the file the
+ * engine and the orchestrator read too (`crates/engine/limits.json`).
+ */
+export const LONGEST_RECORDING_SECONDS: number = shared.mostRecordingSeconds + shared.recordingSpareSeconds;
 
 /** The price of an edit of a whole recording, and how long it is expected to run. */
 export function wholePrice(seconds: number): { credits: number; runSeconds: number } {
@@ -97,7 +100,7 @@ export function wholePrice(seconds: number): { credits: number; runSeconds: numb
 
 /** The longest recording these credits pay for, with a tenth to spare, and never more than is edited. */
 export function wholePaidSeconds(credits: number): number {
-  return Math.min(MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE, Math.max(60, Math.ceil(credits * WHOLE_SECONDS_A_CREDIT * 1.1 - 0.01)));
+  return Math.min(LONGEST_RECORDING_SECONDS, Math.max(60, Math.ceil(credits * WHOLE_SECONDS_A_CREDIT * 1.1 - 0.01)));
 }
 
 /** What finding b-roll for a clip is expected to cost: one request to the model and a few downloads. */

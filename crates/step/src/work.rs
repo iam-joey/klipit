@@ -114,6 +114,15 @@ impl Work {
         self.usage.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Usage { kind, provider: provider.into(), units, cost_usd });
     }
 
+    /// Notes what went through a proxy while this step ran, in gigabytes (the orchestrator puts the price on it). The
+    /// engine counts every try of every download.
+    pub fn count_proxied(&self) {
+        let bytes = clipkit_engine::intake::ytdlp::take_proxied();
+        if bytes > 0 {
+            self.cost("proxy", "proxy", bytes as f64 / 1e9, 0.0);
+        }
+    }
+
     /// What was noted of one kind of cost.
     pub fn used(&self, kind: &str) -> Vec<Usage> {
         self.usage.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().filter(|line| line.kind == kind).cloned().collect()

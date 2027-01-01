@@ -16,7 +16,7 @@ import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
 import { mayStartJob, queueJob, sameRender } from "./jobs";
-import { MOST_RECORDING_SECONDS, MOST_RECORDING_SPARE, renderPrice } from "./pricing";
+import { LONGEST_RECORDING_SECONDS, renderPrice } from "./pricing";
 import { limit } from "./ratelimit";
 import { fromClipFile, type Measured } from "./seed";
 import { requireUser } from "./session";
@@ -31,8 +31,6 @@ const MOST_HISTORY_BYTES = 1_000_000;
 const MOST_EDITS = 200;
 /** The most one account's documents and histories may hold together: the database is everybody's. */
 const MOST_ACCOUNT_BYTES = 50_000_000;
-/** The most of the source one render may need: the engine fetches one stretch, from the first kept moment to the last. */
-const MOST_WINDOW_SECONDS = MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE;
 /** What a preview's words file may be, and hold (docs/phase2-editing.md, "Engine: the preview"). */
 const MOST_WORDS_FILE_BYTES = 1_000_000;
 const MOST_WORDS = 5000;
@@ -502,7 +500,8 @@ export async function renderEdit(context: Context): Promise<Response> {
   // What has to be fetched goes with where the kept parts lie, not with how long the finished video is.
   const { kept } = lowered.clip;
   const window = Math.max(...kept.map((part) => part.end)) - Math.min(...kept.map((part) => part.start));
-  if (window > MOST_WINDOW_SECONDS) {
+  // The engine fetches one stretch, from the first kept moment to the last, and takes no longer one than a recording.
+  if (window > LONGEST_RECORDING_SECONDS) {
     throw new Problem(422, "too_spread", "The parts of this edit lie too far apart in the video to export.", "Keep them within 15 minutes of each other.");
   }
   const seconds = Math.ceil(layout(parsed.doc, { frames: false }).duration) + 1;

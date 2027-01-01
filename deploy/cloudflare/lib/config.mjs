@@ -42,7 +42,7 @@ const REQUIRED = [
 ];
 /** What setup.sh cannot do without. The rest is needed by deploy.sh (the R2 keys can only be made once the bucket is there). */
 export const SETUP_NEEDS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'DOMAIN', 'ZONE_NAME'];
-export const GENERATED = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET'];
+export const GENERATED = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'DELETION_NOTE_KEY', 'ADMIN_SECRET'];
 /** The API Worker's secrets. */
 export const API_SECRETS = [
   'R2_ACCESS_KEY_ID',
@@ -52,6 +52,8 @@ export const API_SECRETS = [
   'ENGINE_EVENTS_SECRET',
   'ENGINE_EVENTS_SECRET_PREVIOUS',
   'SIGNUP_HASH_SECRET',
+  'DELETION_NOTE_KEY',
+  'DELETION_NOTE_KEY_PREVIOUS',
   'TURNSTILE_SECRET_KEY',
   'RESEND_API_KEY',
   'ADMIN_SECRET',
@@ -139,6 +141,7 @@ export function check(values, environment, have = []) {
   for (const key of ['MODAL_START_URL', 'MODAL_PROBE_URL']) bad(key, (v) => v.startsWith('https://'), 'must be https');
   bad('BACKUP_AGE_RECIPIENT', (v) => /^age1[0-9a-z]+$/.test(v), 'is a public key starting with age1 (node backup/keygen.mjs)');
   for (const key of [...GENERATED, ...PREVIOUS]) bad(key, (v) => v.length >= 32, 'must be at least 32 characters');
+  bad('DELETION_NOTE_KEY_PREVIOUS', (v) => v.split(',').every((key) => key.trim().length >= 32), 'is the earlier keys, comma-separated, each at least 32 characters');
   bad('EDIT_RENDERS', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('EDITOR_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');
   bad('AI_EDIT_ENABLED', (v) => ['true', 'false'].includes(v), 'is true or false');

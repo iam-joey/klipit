@@ -22,6 +22,7 @@ sends the same numbers, which the API ignores, and clips that finish in another 
 
 from __future__ import annotations
 
+import functools
 import hmac
 import json
 import logging
@@ -30,6 +31,7 @@ import queue
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Callable, List, Optional
 
 from events import Cancelled, callback_allowed
@@ -1149,10 +1151,24 @@ def check_ai(body: dict) -> dict:
     return {"instruction": instruction, **({"motion": True} if ai.get("motion") is True else {})}
 
 
+@functools.cache
+def longest_recording() -> float:
+    """The longest recording that is taken, in seconds, from the file the API and the engine read too
+    (`crates/engine/limits.json`). In a container it lies beside this module (`app.py` puts it there)."""
+    here = Path(__file__).resolve().parent
+    found = here / "limits.json"
+    if not found.exists():
+        found = here.parents[1] / "crates/engine/limits.json"
+    limits = json.loads(found.read_text())
+    return limits["mostRecordingSeconds"] + limits["recordingSpareSeconds"]
+
+
 def check_auto_edit(body: dict) -> dict:
     """The fields of a job that makes a whole recording tight ("AI edit my video")."""
     if body["source"]["type"] != "upload" or body.get("edit") is not None or body.get("ai") is not None:
         raise ValueError("an edit_full job is of an upload, with no edit and no ai")
+    if (body.get("maxSeconds") or 0) > longest_recording():
+        raise ValueError("maxSeconds is more than the longest recording")
     asked = body.get("autoEdit")
     if asked is None:
         return {"kind": "edit_full"}

@@ -137,6 +137,12 @@ pub fn run(
     run_files(home, folder, clip_files(folder)?, options, cancel, on_event)
 }
 
+/// How far past a clip's first and last second its picture is needed: by the scan that frames it and by the export. A part
+/// fetched with this much is not fetched again.
+pub fn render_margin(home: &Path) -> Result<f64> {
+    Ok(Settings::load(home)?.scan.margin.max(crate::export::batch::REACH))
+}
+
 /// Refuses a layout that does not exist, before anything is downloaded.
 fn check_layout(options: &Options) -> Result<()> {
     if let Some(name) = options.layout.filter(|name| slot::find(name).is_none()) {

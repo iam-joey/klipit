@@ -21,29 +21,6 @@ use crate::work::{Video, Work};
 const MOST_STREAMS: u32 = 16;
 /// The name of the job's sound in a work folder.
 pub const AUDIO: &str = "audio.m4a";
-/// About what reading a video's page takes through a proxy.
-pub const PAGE_BYTES: u64 = 1_500_000;
-
-/// What the job paid for through a proxy, in gigabytes (the orchestrator puts the price on it).
-pub fn proxied(work: &Work, bytes: u64) {
-    if std::env::var_os("CLIPKIT_YTDLP_PROXY").is_some_and(|proxy| !proxy.is_empty()) {
-        work.cost("proxy", "proxy", bytes as f64 / 1e9, 0.0);
-    }
-}
-
-/// The bytes of every file under `folder`: what a download that broke off had brought.
-pub fn bytes_under(folder: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
-    entries
-        .flatten()
-        .map(|entry| match entry.metadata() {
-            Ok(found) if found.is_dir() => bytes_under(&entry.path()),
-            Ok(found) => found.len(),
-            Err(_) => 0,
-        })
-        .sum()
-}
-
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let video = match &job.source {
         Source::Youtube { .. } => youtube(job, store, work)?,
@@ -61,7 +38,7 @@ pub fn within(job: &Job, seconds: f64) -> Result<()> {
     if seconds > LONGEST + SPARE {
         return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
     }
-    if job.whole() && seconds > tighten::MOST_RECORDING + SPARE {
+    if job.whole() && seconds > tighten::most_recording() + SPARE {
         return Err(Problem::new(Code::TooLong, "The recording is over 15 minutes long, which is more than can be edited for now.").fix("Record it in shorter parts, and edit each.").into());
     }
     if job.max_seconds.is_some_and(|most| seconds > most + SPARE) {
@@ -94,11 +71,9 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<Video> {
     within(job, claimed)?;
     let most = checked::limit(job) + SPARE;
     let fetched = work.time("download", || intake::fetch_within(&url, Some(most), &mut |_| {}));
-    let (folder, manifest) = fetched.inspect_err(|_| proxied(work, bytes_under(&clipkit_engine::paths::videos_dir()) + PAGE_BYTES))?;
-    // Counted before anything is made of it: it is paid for whatever it turns out to be.
+    let (folder, manifest) = fetched?;
     let audio = manifest.audio.clone().ok_or_else(|| anyhow!("the sound was not saved"))?;
     let file: PathBuf = folder.join(audio);
-    proxied(work, std::fs::metadata(&file)?.len() + PAGE_BYTES);
     if manifest.info.key != checked::video_key(job) {
         return Err(Problem::new(Code::Unexpected, "What was downloaded is not the video that was asked for.").into());
     }

@@ -176,6 +176,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `MODAL_START_TOKEN` | at least 32 characters (`openssl rand -hex 32`), the same in Modal; `MODAL_START_TOKEN_PREVIOUS` while rotating |
 | `ENGINE_EVENTS_SECRET` | the same, another value; `ENGINE_EVENTS_SECRET_PREVIOUS` while rotating |
 | `SIGNUP_HASH_SECRET` | the same, another value; without it no address is confirmed. Set once, never change (welcome credits are remembered by it) |
+| `DELETION_NOTE_KEY`, `DELETION_NOTE_KEY_PREVIOUS` | the same, another value; signs the notes that keep deleted accounts deleted through a restore, and without it no account can be deleted. A key that is changed goes into `_PREVIOUS` (comma-separated) and stays there |
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
 | `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics and the detailed health answer (after 10 wrong ones in 15 minutes an address is refused) |

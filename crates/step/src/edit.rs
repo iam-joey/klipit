@@ -19,8 +19,6 @@ use crate::work::{Video, Work};
 
 /// The longest a clip file may be: a full document lowers to about 3 MB.
 const MOST_FILE: u64 = 8 * 1024 * 1024;
-/// The longest stretch of the source, from the first kept moment to the last: it is all fetched.
-const MOST_STRETCH: f64 = 900.0;
 /// The longest the kept parts may run together (`packages/editdoc`, `MOST_SECONDS`).
 const MOST_SECONDS: f64 = 600.0;
 // The most of each thing, as `packages/editdoc` allows. Each costs time or memory to draw.
@@ -159,7 +157,9 @@ fn held(clip: &ClipFile, most: f64) -> Result<()> {
         return Err(bad(&format!("too many {what}")));
     }
     let (first, last) = clip.extent();
-    if last - first > MOST_STRETCH {
+    // The longest stretch of the source, from the first kept moment to the last: it is all fetched. As the longest recording,
+    // and the API's own limit (`apps/api/src/edits.ts`).
+    if last - first > tighten::longest_recording() {
         return Err(Problem::new(Code::BadInput, "The parts of this edit lie too far apart in the video to export.").fix("Keep them within 15 minutes of each other.").into());
     }
     let seconds = clip.seconds();
@@ -426,10 +426,16 @@ mod tests {
         let clip = taken(&lowered()).unwrap();
         assert!(held(&clip, 15.0).is_ok());
         assert!(held(&clip, 10.0).unwrap_err().downcast_ref::<OverHeld>().is_some());
-        let mut spread = clip.clone();
-        spread.kept[1].end = spread.kept[0].start + 901.0;
-        spread.kept[1].start = spread.kept[1].end - 5.0;
-        assert!(held(&spread, 60.0).is_err());
+        let stretched = |seconds: f64| {
+            let mut spread = clip.clone();
+            spread.kept[1].end = spread.kept[0].start + seconds;
+            spread.kept[1].start = spread.kept[1].end - 5.0;
+            held(&spread, 60.0)
+        };
+        // A recording of up to 901 s is taken (`crates/engine/limits.json`), so an edit of all of it exports.
+        assert!(stretched(900.0).is_ok());
+        assert!(stretched(901.0).is_ok());
+        assert!(stretched(902.0).is_err());
     }
 
     fn original() -> ClipFile {
