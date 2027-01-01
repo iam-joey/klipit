@@ -761,11 +761,11 @@ describe("the editor", () => {
       const user = userEvent.setup();
       expect(words("Only", "two.")).toEqual([true, true]);
       expect((screen.getByRole("radio", { name: "Normal" }) as HTMLInputElement).checked).toBe(true);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([false, false]));
       expect((await stored()).doc.cutStrength).toBe("strong");
       await saved();
-      expect(screen.getByRole("list", { name: "Cuts" }).textContent).toContain("Repeated take");
+      expect(screen.getByRole("group", { name: "Cuts" }).textContent).toContain("Repeated take");
       await user.click(screen.getByRole("radio", { name: "Normal" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([true, true]));
       expect((await stored()).doc.video.segments).toEqual(sampleDoc("e1").video.segments);
@@ -775,22 +775,82 @@ describe("the editor", () => {
       await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
       await screen.findByRole("heading", { name: "Edit clip 1" });
       const user = userEvent.setup();
-      const cuts = () => screen.getByRole("list", { name: "Cuts" }).textContent;
+      const cuts = () => screen.getByRole("group", { name: "Cuts" }).textContent;
       expect(cuts()).toContain("False start");
       expect(cuts()).toContain("Repeated take");
       expect(cuts()).not.toContain("like,");
       expect(words("like,")).toEqual([true]);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("like,")).toEqual([false]));
       await saved();
       await user.click(button("Bring back", /like,/));
       await waitFor(() => expect(words("like,")).toEqual([true]));
       await saved();
-      await user.click(screen.getByRole("radio", { name: "Light" }));
+      await user.click(screen.getByRole("radio", { name: "Cut less" }));
       // The false starts come back; what was brought back stays.
       await waitFor(() => expect(screen.getAllByRole("button", { name: "What" }).length).toBe(2));
       expect(words("like,")).toEqual([true]);
       await saved();
+    });
+
+    it("sums up the cuts, groups them by kind, and brings a whole kind back as one step", async () => {
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      const summary = () => document.querySelector(".cut-summary")!.textContent!;
+      expect(summary()).toMatch(/^Removed .*false start.*\. Saved \d+:\d\d\.$/);
+      const kind = screen.getByRole("button", { name: /^False starts \d+$/ });
+      expect(kind.getAttribute("aria-expanded")).toBe("true");
+      await userEvent.click(kind);
+      expect(screen.queryByRole("list", { name: "False starts" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Bring back all: False starts" }));
+      await waitFor(() => expect(summary()).not.toContain("false start"));
+      await saved();
+      expect(screen.queryByRole("button", { name: "Bring back all: False starts" })).toBeNull();
+      await userEvent.click(button("Undo"));
+      await waitFor(() => expect(summary()).toContain("false start"));
+    });
+
+    it("plays a place with its cut, jumping over it, and as it was said", async () => {
+      const sounds: Sound[] = [];
+      class Sound {
+        currentTime = 0;
+        readyState = 4;
+        seeking = false;
+        ended = false;
+        paused = true;
+        src = "";
+        onerror: unknown = null;
+        constructor() {
+          sounds.push(this);
+        }
+        getAttribute = () => this.src;
+        play = () => ((this.paused = false), Promise.resolve());
+        pause = () => void (this.paused = true);
+      }
+      vi.stubGlobal("Audio", Sound);
+      await open((edits) => {
+        edits.media = async () => ({ videoUrl: "/v.mp4", start: 10 });
+      });
+      const user = userEvent.setup();
+      // The pause from 19.4 to 20.2 of the source, whose file starts at 10.
+      await user.click(screen.getByRole("button", { name: /^Hear it with the cut: 0\.8 s of silence/ }));
+      const [sound] = sounds;
+      expect([sound!.src, sound!.paused, Math.round(sound!.currentTime * 10) / 10]).toEqual(["/v.mp4", false, 8.4]);
+      sound!.currentTime = 9.4;
+      await waitFor(() => expect(Math.round(sound!.currentTime * 10) / 10).toBe(10.2));
+      sound!.currentTime = 11.2;
+      await waitFor(() => expect(sound!.paused).toBe(true));
+      expect(screen.queryByRole("button", { name: /^Stop:/ })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: /^Hear the original: 0\.8 s of silence/ }));
+      expect(Math.round(sound!.currentTime * 10) / 10).toBe(8.4);
+      sound!.currentTime = 9.5;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Straight through the cut.
+      expect([sound!.currentTime, sound!.paused]).toEqual([9.5, false]);
+      await user.click(screen.getByRole("button", { name: /^Stop: 0\.8 s of silence/ }));
+      expect(sound!.paused).toBe(true);
+      vi.unstubAllGlobals();
     });
 
     it("shows how hard it was asked to cut before the server has answered", async () => {
@@ -803,7 +863,7 @@ describe("the editor", () => {
           return patch(...sent);
         };
       });
-      const radio = () => screen.getByRole("radio", { name: "Strong" }) as HTMLInputElement;
+      const radio = () => screen.getByRole("radio", { name: "Cut more" }) as HTMLInputElement;
       await userEvent.click(radio());
       expect(radio().checked).toBe(true);
       answer();
@@ -817,7 +877,7 @@ describe("the editor", () => {
       const user = userEvent.setup();
       await ask(user, "remove the last part");
       await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
-      expect(screen.getByRole("radio", { name: "Strong" }).closest("[inert]")).not.toBeNull();
+      expect(screen.getByRole("radio", { name: "Cut more" }).closest("[inert]")).not.toBeNull();
       expect(screen.getByRole("button", { name: "Most" }).closest("[inert]")).not.toBeNull();
     });
   });

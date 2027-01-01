@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tic
 import { Dialog } from "../ui/Dialog";
 import { trackOnce } from "./analytics";
 import { ClipCard } from "./ClipCard";
+import { CutSummary } from "./CutSummary";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -127,6 +128,7 @@ function JobView({ jobId }: { jobId: string }) {
           <Link to={another}>Make another</Link>
         </>
       ) : null}
+      {whole && !job.exported && job.editable && job.status === "done" ? <CutSummary jobId={jobId} /> : null}
       {job.clips.length > 0 ? (
         <section className="stack">
           <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>

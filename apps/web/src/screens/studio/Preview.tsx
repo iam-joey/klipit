@@ -15,6 +15,7 @@ export interface PreviewHandle {
   playFrom(seconds: number): void;
   /** What the keyboard does: play or pause, move by some seconds (negative for back), sound on or off. Each is a button on the preview too. */
   togglePlay(): void;
+  pause(): void;
   step(seconds: number): void;
   toggleSound(): void;
   /** Plays with the sound on, the cleaned voice or the video's own (to be called from the person's click, which browsers ask before a sound). */
@@ -287,6 +288,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       if (video.current && latest.current.hasVideo) void video.current.play().catch(() => {});
     },
     togglePlay: () => setPlaying((on) => !on),
+    pause: () => setPlaying(false),
     step: (seconds) => seekTo(live.current.t + seconds),
     toggleSound: () => latest.current.hasVideo && turnSound(!sound),
     listen(cleaned) {
