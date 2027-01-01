@@ -98,6 +98,17 @@ impl ModelProvider for Timed {
         // The step, and how much it writes: what a reply of that kind holds, plus the thinking before it.
         let (step, written, answer) = if prompt.starts_with("What kind of video") {
             ("kind", 60, FakePicker.ask_json(prompt, schema, options))
+        } else if prompt.contains("only the opening of a longer video") {
+            // A clip as strong as a real model's best of an opening would be.
+            let mut answer = FakePicker.ask_json(prompt, schema, options);
+            // Past the start, where this talk of one repeated sentence reads as a teaser.
+            if let Ok(reply) = &mut answer {
+                if let Some(clip) = reply.pointer_mut("/clips/0") {
+                    (clip["first"], clip["last"]) = (json!(70), json!(77));
+                    clip["scores"].as_object_mut().into_iter().for_each(|scores| scores.values_mut().for_each(|score| *score = json!(9)));
+                }
+            }
+            ("opening", 1500, answer)
         } else if prompt.contains("This is a quick first pass") {
             ("first pass", 1100, Ok(finds(prompt, &self.standouts)))
         } else if proposals > 0 && self.fails_once.swap(false, Ordering::SeqCst) {
@@ -181,6 +192,9 @@ fn clips_told_early_are_the_first_of_the_picks_and_nothing_repeats_them() {
         // What was asked ahead was asked on other threads, and is counted against the job all the same.
         let calls = usage::saved(&folder).calls;
         assert!(calls.iter().any(|call| call.step.starts_with("early picks")) && calls.iter().all(|call| call.job.as_deref() == Some("7")), "{calls:?}");
+        // The opening of a long video is asked about by itself, in place of one of the requests ahead of the rest.
+        let early: Vec<&str> = calls.iter().map(|call| call.step.as_str()).filter(|step| step.starts_with("early picks")).collect();
+        assert!(early.contains(&"early picks of the opening") && early.len() <= early::MOST_REQUESTS, "{early:?}");
     });
 }
 
@@ -241,8 +255,11 @@ fn how_long_picking_takes() {
             .unwrap();
             println!("early {early}: total {:.0} s, clips told at {told:?}, {} clips, ${:.3}", provider.now(), finished.picks.best().len(), provider.cost());
             let asked = provider.asked.lock().unwrap();
-            for step in ["kind", "first pass", "final picks", "endings", "ranking"] {
+            for step in ["kind", "first pass", "opening", "final picks", "endings", "ranking"] {
                 let of: Vec<_> = asked.iter().filter(|(name, ..)| *name == step).collect();
+                if of.is_empty() {
+                    continue;
+                }
                 let from = of.iter().map(|(_, sent, ..)| *sent).fold(f64::MAX, f64::min);
                 let until = of.iter().map(|(_, _, answered, _)| *answered).fold(0.0, f64::max);
                 println!("  {step}: {} requests, {from:.0} to {until:.0} s, ${:.3}", of.len(), of.iter().map(|(.., cost)| cost).sum::<f64>());

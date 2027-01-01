@@ -125,6 +125,9 @@ pub(super) struct Answers {
     /// What the strong model picked from a find asked about on its own, ahead of the rest.
     #[serde(default)]
     pub(super) early_finals: Vec<Final>,
+    /// What the strong model picked from the opening of the video, asked about on its own.
+    #[serde(default)]
+    pub(super) opening: Option<Vec<Candidate>>,
     /// The clips handed on while the picking went on, in that order.
     #[serde(default)]
     pub(super) handed_on: Vec<super::Pick>,
@@ -152,6 +155,7 @@ impl Answers {
                 scouted: Vec::new(),
                 finals: Vec::new(),
                 early_finals: Vec::new(),
+                opening: None,
                 handed_on: Vec::new(),
                 fallbacks: 0,
                 ranking: None,
@@ -167,6 +171,9 @@ impl Answers {
         self.scouted.retain_mut(|found| found.keep_fitting(parts, &fits));
         self.finals.retain(|judged| judged.fits(&fits));
         self.early_finals.retain(|judged| judged.fits(&fits));
+        if let Some(clips) = &mut self.opening {
+            clips.retain(|clip| fits(clip.first, clip.last));
+        }
         self.handed_on.retain(|pick| fits(pick.first, pick.last) && same(pick.start, sentences[pick.first - 1].start) && same(pick.end, sentences[pick.last - 1].end));
         self.handed_on.truncate(early::MOST);
     }
@@ -219,9 +226,6 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
     };
     let mut answers = answers.into_inner().unwrap();
     let mut drafts = drafts;
-    // The clips already handed on are settled: what repeats one is left out, here and again once ends have moved.
-    let handed_on = answers.handed_on.clone();
-    drafts.retain(|draft| !early::repeats(draft, &handed_on, sentences));
     // The show's own teaser at the start has captions and music of its own, and the moment is later in the video.
     if let Some(teaser) = cold_open::last_sentence(sentences) {
         let before = drafts.len();
@@ -232,16 +236,15 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
     let drafts = checks::shorts_that_land(drafts, sentences, &talkers, &job.settled, basis.opening.as_ref(), job.chapters, &mut dropped);
     let drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Words cannot tell whether a thought is finished: the model reads each end, and the ones that are not are mended or thrown out.
-    let mut drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
+    let drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
     job.cancel.check()?;
-    drafts.retain(|draft| !early::repeats(draft, &handed_on, sentences));
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
     if scored_by > 1 && !drafts.is_empty() && !model::heuristic::is_offline(job.provider) {
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
-    let (mut picks, mut chosen) = early::kept_first(handed_on, checks::rank(drafts, sentences, &basis.weights), &job.settled);
+    let (mut picks, mut chosen) = early::kept_first(answers.handed_on.clone(), checks::rank(drafts, sentences, &basis.weights), &job.settled, sentences);
     // A gaming clip keeps the start and end the picker gave its story; the signals find its payoff, give it its aftermath and bound its length.
     if let Some((signals, _)) = job.gaming() {
         job.cancel.check()?;

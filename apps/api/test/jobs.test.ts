@@ -531,4 +531,22 @@ describe("unpaid jobs a video can bring about", () => {
     }
     expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status).toBe(429);
   });
+
+  // SECURITY-REVIEW-faster.md: the first clip can arrive, and be paid for, before the picking's AI is reported.
+  it("counts a job cancelled after its first clip while its clips were still being picked", async () => {
+    for (const picked of [true, false]) {
+      const who = await account();
+      // Enough for the clips paid for and one more job.
+      await grant(who.id, 1000);
+      for (let n = 0; n < 5; n++) {
+        const id = await create(who);
+        await send(id, { seq: 1001, type: "clip_ready", clip: { n: 1, title: "One", seconds: 30 }, usage: cost(0.01) });
+        if (picked) await send(id, { seq: 31, type: "step_done", step: "pick", usage: cost(0.01) });
+        await call("DELETE", `/api/jobs/${id}`, undefined, { cookie: who.cookie });
+        // What the engine had spent on the picking, told once it has stopped.
+        await send(id, { seq: 9999, type: "failed", step: "pick", usage: cost(0.01), error: { code: "cancelled" } });
+      }
+      expect((await call("POST", "/api/jobs", LINK, { cookie: who.cookie })).status, `picked: ${picked}`).toBe(picked ? 200 : 429);
+    }
+  });
 });
