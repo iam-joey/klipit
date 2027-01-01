@@ -319,3 +319,61 @@ a.btn {
     min-height: 36px;
   }
 }
+
+/* ---- Posting ---- */
+
+.post-connect {
+  flex-wrap: wrap;
+}
+
+.post-preview {
+  align-self: center;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: var(--radius-s);
+  background: #000;
+}
+
+.post-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.post-check input {
+  margin-top: 3px;
+}
+
+.post-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.post-group legend {
+  font-size: 12.5px;
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+
+.post-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.post-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.post-line .row {
+  flex-wrap: wrap;
+}

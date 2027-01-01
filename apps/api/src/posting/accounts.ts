@@ -193,7 +193,9 @@ export async function accountOptions(context: Context): Promise<Response> {
   const account = await ownAccount(env, user.id, params.id!);
   connector(env, account.platform);
   if (account.platform !== "tiktok") {
-    return json({ privacy: account.platform === "youtube" ? ["public", "unlisted", "private"] : ["public"] });
+    const youtubes = account.platform === "youtube";
+    // `cover`: whether the clip's cover picture can be set there.
+    return json({ privacy: youtubes ? ["public", "unlisted", "private"] : ["public"], cover: youtubes || env.FACEBOOK_COVER_ENABLED === "true" });
   }
   await limit(env.DB, `social:options:${user.id}`, 60, 60 * 60);
   const may = await reach(env, account, async () => creator(await accessToken(env, account)));
