@@ -1,7 +1,7 @@
 // What was cut out of the talk and why, one tap to bring each back, and how hard to cut.
 
 import type { CutStrength, EditDoc, SpeechCut } from "@editdoc/index.ts";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../ui";
 import { cutsTold, strengthOf } from "./cuts";
 import { clock } from "./model";
@@ -13,7 +13,12 @@ const STRENGTHS: [CutStrength, string][] = [
   ["strong", "Strong"],
 ];
 
-export function CutList({ doc, onSeek, onStrength, onBack, onAgain }: { doc: EditDoc; onSeek: (t: number) => void; onStrength: (strength: CutStrength) => void; onBack: (id: string) => void; onAgain: (id: string) => void }) {
+export function CutList({ doc, busy, onSeek, onStrength, onBack, onAgain }: { doc: EditDoc; /** A change is on its way to the server. */ busy: boolean; onSeek: (t: number) => void; onStrength: (strength: CutStrength) => void; onBack: (id: string) => void; onAgain: (id: string) => void }) {
+  // The switch shows what was asked for at once, not only when the server has answered.
+  const [asked, setAsked] = useState<CutStrength | null>(null);
+  useEffect(() => {
+    if (!busy) setAsked(null);
+  }, [busy, asked]);
   // Not again for every frame of the player.
   const told = useMemo(() => cutsTold(doc), [doc]);
   const latest = useRef({ onSeek, onBack, onAgain });
@@ -48,7 +53,7 @@ export function CutList({ doc, onSeek, onStrength, onBack, onAgain }: { doc: Edi
           <legend className="muted small">How much to cut</legend>
           {STRENGTHS.map(([value, label]) => (
             <label key={value} className="strength-one">
-              <input type="radio" name="strength" value={value} checked={strengthOf(doc) === value} onChange={() => onStrength(value)} />
+              <input type="radio" name="strength" value={value} checked={(asked ?? strengthOf(doc)) === value} onChange={() => (setAsked(value), onStrength(value))} />
               {label}
             </label>
           ))}

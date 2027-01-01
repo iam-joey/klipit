@@ -127,6 +127,12 @@ describe("the editor's changes to a document", () => {
     expect(wordsOf(doc(), second!)[0]![1].text).toBe("Do");
   });
 
+  it("does not list a word that starts where a part ends, also a hair before it", () => {
+    const made = doc();
+    made.captions.words.edge = { s: 19.4 - 1e-14, e: 19.8, text: "like," };
+    expect(wordsOf(made, parts(made)[0]!).map(([id]) => id)).not.toContain("edge");
+  });
+
   it("writes times as a player does", () => {
     expect([clock(0), clock(7.34), clock(61.25), clock(-1)]).toEqual(["0:00.0", "0:07.3", "1:01.3", "0:00.0"]);
   });

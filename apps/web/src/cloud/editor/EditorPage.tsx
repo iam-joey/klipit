@@ -470,6 +470,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
                 <h2>What was cut</h2>
                 <CutList
                   doc={doc}
+                  busy={saving > 0}
                   onSeek={seek}
                   onStrength={(strength) => change("How much to cut", (now) => setStrength(now, strength))}
                   onBack={(id) => change("Bring back a cut", (now) => bringBack(now, id, media.words))}

@@ -1,6 +1,8 @@
 //! A speech model that is only for tests (the browser end-to-end suite): `CLIPKIT_FAKE_SPEECH=1` makes it the one transcribing
 //! uses, so no model download and no paid service. It writes a fixed script of words, spread over the length of the sound, and
 //! hears nothing. `CLIPKIT_FAKE_SLOW_MS` makes it take about that long, for a test that looks at a job while it runs.
+//! `CLIPKIT_FAKE_SPEECH=stumbles` says the same script as a person would without a second take: with an "um", long pauses, a
+//! sentence said twice and a "like" between commas, so that a tightened recording has something to cut.
 
 use std::path::Path;
 
@@ -21,6 +23,25 @@ fn sentence(n: usize) -> String {
     format!("{} {} {}{}", SUBJECTS[n % SUBJECTS.len()], VERBS[(n * 3 + n / 7) % VERBS.len()], OBJECTS[(n * 5 + n / 11) % OBJECTS.len()], if n % 4 == 3 { "?" } else { "." })
 }
 const SECONDS_PER_WORD: f64 = 0.45;
+
+/// Sentence `n` as it is said with stumbles: the silence before it, and its words.
+fn stumbled(n: usize) -> (f64, Vec<String>) {
+    let mut words: Vec<String> = sentence(n).split_whitespace().map(str::to_string).collect();
+    if n % 4 == 1 {
+        words.insert(0, "Um,".to_string());
+    }
+    if n % 5 == 3 {
+        words[1].push(',');
+        words.insert(2, "like,".to_string());
+    }
+    // A long silence (cut by every setting) and a shorter one (from "normal" on).
+    let pause = match n % 6 {
+        2 => 2.0,
+        4 => 0.9,
+        _ => 0.0,
+    };
+    (pause, words)
+}
 
 pub fn enabled() -> bool {
     std::env::var(VARIABLE).is_ok_and(|value| !value.is_empty() && value != "0")
@@ -44,17 +65,23 @@ impl SpeechModel for FakeSpeech {
             std::thread::sleep(std::time::Duration::from_millis(slow / 10));
             on_progress(f64::from(step) / 10.0);
         }
+        let stumbles = std::env::var(VARIABLE).is_ok_and(|value| value == "stumbles");
         let mut words = Vec::new();
         let mut at = 0.2;
         'script: for number in 0.. {
-            for text in sentence(number).split_whitespace() {
-                if at + SECONDS_PER_WORD > seconds {
-                    break 'script;
+            let (pause, said) = if stumbles { stumbled(number) } else { (0.0, sentence(number).split_whitespace().map(str::to_string).collect()) };
+            at += pause;
+            // Every fifth sentence is said again, as after a fluffed take.
+            for _ in 0..if stumbles && number % 5 == 1 { 2 } else { 1 } {
+                for text in &said {
+                    if at + SECONDS_PER_WORD > seconds {
+                        break 'script;
+                    }
+                    words.push(Word { text: text.clone(), start: at, end: at + SECONDS_PER_WORD - 0.05, confidence: 0.95 });
+                    at += SECONDS_PER_WORD;
                 }
-                words.push(Word { text: text.to_string(), start: at, end: at + SECONDS_PER_WORD - 0.05, confidence: 0.95 });
-                at += SECONDS_PER_WORD;
+                at += 0.3;
             }
-            at += 0.3;
         }
         Ok(Heard { language: "en".into(), words })
     }

@@ -181,6 +181,9 @@ describe("a finished edit of a video", () => {
     expect(sent!.body.autoEdit).toBeUndefined();
     const clip = (await env.FILES.get(sent!.body.edit.clipKey))!;
     expect(await clip.json()).toMatchObject({ kept: [{ start: 0, end: 60 }], recipe: { size: "16:9" } });
+    // The export is told of as that video, not as clips.
+    const { jobId } = await read(render);
+    expect(await read(await call("GET", `/api/jobs/${jobId}`, undefined, as(who)))).toMatchObject({ kind: "edit_full" });
 
     // Theirs alone, and in the export of their data.
     expect((await open(await person(), job)).status).toBe(404);

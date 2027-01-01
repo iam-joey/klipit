@@ -234,7 +234,19 @@ video" with it, and an older engine refuses the job.
 - Export and "Tell the AI" are those of any edit.
 - `apps/api/src/seed.ts` also records the cuts of an ordinary clip (`cuts`, with no `level`) from its clip file.
 - Website: Home has "Clips" and "Edit my video"; the job page shows the progress, then "Open in editor" and "Download".
-  The editor does not yet show what was cut (`doc.cuts`).
+  The editor shows what was cut (`doc.cuts`) and changes how hard.
+
+### The whole flow on one computer
+
+`npm run test:e2e:editfull` (in `apps/web`) drives the dev stack through upload, the job, the editor (what was cut,
+strength, bringing back) and the export, tall and wide, with `CLIPKIT_FAKE_SPEECH=stumbles`. Chromium only: WebKit does
+not keep the `Secure` session cookie over http on localhost. Gaps found joining the lanes, all fixed:
+
+- Engine (fakes only): the fake speech had nothing to cut; `stumbles` adds filler words, long pauses and repeated lines.
+- Web: the engine's word times are sums with float noise, so a word starting where a part ends (20.04999... against
+  20.05) was still listed in the transcript after it was cut.
+- Web: the strength radio jumped back until the server had answered.
+- API: the export of a whole recording's edit was told of as `clips`, and its page offered "Open in editor" again.
 
 ## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
 

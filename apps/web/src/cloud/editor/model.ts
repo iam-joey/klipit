@@ -152,12 +152,15 @@ export interface Section {
   words: [string, Word][];
 }
 
-/** The words of each part. The words are put in order once, however many parts there are. */
+/**
+ * The words of each part. The words are put in order once, however many parts there are. A word that starts where a part ends is not the part's, also when
+ * the engine's sum of seconds puts its start a hair before that.
+ */
 export function sections(doc: EditDoc, of: Placed[] = parts(doc)): Section[] {
   const all = Object.entries(doc.captions.words).sort(([, a], [, b]) => a.s - b.s);
   return of.map((part) => {
     const words: [string, Word][] = [];
-    for (let at = firstFrom(all, part.in - 0.02, ([, word]) => word.s); at < all.length && all[at]![1].s < part.out; at++) {
+    for (let at = firstFrom(all, part.in - 0.02, ([, word]) => word.s); at < all.length && all[at]![1].s < part.out - 0.001; at++) {
       if ((all[at]![1].asset ?? part.asset) === part.asset) words.push(all[at]!);
     }
     return { part, words };
