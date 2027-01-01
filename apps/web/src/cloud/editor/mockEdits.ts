@@ -1,7 +1,7 @@
 // The stand-in for the edit API, in this browser: the same rules (the document is checked, a stale rev is refused, what the source is cannot be changed,
 // an export refuses what cannot be drawn), with the documents kept in `storage`. Development and tests only; it is not part of a production build.
 
-import { commit, history, insertBrollPatch, layout, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
+import { commit, history, insertBrollPatch, layout, logoPatch, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
 import { CloudError, type CloudApi } from "../../bridge/cloudApi";
 import type { BrollApi, BrollClip, Edit, EditMedia, EditsApi } from "./edits";
 import { parts, remove, setTitle } from "./model";
@@ -31,6 +31,8 @@ const memory = () => {
 const PREFIX = "clipkit.edit.";
 const notFound = () => new CloudError(404, "not_found", "That edit is not there.");
 
+const MOCK_LOGO = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="#fff"/><text x="32" y="40" font-size="22" text-anchor="middle">LOGO</text></svg>')}`;
+
 export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockEditsOptions = {}): EditsApi {
   const storage = options.storage ?? memory();
   const seed = options.seed ?? sampleDoc;
@@ -51,8 +53,8 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
   const seen = new Map<string, number>();
   const view = (id: string, { jobId, clip, history: h }: Stored): Edit => {
     seen.set(id, h.doc.rev);
-    // Every piece of footage is the one stand-in video.
-    const files = Object.fromEntries(Object.values(h.doc.overlays ?? {}).flatMap((overlay) => (options.videoUrl ? [[overlay.asset, options.videoUrl]] : [])));
+    // Every piece of footage is the one stand-in video, and the logo a stand-in picture.
+    const files = Object.fromEntries(Object.values(h.doc.overlays ?? {}).flatMap((overlay) => (overlay.asset === "brand_logo" ? [[overlay.asset, MOCK_LOGO]] : options.videoUrl ? [[overlay.asset, options.videoUrl]] : [])));
     return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files };
   };
 
@@ -132,6 +134,9 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
 
   return {
     broll,
+    async addLogo(id, rev, place) {
+      return made(id, rev, logoPatch(at(id, rev).history.doc, { width: 64, height: 64 }, { place }), "Logo added");
+    },
     async open(jobId, clip) {
       const id = `edit-${jobId}-${clip}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
       try {

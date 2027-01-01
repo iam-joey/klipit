@@ -9,13 +9,13 @@ import { Field, FormError, formProblem, useSubmit } from "../form";
 import { paths } from "../paths";
 
 export function TemplateBox({ api, doc, inert, onApply }: { api: BrandApi; doc: EditDoc; inert: boolean; onApply: (label: string, make: (now: EditDoc) => Patch | null) => void }) {
-  const [saved, setSaved] = useState<Templates | null>(null);
+  const [saved, setSaved] = useState<Templates | null>();
   const [chosen, setChosen] = useState("");
   const [name, setName] = useState("");
   const [done, setDone] = useState("");
   useEffect(() => {
     // Without them the editor works as it did.
-    void api.templates().then(setSaved, () => {});
+    void api.templates().then(setSaved, () => setSaved(null));
   }, [api]);
   const save = useSubmit(async () => {
     setDone("");
@@ -24,12 +24,24 @@ export function TemplateBox({ api, doc, inert, onApply }: { api: BrandApi; doc: 
     setDone(`Saved as ${name.trim()}.`);
     setName("");
   });
-  if (!saved) return null;
+  if (saved === null) return null;
+  if (!saved) {
+    return (
+      <Card>
+        <div className="stack" role="status" aria-label="Loading your templates">
+          <h2>Templates</h2>
+          <div className="skeleton skeleton-line" />
+        </div>
+      </Card>
+    );
+  }
   const template = saved.templates.find((one) => one.id === chosen) ?? saved.templates[0];
   return (
     <Card inert={inert}>
       <div className="stack">
         <h2>Templates</h2>
+        <p className="muted small">A saved look for captions, colour and zoom, put on in one tap.</p>
+        {template ? null : <p className="small">You have no templates yet. Save this clip's look below to use it on your next one.</p>}
         {template ? (
           <div className="row">
             <select className="field" aria-label="Template" value={template.id} onChange={(event) => setChosen(event.target.value)}>

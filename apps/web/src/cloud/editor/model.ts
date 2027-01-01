@@ -121,6 +121,7 @@ export function limitSaid(message: string): string | null {
   if (/moved back more than|moved about too much/i.test(message)) return "The parts have been moved around too much for one video. Undo a move, or put a part back where it was.";
   if (/segments can begin in one second/i.test(message)) return "Too many very short parts are next to each other. Make one of them longer, or delete one.";
   if (/words can begin in one second/i.test(message)) return "That would put too many words in one second. Cut or hide some of them.";
+  if (/colour looks/i.test(message)) return "That is too many parts with their own colour look. Remove one, or choose one look for the whole video.";
   if (/video must be at most/i.test(message)) return `The video can be at most ${MOST_SECONDS / 60} minutes long. Trim or delete a part first.`;
   return null;
 }

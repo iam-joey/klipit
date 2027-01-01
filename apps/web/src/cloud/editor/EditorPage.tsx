@@ -20,6 +20,8 @@ import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
+import { LogoBox } from "./LogoBox";
+import { LookBox } from "./LookBox";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
@@ -64,6 +66,7 @@ function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A s
           // The keyboard's press has no pointer.
           onClick={(event) => event.detail === 0 && setTall((was) => !was)}
         />
+        {still && tab !== "ai" ? <p className="notice small sheet-note">Apply or discard the suggestion first (in Ask AI).</p> : null}
         {tabs.map(([key, , tool]) => (
           <div key={key} role="tabpanel" id={`panel-${key}`} aria-labelledby={`tab-${key}`} className={`sheet-body ${key}`} hidden={tab !== key} inert={still && key !== "ai"}>
             {tool}
@@ -107,7 +110,7 @@ const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.sl
 
 function TitleBox({ lines, onSave }: { lines: string[]; onSave: (text: string) => void }) {
   const [text, setText] = useState(lines.join("\n"));
-  return <textarea className="field" rows={2} aria-label="Title" placeholder="No title" maxLength={200} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(text)} />;
+  return <textarea className="field" rows={2} aria-label="Title" placeholder="Type a title" maxLength={200} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(text)} />;
 }
 
 function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: number }) {
@@ -324,6 +327,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, files],
   );
 
+  const still = useCallback((into: HTMLCanvasElement) => preview.current?.still(into) ?? false, []);
+
   const seek = (t: number) => {
     preview.current?.seek(t);
     setTime(preview.current?.time() ?? t);
@@ -448,7 +453,16 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             </div>
           </>
         ) : (
-          <Spinner />
+          <div className="editor-loading" role="status">
+            <div className="skeleton skeleton-picture" />
+            <div className="stack">
+              <p className="muted">
+                <Spinner /> Opening your clip…
+              </p>
+              <div className="skeleton skeleton-card" />
+              <div className="skeleton skeleton-card" />
+            </div>
+          </div>
         )}
       </div>
     );
@@ -558,6 +572,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const cutList = Object.keys(doc.cuts ?? {}).length ? (
     <div className="stack">
       <h2>What was cut</h2>
+      <p className="muted small">Pauses and filler words taken out of the talk. Bring any of them back.</p>
       <CutList
         doc={doc}
         busy={saving > 0}
@@ -571,6 +586,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const looks = (
     <div className="stack">
       <h2>Captions and title</h2>
+      <p className="muted small">The words on the video, and the title at the top.</p>
       <div className="row spread">
         <span>Show captions</span>
         <Switch label="Show captions" checked={!doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
@@ -593,11 +609,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         </select>
       </label>
       <label className="labelled">
-        <span>Title</span>
+        <span>Title (leave empty for none)</span>
         <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
       </label>
     </div>
   );
+  const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;
+  const logo = brand ? <LogoBox api={brand} doc={edit.doc} inert={reviewing} onPut={(place) => inTurn({ label: "Logo", again: true, work: (now) => api.addLogo(now.id, now.rev, place) })} onRemove={() => change("Take the logo off", (now) => removeOverlayPatch(now, "brand_logo"))} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox
@@ -668,7 +686,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["trim", "Trim", trimming],
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack">{looks}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{logo}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
     ];
@@ -708,6 +726,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Card inert={reviewing}>{trimming}</Card>
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
+          <Card inert={reviewing}>{colour}</Card>
+          {logo}
           {templates}
           {broll}
           {asking}

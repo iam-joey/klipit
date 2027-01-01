@@ -700,3 +700,137 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Something that is on its way: a shade that breathes. */
+.skeleton {
+  background: var(--border);
+  border-radius: 8px;
+  animation: editor-skeleton 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes editor-skeleton {
+  from {
+    opacity: 0.9;
+  }
+
+  to {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.skeleton-line {
+  height: 20px;
+}
+
+.skeleton-card {
+  height: 120px;
+}
+
+.skeleton-picture {
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 9 / 16;
+}
+
+.broll-skeleton {
+  aspect-ratio: 9 / 16;
+}
+
+.editor-loading {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .editor-loading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .editor-loading .skeleton-picture {
+    max-width: 200px;
+    margin: 0 auto;
+  }
+}
+
+/* The colour looks: the clip's own picture in each. */
+.look-where .btn[aria-pressed="true"],
+.look-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.look-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.look-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  font-size: 0.82rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.look-picture {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.look-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.editor input[type="range"] {
+  width: 100%;
+}
+
+.editor-phone input[type="range"] {
+  min-height: 44px;
+}
+
+.logo-thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+/* The sections of one panel of a phone, told apart by a line. */
+.sheet-sections > * + * {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.editor-phone .sheet-note {
+  flex: none;
+  margin: 0 12px 8px;
+}
+
+.editor-phone input[type="file"] {
+  min-height: 44px;
+}
+
+.editor-phone .sheet-body a {
+  display: inline-block;
+  padding: 8px 0;
+}
