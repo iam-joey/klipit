@@ -19,6 +19,7 @@ import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { HooksBox } from "./HooksBox";
+import { MotionBox } from "./MotionBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
@@ -103,6 +104,9 @@ const code = (error: unknown) => (error instanceof CloudError ? error.code : nul
 /** A preview's link works for at least this long, and a little: it is asked for afresh. */
 const MEDIA_MS = 25 * 60_000;
 const NO_MEDIA: EditMedia = { videoUrl: null, start: 0 };
+
+/** What "Suggest from what is said" asks the AI: shown as a suggestion like any other, to apply or not. */
+const SUGGEST_MOTION = "Add motion graphics where a number, a list or a line worth quoting is said.";
 
 /** A style's name as a person reads it: "giant_caps" is "Giant caps". */
 const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
@@ -610,6 +614,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     </div>
   );
   const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
+  const motion = edit.motion ? <MotionBox doc={doc} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox
@@ -677,7 +682,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["trim", "Trim", trimming],
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack">{looks}{voice}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack">{looks}{voice}{motion}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(hooks ? ([["hooks", "Hooks", hooks]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
@@ -719,6 +724,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
           {voice}
+          {motion}
           {templates}
           {broll}
           {hooks}

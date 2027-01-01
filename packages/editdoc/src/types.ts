@@ -97,6 +97,24 @@ export interface Zoom {
   focus?: { x: number; y: number };
 }
 
+/** A few seconds of drawing over the picture at a moment of the talk; how each kind looks is `packages/captions/src/motion.ts`. */
+export interface MotionMoment {
+  kind: 'side_text' | 'count' | 'gauge' | 'quote' | 'pop';
+  from: Anchor;
+  to: Anchor;
+  /** The keyword of `side_text`, the words under a `count`, the title of a `gauge`, the words of a `quote`. */
+  text?: string;
+  /** The small line under the keyword of `side_text`. */
+  sub?: string;
+  /** What a `count` counts to, or where a `gauge`'s needle stops (0 to 100). */
+  value?: number;
+  /** Written before and after the number of a `count`. */
+  prefix?: '$' | '€' | '£';
+  suffix?: '%' | 'x' | '+' | 'K' | 'M' | 'B';
+  /** The sticker of a `pop` (`packages/captions/stickers`). */
+  emoji?: string;
+}
+
 export interface TextItem {
   kind: 'text' | 'image';
   from: Anchor;
@@ -196,6 +214,9 @@ export interface EditDoc {
   texts?: Record<string, TextItem>;
   zooms?: Record<string, Zoom>;
   effects?: Record<string, Effect>;
+  motion?: Record<string, MotionMoment>;
+  /** The motion moments are kept but not drawn. */
+  motionOff?: boolean;
   look?: { name: string; strength?: number };
   /** The person's font and colours (their brand kit) in place of the caption style's, on the captions and the title. */
   brand?: { font?: string; text?: string; accent?: string };

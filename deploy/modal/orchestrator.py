@@ -583,7 +583,7 @@ class Job:
         (`broll`), or suggestions for it (`hooks`): one step, which opens nothing of the person's video. The change is in
         the job's `patch.json` (the suggestions in `hooks.json`) by the time `done` is told."""
         self.emit("step_started", step)
-        more = {"instruction": self.job["ai"]["instruction"]} if step == "aiedit" else {}
+        more = dict(self.job["ai"]) if step == "aiedit" else {}
         self.step(step, self.payload(step, **more))
         self.emit("step_done", step, usage=self.told())
         self.emit("done", usage=self.stored_usage() or None)
@@ -876,7 +876,8 @@ def check_ai(body: dict) -> dict:
     instruction = ai.get("instruction") if isinstance(ai, dict) else None
     if not isinstance(instruction, str) or not 1 <= len(instruction) <= 500 or body.get("edit") is not None:
         raise ValueError("an ai_edit job has ai.instruction, of 1 to 500 characters")
-    return {"instruction": instruction}
+    # Motion graphics are suggested only where the API says they are switched on.
+    return {"instruction": instruction, **({"motion": True} if ai.get("motion") is True else {})}
 
 
 def check_auto_edit(body: dict) -> dict:

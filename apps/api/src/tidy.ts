@@ -144,7 +144,7 @@ export function tidy(doc: EditDoc, language: string, asked: Asked): { patch: Pat
 
   // Things pinned to a part that is gone are pinned to the moment alone.
   const unpinned = (anchor: Anchor) => "seg" in anchor && removed.includes(anchor.seg!);
-  for (const name of ["overlays", "texts", "zooms", "effects"] as const) {
+  for (const name of ["overlays", "texts", "zooms", "effects", "motion"] as const) {
     for (const [id, item] of Object.entries(doc[name] ?? {})) {
       for (const end of ["from", "to"] as const) {
         if (!unpinned(item[end])) continue;

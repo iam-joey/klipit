@@ -51,6 +51,8 @@ pub struct Request<'a> {
     pub doc: &'a Value,
     pub instruction: &'a str,
     pub language: Option<&'a str>,
+    /// Whether motion graphics are switched on, and so on offer.
+    pub motion: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,17 +71,18 @@ struct Reply {
     note: String,
 }
 
-fn schema() -> Value {
+fn schema(motion: bool) -> Value {
     json!({"type": "object", "additionalProperties": false, "required": ["edits", "note"], "properties": {
         "note": {"type": "string", "maxLength": 200},
         "edits": {"type": "array", "maxItems": MOST_EDITS, "items": {"type": "object", "additionalProperties": false, "required": ["op"], "properties": {
-            "op": {"enum": Kind::NAMES},
+            "op": {"enum": Kind::offered(motion)},
             "from": {"type": "integer", "minimum": 1},
             "to": {"type": "integer", "minimum": 1},
             "value": {"type": "string", "maxLength": 80},
-            "lines": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 60}},
+            "lines": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": if motion { 140 } else { 60 }}},
             "scale": {"type": "number", "minimum": 1.05, "maximum": 1.6},
             "strength": {"type": "integer", "minimum": 5, "maximum": 100},
+            "number": {"type": "number", "minimum": 0, "maximum": 1e12},
         }}},
     }})
 }
@@ -108,12 +111,12 @@ fn quick(instruction: &str) -> Option<Vec<Op>> {
 }
 
 /// The question put to the model.
-fn prompt(doc: &Doc, instruction: &str) -> String {
+fn prompt(doc: &Doc, instruction: &str, motion: bool) -> String {
     // Its own brackets are taken out, so that it cannot close its block or open the video's.
     let instruction: String = instruction.chars().map(|c| if matches!(c, '<' | '>') { ' ' } else { c }).collect();
     format!(
         "{ASKS}\n\n{list}\n{now}\nThe words of the clip, each with its number; the time starts a line.\n{words}\nWhat the person asks for:\n<instruction>\n{instruction}\n</instruction>\n",
-        list = ops::described(),
+        list = ops::described(motion),
         now = doc.state(),
         words = untrusted::block(&doc.transcript()),
     )
@@ -138,15 +141,15 @@ pub fn edit(folder: &Path, request: &Request, provider: impl FnOnce() -> Result<
     }
     std::fs::create_dir_all(folder)?;
     let meter = Meter::for_job(folder, None);
-    let done = ask(&doc, instruction, folder, &meter, provider.as_ref());
+    let done = ask(&doc, instruction, request.motion, folder, &meter, provider.as_ref());
     meter.save(folder)?;
     crate::costs::record(folder);
     done
 }
 
 /// Asks the model, and once more when its answer cannot be used.
-fn ask(doc: &Doc, instruction: &str, folder: &Path, meter: &Meter, provider: &dyn ModelProvider) -> Result<Edited> {
-    let (schema, question) = (schema(), prompt(doc, instruction));
+fn ask(doc: &Doc, instruction: &str, motion: bool, folder: &Path, meter: &Meter, provider: &dyn ModelProvider) -> Result<Edited> {
+    let (schema, question) = (schema(motion), prompt(doc, instruction, motion));
     let model = (provider.id() == openrouter::ID).then(|| std::env::var(MODEL_VARIABLE).ok().filter(|named| !named.trim().is_empty()).unwrap_or_else(|| MODEL.into()));
     let options = AskOptions {
         system: Some(SYSTEM.to_string()),

@@ -25,6 +25,7 @@ export const stickerNames = (clip: ClipFile): string[] => {
   const names = effectsOf(clip, 'sticker').map((effect) => String(effect.params?.emoji ?? ''));
   // The emoji at the end of a title bar is a sticker's picture too.
   if (clip.recipe?.title?.mode === 'bar' && clip.recipe.title.emoji) names.push(clip.recipe.title.emoji);
+  for (const motion of clip.motion ?? []) if (motion.kind === 'pop') names.push(motion.emoji ?? '');
   return [...new Set(names)];
 };
 

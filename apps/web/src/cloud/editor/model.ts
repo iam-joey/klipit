@@ -88,7 +88,7 @@ export function unpin(doc: EditDoc, gone: string[]): Patch {
     });
     return changes.length ? Object.fromEntries(changes) : null;
   };
-  for (const name of ["effects", "zooms", "overlays", "texts"] as const) {
+  for (const name of ["effects", "zooms", "overlays", "texts", "motion"] as const) {
     const changes = unhinted(doc[name], ["from", "to"]);
     if (changes) patch[name] = changes;
   }

@@ -6,7 +6,7 @@ import { applyPatch, toClipFile, type EditDoc, type Patch } from "../../../packa
 import { admit } from "./admission";
 import { audit } from "./audit";
 import { randomHex } from "./crypto";
-import { bytes, forbidden, MOST_PATCH_BYTES, OPTIONS, own, sources, stale, stored, type EditRow } from "./edits";
+import { addsMotion, bytes, forbidden, MOST_PATCH_BYTES, motionOn, OPTIONS, own, sources, stale, stored, type EditRow } from "./edits";
 import { now, type Env } from "./env";
 import { failureWords } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
@@ -30,6 +30,8 @@ interface Asking {
   language?: string;
   /** How long the clip is, for the engine's `maxSeconds`. */
   seconds: number;
+  /** Motion graphics are switched on, and may be suggested. */
+  motion?: boolean;
 }
 
 export interface Suggestion {
@@ -98,7 +100,7 @@ export async function askAi(context: Context): Promise<Response> {
   await env.FILES.put(key, edit.doc_json);
   const original = JSON.parse(from.source_json) as object;
   const seconds = Math.ceil(doc.video.order.reduce((sum, segment) => sum + doc.video.segments[segment]!.out - doc.video.segments[segment]!.in, 0)) + 1;
-  const ai: Asking = { id: edit.id, rev: edit.rev, from: edit.job_id, clip: edit.clip, instruction, seconds };
+  const ai: Asking = { id: edit.id, rev: edit.rev, from: edit.job_id, clip: edit.clip, instruction, seconds, ...(motionOn(env) && { motion: true }) };
   const options = { ...(JSON.parse(from.options_json) as object), ...(language && { language }) };
   let queued = false;
   try {
@@ -159,7 +161,7 @@ export async function discardAi(context: Context): Promise<Response> {
 
 /** Whether the editor would take this change: the validator's limits, nothing measured touched, nothing new the export cannot draw. */
 async function acceptable(env: Env, userId: string, edit: EditRow, patch: Record<string, unknown>): Promise<boolean> {
-  if (forbidden(patch) || bytes(JSON.stringify(patch)) > MOST_PATCH_BYTES) return false;
+  if (forbidden(patch) || bytes(JSON.stringify(patch)) > MOST_PATCH_BYTES || (!motionOn(env) && addsMotion(patch))) return false;
   const doc = JSON.parse(edit.doc_json) as EditDoc;
   const applied = applyPatch(doc, patch, OPTIONS);
   return applied.ok && drawsAll(env, userId, edit, doc, applied.doc);
