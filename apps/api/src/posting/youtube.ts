@@ -27,9 +27,11 @@ async function fail(response: Response): Promise<Error> {
   const body = await jsonOf(response);
   const reason = body.error?.errors?.[0]?.reason ?? body.error?.status;
   // The day's uploads of the whole project are used up: wait for the next day.
-  if (reason === "quotaExceeded" || reason === "uploadLimitExceeded" || reason === "rateLimitExceeded") {
+  if (reason === "quotaExceeded" || reason === "rateLimitExceeded") {
     return new Full(`${NAME} takes no more uploads for now.`, 6 * 60 * 60);
   }
+  // The channel's own daily limit: the request still used the shared quota, so it stays counted.
+  if (reason === "uploadLimitExceeded") return new Later(`${NAME} takes no more uploads from this channel today.`, 6 * 60 * 60);
   return refused(NAME, response.status, reason);
 }
 
