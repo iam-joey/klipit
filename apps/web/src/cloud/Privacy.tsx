@@ -58,7 +58,7 @@ export function Privacy() {
           from the video, the clips, thumbnails and titles.
         </li>
         <li>
-          <strong>Use of the service:</strong> your jobs and their status, your credit history (including a note our staff may write when giving or correcting credits), and security
+          <strong>Use of the service:</strong> your jobs and their status (and when you last had a job’s page open), your credit history (including a note our staff may write when giving or correcting credits), and security
           records of sign-ins, password resets and account actions.
         </li>
         <li>
@@ -70,6 +70,10 @@ export function Privacy() {
       <h2>Why we use it, and on what legal basis</h2>
       <ul>
         <li>To run your account and make your clips: needed to perform our contract with you.</li>
+        <li>
+          To email you when a video you asked for is ready, or could not be made: needed to perform our contract with you. You can switch these emails off on your Account page or
+          with the link in each one.
+        </li>
         <li>To keep the service secure and working, stop abuse, and find errors: our legitimate interests.</li>
         <li>To count how the website is used: only with your consent, which you can take back at any time.</li>
         <li>To keep records of money and credits: our legal obligations and legitimate interests.</li>

@@ -462,6 +462,11 @@ export async function getJob(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env } = context;
   const job = await own(env, user.id, context.params.id!);
+  // Its page is open: whoever has it needs no email when the job ends (ready.ts). A tab behind others that cannot tell its
+  // person says `away`. Written at most every 10 seconds, and once more after the end.
+  if (!context.url.searchParams.has("away")) {
+    await env.DB.prepare("UPDATE jobs SET seen_at = ?2 WHERE id = ?1 AND (seen_at IS NULL OR seen_at < ?2 - 10 OR seen_at < finished_at)").bind(job.id, now()).run();
+  }
   const { results: events } = await env.DB.prepare("SELECT type, step, clip FROM job_events WHERE job_id = ?1 ORDER BY seq")
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();

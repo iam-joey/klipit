@@ -147,6 +147,10 @@ Other:
   minutes from that address).
 - Errors: `{ code, message, fix }` with fitting HTTP status (same shape as the engine's Problem).
 - Phase 1 progress: the website polls `GET /api/jobs/:id` every 2 s while a job runs.
+- "Your video is ready" (`apps/api/src/ready.ts`): the cron emails the owner when a clips or "Edit my video" job that took over 2 minutes is done, or failed with
+  credits given back, unless the job's page asked about it after the end. That page adds `?away=1` while its tab is behind others and cannot show a browser note.
+  `GET /api/me` says `emailReady` (on by default), `PATCH /api/me {emailReady}` sets it, and `POST /api/unsubscribe {token}` (the signed link in the email, no
+  sign-in) switches it off.
 
 ## Launch defaults (`apps/api/wrangler.toml` and the Worker)
 

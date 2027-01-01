@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import type { Job } from "../bridge/cloudApi";
 import { ordinal } from "../lib/format";
@@ -11,6 +11,7 @@ import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
 import { paths } from "./paths";
 import { ClipPosts, usePosting } from "./posting/ClipPosts";
+import { askToNotify, mayAsk, notify } from "./notify";
 import { useServices } from "./services";
 import { useUser } from "./session";
 import { active, useJob } from "./useJob";
@@ -21,7 +22,19 @@ const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", 
 /** What is happening while clips are made, before there is one to show. */
 const NOW: Record<string, string> = { fetch: "Getting your video. A long one takes a little longer.", transcript: "Listening to every word.", pick: "Looking for the best moments.", render: "Making your first clip.", finish: "Almost done." };
 
+/** What the browser's note says of a job that has just ended: as the email's subject does. */
+function endTitle(job: Job): string {
+  const whole = job.kind !== "clips";
+  if (job.status === "failed") return whole ? "Your video could not be made" : "Your clips could not be made";
+  if (whole) return "Your video is ready";
+  return job.clips.length ? `Your clips are ready (${job.clips.length})` : "No clips were found in your video";
+}
+
 function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
+  const { emailReady } = useUser();
+  const [, setAnswered] = useState(false);
+  // The API emails about these two alone.
+  const emailed = emailReady && !job.exported && (job.kind === "clips" || job.kind === "edit_full");
   const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
   const queued = job.status === "queued";
   const whole = job.kind === "edit_full";
@@ -61,7 +74,8 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
           </p>
         ) : null}
         <div className="row spread">
-          <span className="muted small">You can close this page. It will be here when you come back.</span>
+          <span className="muted small">You can close this page. {emailed ? "If this takes a while, we email you when it is done." : "It will be here when you come back."}</span>
+          {mayAsk() ? <Button onClick={() => void askToNotify().then(() => setAnswered(true))}>Notify me here</Button> : null}
           <Button onClick={onCancel}>Cancel</Button>
         </div>
       </div>
@@ -90,6 +104,17 @@ function JobView({ jobId }: { jobId: string }) {
     creditsChanged();
     refresh();
   });
+
+  // A tab left behind others says when its job has ended.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!job) return;
+    if (active(job.status)) wasRunning.current = true;
+    else if (wasRunning.current) {
+      wasRunning.current = false;
+      if (job.status !== "canceled" && job.kind !== "faceless_script") notify(endTitle(job), jobId);
+    }
+  }, [job, jobId]);
 
   const hasClips = (job?.clips.length ?? 0) > 0;
   useEffect(() => {

@@ -7,8 +7,8 @@ export interface Email {
   html: string;
 }
 
-/** A paragraph, or a link shown as a button with its address under it. */
-type Block = string | { label: string; path: string };
+/** A paragraph, or a link shown as a button with its address under it (`quiet`: as a small line at the foot). */
+type Block = string | { label: string; path: string; quiet?: boolean };
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 export const escapeHtml = (value: string): string => value.replace(/[&<>"]/g, (mark) => ENTITIES[mark]!);
@@ -22,6 +22,7 @@ function write(appUrl: string, subject: string, blocks: Block[]): Email {
     .map((block) => {
       if (typeof block === "string") return paragraph(escapeHtml(block));
       const url = escapeHtml(site + block.path);
+      if (block.quiet) return paragraph(`<a href="${url}" style="color:#52525b">${escapeHtml(block.label)}</a>`, "margin-top:24px;font-size:13px");
       return (
         paragraph(
           `<a href="${url}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#18181b;color:#ffffff;font-weight:600;text-decoration:none">${escapeHtml(block.label)}</a>`,
@@ -73,6 +74,35 @@ export const accountDeletedEmail = (appUrl: string) =>
     "If you did not do this, somebody had your password or a browser you were signed in on. Change that password wherever else you use it.",
     { label: "Clipkit", path: "/" },
   ]);
+
+/** The end of a job somebody waited for (src/ready.ts). Nothing of the video is in it, not even its title. */
+export const readyEmail = (appUrl: string, job: { jobId: string; whole: boolean; clips: number; failed: boolean; refunded: number; unsubscribe: string }) => {
+  const { whole, clips, failed, refunded } = job;
+  const some = !whole && clips > 0;
+  const subject = failed
+    ? whole
+      ? "Your video could not be edited"
+      : some
+        ? "Not all of your clips could be made"
+        : "Your clips could not be made"
+    : whole
+      ? "Your video is ready"
+      : some
+        ? `Your clips are ready (${clips})`
+        : "No clips were found in your video";
+  const back = `${refunded} ${refunded === 1 ? "credit is" : "credits are"} back in your account.`;
+  const words = failed
+    ? `Something went wrong and we could not finish it. ${back}${some ? " The clips that were made are yours to download." : ""}`
+    : whole || some
+      ? "Open Clipkit to watch and download."
+      : "We looked through the whole video and found nothing to make a clip of.";
+  return write(appUrl, subject, [
+    words,
+    { label: failed ? "See what happened" : whole ? "See your video" : some ? "See your clips" : "Open Clipkit", path: `/jobs/${encodeURIComponent(job.jobId)}` },
+    // After `#`, as the other links of ours that carry a token.
+    { label: "Stop these emails", path: `/unsubscribe#token=${job.unsubscribe}`, quiet: true },
+  ]);
+};
 
 /** To the founder. */
 export const costAlertEmail = (appUrl: string, percent: number, usd: number, capUsd: number) =>

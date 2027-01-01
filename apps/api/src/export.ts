@@ -35,13 +35,13 @@ export async function exportMe(context: Context): Promise<Response> {
   await limit(env.DB, `export:user:${user.id}`, EXPORTS_AN_HOUR, 60 * 60);
   const results = await env.DB.batch<Row>(
     [
-      "SELECT created_at, verified_at, invite_code FROM users WHERE id = ?1",
+      "SELECT created_at, verified_at, invite_code, email_ready FROM users WHERE id = ?1",
       "SELECT created_at, expires_at FROM sessions WHERE user_id = ?1 ORDER BY created_at",
       "SELECT kind, created_at, expires_at, used_at FROM email_tokens WHERE user_id = ?1 ORDER BY created_at",
       // `reason`: what our staff wrote when giving or correcting credits.
       "SELECT created_at, delta, kind, job_id, json_extract(detail_json, '$.reason') AS reason FROM credit_ledger WHERE user_id = ?1 ORDER BY id",
       "SELECT id, name, size, type, status, duration_seconds, created_at FROM uploads WHERE user_id = ?1 ORDER BY created_at",
-      `SELECT id, kind, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at
+      `SELECT id, kind, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at, seen_at
        FROM jobs WHERE user_id = ?1 ORDER BY created_at, rowid`,
       "SELECT job_id, n, title, seconds, reason FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
       "SELECT at, action FROM audit WHERE user_id = ?1 ORDER BY id",
@@ -71,6 +71,7 @@ export async function exportMe(context: Context): Promise<Response> {
       createdAt: date(account![0]?.created_at),
       confirmedAt: date(account![0]?.verified_at),
       inviteCode: account![0]?.invite_code ?? null,
+      emailWhenAVideoIsReady: account![0]?.email_ready === 1,
     },
     signedInSessions: sessions!.map((row) => ({ createdAt: date(row.created_at), expiresAt: date(row.expires_at) })),
     emailedLinks: links!.map((row) => ({ kind: row.kind, createdAt: date(row.created_at), expiresAt: date(row.expires_at), usedAt: date(row.used_at) })),
@@ -180,6 +181,7 @@ export async function exportMe(context: Context): Promise<Response> {
         createdAt: date(row.created_at),
         startedAt: date(row.started_at),
         finishedAt: date(row.finished_at),
+        lastOpenedAt: date(row.seen_at),
         filesDeletedAt: date(row.purged_at),
         clips: clips!.filter((clip) => clip.job_id === row.id).map((clip) => ({ n: clip.n, title: clip.title, seconds: clip.seconds })),
       };

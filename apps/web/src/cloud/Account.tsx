@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { forgetUploads } from "../bridge/cloudUpload";
 import { creditsText } from "../lib/credits";
-import { Button, Card, PageHeader, Setting } from "../ui";
+import { Button, Card, PageHeader, Setting, Switch } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { resetAnalytics } from "./analytics";
 import { BuyCredits } from "./BuyCredits";
@@ -18,7 +18,7 @@ import { useSignOut } from "./useSignOut";
 
 export function Account() {
   const { api } = useServices();
-  const { end } = useSession();
+  const { end, refresh } = useSession();
   const user = useUser();
   const navigate = useNavigate();
   const credits = useCreditBalance();
@@ -39,6 +39,19 @@ export function Account() {
     resetAnalytics();
     end("Your account and your videos were deleted.");
     navigate(paths.signin, { replace: true });
+  });
+
+  // Shown as pressed at once; the API's word takes its place.
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const emails = pressed ?? user.emailReady === true;
+  const setEmails = useSubmit(async () => {
+    try {
+      await api.setEmailReady(!emails);
+      setPressed(!emails);
+      await refresh();
+    } finally {
+      setPressed(null);
+    }
   });
 
   const download = useSubmit(async () => saveJson("clipkit-data.json", await api.exportData()));
@@ -62,6 +75,11 @@ export function Account() {
       </Card>
       {user.posting ? <Connections open={user.posting.length > 0} /> : null}
       <Card>
+        {user.emailReady === undefined ? null : (
+          <Setting title="Email me when a video is ready" help="Only when it took a while and you were not on its page.">
+            <Switch label="Email me when a video is ready" checked={emails} disabled={setEmails.busy} onChange={() => void setEmails.submit()} />
+          </Setting>
+        )}
         <Setting title="Password" help="We email you a link to choose a new one.">
           <Link className="btn" to={paths.forgot}>
             Change password
@@ -82,7 +100,7 @@ export function Account() {
             Delete account…
           </Button>
         </Setting>
-        <FormError problem={signOut.problem ?? download.problem} />
+        <FormError problem={setEmails.problem ?? signOut.problem ?? download.problem} />
       </Card>
       {asking ? (
         <Dialog title="Delete your account?" onClose={close}>

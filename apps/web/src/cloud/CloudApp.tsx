@@ -34,6 +34,7 @@ const IdeaPage = lazyPage(() => import("./Faceless").then((made) => made.IdeaPag
 const ScriptPage = lazyPage(() => import("./Faceless").then((made) => made.ScriptPage));
 const Privacy = lazyPage(() => import("./Privacy").then((made) => made.Privacy));
 const Terms = lazyPage(() => import("./Terms").then((made) => made.Terms));
+const Unsubscribe = lazyPage(() => import("./Unsubscribe").then((made) => made.Unsubscribe));
 
 // The editor brings the caption fonts, styles and stickers with it.
 const editorCode = () => import("./editor/EditorPage");
@@ -109,6 +110,7 @@ export function CloudApp() {
         <Route path={paths.verify} element={<Verify />} />
         <Route path={paths.reset} element={<Reset />} />
         <Route path={paths.forgot} element={<Forgot />} />
+        <Route path={paths.unsubscribe} element={<Fetched><Unsubscribe /></Fetched>} />
         <Route element={<SignedOutOnly />}>
           <Route path={paths.signin} element={<SignIn />} />
           <Route path={paths.signup} element={<SignUp />} />

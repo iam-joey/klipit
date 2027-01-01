@@ -12,6 +12,7 @@ import { Button, Card, Spinner } from "../ui";
 import { track } from "./analytics";
 import { creditsChanged, editMinutes, useCreditBalance } from "./credits";
 import { FormError } from "./form";
+import { askToNotifyOnce } from "./notify";
 import { paths } from "./paths";
 import { useServices } from "./services";
 import { useUser } from "./session";
@@ -94,6 +95,7 @@ function useNewJob(request: JobRequest | null, started?: () => void) {
     setRefused(null);
     try {
       const { jobId } = await api.createJob(request);
+      askToNotifyOnce();
       track("job_started", { source: request.source.type, maxClips: request.options.maxClips, credits: estimate.credits });
       creditsChanged();
       started?.();

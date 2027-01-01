@@ -13,6 +13,7 @@ import { limits, now, watchLimits, type Env } from "./env";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { collectOwed, sendNotices } from "./payments";
 import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
+import { sendReadyMails } from "./ready";
 import { scrub } from "./scrub";
 import { removeUpload } from "./uploads";
 
@@ -181,6 +182,9 @@ export async function maintain(env: Env): Promise<void> {
       ),
     ]),
   );
+
+  // Last: a mail provider that is slow holds up nothing else.
+  await step("ready emails", () => sendReadyMails(env));
 
   if (failures.length) throw failures[0];
 }

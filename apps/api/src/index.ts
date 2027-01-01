@@ -1,5 +1,5 @@
 import { askAi, discardAi, getAi } from "./aiedit";
-import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from "./accounts";
+import { deleteMe, forgot, getMe, patchMe, reset, signin, signout, signup, verify } from "./accounts";
 import { metrics } from "./admin";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
@@ -22,6 +22,7 @@ import { createCheckout, dodoWebhook } from "./payments";
 import { accountOptions, callback, connect, disconnect, listAccounts } from "./posting/accounts";
 import { answerPost, createPost, deletePost, listPosts, retryPost } from "./posting/posts";
 import { postDue } from "./posting/worker";
+import { unsubscribe } from "./ready";
 import { adminAction } from "./adminActions";
 import { adminGrant, adminLookup, adminOverview, adminUnpaid } from "./adminWeb";
 import { errorInfo } from "./scrub";
@@ -41,6 +42,8 @@ export const router = new Router()
   .on("POST", "/api/auth/forgot", forgot)
   .on("POST", "/api/auth/reset", reset)
   .on("GET", "/api/me", getMe)
+  .on("PATCH", "/api/me", patchMe)
+  .on("POST", "/api/unsubscribe", unsubscribe)
   .on("DELETE", "/api/me", deleteMe)
   .on("POST", "/api/me/export", exportMe)
   .on("GET", "/api/credits", getCredits)

@@ -5,6 +5,7 @@ import { CloudError, type Job, type JobStatus } from "../bridge/cloudApi";
 import type { Problem } from "../bridge/types";
 import { toProblem } from "../lib/problem";
 import { creditsChanged } from "./credits";
+import { canNotify } from "./notify";
 import { useServices } from "./services";
 
 export const active = (status: JobStatus): boolean => status === "queued" || status === "running";
@@ -26,10 +27,12 @@ export function useJob(jobId: string) {
     let answeredAt = 0;
     let finished = false;
     let running = false;
+    let away = false;
     // One request at a time: the next is timed from the last answer.
     const poll = async () => {
       try {
-        const next = await api.job(jobId);
+        away = document.visibilityState === "hidden" && !canNotify();
+        const next = await api.job(jobId, away);
         if (gone) return;
         answeredAt = Date.now();
         setJob(next);
@@ -49,7 +52,8 @@ export function useJob(jobId: string) {
         timer = setTimeout(poll, pollMs);
       }
     };
-    const back = () => document.visibilityState === "visible" && finished && Date.now() - answeredAt > STALE_MS && void poll();
+    // (An end learnt of unseen is asked about again, so that the API knows it has been seen.)
+    const back = () => document.visibilityState === "visible" && finished && (away || Date.now() - answeredAt > STALE_MS) && void poll();
     document.addEventListener("visibilitychange", back);
     void poll();
     return () => {

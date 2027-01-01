@@ -56,6 +56,8 @@ interface User {
   password: string;
   verified: boolean;
   balance: number;
+  /** Whether they are emailed when a video is ready; unset: yes. */
+  emailReady?: boolean;
 }
 interface MockAccount {
   id: string;
@@ -396,6 +398,13 @@ export function createMockCloud(options: MockOptions = {}) {
       return ok({ messages: mail.filter((m) => m.to === to).map(({ kind, token }) => ({ kind, token })) });
     }
     const who = (u: User) => ({ id: u.id, email: u.email, emailVerified: u.verified });
+    if (route === "POST /api/unsubscribe") {
+      // The mock's token is not signed: "unsubscribe." and the address.
+      const found = users.get(String(data.token).replace(/^unsubscribe\./, ""));
+      if (!found || !String(data.token).startsWith("unsubscribe.")) return fail(400, "bad_token", "That link is not right.", "Sign in and switch the emails off on your Account page.");
+      found.emailReady = false;
+      return ok();
+    }
     if (route === "POST /api/auth/signup") {
       const { email, password, invite, turnstile } = data as Record<string, string>;
       if (String(password ?? "").length < 10) return fail(400, "bad_input", "Use a password of at least 10 characters.", "");
@@ -453,7 +462,11 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
+    if (route === "PATCH /api/me") {
+      user.emailReady = data.emailReady === true;
+      return ok({ emailReady: user.emailReady });
+    }
+    if (route === "GET /api/me") return ok({ ...who(user), emailReady: user.emailReady !== false, editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
     const social = posting(route, data, user);
     if (social) return social;
     const idea = faceless(route, data, user);
