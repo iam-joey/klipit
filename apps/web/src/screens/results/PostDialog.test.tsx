@@ -161,7 +161,7 @@ describe("Post to Instagram", () => {
     await user.click(within(dialog).getByRole("button", { name: "Post" }));
     const line = await screen.findByLabelText("Instagram post for Kai waited to @podcastpage");
     expect(line).toBeTruthy();
-    await waitFor(() => expect(within(screen.getByLabelText("Instagram post for Kai waited to @podcastpage")).getByText(/Posted to @podcastpage/)).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(within(screen.getByLabelText("Instagram post for Kai waited to @podcastpage")).getByText(/Posted to @podcastpage/)).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "View reel" }));
     expect(open).toHaveBeenCalledWith(expect.stringContaining("https://www.instagram.com/reel/"));
   });
@@ -176,7 +176,7 @@ describe("Post to Instagram", () => {
     await user.click(within(dialog).getByLabelText("Caption"));
     await user.paste("Make it fail [fail]");
     await user.click(within(dialog).getByRole("button", { name: "Post" }));
-    expect(await screen.findByText("Instagram does not accept this video's format.", {}, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText("Instagram does not accept this video's format.")).toBeTruthy();
     expect(screen.getByText("Not posted to @podcastpage")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));

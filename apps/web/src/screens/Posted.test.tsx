@@ -130,7 +130,7 @@ describe("Posted", () => {
     await user.click(within(notice.parentElement!).getByRole("button", { name: "Reconnect Instagram" }));
     expect(connect).toHaveBeenCalled();
     // Once connected again the notice is gone and the numbers are there.
-    await waitFor(() => expect(screen.queryByText("Reconnect Instagram to see stats", { selector: ".notice-title" })).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText("Reconnect Instagram to see stats", { selector: ".notice-title" })).toBeNull());
     expect(screen.getAllByText(/views/).length).toBeGreaterThan(2);
   });
 
