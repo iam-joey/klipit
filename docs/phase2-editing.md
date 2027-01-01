@@ -313,11 +313,13 @@ video" with it, and an older engine refuses the job.
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
   whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives
-  (a recording ended where its picture stops: the price of that length, and the rest is given back);
+  (a recording ended where its picture stops: the price of that length, but never less than what the speech-to-text of
+  all of it cost us times the margin, and the rest is given back);
   a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
   those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
-  `kind` and its steps; the list of videos has it too).
+  `kind` and its steps; the list of videos has it too). A recording ended where its picture stops also has
+  `cutShort: {kept, of}` (seconds), which the job page puts in words (migration `0016_recording_cut.sql`).
 - On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be
   (missing, refused by `parseEditDoc`, no room), the job still succeeds; `POST /api/edits` tries again and says why.
   Starting over reads `doc.json` again.

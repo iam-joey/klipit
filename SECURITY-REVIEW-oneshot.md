@@ -107,3 +107,22 @@ The job page and editor say nothing; they see a shorter video and a smaller char
 With 1.1 s of picture under 15 minutes of talk, the edit document still holds every word, for 10 credits, which is a
 little under what that speech costs us. It takes a paid job each time. Fix, if wanted: never charge below the speech
 cost of the recording's full length.
+
+## Gate: `p2-oneshot-lows3`, `bd612b7`: PASS (1 low)
+
+API 447 and web 881 passed, both type checks clean. Both lows above are fixed.
+
+- **Floor.** 1.1 s of picture under 15 minutes with $0.11 of speech pays 33 (10 with no speech used, AI lines are not
+  counted); two tries of speech count both (66). A speech line that is negative, text or $50 is refused.
+- **No dodge by reuse.** The shared transcript cache is for YouTube links only (`orchestrator.py` `taken`, `keep`,
+  `cache.rs`), and "Edit my video" takes uploads only. An upload's transcript is reused only inside its own job, so no
+  user or account gets another's.
+- **Cap.** Speech of $0.59 to $19 on a 120 hold pays 120. Charged once, nothing stays held.
+- **Migration.** One nullable column, no number clash. Applied twice to a local D1: the second run has nothing to apply.
+  `golive.mjs` and `deploy.mjs` migrate before the Worker, which needs the column.
+- **Note.** Two numbers the server measured, shown as React text, only to the job's owner.
+
+### L1 (low). The note's words where the floor applies
+
+"we edited that 1 second and charged for it": the charge then is the speech-to-text of the whole recording (33, not 10).
+Fix: say the words of the whole recording were written down and that is part of the price.
