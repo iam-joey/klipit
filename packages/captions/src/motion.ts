@@ -35,6 +35,8 @@ export interface Surroundings {
   spoken: number[];
   /** The sticker picture of a `pop`. */
   art?: StickerArt;
+  /** The video's own accent colour and fonts, in place of each kind's (a clip with a `motion_style`). */
+  style?: { accent: string; display: string; text: string };
 }
 
 export interface MotionDrawing {
@@ -171,40 +173,41 @@ function sideText(motion: Motion, around: Surroundings, length: number): MotionD
   const big = words(motion.text).map((word) => word.toUpperCase());
   const small = words(motion.sub).map((word) => word.toUpperCase());
   const room = besideRoom(around);
+  const [display, plain] = [around.style?.display ?? SIDE.font, around.style?.text ?? SIDE.font];
   const times = wordTimes(big.length + small.length, around.spoken, Math.max(0.2, length * 0.65), 0.2);
   const shown = (after: number) => times.map((at) => fadeIn(after, at));
-  let made: { run: string; x: number; y: number; size: number; colour: string; index: number }[] | null = null;
+  let made: { run: string; font: string; x: number; y: number; size: number; colour: string; index: number }[] | null = null;
   const layout = (ctx: Canvas2D) => {
     // A long keyword goes on two lines rather than getting small.
-    ctx.font = `100px "${SIDE.font}"`;
+    ctx.font = `100px "${display}"`;
     const whole = big.join(' ');
-    const split = big.length > 1 && fitting(ctx, SIDE.font, whole, room.width, SIDE.most) < 150;
-    ctx.font = `100px "${SIDE.font}"`;
+    const split = big.length > 1 && fitting(ctx, display, whole, room.width, SIDE.most) < 150;
+    ctx.font = `100px "${display}"`;
     const lines = split ? broken(ctx, big, Math.max(...big.map((word) => ctx.measureText(word).width), ctx.measureText(whole).width * 0.6)) : [big.map((_, index) => index)];
-    let size = Math.min(...lines.map((line) => fitting(ctx, SIDE.font, line.map((index) => big[index]!).join(' '), room.width, SIDE.most)));
+    let size = Math.min(...lines.map((line) => fitting(ctx, display, line.map((index) => big[index]!).join(' '), room.width, SIDE.most)));
     const subSize = clamp(size * SIDE.sub, 54, 90);
-    ctx.font = `${subSize}px "${SIDE.font}"`;
+    ctx.font = `${subSize}px "${plain}"`;
     const subLines = small.length ? broken(ctx, small, room.width) : [];
     const under = subLines.length * subSize * 1.08;
     if (size * lines.length * 0.86 + under > room.height) size = Math.max(40, (room.height - under) / (lines.length * 0.86));
     const out: NonNullable<typeof made> = [];
     let y = room.y + Math.max(0, room.height - size * lines.length * 0.86 - under) / 2;
-    const put = (line: number[], list: string[], lineSize: number, colour: string, offset: number) => {
-      ctx.font = `${lineSize}px "${SIDE.font}"`;
+    const put = (line: number[], list: string[], font: string, lineSize: number, colour: string, offset: number) => {
+      ctx.font = `${lineSize}px "${font}"`;
       let x = room.x;
       for (const index of line) {
-        out.push({ run: list[index]!, x, y, size: lineSize, colour, index: index + offset });
+        out.push({ run: list[index]!, font, x, y, size: lineSize, colour, index: index + offset });
         x += ctx.measureText(`${list[index]!} `).width;
       }
     };
     for (const line of lines) {
       y += size * 0.84;
-      put(line, big, size, SIDE.cream, 0);
+      put(line, big, display, size, around.style?.accent ?? SIDE.cream, 0);
       y += size * 0.02;
     }
     for (const line of subLines) {
       y += subSize * 1.08;
-      put(line, small, subSize, SIDE.white, big.length);
+      put(line, small, plain, subSize, SIDE.white, big.length);
     }
     return out;
   };
@@ -224,7 +227,7 @@ function sideText(motion: Motion, around: Surroundings, length: number): MotionD
         const alpha = opacity[word.index]! * leaving(after, length);
         if (alpha <= 0) continue;
         ctx.globalAlpha = alpha;
-        ctx.font = `${word.size}px "${SIDE.font}"`;
+        ctx.font = `${word.size}px "${word.font}"`;
         ctx.fillStyle = word.colour;
         // Each word drifts up into its place as it fades in.
         ctx.fillText(word.run, word.x, word.y + (1 - opacity[word.index]!) * word.size * 0.12);
@@ -261,6 +264,7 @@ function count(motion: Motion, around: Surroundings, length: number): MotionDraw
   const counting = Math.min(COUNT.seconds, length * 0.65);
   const times = wordTimes(under.length, around.spoken, counting, 0.35);
   const band = freeBand(around);
+  const [display, plain] = [around.style?.display ?? COUNT.font, around.style?.text ?? COUNT.font];
   const width = Math.min(band.width, COUNT.width * around.frame.width + 80);
   const box = centred(band, around.picture, width, COUNT.most * (under.length ? 1.35 : 1), around.frame);
   const shownAt = (after: number) => written(motion, counted(motion.value ?? 0, after / counting));
@@ -277,17 +281,19 @@ function count(motion: Motion, around: Surroundings, length: number): MotionDraw
       ctx.fillStyle = '#ffffff';
       ctx.shadowColor = 'rgba(0,0,0,0.45)';
       ctx.shadowBlur = 16;
-      const size = fitting(ctx, COUNT.font, final, box.width, COUNT.most * box.scale);
-      const smallSize = under.length ? fitting(ctx, COUNT.font, under.join(' '), box.width, size * COUNT.small) : 0;
+      const size = fitting(ctx, display, final, box.width, COUNT.most * box.scale);
+      const smallSize = under.length ? fitting(ctx, plain, under.join(' '), box.width, size * COUNT.small) : 0;
       const tall = size * 0.75 + (under.length ? smallSize * 1.15 : 0);
       const top = box.y + (box.height - tall) / 2;
       const cx = box.x + box.width / 2;
       ctx.globalAlpha = opacity;
-      ctx.font = `${size}px "${COUNT.font}"`;
+      ctx.font = `${size}px "${display}"`;
+      ctx.fillStyle = around.style?.accent ?? '#ffffff';
       const now = shownAt(after);
       ctx.fillText(now, cx - ctx.measureText(now).width / 2, top + size * 0.75);
       if (under.length) {
-        ctx.font = `${smallSize}px "${COUNT.font}"`;
+        ctx.font = `${smallSize}px "${plain}"`;
+        ctx.fillStyle = '#ffffff';
         let x = cx - ctx.measureText(under.join(' ')).width / 2;
         for (const [index, word] of under.entries()) {
           ctx.globalAlpha = opacity * fadeIn(after, times[index]!);
@@ -322,6 +328,9 @@ function gauge(motion: Motion, around: Surroundings, length: number): MotionDraw
   const under = { ...band, y: Math.max(band.y, top), height: band.y + band.height - Math.max(band.y, top) };
   const box = centred(face && under.height >= height * 0.75 ? under : band, around.picture, width, height, around.frame);
   const sweep = Math.min(GAUGE.seconds, length * 0.7);
+  const plain = around.style?.text ?? 'Inter Medium';
+  // With an accent of its own the meter is that one colour, from pale to full.
+  const colours = around.style ? GAUGE.colours.map((_, index) => `${around.style!.accent}${['47', '75', 'a3', 'd1', 'ff'][index]}`) : GAUGE.colours;
   const needle = (after: number) => GAUGE.from + (value - GAUGE.from) * smoothstep((after - GAUGE.slide) / sweep);
   const arrive = (after: number) => easeOutCubic(fadeIn(after, 0, GAUGE.slide));
   return {
@@ -349,11 +358,11 @@ function gauge(motion: Motion, around: Surroundings, length: number): MotionDraw
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = GAUGE.ink;
       if (title) {
-        ctx.font = `${fitting(ctx, 'Inter Medium', title, GAUGE.width * 0.9, GAUGE.title.size)}px "Inter Medium"`;
+        ctx.font = `${fitting(ctx, plain, title, GAUGE.width * 0.9, GAUGE.title.size)}px "${plain}"`;
         ctx.fillText(title, GAUGE.width / 2, GAUGE.title.y);
       }
       const { x, y } = GAUGE.hub;
-      for (const [index, colour] of GAUGE.colours.entries()) {
+      for (const [index, colour] of colours.entries()) {
         ctx.fillStyle = colour;
         ctx.beginPath();
         ctx.moveTo(x, y);
@@ -376,7 +385,7 @@ function gauge(motion: Motion, around: Surroundings, length: number): MotionDraw
       ctx.fill();
       // The labels round the top, each turned with the meter.
       ctx.fillStyle = GAUGE.ink;
-      ctx.font = `${GAUGE.label}px "Inter Medium"`;
+      ctx.font = `${GAUGE.label}px "${plain}"`;
       for (const [label, degrees, reach] of [['LOW', -54, 1.1], ['NORMAL', 0, 1.07], ['HIGH', 54, 1.1]] as const) {
         const angle = ((degrees - 90) * Math.PI) / 180;
         ctx.save();
@@ -420,13 +429,14 @@ function quote(motion: Motion, around: Surroundings, length: number): MotionDraw
   const times = wordTimes(list.length, around.spoken, Math.max(0.3, length * 0.7), 0.28);
   const typed = (after: number) => times.filter((at) => after >= at).length;
   const arrive = (after: number) => easeOutCubic(fadeIn(after, 0, 0.12));
+  const [font, marker] = [around.style?.display ?? QUOTE.font, around.style?.accent ?? QUOTE.marker];
   let lines: { words: number[]; width: number }[] | null = null;
   let size = QUOTE.size;
   const layout = (ctx: Canvas2D) => {
     const width = QUOTE.side * 0.8;
     size = QUOTE.size;
     for (;;) {
-      ctx.font = `${size}px "${QUOTE.font}"`;
+      ctx.font = `${size}px "${font}"`;
       const made = broken(ctx, list, width).map((line) => ({ words: line, width: ctx.measureText(line.map((index) => list[index]!).join(' ')).width }));
       if ((made.length * size * 1.7 <= QUOTE.side * 0.8 && made.every((line) => line.width <= width)) || size <= 30) return made;
       size -= 4;
@@ -464,21 +474,21 @@ function quote(motion: Motion, around: Surroundings, length: number): MotionDraw
       }
       const done = typed(after);
       const step = size * 1.7;
-      ctx.font = `${size}px "${QUOTE.font}"`;
+      ctx.font = `${size}px "${font}"`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       for (const [row, line] of lines.entries()) {
         if (done <= line.words[0]!) break;
         const x = -line.width / 2;
         const y = (row - (lines.length - 1) / 2) * step + size * 0.35;
-        ctx.fillStyle = QUOTE.marker;
+        ctx.fillStyle = marker;
         ctx.beginPath();
         ctx.roundRect(x - 14, y - size * 0.92, line.width + 28, size * 1.24, 5);
         ctx.fill();
         ctx.fillStyle = QUOTE.ink;
         const said = line.words.filter((index) => index < done).map((index) => list[index]!).join(' ');
         ctx.fillText(said, x, y);
-        ctx.strokeStyle = QUOTE.marker;
+        ctx.strokeStyle = marker;
         ctx.lineWidth = size * QUOTE.thin;
         ctx.strokeText(said, x, y);
       }

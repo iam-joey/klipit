@@ -2,6 +2,7 @@
 // the preview and the server calls it before an export, so the two cannot read a document differently. It takes a document that passed `parseEditDoc`.
 
 import type { ClipFile } from '../../captions/src/clipfile.ts';
+import { FONT_PAIRS } from '../../captions/src/pairs.ts';
 import type { Issue } from './schema.ts';
 import { layout, overlaySpans, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
@@ -230,6 +231,9 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const { off, anim, place } = doc.captions;
   // (608 tall in the 1080 wide frame is 16:9, exported at 1920 x 1080.)
   const size = doc.canvas.height === 1080 ? '1:1' : doc.canvas.height === 1350 ? '4:5' : doc.canvas.height === 608 ? '16:9' : undefined;
+  // The motion design's accent and first font are the words' too; what the brand kit says comes first.
+  const design = doc.motionStyle;
+  const brand = { ...(design && { font: FONT_PAIRS[design.fonts][0], accent: design.accent }), ...doc.brand };
   const recipe = given({
     name: 'edit',
     captions: given({ off, anim, place }),
@@ -238,7 +242,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ending: doc.ending,
     size,
     cuts,
-    brand: doc.brand && Object.keys(doc.brand).length ? doc.brand : undefined,
+    brand: Object.keys(brand).length ? brand : undefined,
     best_first: opening ? true : undefined,
   }) as NonNullable<ClipFile['recipe']>;
   const fallback = [...source.title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()].slice(0, 60).join('') || 'Clip';
@@ -259,6 +263,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ...(effects.length ? { effects } : {}),
     ...(overlays.length ? { overlays } : {}),
     ...(motion.length ? { motion } : {}),
+    ...(design ? { motion_style: design } : {}),
     recipe,
     ...(opening ? { best_moment: opening } : {}),
     ...(hookWords ? { hook_words: hookWords } : {}),

@@ -178,3 +178,16 @@ test('a moment starts and ends earlier or later, within its shot and clear of th
   assert.deepEqual([none.motion ?? {}, none.motionOff], [{}, undefined]);
   assert.equal(removeAllMotionPatch(plain), null);
 });
+
+test('one design for the video colours the captions with its accent and writes them in its font, unless the brand kit says', () => {
+  const styled = withMoments((copy) => (copy.motionStyle = { look: 'stage', accent: '#22cc88', fonts: 'editorial' }));
+  const made = lower(styled).clip;
+  assert.deepEqual(made.motion_style, { look: 'stage', accent: '#22cc88', fonts: 'editorial' });
+  assert.deepEqual(made.recipe?.brand, { font: 'Gelasio Bold', accent: '#22cc88' });
+  assert.deepEqual(lower(changed(styled, (copy) => (copy.brand = { accent: '#ff0000' }))).clip.recipe?.brand, { font: 'Gelasio Bold', accent: '#ff0000' });
+  assert.equal(lower(withMoments()).clip.motion_style, undefined);
+  for (const wrong of [{ accent: 'red' }, { fonts: 'comic' }, { look: 'loud' }]) {
+    assert.equal(parseEditDoc({ ...styled, motionStyle: { ...styled.motionStyle, ...wrong } }).ok, false);
+  }
+  assert.doesNotThrow(() => createScene(made, styles, { stickers: new Map(stickerNames(made).map((sticker) => [sticker, {}])) }));
+});

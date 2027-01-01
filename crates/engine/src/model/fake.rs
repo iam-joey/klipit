@@ -54,14 +54,9 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::tighten::ASKS) {
             return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
         }
-        // Motion graphics: a keyword on the first words, and a quote card on some words past the middle.
+        // Motion graphics: a keyword on the first words.
         if prompt.starts_with(crate::tighten::MOTION_ASKS) {
-            let words = prompt.split_whitespace().filter_map(|word| word.split_once(':')?.0.parse::<usize>().ok()).max().unwrap_or(1);
-            let quoted = words * 3 / 5;
-            return Ok(json!({"moments": [
-                {"kind": "side_text", "from": 1, "to": 2, "mark": 9, "lines": ["Test words"]},
-                {"kind": "quote", "from": quoted.max(1), "to": (quoted + 6).min(words).max(1), "mark": 8},
-            ]}));
+            return Ok(json!({"moments": [{"kind": "side_text", "from": 1, "to": 2, "mark": 9, "lines": ["Test words"]}]}));
         }
         // A video from an idea: judged by a word, written to the asked length, each line read as written and drawn as a plain scene.
         if prompt.starts_with(crate::faceless::safety::ASKS) {

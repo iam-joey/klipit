@@ -77,6 +77,9 @@ pub struct Settings {
     pub format: Format,
     /// Whether motion graphics are added (the API asks for them only when it has them on).
     pub motion: bool,
+    /// One design for the whole video. Nothing asks for one yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<clips::MotionStyle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -288,6 +291,9 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
     }
+    if let Some(style) = settings.style {
+        recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent});
+    }
     let start = kept.first().map_or(0.0, |span| span.start);
     let mut clip = ClipFile {
         version: clips::VERSION,
@@ -308,6 +314,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         effects: Vec::new(),
         overlays: Vec::new(),
         motion: moments,
+        motion_style: settings.style,
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
         voice: Some(clips::Voice::AI_EDIT),
@@ -417,7 +424,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     }
     let zooms = zooms(&kept, &words, &lines);
     let moments = match provider.filter(|provider| settings.motion && !crate::model::heuristic::is_offline(*provider)) {
-        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, provider),
+        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, settings.style.map(|style| style.look), provider),
         None => Vec::new(),
     };
     let clip = clip_file(info, transcript, kept, &found, settings, zooms, moments)?;

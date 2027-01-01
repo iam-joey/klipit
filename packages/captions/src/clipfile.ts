@@ -1,6 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
+import type { MotionStyle } from './pairs.ts';
 import type { Animation, Place, TitleLookName, TitlePlace } from './animations.ts';
 import { Problem } from './problem.ts';
 
@@ -184,6 +185,8 @@ export interface ClipFile {
   voice?: { clean?: 'off' | 'light' | 'strong'; level?: boolean };
   /** Motion moments, drawn here. */
   motion?: Motion[];
+  /** The design of those moments; without one each kind is drawn as its reel has it. */
+  motion_style?: MotionStyle;
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */
