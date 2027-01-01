@@ -1053,11 +1053,11 @@ def check_auto_edit(body: dict) -> dict:
     asked = body.get("autoEdit")
     if asked is None:
         return {"kind": "edit_full"}
-    allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9")}
+    allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9"), "style": ("clean",)}
     # Whether motion graphics are added, true or false; the API asks for them only where they are switched on.
     good = lambda name, value: isinstance(value, bool) if name == "motion" else name in allowed and value in allowed[name]
     if not isinstance(asked, dict) or not all(good(name, value) for name, value in asked.items()):
-        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9) and motion (true or false)")
+        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9), motion (true or false) and style (clean)")
     return {"kind": "edit_full", "autoEdit": dict(asked)}
 
 
