@@ -220,3 +220,67 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     assert!(called.contains("talk.mp4"), "{rendered:?} {called}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+// SECURITY-REVIEW-faster.md L1. It states what must hold and fails until fixed. A render now starts before its clip's
+// caption is written, and the caption arrives while it runs (here: as the render first opens the video). It renders a
+// real clip, so it needs `packages/captions` installed and built, and takes a few minutes in a debug build.
+#[test]
+fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
+    let root = folder("caption-meanwhile");
+    ready(&root);
+    // A shorter talk than `ready` makes, ten minutes, and sound as a camera records it (the export's checks need it).
+    const SECONDS: u64 = 600;
+    let mut transcript = read(&root, "u/u1/j/j1/transcript.json");
+    let words = transcript["sentences"][SECONDS as usize / 5]["first_word"].as_u64().unwrap() as usize;
+    transcript["sentences"].as_array_mut().unwrap().truncate(SECONDS as usize / 5);
+    transcript["words"].as_array_mut().unwrap().truncate(words);
+    put(&root, "u/u1/j/j1/transcript.json", transcript.to_string());
+    let mut talk = read(&root, "u/u1/j/j1/video.json");
+    talk["info"]["duration"] = json!(SECONDS);
+    put(&root, "u/u1/j/j1/video.json", talk.to_string());
+    let heard = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("sine=frequency=440:sample_rate=48000:duration={SECONDS}"), "-c:a", "aac", "-f", "mp4"])
+        .arg(root.join("bucket/u/u1/j/j1/audio"))
+        .status()
+        .unwrap();
+    assert!(heard.success());
+    let (address, _) = model();
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    step(&root, "pick", json!({ "job": job() }), &vars);
+    let key = "u/u1/j/j1/clips/1.json";
+    let captioned = read(&root, key);
+    let post = captioned["post"].clone();
+    assert!(post.is_string(), "{captioned}");
+    // What the render finds when it starts: the clip as `pick` first uploaded it, with no caption yet.
+    let mut early = captioned.clone();
+    early.as_object_mut().unwrap().remove("post");
+    put(&root, key, early.to_string());
+    std::fs::write(root.join("captioned.json"), captioned.to_string()).unwrap();
+
+    let upload = root.join("bucket/u/u1/uploads/a1/talk.mp4");
+    std::fs::create_dir_all(upload.parent().unwrap()).unwrap();
+    // As long as the part of the video the clip comes from.
+    let end = captioned["kept"].as_array().unwrap().iter().map(|span| span["end"].as_f64().unwrap()).fold(0.0, f64::max);
+    let picture = format!("testsrc2=size=1280x720:rate=30:duration={:.0}", end + 30.0);
+    let tone = format!("sine=frequency=440:sample_rate=48000:duration={:.0}", end + 30.0);
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", &tone])
+        .args(["-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&upload)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut video = read(&root, "u/u1/j/j1/video.json");
+    video["format"] = json!("mov");
+    put(&root, "u/u1/j/j1/video.json", video.to_string());
+    // `pick` finishes the caption and uploads the clip again just as the render, which has read it, opens the video.
+    let ffmpeg = root.join("ffmpeg");
+    let (from, to) = (root.join("captioned.json"), root.join("bucket").join(key));
+    std::fs::write(&ffmpeg, format!("#!/bin/sh\ncase \"$*\" in *talk.mp4*) cp '{}' '{}';; esac\nexec ffmpeg \"$@\"\n", from.display(), to.display())).unwrap();
+    std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
+    assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
+    assert_eq!(read(&root, key)["post"], post, "the caption is gone from the clip's file");
+    std::fs::remove_dir_all(root).unwrap();
+}
