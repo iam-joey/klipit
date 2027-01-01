@@ -1,3 +1,17 @@
+# Security review: p1-load2 at 950b7b6
+
+Verdict: PASS (nothing at high or medium; 1 low, visual only). The reviews at 925530d and c52aa7c are below as they were written.
+
+- Merges: the only hand-resolved lines are imports and a closing brace. The one-download cache (grant keys, restore and keep, proxy counting) is in the one-pass render, which links still use. The segment sound step still reads the upload's own sound at full quality.
+- Opening once: pieces after the first lose `hook_words` and any title that does not stay on, so their captions also start at once. A clip with a logo is now rendered whole. The note about the clean look in the last review is fixed.
+- Punch-ins: every piece has them at their own moments, no join falls while one eases, and the joined clip file and document keep each once.
+- The new test does a clean-style render in 2 pieces: the second piece has no opening words, and the joined clip and document keep the words and every punch-in. It checks the files, not the pixels.
+- Low, by reading the code: in the plain style a later piece guesses from the span's number whether it starts zoomed in. A render in one lets the zoom go at a camera change, so after one the guess can be wrong: a jump cut at the join is then not hidden, or, at a join within a sentence, the picture steps in or out.
+
+Runs: engine and step 1788 passed, 0 failed, 13 ignored (the doc-test stage, which holds no tests, did not run: I had deleted build files to save disk); Modal 143, 9 skipped, all passed; API 492 and typecheck passed.
+
+---
+
 # Security review: p1-load2 at 925530d
 
 Verdict: PASS (the medium and the five lows are fixed; nothing new at high or medium). The first review, at c52aa7c (FAIL: 1 medium, 5 low), is below as it was written.
