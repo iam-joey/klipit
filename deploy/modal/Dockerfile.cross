@@ -1,0 +1,26 @@
+# The `build` stage of `Dockerfile`, cross-compiled on an ARM computer. Only for building the image there: under emulation
+# the linker crashes (qemu). Modal builds `Dockerfile` on x86-64 and never reads this. The compiler runs natively and the
+# result is the same program, handed to `Dockerfile` in place of its own stage:
+#
+#   docker buildx build --platform linux/amd64 -f deploy/modal/Dockerfile.cross -t clipkit-step-program --load .
+#   docker buildx build --platform linux/amd64 --build-context build=docker-image://clipkit-step-program \
+#     -f deploy/modal/Dockerfile -t clipkit-engine:local --load .
+#
+# Keep the base image and the copied files as in `Dockerfile`.
+FROM --platform=$BUILDPLATFORM rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663 AS compile
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
+ && rustup target add x86_64-unknown-linux-gnu
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
+    CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc
+WORKDIR /src
+COPY Cargo.toml Cargo.lock app.json ./
+COPY crates crates
+COPY models models
+COPY sounds/sfx sounds/sfx
+COPY sounds/music/songs.json sounds/music/suggested_songs.json sounds/music/
+COPY packages/captions/test/fixtures/lead.json packages/captions/test/fixtures/
+RUN cargo build --release --locked --target x86_64-unknown-linux-gnu -p clipkit-step \
+ && install -D target/x86_64-unknown-linux-gnu/release/clipkit-step /out/clipkit-step
+
+FROM scratch
+COPY --from=compile /out/clipkit-step /out/clipkit-step
