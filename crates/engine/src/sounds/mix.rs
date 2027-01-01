@@ -20,6 +20,7 @@ use anyhow::Result;
 
 use super::library::{Library, RATE};
 use super::place::starts;
+use super::voice;
 use crate::clips::{Censor, ClipFile, Cover, Span, Timeline};
 use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{Kind as SourceKind, Manifest};
@@ -105,7 +106,7 @@ pub fn source_audio(folder: &Path, manifest: &Manifest) -> PathBuf {
     }
 }
 
-fn ffmpeg(args: &[&str]) -> Result<String> {
+pub(super) fn ffmpeg(args: &[&str]) -> Result<String> {
     ffmpeg_saying("error", args)
 }
 
@@ -168,10 +169,11 @@ fn voice_window(clip: &ClipFile) -> (f64, f64) {
 }
 
 /// The voice of the clip, as `voice` in a filter graph that reads the source sound from the start of [`voice_window`]:
-/// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter. With a `lead` (see [`lead_place`])
+/// joined from the kept parts, with the `covered` stretches silenced, and then passed through `cleaned` (what is done to the voice, see
+/// [`voice::filters`]) and `level`, a loudnorm filter. With a `lead` (see [`lead_place`])
 /// the voice of the video has a copy of that stretch of the levelled voice in front, faded in and out a little; the level is the clip's, so the lead is
 /// as loud as the same words are in the clip.
-fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f64, f64)>) -> String {
+fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], lead: Option<(f64, f64)>) -> String {
     let origin = voice_window(clip).0;
     let parts = clip.kept.len();
     let leading = lead.is_some();
@@ -228,7 +230,7 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f6
     }
     let named = if lead.is_some() { "clip" } else { "voice" };
     graph.push(format!(
-        "{joined}aformat=channel_layouts=stereo,{}{level},aresample={RATE}[{named}]",
+        "{joined}aformat=channel_layouts=stereo,{}{cleaned}{level},aresample={RATE}[{named}]",
         silencer(covered)
     ));
     if let Some((at, seconds)) = lead {
@@ -302,6 +304,7 @@ fn leveller(
     from: f64,
     span: f64,
     covered: &[Span],
+    cleaned: &str,
 ) -> Result<String> {
     let first = format!("loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:print_format=json");
     let report = ffmpeg_saying(
@@ -314,7 +317,7 @@ fn leveller(
             "-i",
             &text(audio),
             "-filter_complex",
-            &voice_filter(clip, &first, covered, None),
+            &voice_filter(clip, cleaned, &first, covered, None),
             "-map",
             "[voice]",
             "-f",
@@ -561,9 +564,10 @@ fn mix_inner(
             dir.join("bed.wav"),
             dir.join("sum.wav"),
         );
+        let cleaned = voice::filters(clip.voice, dir)?;
         let level = match quick.and_then(|quick| quick.level) {
             Some(known) => known.to_string(),
-            None => leveller(clip, audio, voice_start, span, &covered)?,
+            None => leveller(clip, audio, voice_start, span, &covered, &cleaned)?,
         };
         ffmpeg(&[
             "-ss",
@@ -573,7 +577,7 @@ fn mix_inner(
             "-i",
             &text(audio),
             "-filter_complex",
-            &voice_filter(clip, &level, &covered, lead),
+            &voice_filter(clip, &cleaned, &level, &covered, lead),
             "-map",
             "[voice]",
             "-c:a",
@@ -711,34 +715,37 @@ pub fn mix_voice(
     let encoder = encoder(out)?;
     let (voice_start, span) = voice_window(clip);
     let covered = censor.covered(clip);
-    let level = match level {
-        Some(known) => known.to_string(),
-        None => leveller(clip, audio, voice_start, span, &covered)?,
-    };
-    let lead = lead_place(clip);
-    let mut args: Vec<String> = [
-        "-ss".to_string(),
-        format!("{voice_start:.3}"),
-        "-t".to_string(),
-        format!("{span:.3}"),
-        "-i".to_string(),
-        text(audio),
-        "-filter_complex".to_string(),
-        voice_filter(clip, &level, &covered, lead),
-        "-map".to_string(),
-        "[voice]".to_string(),
-        "-t".to_string(),
-        format!("{:.3}", clip.video_seconds()),
-    ]
-    .to_vec();
-    args.extend(encoder.iter().map(|argument| argument.to_string()));
-    if out.extension().is_some_and(|extension| extension == "m4a") {
-        args.extend(QUICK_AAC.map(String::from));
-    }
-    args.push(text(out));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    ffmpeg(&args)?;
-    Ok(level)
+    paths::in_scratch_dir("voice", |dir| {
+        let cleaned = voice::filters(clip.voice, dir)?;
+        let level = match level {
+            Some(known) => known.to_string(),
+            None => leveller(clip, audio, voice_start, span, &covered, &cleaned)?,
+        };
+        let lead = lead_place(clip);
+        let mut args: Vec<String> = [
+            "-ss".to_string(),
+            format!("{voice_start:.3}"),
+            "-t".to_string(),
+            format!("{span:.3}"),
+            "-i".to_string(),
+            text(audio),
+            "-filter_complex".to_string(),
+            voice_filter(clip, &cleaned, &level, &covered, lead),
+            "-map".to_string(),
+            "[voice]".to_string(),
+            "-t".to_string(),
+            format!("{:.3}", clip.video_seconds()),
+        ]
+        .to_vec();
+        args.extend(encoder.iter().map(|argument| argument.to_string()));
+        if out.extension().is_some_and(|extension| extension == "m4a") {
+            args.extend(QUICK_AAC.map(String::from));
+        }
+        args.push(text(out));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        ffmpeg(&args)?;
+        Ok(level)
+    })
 }
 
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone
@@ -1056,6 +1063,26 @@ mod tests {
         assert!(!voice_only(&sounding, &censor));
         sounding.sounds.on = false;
         assert!(voice_only(&sounding, &censor));
+    }
+
+    #[test]
+    fn a_cleaned_voice_ends_as_loud_and_as_long_as_any_in_the_export_and_in_the_quick_look() {
+        let folder = scratch("sounds-voice");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.on = false;
+        let seconds = |file: &str| (std::fs::metadata(folder.join(file)).unwrap().len() as f64) / f64::from(RATE * 4);
+        mix_for_export(&clip, &library, &source, &folder.join("as-is.wav"), &Censor::none()).unwrap();
+        for (name, clean) in [("light.wav", crate::clips::Clean::Light), ("strong.wav", crate::clips::Clean::Strong)] {
+            clip.voice = Some(crate::clips::Voice { clean, level: true });
+            let mixed = mix_for_export(&clip, &library, &source, &folder.join(name), &Censor::none()).unwrap();
+            assert!((mixed.lufs - TARGET_LUFS).abs() < 1.0 && mixed.peak <= -0.9, "{mixed:?}");
+            assert!((seconds(name) - seconds("as-is.wav")).abs() < 0.02, "{name}");
+        }
+        mix_voice(&clip, &source, &folder.join("quick.wav"), &Censor::none(), None).unwrap();
+        assert!((seconds("quick.wav") - clip.video_seconds()).abs() < 0.02);
     }
 
     #[test]

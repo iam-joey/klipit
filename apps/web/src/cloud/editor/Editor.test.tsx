@@ -298,6 +298,31 @@ describe("the editor", () => {
     view.unmount();
   });
 
+  it("cleans the voice, and plays the cleaned sound in place of the video's or not", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const { stored, container } = await open((edits) => {
+      edits.media = async () => ({ videoUrl: "/v.mp4", start: 0, voice: { light: "/light.m4a", strong: "/strong.m4a" } });
+    });
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "Hear after" })).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Background noise" }), "strong");
+    await user.click(screen.getByRole("switch", { name: "Even out loud and quiet parts" }));
+    await saved();
+    expect((await stored()).doc.audio?.voice).toEqual({ clean: "strong", level: true });
+    const video = container.querySelector("video")!;
+    const audio = container.querySelector("audio")!;
+    expect(audio.getAttribute("src")).toBe("/strong.m4a");
+    await user.click(button("Hear after"));
+    expect([video.muted, audio.muted]).toEqual([true, false]);
+    await user.click(button("Hear before"));
+    expect([video.muted, audio.muted]).toEqual([false, true]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Background noise" }), "off");
+    await saved();
+    expect(container.querySelector("audio")).toBeNull();
+    expect((await stored()).doc.audio?.voice).toEqual({ level: true });
+  });
+
   it("captions what a part grows by with the words the preview answers", async () => {
     const { stored } = await open((edits) => {
       edits.media = async () => ({ videoUrl: null, start: 0, words: [{ s: 9.92, e: 9.99, text: "listen" }] });

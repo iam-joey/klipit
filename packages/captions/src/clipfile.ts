@@ -159,6 +159,8 @@ export interface ClipFile {
   captions: { style: string; keywords: string[] };
   /** Pictures and videos laid over the video (`crates/engine/src/clips/overlay.rs`): the export draws them, nothing here does. */
   overlays?: { asset: string; kind: 'video' | 'image'; start: number; end: number; from?: number; fit?: 'cover' | 'contain'; rect?: Rect; opacity?: number }[];
+  /** What is done to the voice ("Clean voice"): the engine's to do, nothing here draws it. */
+  voice?: { clean?: 'off' | 'light' | 'strong'; level?: boolean };
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */

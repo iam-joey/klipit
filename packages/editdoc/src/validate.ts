@@ -160,7 +160,7 @@ const document = obj(
     audio: obj(
       {},
       {
-        voice: obj({}, { gain: num(-40, 12) }),
+        voice: obj({}, { gain: num(-40, 12), clean: oneOf('off', 'light', 'strong'), level: bool }),
         music: obj({ asset: id }, { offset: time, level: num(-40, 6), duck: num(0, 18), swell: num(0, 12), fadeInMs: num(0, 10_000, true), fadeOutMs: num(0, 10_000, true) }),
         sfx: map(obj({ name, at: anchor }, { volume: num(0, 2) }), 200),
       },

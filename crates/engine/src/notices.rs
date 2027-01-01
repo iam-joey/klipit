@@ -147,6 +147,7 @@ mod tests {
             "Sticker artwork",
             "YuNet",
             "MediaPipe",
+            "RNNoise",
             "Starter sound",
             "Clipkit's own",
         ] {

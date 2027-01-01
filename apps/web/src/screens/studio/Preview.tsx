@@ -7,6 +7,7 @@ import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 import { drawCutMove, drawPicture, onPictureLoaded, scaled, VIGNETTES } from "./draw";
+import { useSecondSound } from "./useSecondSound";
 
 export interface PreviewHandle {
   /** Plays from this many seconds into the video as it is played, the best moment shown first counted in (what clicking a move does). */
@@ -15,6 +16,8 @@ export interface PreviewHandle {
   togglePlay(): void;
   step(seconds: number): void;
   toggleSound(): void;
+  /** Plays with the sound on, the cleaned voice or the video's own (to be called from the person's click, which browsers ask before a sound). */
+  listen(cleaned: boolean): void;
   /** Stays paused, at this many seconds into the video as it is played. */
   seek(seconds: number): void;
   /** Where the player is now, in the same seconds. */
@@ -160,7 +163,7 @@ const IDLE: Driver = { request() {}, frame() {} };
  * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
  * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[] }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, inserts = NO_INSERTS }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[] }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -174,6 +177,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const vignette = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const second = useRef<HTMLAudioElement>(null);
+  /** The other sound that could not be played: the video's own is heard instead. */
+  const [silent, setSilent] = useState<string | null>(null);
   const slider = useRef<HTMLInputElement>(null);
   const [playing, setPlaying] = useState(!startPaused);
   const tell = useRef(onTime);
@@ -247,6 +253,21 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     driver.current.request();
   }
 
+  const voiceUrl = videoUrl && voice && voice.url !== silent ? voice.url : null;
+  const cleanedHeard = !!voiceUrl && !!voice?.on;
+  /** Which of the two is heard, set at once: a browser lets a sound start only from the person's click. */
+  function hear(on: boolean, cleaned: boolean) {
+    const other = voiceUrl ? second.current : null;
+    if (video.current) video.current.muted = !on || (cleaned && !!other);
+    if (!other) return;
+    other.muted = !on || !cleaned;
+    if (on && cleaned && live.current.playing) void other.play()?.catch(() => {});
+  }
+  function turnSound(on: boolean, cleaned = cleanedHeard) {
+    hear(on, cleaned);
+    setSound(on);
+  }
+
   useImperativeHandle(handle, () => ({
     playFrom(t) {
       seekTo(t);
@@ -255,7 +276,14 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     },
     togglePlay: () => setPlaying((on) => !on),
     step: (seconds) => seekTo(live.current.t + seconds),
-    toggleSound: () => latest.current.hasVideo && setSound((on) => !on),
+    toggleSound: () => latest.current.hasVideo && turnSound(!sound),
+    listen(cleaned) {
+      if (!latest.current.hasVideo) return;
+      live.current.playing = true;
+      turnSound(true, cleaned);
+      setPlaying(true);
+      void video.current?.play().catch(() => {});
+    },
     seek: (seconds) => seekTo(seconds),
     time: () => live.current.t,
   }));
@@ -272,8 +300,10 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     driver.current.request();
   }, [playing, videoUrl]);
   useEffect(() => {
-    if (video.current) video.current.muted = !sound;
-  }, [sound]);
+    hear(sound, cleanedHeard);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sound, cleanedHeard, voiceUrl, videoUrl]);
+  useSecondSound(video, second, voiceUrl);
 
   // The drawing loop. `draw` puts the player where it is and draws that moment; it says whether the picture will move again before the video's next frame.
   useEffect(() => {
@@ -526,6 +556,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         {problem ? <p className="studio-nopicture studio-nocaptions">{problem}</p> : null}
       </div>
       {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden onError={() => setBroken(true)} onSeeked={changed} onLoadedData={changed} onEnded={changed} /> : null}
+      {voiceUrl ? <audio ref={second} src={voiceUrl} muted preload="auto" aria-hidden onError={() => setSilent(voiceUrl)} /> : null}
       <div className="studio-transport">
         <Button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying((on) => !on)}>
           {playing ? "Pause" : "Play"}
@@ -539,7 +570,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           aria-label="Position in the clip"
           onInput={(e) => seekTo((Number(e.currentTarget.value) / SLIDER_STEPS) * latest.current.seconds)}
         />
-        <Button aria-pressed={sound} onClick={() => setSound((on) => !on)} disabled={!videoUrl}>
+        <Button aria-pressed={sound} onClick={() => turnSound(!sound)} disabled={!videoUrl}>
           {sound ? "Sound on" : "Sound off"}
         </Button>
       </div>

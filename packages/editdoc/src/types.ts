@@ -151,6 +151,12 @@ export interface Opening {
   first?: boolean;
 }
 
+/** "Clean voice": how much background noise is taken out, and whether loud and quiet parts are evened out. Absent is off. */
+export interface VoiceSettings {
+  clean?: 'off' | 'light' | 'strong';
+  level?: boolean;
+}
+
 /** How hard the talk is cut: a cut of the chosen strength or a gentler one is taken. */
 export type CutStrength = 'light' | 'normal' | 'strong';
 
@@ -193,7 +199,7 @@ export interface EditDoc {
   look?: { name: string; strength?: number };
   /** The person's font and colours (their brand kit) in place of the caption style's, on the captions and the title. */
   brand?: { font?: string; text?: string; accent?: string };
-  audio?: { voice?: { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
+  audio?: { voice?: VoiceSettings & { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
   ending?: Ending;
   /** By id. Also the cuts that the chosen strength does not take, so that changing it needs no new listening. */
   cuts?: Record<string, SpeechCut>;

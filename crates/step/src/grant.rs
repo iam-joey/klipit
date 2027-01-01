@@ -70,10 +70,10 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
                     // The files of its overlays (`check_edit` has held each to this user's own).
                     reads.extend(edit.assets.values().cloned());
                 }
-                // A new clip also gets the editor's small preview and the words round it.
+                // A new clip also gets the editor's small preview, its cleaned sound and the words round it.
                 None => {
                     reads.extend([own(&format!("clips/{n}.json")), own(speech::TRANSCRIPT_FILE)]);
-                    writes.extend(["json", "mp4"].map(|kind| own(&format!("preview/{n}.{kind}"))));
+                    writes.extend(["json", "mp4", "voice-light.m4a", "voice-strong.m4a"].map(|kind| own(&format!("preview/{n}.{kind}"))));
                     writes.push(own(&format!("thumbs/{n}.json")));
                     writes.extend((1..=cover::THUMBNAIL_FRAMES).map(|k| own(&format!("thumbs/{n}/{k}.jpg"))));
                     // A whole recording's document is given the framing its render plans.

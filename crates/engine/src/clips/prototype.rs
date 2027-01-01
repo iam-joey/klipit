@@ -401,6 +401,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
                 cues: Vec::new(),
             },
         },
+        voice: None,
         music: None,
         scorecard,
         best_moment: None,

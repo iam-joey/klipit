@@ -259,18 +259,33 @@ function previewWords(value: Record<string, unknown> | null): PreviewWords | nul
 /**
  * `GET /api/edits/:id/media`: what the editor's preview shows behind the document: a link to the engine's small video of
  * the clip's stretch of the source, which works for 30 to 60 minutes, and the words said around the clip. `videoUrl` is
- * null when the engine made none. Never kept by anything on the way (`no-store`, as every answer).
+ * null when the engine made none. `voice`, when the engine made any, links to the same stretch's sound cleaned ("Clean
+ * voice", light and strong, each with its level evened). Never kept by anything on the way (`no-store`, as every answer).
  */
 export async function editMedia(context: Context): Promise<Response> {
   const { userId, edit } = await own(context);
   const { env } = context;
   await limit(env.DB, `edits:media:${userId}`, 600, 60 * 60);
   const prefix = `u/${userId}/j/${edit.job_id}/preview/${edit.clip}`;
-  const [about, video] = await Promise.all([stored(env, `${prefix}.json`, MOST_WORDS_FILE_BYTES), env.FILES.head(`${prefix}.mp4`)]);
+  const cleaned = ["light", "strong"] as const;
+  const [about, video, ...sounds] = await Promise.all([
+    stored(env, `${prefix}.json`, MOST_WORDS_FILE_BYTES),
+    env.FILES.head(`${prefix}.mp4`),
+    ...cleaned.map((name) => env.FILES.head(`${prefix}.voice-${name}.m4a`)),
+  ]);
   const found = previewWords(about);
   // Without the words file there is no knowing where in the source the video starts.
   if (!found) return json({ videoUrl: null, start: 0, end: 0, words: [] });
-  return json({ videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null, start: found.start, end: found.end, words: found.words });
+  const voice = Object.fromEntries(
+    await Promise.all(cleaned.flatMap((name, at) => (sounds[at] ? [downloadUrl(env, `${prefix}.voice-${name}.m4a`).then((url) => [name, url] as const)] : []))),
+  );
+  return json({
+    videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null,
+    start: found.start,
+    end: found.end,
+    words: found.words,
+    ...(Object.keys(voice).length ? { voice } : {}),
+  });
 }
 
 /** The rev the caller worked on: `If-Match: "7"`, or `rev` in the body. */
