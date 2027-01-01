@@ -280,7 +280,7 @@ fn part(
                 .map(|file| file.len());
             super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
         }
-        Source::Upload { key } => {
+        Source::Upload { key, .. } => {
             let format = video
                 .format
                 .as_deref()

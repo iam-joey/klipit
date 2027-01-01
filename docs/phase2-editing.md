@@ -26,6 +26,8 @@ that leaves something out). The document is made from the clip file and from wha
 - Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
   the cost the engine reports × margin, when the clip is delivered, and at most what was held, as for any job.
+- An export is a job of kind `edit`: it is in `GET /api/jobs` with `exported: true`, and its steps are `render` and
+  `finish`.
 
 ## Switches
 
@@ -100,7 +102,9 @@ still only what the segments say, and every change here moves both in one patch 
 
 Whoever writes records (the clean step of "AI edit my video" does, see below): one for every candidate, also the ones only
 a stronger setting takes; `level` is the gentlest setting that takes it (absent: always); the times are the source's and
-must be the segment edges (within 20 ms). The words under a cut stay in `captions.words`, not hidden.
+must be the segment edges (within 20 ms). The words under a cut stay in `captions.words`, not hidden. A word cut from
+the start of a part is marked `atStart`: when the parts on its two sides have been moved apart, "What was cut" points at
+the one after it and "Bring back" puts it there.
 
 The strength switch only moves what the switch itself took: it never restores a hand trim or delete, and it leaves a cut
 alone when a part beside it was trimmed or deleted since. `keep: true` is the person's word that a stretch stays: the
@@ -223,10 +227,11 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 `start_job` with the usual fields and:
 
 ```
-{ ..., source: { type: "upload", key }, maxSeconds, kind: "edit_full",
+{ ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
   autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean } }
 ```
 
+- `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
   `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below).
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.

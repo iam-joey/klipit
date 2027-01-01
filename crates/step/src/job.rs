@@ -102,7 +102,12 @@ const MOST_ASSETS: usize = 40;
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Source {
     Youtube { url: String },
-    Upload { key: String },
+    Upload {
+        key: String,
+        /// The person's own name for the file, when it titles what is made of it (the key is the store's own).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// No video at all: one is made from an idea.
     Faceless,
 }
@@ -157,7 +162,7 @@ impl Source {
             Source::Youtube { url } => {
                 youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video.").fix("Paste the link of one video."))?;
             }
-            Source::Upload { key } => {
+            Source::Upload { key, .. } => {
                 let pieces: Vec<&str> = key.split('/').collect();
                 let ["u", owner, "uploads", upload, name] = pieces[..] else {
                     return Err(bad("That upload's key is not one."));
@@ -433,9 +438,9 @@ mod tests {
 
     #[test]
     fn a_job_only_reaches_its_own_users_files() {
-        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into() }).check().is_ok());
+        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into(), name: None }).check().is_ok());
         for key in ["u/u2/uploads/a1/talk.mp4", "u/u1/uploads/../../u2/x", "u/u1/uploads/a1/b/c", "u/u1/j/other/audio"] {
-            assert!(job(Source::Upload { key: key.into() }).check().is_err(), "{key}");
+            assert!(job(Source::Upload { key: key.into(), name: None }).check().is_err(), "{key}");
         }
         let mut other = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
         assert!(other.check().is_ok());
@@ -448,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_probe_takes_only_one_video_or_one_upload() {
-        let upload = |key: &str| Source::Upload { key: key.into() }.check(None).is_ok();
+        let upload = |key: &str| Source::Upload { key: key.into(), name: None }.check(None).is_ok();
         assert!(upload("u/u9/uploads/a1/talk.mp4"));
         for key in ["u/u9/j/j1/audio", "cache/yt/x/audio", "u/../uploads/a1/x", "u/u9/uploads/../x", "u/u9/uploads/a1/b/c", ""] {
             assert!(!upload(key), "{key}");

@@ -10,7 +10,7 @@ import { creditsText } from "../lib/credits";
 import { toProblem } from "../lib/problem";
 import { Button, Card, Spinner } from "../ui";
 import { track } from "./analytics";
-import { creditsChanged, useCreditBalance } from "./credits";
+import { creditsChanged, editMinutes, useCreditBalance } from "./credits";
 import { FormError } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -111,7 +111,7 @@ function useNewJob(request: JobRequest | null, started?: () => void) {
 }
 
 /** What it costs and how long it takes, and what stands in the way. */
-function Quote({ job }: { job: ReturnType<typeof useNewJob> }) {
+function Quote({ job, whole }: { job: ReturnType<typeof useNewJob>; whole: boolean }) {
   const { request, estimate, problem, again, refused, free, short, selling } = job;
   return (
     <>
@@ -119,9 +119,10 @@ function Quote({ job }: { job: ReturnType<typeof useNewJob> }) {
         <div className="price" role="status">
           {estimate ? (
             <>
-              <strong>{creditsText(estimate.credits)}</strong>
+              {/* "Edit my video" costs what it says; clips are charged by what they cost to make, never more than this. */}
+              <strong>{whole ? creditsText(estimate.credits) : `Up to ${creditsText(estimate.credits)}`}</strong>
               <span className="muted">
-                ready in {takes(estimate.etaSeconds)}
+                {whole ? "" : "usually less · "}ready in {takes(estimate.etaSeconds)}
                 {free !== null ? ` · you have ${creditsText(free)}` : ""}
               </span>
             </>
@@ -239,7 +240,7 @@ function UploadCard() {
         ) : upload ? (
           <Clips value={maxClips} onChange={setMaxClips} />
         ) : null}
-        <Quote job={job} />
+        <Quote job={job} whole={whole} />
         {/* A recording too long to be edited as a whole can still be made into clips. */}
         {whole && job.problem?.code === "too_long" ? (
           <div>
@@ -253,9 +254,16 @@ function UploadCard() {
             </Button>
           </div>
         ) : (
-          <p className="muted small">
-            {whole ? "Up to 15 minutes. 120 credits for each 10 minutes of recording, at least 10. " : ""}You see the price before anything starts.
-          </p>
+          <>
+            {offered && job.free !== null && editMinutes(job.free) ? (
+              <p className="muted small">
+                Your {creditsText(job.free)} are enough for {editMinutes(job.free)}.
+              </p>
+            ) : null}
+            <p className="muted small">
+              {whole ? "Up to 15 minutes. 120 credits for each 10 minutes of recording, at least 10. " : ""}You see the price before anything starts.
+            </p>
+          </>
         )}
       </form>
     </Card>
@@ -278,7 +286,7 @@ function LinkCard() {
         <input className="field auth-field" aria-label="YouTube link" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="https://www.youtube.com/watch?v=…" value={link} onChange={(e) => setLink(e.target.value)} />
         {link.trim() && !url ? <p className="muted small">That is not a link to a YouTube video. Paste a watch, youtu.be or Shorts link.</p> : null}
         {url ? <Clips value={maxClips} onChange={setMaxClips} /> : null}
-        <Quote job={job} />
+        <Quote job={job} whole={false} />
         {link.trim() ? (
           <div>
             <Button variant="primary" large type="submit" busy={job.starting} disabled={!job.estimate || job.short}>

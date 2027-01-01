@@ -19,6 +19,7 @@ const SECRETS = [
   "TIKTOK_CLIENT_SECRET",
   "FACEBOOK_APP_SECRET",
   "POSTING_TOKEN_KEY",
+  "FRONT_SECRET",
 ] as const;
 
 const MOST_IN = 2000;

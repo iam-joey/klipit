@@ -117,6 +117,8 @@ export interface Job {
   /** Why a failed job failed, when the API says. */
   error: { code: string; message: string; fix: string | null } | null;
   title: string | null;
+  /** The video of an edit that was exported. */
+  exported?: boolean;
 }
 
 export interface JobSummary {
@@ -126,6 +128,7 @@ export interface JobSummary {
   title: string | null;
   /** Unix seconds. */
   createdAt: number | null;
+  exported?: boolean;
 }
 
 export interface Credits {
@@ -272,6 +275,7 @@ export function readJob(value: unknown): Job {
       .sort((a, b) => a.n - b.n),
     error: problemOf(raw.error),
     title: text(raw.title),
+    ...(raw.exported === true && { exported: true }),
   };
 }
 
@@ -389,7 +393,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
       const body = await request("GET", "/api/jobs");
       return list(body.jobs ?? body.items)
         .filter(isBody)
-        .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), kind: jobKind(job.kind), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt) }))
+        .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), kind: jobKind(job.kind), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt), ...(job.exported === true && { exported: true }) }))
         .filter((job) => job.jobId);
     },
     job: async (jobId) => readJob(await request("GET", `/api/jobs/${id(jobId)}`)),

@@ -34,7 +34,9 @@ describe("a new video on the Cloud website", () => {
     await renderCloud("/", quick);
     await userEvent.type(await link(), "https://youtu.be/abcdefghijk");
     expect(button().disabled).toBe(true);
-    await screen.findByText("12 credits", { exact: false });
+    // Clips are charged by what they cost to make: the price shown is the most.
+    await screen.findByText("Up to 12 credits");
+    screen.getByText(/^usually less · ready in/);
     await waitFor(() => expect(button().disabled).toBe(false));
     await userEvent.click(button());
     await screen.findByText("You are 2nd in line");

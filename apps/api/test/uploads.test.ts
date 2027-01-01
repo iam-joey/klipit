@@ -91,6 +91,9 @@ describe("uploads", () => {
 
   it("cleans names and knows a video by its first bytes", () => {
     expect(cleanName("..")).toBe("video");
+    expect(cleanName("My talk (final).mov")).toBe("My-talk-final-.mov");
+    // Nothing of a name in another script is left: not the file's ending alone.
+    expect(cleanName("मेरा इंटरव्यू.mp4")).toBe("video.mp4");
     expect(cleanName(`${"x".repeat(200)}.mp4`)).toHaveLength(100);
     expect(looksLikeVideo(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true);
     expect(looksLikeVideo(new TextEncoder().encode("<html><body>"))).toBe(false);

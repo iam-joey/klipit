@@ -22,12 +22,12 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
   const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
   const queued = job.status === "queued";
   const whole = job.kind === "edit_full";
-  const one = whole || job.kind === "faceless";
+  const one = whole || job.exported || job.kind === "faceless";
   return (
     <Card>
       <div className="stack">
         <div className="row spread">
-          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : whole ? "Editing your video" : one ? "Making your video" : "Making your clips"}</h2>
+          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : job.exported ? "Exporting your video" : whole ? "Editing your video" : one ? "Making your video" : "Making your clips"}</h2>
           <span className="muted">{timeLeft(job.etaSeconds)}</span>
         </div>
         <ProgressBar value={job.steps.length ? (share / job.steps.length) * 100 : 0} tone={queued ? "paused" : "accent"} label="Progress" />
@@ -96,7 +96,7 @@ function JobView({ jobId }: { jobId: string }) {
   // "Edit my video" and a video from an idea: one video, not clips.
   const whole = job.kind === "edit_full";
   const faceless = job.kind === "faceless";
-  const one = whole || faceless;
+  const one = whole || faceless || job.exported === true;
   const another = faceless && user.faceless ? paths.faceless : paths.home;
   return (
     <div className="page wide">
@@ -111,7 +111,7 @@ function JobView({ jobId }: { jobId: string }) {
       {running ? <Progress job={job} reconnecting={reconnecting} onCancel={() => setAsking(true)} /> : null}
       {job.status === "failed" ? (
         <>
-          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
+          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (job.exported ? "This video could not be exported." : whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
           <div>
             <Link className="btn primary large" to={another}>
               Try another video
@@ -146,7 +146,7 @@ function JobView({ jobId }: { jobId: string }) {
       ) : null}
       {posting?.problem ? <ErrorNotice problem={posting.problem} /> : null}
       {asking && running ? (
-        <Dialog title={whole ? "Stop editing?" : faceless ? "Stop making this video?" : "Stop making clips?"} onClose={() => setAsking(false)}>
+        <Dialog title={job.exported ? "Stop exporting?" : whole ? "Stop editing?" : faceless ? "Stop making this video?" : "Stop making clips?"} onClose={() => setAsking(false)}>
           <p>The work on this video stops.</p>
           <FormError problem={cancel.problem} />
           <div className="dialog-actions">

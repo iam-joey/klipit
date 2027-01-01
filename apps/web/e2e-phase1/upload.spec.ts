@@ -35,7 +35,7 @@ test("upload a video through a dropped connection, then make clips from it", asy
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 30_000 });
   expect([...network.sent].sort()).toEqual([1, 2, 3, 4]);
   await chooseClips(page);
-  await expect(page.getByText("8 credits", { exact: true })).toBeVisible();
+  await expect(page.getByText("Up to 8 credits", { exact: true })).toBeVisible();
   await shot(page, "upload-done");
   await page.getByRole("button", { name: "Make clips" }).click();
   await expect(page.getByRole("heading", { name: "talk.mp4" })).toBeVisible();

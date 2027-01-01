@@ -55,6 +55,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     url?: string;
     videoId?: string;
     key?: string;
+    /** The upload's name, or the link's video's. */
+    title?: string;
     /** A render of an edited clip (edits.ts). */
     edit?: { from: string; clip: number; seconds: number; assets?: Record<string, string> };
     /** A change asked of the AI (aiedit.ts). */
@@ -78,7 +80,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   const body = {
     jobId: job.id,
     userId: job.user_id,
-    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
+    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key, ...(whole && { name: source.title }) },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
     options,

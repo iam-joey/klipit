@@ -222,6 +222,8 @@ fn style(original: Option<&Recipe>, edited: Option<&Recipe>) -> Result<Recipe> {
     recipe.ending = edited.ending.clone();
     recipe.size = edited.size;
     recipe.cuts = edited.cuts;
+    // Whether the video opens with its best moment is the document's to say too.
+    recipe.best_first = edited.best_first;
     Ok(recipe)
 }
 
@@ -256,7 +258,8 @@ fn merge(original: ClipFile, mut clip: ClipFile) -> Result<ClipFile> {
         card.punchlines.clear();
         card
     });
-    clip.best_moment = original.best_moment.filter(|moment| clip.kept.iter().any(|span| span.start <= moment.start && moment.end <= span.end));
+    // (The document's own moment when it opens with one, else the one picking named.)
+    clip.best_moment = clip.best_moment.take().or(original.best_moment).filter(|moment| clip.kept.iter().any(|span| span.start <= moment.start && moment.end <= span.end));
     clip.sounds.auto = false;
     clip.studio_choice = None;
     clip.steps = Vec::new();
@@ -467,6 +470,17 @@ mod tests {
         let mut was_off = original();
         was_off.recipe.as_mut().unwrap().title = Some(Title::Off);
         assert_eq!(merge(was_off, edited.clone()).unwrap().recipe.unwrap().title, None);
+
+        // "Open with the best moment" is the document's: on with its own moment, and off where the clip had it on.
+        let mut opening = edited.clone();
+        opening.recipe.as_mut().unwrap().best_first = true;
+        opening.best_moment = Some(BestMoment { start: 17.0, end: 23.0, by: MomentBy::Manual });
+        let clip = merge(original(), opening).unwrap();
+        assert!(clip.recipe.unwrap().best_first);
+        assert_eq!(clip.best_moment.map(|moment| moment.start), Some(17.0));
+        let mut was_first = original();
+        was_first.recipe.as_mut().unwrap().best_first = true;
+        assert!(!merge(was_first, edited.clone()).unwrap().recipe.unwrap().best_first);
 
         // The best moment was cut out.
         let mut cut = edited.clone();

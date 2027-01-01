@@ -113,6 +113,9 @@ export function PostDialog({ jobId, clip, aiMade, accounts, onClose, onPosted }:
     !(tiktok && branded && privacy === "SELF_ONLY") &&
     (!later || !!at);
 
+  // What has to be chosen by the person before the button works, said so that a grey button is not a riddle.
+  const choose = options && platform !== "facebook" ? [!privacy && "“Who can see it”", youtube && !kids && "“Is it made for kids?”"].filter(Boolean) : [];
+
   const send = useSubmit(async () => {
     const when = later ? new Date(at) : null;
     if (when && Number.isNaN(when.getTime())) throw formProblem("Choose a date and a time.");
@@ -248,6 +251,7 @@ export function PostDialog({ jobId, clip, aiMade, accounts, onClose, onPosted }:
             </>
           ) : null}
           <FormError problem={send.problem} />
+          {choose.length ? <p className="muted small">To go on, choose {choose.join(" and ")}.</p> : null}
           <div className="dialog-actions">
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="primary" type="submit" busy={send.busy} disabled={!ready}>

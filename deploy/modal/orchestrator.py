@@ -1048,7 +1048,7 @@ def check_start(body, need_max: bool = True) -> tuple:
     # Kept with the job up to the runner, which takes it out before a step reads the job.
     if body.get("proxy") is not None:
         job["proxy"] = check_proxy(body["proxy"])
-    job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
+    job["source"] = {name: source[name] for name in ("type", "url", "key", "name") if name in source}
     job["options"] = options
     if faceless:
         job["source"] = {"type": "faceless"}

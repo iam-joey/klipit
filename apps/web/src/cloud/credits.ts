@@ -24,3 +24,9 @@ export function useCreditBalance(): Credits | null {
   }, [api]);
   return credits;
 }
+
+/** What credits buy of "Edit my video", which costs 120 for each 10 minutes of recording (apps/api, pricing.ts); null when not even a minute. */
+export function editMinutes(credits: number): string | null {
+  const minutes = Math.floor(credits / 12);
+  return minutes >= 1 ? `about ${minutes} ${minutes === 1 ? "minute" : "minutes"} of “Edit my video”` : null;
+}

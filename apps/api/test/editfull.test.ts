@@ -126,7 +126,8 @@ describe("asking for an edit of a video", () => {
       jobId: job,
       kind: "edit_full",
       autoEdit: { strength: "normal", format: "9:16" },
-      source: { type: "upload", key },
+      // With the person's name for the file: the video is titled by it.
+      source: { type: "upload", key, name: "talk.mp4" },
       options: { contentType: "auto", language: "hi", maxClips: 1 },
     });
     // What the hold pays for, with the tenth to spare.

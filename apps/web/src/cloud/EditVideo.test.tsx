@@ -26,6 +26,7 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     const { services } = await open({ mock });
     const made = vi.spyOn(services.api, "createJob");
     await ready();
+    await screen.findByText("Your 100 credits are enough for about 8 minutes of “Edit my video”.");
     screen.getByText("Drop your video here");
     // The link box is there too, and nothing of a clips job is asked of an upload.
     screen.getByLabelText("YouTube link");
@@ -101,5 +102,6 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
     await screen.findByRole("group", { name: "Clips, at most" });
     expect(screen.queryByRole("button", { name: "Edit my video" })).toBeNull();
+    expect(screen.queryByText(/are enough for/)).toBeNull();
   });
 });
