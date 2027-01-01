@@ -359,6 +359,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         cuts,
         words: clip_words(&words, &changed),
         hook_words: None,
+        zoomed_in: false,
         hook: Hook { lines, highlight, short: None },
         layout_settings,
         planned_for: None,

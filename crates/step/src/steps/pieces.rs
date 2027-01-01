@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, Cut, Shape, Span};
+use clipkit_engine::clips::{self, ClipFile, Cut, Shape, Span, Zoom};
 use clipkit_engine::export::check::{self, Expected};
 use clipkit_engine::export::{split, Settings, Size};
 use clipkit_engine::intake::SECTION_PADDING;
@@ -235,15 +235,40 @@ fn join(of: usize, (clip, short): (ClipFile, CutShort), job: &Job, store: &Store
     Ok(result)
 }
 
+/// The zoom of the whole video from what its pieces planned. Each piece says how close the picture is over its own
+/// stretch of the source: what it wrote down past that stretch is the next piece's to say, and where the next piece starts
+/// closer or further than the one before it ended, that is a step of its own.
+/// `planned` is each piece's start and the zoom it planned.
+fn zooms_together(planned: &[(f64, &[Zoom])]) -> Vec<Zoom> {
+    let (mut zooms, mut now): (Vec<Zoom>, f64) = (Vec::new(), 1.0);
+    for (n, &(start, steps)) in planned.iter().enumerate() {
+        let from = if n == 0 { f64::NEG_INFINITY } else { start + 1e-6 };
+        let to = planned.get(n + 1).map_or(f64::INFINITY, |next| next.0 - 1e-6);
+        if n > 0 {
+            let opens = steps.iter().rfind(|step| step.at <= from).map_or(1.0, |step| step.zoom);
+            if (opens - now).abs() > 1e-9 {
+                zooms.push(Zoom { at: start, zoom: opens });
+                now = opens;
+            }
+        }
+        for step in steps.iter().filter(|step| step.at > from && step.at < to) {
+            zooms.push(step.clone());
+            now = step.zoom;
+        }
+    }
+    zooms
+}
+
 /// The whole clip with the framing its pieces planned, each part of it from the piece it is in.
 fn put_together(mut clip: ClipFile, planned: Vec<ClipFile>) -> ClipFile {
-    let (mut parts, mut zooms) = (Vec::new(), Vec::new());
+    let mut parts = Vec::new();
+    let zooms: Vec<(f64, &[Zoom])> = planned.iter().map(|piece| (piece.kept.first().map_or(0.0, |span| span.start), &piece.zooms[..])).collect();
+    clip.zooms = zooms_together(&zooms);
     for (n, piece) in planned.into_iter().enumerate() {
         if n == 0 {
             clip.planned_for = piece.planned_for;
         }
         parts.extend(piece.parts);
-        zooms.extend(piece.zooms);
         for (layout, settings) in piece.layout_settings {
             let kept = clip.layout_settings.entry(layout).or_default();
             for (name, value) in settings {
@@ -258,6 +283,21 @@ fn put_together(mut clip: ClipFile, planned: Vec<ClipFile>) -> ClipFile {
     if !parts.is_empty() {
         clip.parts = parts;
     }
-    clip.zooms = zooms;
     clip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_zoom_of_the_whole_video_is_each_pieces_own_over_its_stretch() {
+        let steps = |list: &[(f64, f64)]| list.iter().map(|&(at, zoom)| Zoom { at, zoom }).collect::<Vec<_>>();
+        // Held across a join: the second piece says so at its start, which is no change there.
+        let (first, second) = (steps(&[(40.0, 1.12), (60.0, 1.0)]), steps(&[(50.0, 1.12), (60.0, 1.0), (90.0, 1.12)]));
+        assert_eq!(zooms_together(&[(0.0, &first), (50.0, &second)]), steps(&[(40.0, 1.12), (60.0, 1.0), (90.0, 1.12)]));
+        // The second piece cannot take it (no face there): the zoom is let go at the join.
+        let without = steps(&[(90.0, 1.12)]);
+        assert_eq!(zooms_together(&[(0.0, &first), (50.0, &without)]), steps(&[(40.0, 1.12), (50.0, 1.0), (90.0, 1.12)]));
+    }
 }

@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::plan::EASE;
 use super::source::{aligned, Colour, Picture};
-use crate::clips::{Censor, ClipFile, Cut, Span};
+use crate::clips::{Censor, ClipFile, Cut, Span, Title};
 use crate::intake::media::{guard_inputs, tool};
 use crate::problem::{Code, Problem};
 use crate::process::run;
@@ -33,6 +34,7 @@ pub fn splittable(clip: &ClipFile) -> bool {
             && recipe.ending.fade_out.is_none()
             && recipe.ending.audio_fade.is_none()
             && recipe.ending.follow.is_none()
+            && recipe.ending.logo.is_none()
             && recipe.cuts.is_none()
             && recipe.template.is_none()
             && !recipe.best_first
@@ -108,11 +110,24 @@ pub fn on_frames(clip: &ClipFile, fps: f64) -> ClipFile {
     keeping(clip, &parts(clip, fps), fps)
 }
 
+/// Takes off a later piece what the video shows once, as it opens: its opening words and a title that does not stay on.
+/// The first piece has them.
+fn opened(piece: &mut ClipFile) {
+    piece.hook_words = None;
+    if let Some(recipe) = piece.recipe.as_mut() {
+        if !matches!(recipe.title, Some(Title::Bar { .. })) {
+            recipe.title = Some(Title::Off);
+        }
+    }
+}
+
 /// Whether a piece may end at `at`, a moment of the source inside a kept span: not within a word (a join is on a frame, so
-/// half a frame into one is its edge) and not within a motion graphic.
+/// half a frame into one is its edge), not within a motion graphic and not while a punch-in of the clean look eases.
 fn quiet(clip: &ClipFile, fps: f64, at: f64) -> bool {
     let half = 0.5 / fps;
-    !clip.words.iter().any(|word| word.start + half < at && at < word.end - half) && !clip.motion.iter().any(|motion| motion.start < at && motion.end > at)
+    !clip.words.iter().any(|word| word.start + half < at && at < word.end - half)
+        && !clip.motion.iter().any(|motion| motion.start < at && motion.end > at)
+        && !(clip.clean() && clip.zooms.iter().any(|step| step.at < at && at < step.at + EASE))
 }
 
 /// The frame of the finished video to end a piece on, as near to `target` as can be: on a cut no further than `reach` from
@@ -194,7 +209,20 @@ pub fn pieces(clip: &ClipFile, fps: f64) -> Vec<ClipFile> {
         }
         at = end;
     }
-    groups.iter().map(|group| keeping(clip, group, fps)).collect()
+    groups
+        .iter()
+        .enumerate()
+        .map(|(n, group)| {
+            let mut piece = keeping(clip, group, fps);
+            // The zoom that hides jump cuts goes in and out at each in turn: a piece goes on from where the cuts before it
+            // left it. The punch-ins of the clean look are at their own moments, which every piece has.
+            piece.zoomed_in = !clip.clean() && group.first().is_some_and(|part| part.span % 2 == 1);
+            if n > 0 {
+                opened(&mut piece);
+            }
+            piece
+        })
+        .collect()
 }
 
 /// The clip's finished sound, mixed and levelled over the whole of it, written to `out` as AAC at `kbps`. `audio` is the
@@ -257,7 +285,7 @@ mod tests {
     use super::*;
     use crate::clips;
     use crate::clips::tests::made;
-    use crate::clips::{ClipWord, Motion};
+    use crate::clips::{ClipWord, HookWords, Motion, Zoom};
 
     /// A clip of `spans` spans of `seconds` each, a second apart, with a word each 0.5 s.
     fn long(spans: usize, seconds: f64) -> ClipFile {
@@ -304,6 +332,38 @@ mod tests {
                 assert!(clip.kept.iter().any(|span| (span.end - end).abs() < 1.0 / fps), "{end}");
             }
         }
+    }
+
+    #[test]
+    fn what_opens_the_video_is_on_the_first_piece_only_and_the_zoom_goes_on_across_a_join() {
+        let mut clip = long(100, 2.237);
+        clip.hook_words = Some(HookWords { text: "Test opening words".into(), seconds: 3.0 });
+        let made = pieces(&clip, 30.0);
+        assert!(made.len() > 1);
+        for (n, piece) in made.iter().enumerate() {
+            clips::check(piece).unwrap();
+            assert_eq!(piece.hook_words.is_some(), n == 0);
+            assert_eq!(piece.recipe.as_ref().unwrap().title == Some(Title::Off), n > 0);
+            // A piece that begins in every other kept span begins zoomed in, as the jump cuts before it left the picture.
+            let span = clip.kept.iter().position(|span| span.end > piece.kept[0].start).unwrap();
+            assert_eq!(piece.zoomed_in, span % 2 == 1);
+        }
+        // A title that stays on is on every piece.
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "edit", "title": {"mode": "bar"}})).unwrap());
+        assert!(pieces(&clip, 30.0).iter().all(|piece| matches!(piece.recipe.as_ref().unwrap().title, Some(Title::Bar { .. }))));
+    }
+
+    #[test]
+    fn a_clean_video_is_not_parted_while_a_punch_in_eases() {
+        let mut clip = long(1, 240.0);
+        clip.motion_style = Some(serde_json::from_value(serde_json::json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"})).unwrap());
+        let join = |clip: &ClipFile| pieces(clip, 30.0)[1].kept[0].start;
+        let usual = join(&clip);
+        clip.zooms = vec![Zoom { at: usual - 0.1, zoom: 1.12 }, Zoom { at: usual + 20.0, zoom: 1.0 }];
+        let moved = join(&clip);
+        assert!(moved <= usual - 0.1 || moved >= usual - 0.1 + EASE, "{usual} {moved}");
+        // Its punch-ins are at their own moments, which every piece has.
+        assert!(pieces(&clip, 30.0).iter().all(|piece| !piece.zoomed_in && piece.zooms == clip.zooms));
     }
 
     #[test]

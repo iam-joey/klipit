@@ -485,6 +485,10 @@ pub struct ClipFile {
     pub studio_choice: Option<Value>,
     pub captions: Captions,
     pub zooms: Vec<Zoom>,
+    /// For a piece of a video made in pieces (`export::split`): the jump cuts before it have left the picture zoomed in,
+    /// and the zoom that hides them goes on from there. Not in any other clip file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zoomed_in: bool,
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
@@ -687,6 +691,7 @@ pub fn from_pick(
         cuts: cleaned.cuts,
         words,
         hook_words: None,
+        zoomed_in: false,
         hook: Hook {
             lines: vec![pick.title.clone()],
             highlight: Vec::new(),

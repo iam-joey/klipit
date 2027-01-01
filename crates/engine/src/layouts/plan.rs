@@ -1418,6 +1418,10 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         zooms: Vec::new(),
     };
     let mut shot = stretches.first().map(|stretch| stretch.shot);
+    // A piece of a long video goes on as close as the piece before it ended.
+    if let Some(first) = stretches.first().filter(|first| clip.zoomed_in && first.fit.zoom >= LEAST_ZOOM) {
+        zoom.to(first.start, first.fit.zoom);
+    }
     for (at, cut) in events {
         let Some(here) = stretch_at(at) else { continue };
         let room = if here.fit.zoom >= LEAST_ZOOM {
@@ -1904,6 +1908,12 @@ mod tests {
             1,
             "both shots have the face where it was, so the crop is the same"
         );
+        // A piece of a long video that begins zoomed in goes on from there: the first jump cut lets go.
+        let mut later = clip();
+        later.zoomed_in = true;
+        let went = super::plan(&later, &inputs(&scan, &settings, "podcast")).zooms;
+        let went: Vec<(f64, bool)> = went.iter().take(2).map(|zoom| (zoom.at, zoom.zoom > 1.0)).collect();
+        assert_eq!(went, [(later.kept[0].start, true), (10.88, false)]);
     }
 
     #[test]

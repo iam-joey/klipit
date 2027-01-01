@@ -248,6 +248,29 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
 
 /// A recording long enough to be rendered in pieces, each step given only what `grant` gives it: the pieces' pictures and
 /// the one sound join into a video as long as the two say, with one clip file and document for the editor.
+/// 29 sentences of nine words, none said twice, 1.2 s apart: the pauses are cut, and about two minutes are kept.
+fn nine_word_sentences() -> Value {
+    let syllables = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "vu", "ze"];
+    let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.5_f64);
+    for sentence in 0..29 {
+        let (first, start) = (words.len(), at);
+        let mut said = Vec::new();
+        for word in 0..9 {
+            let n = sentence * 9 + word;
+            let mut text = format!("{}{}{}", syllables[n / 100], syllables[n / 10 % 10], syllables[n % 10]);
+            if word == 8 {
+                text.push('.');
+            }
+            words.push(json!({ "text": text, "start": at, "end": at + 0.4, "confidence": 0.95 }));
+            said.push(text);
+            at += 0.45;
+        }
+        sentences.push(json!({ "text": said.join(" "), "start": start, "end": at - 0.05, "first_word": first, "word_count": 9 }));
+        at += 1.2;
+    }
+    json!({ "language": "en", "model": "test", "words": words, "sentences": sentences })
+}
+
 #[test]
 fn a_long_recording_is_rendered_in_pieces_and_joined() {
     let root = std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}", std::process::id()));
@@ -269,26 +292,7 @@ fn a_long_recording_is_rendered_in_pieces_and_joined() {
     let fetched = granted(&root, "fetch", &json!({ "job": job }));
     assert!(fetched["error"].is_null(), "{fetched}");
 
-    // 29 sentences of nine words, none said twice, 1.2 s apart: the pauses are cut.
-    let syllables = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "vu", "ze"];
-    let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.5_f64);
-    for sentence in 0..29 {
-        let (first, start) = (words.len(), at);
-        let mut said = Vec::new();
-        for word in 0..9 {
-            let n = sentence * 9 + word;
-            let mut text = format!("{}{}{}", syllables[n / 100], syllables[n / 10 % 10], syllables[n % 10]);
-            if word == 8 {
-                text.push('.');
-            }
-            words.push(json!({ "text": text, "start": at, "end": at + 0.4, "confidence": 0.95 }));
-            said.push(text);
-            at += 0.45;
-        }
-        sentences.push(json!({ "text": said.join(" "), "start": start, "end": at - 0.05, "first_word": first, "word_count": 9 }));
-        at += 1.2;
-    }
-    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
     let cleaned = granted(&root, "clean", &json!({ "job": job }));
     assert!(cleaned["error"].is_null(), "{cleaned}");
 
@@ -323,6 +327,62 @@ fn a_long_recording_is_rendered_in_pieces_and_joined() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A long clean-look video in pieces: the words it opens with are on the first piece only, and its punch-ins are those
+/// `clean` wrote, through the join.
+#[test]
+fn a_long_clean_recording_in_pieces_opens_only_once_and_keeps_its_punch_ins() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-clean-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=150", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9", "style": "clean" }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+    let written = read("clips/1.json");
+
+    let weighed = run(&root, "weigh", &json!({ "job": job }));
+    assert_eq!(weighed["pieces"], 2, "{weighed}");
+    let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+    for n in 1..=2 {
+        let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
+        assert!(picture["error"].is_null(), "{picture}");
+    }
+    let (first, second) = (read("pieces/1.json"), read("pieces/2.json"));
+    assert_eq!(first["hook_words"]["text"], "Test opening words");
+    assert!(second.get("hook_words").is_none(), "{second}");
+    assert_eq!((&first["recipe"]["title"]["mode"], &second["recipe"]["title"]["mode"]), (&json!("off"), &json!("off")));
+    for step in [json!({ "kind": "sound" }), json!({ "kind": "join", "of": 2 })] {
+        let done = granted(&root, "render", &piece(step));
+        assert!(done["error"].is_null(), "{done}");
+    }
+
+    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+    assert_eq!(clip["hook_words"]["text"], "Test opening words");
+    assert_eq!(doc["texts"]["hook"]["text"], "Test opening words");
+    // A 16:9 video is taken to have someone in it: every punch-in is drawn, each once.
+    let punches = written["zooms"].as_array().unwrap();
+    assert!(punches.len() > 2, "{written}");
+    assert_eq!(clip["zooms"], written["zooms"]);
+    let closer = punches.iter().filter(|step| step["zoom"].as_f64().unwrap() > 1.0).count();
+    assert_eq!(doc["zooms"].as_object().unwrap().len(), closer, "{}", doc["zooms"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// SECURITY-REVIEW-load2, M1. A recording whose picture stops before its sound does is made into a video that ends with
 /// the picture, and is paid for only so far (`recordingSeconds`), however it is rendered: in one or in pieces.
 #[test]
@@ -346,25 +406,7 @@ fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so
     let fetched = granted(&root, "fetch", &json!({ "job": job }));
     assert!(fetched["error"].is_null(), "{fetched}");
 
-    let syllables = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "vu", "ze"];
-    let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.5_f64);
-    for sentence in 0..29 {
-        let (first, start) = (words.len(), at);
-        let mut said = Vec::new();
-        for word in 0..9 {
-            let n = sentence * 9 + word;
-            let mut text = format!("{}{}{}", syllables[n / 100], syllables[n / 10 % 10], syllables[n % 10]);
-            if word == 8 {
-                text.push('.');
-            }
-            words.push(json!({ "text": text, "start": at, "end": at + 0.4, "confidence": 0.95 }));
-            said.push(text);
-            at += 0.45;
-        }
-        sentences.push(json!({ "text": said.join(" "), "start": start, "end": at - 0.05, "first_word": first, "word_count": 9 }));
-        at += 1.2;
-    }
-    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
     let cleaned = granted(&root, "clean", &json!({ "job": job }));
     assert!(cleaned["error"].is_null(), "{cleaned}");
 

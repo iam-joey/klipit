@@ -265,7 +265,8 @@ orchestrator runs, side by side, each piece's pictures on `segment`, the sound o
 on `render`, and then a join that copies the pictures and the sound into one file and runs the export's checks. The sound
 is one mix from end to end, so a join of pictures is never heard, and is read from the upload at its full quality. A
 recording whose picture stops early is ended there before it is cut up (`fetch` measures where that is), as a render in one
-ends it. A link, a short video and a clip file with an opening, an end card, a fade or music are rendered whole, as before.
+ends it. The words a video opens with, and a title that does not stay on, are drawn by the first piece only. A link, a short
+video and a clip file with an opening, an end card, a logo, a fade or music are rendered whole, as before.
 A piece's signed addresses are good for 5 hours, longer than the orchestrator runs. A job that is cancelled stops its
 pieces at once, counts their machines by the clock, and `sweep` removes what they left.
 
