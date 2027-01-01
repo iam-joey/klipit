@@ -59,9 +59,10 @@ fn measure(file: &Path) -> Result<f64> {
     out.stdout.trim().parse().ok().filter(|seconds: &f64| *seconds > 0.0).ok_or_else(|| unreadable("no sound came out"))
 }
 
-/// The sound of `file`, at most `most` seconds of it (and a little), encoded again as small mono AAC: all that speech needs,
-/// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
-/// file. Returns how long it really is.
+/// The sound of `file`, at most `most` seconds of it (and a little), encoded again as small mono AAC: all that speech needs
+/// (and too little to be heard in a video, which takes its voice from the part fetched for it), and what the steps that
+/// hold the speech and AI keys read is then written by our own encoder, not by whoever made the file. Returns how long it
+/// really is.
 pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
     // The encoder's fast search: an hour takes half as long, and at this rate speech is heard no worse.
     if !decode(file, demuxer, most, &["-c:a", "aac", "-aac_coder", "fast", "-b:a", "64k", "-f", "mp4"], dest)? {
@@ -233,7 +234,9 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
     // missing, never past the end of what was asked for.
     let filter = format!("scale={wide}:{high},tpad=stop_mode=clone:stop_duration={HELD}");
     command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &filter, "-r", &format!("{fps:.3}"), "-t", &format!("{length:.3}")]);
-    command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+    // The export takes its voice from here, at the sound's own rate and channels. Sound that starts late or stops for a moment is
+    // filled with silence, so that it stays with the picture.
+    command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
     let out = run(&mut command, None, LIMIT)?;
     if !out.success {
