@@ -93,6 +93,29 @@ export interface BrollApi {
   discard(editId: string, jobId: string): Promise<void>;
 }
 
+/** What was suggested for the clip: lines that could open it with the words to show, titles, and words for a thumbnail. */
+export interface HooksOptions {
+  openings: { words: string; line: string; at: number }[];
+  titles: string[];
+  thumbnails: string[];
+}
+
+/** A frame the clip's render saved for a thumbnail: where the face is in it, as shares of the picture. */
+export interface ThumbnailFrame {
+  face: { across: number; top: number } | null;
+}
+
+export interface HooksApi {
+  /** `GET /api/edits/:id/hooks`: what was suggested before, if anything. */
+  get(editId: string): Promise<HooksOptions>;
+  /** `POST /api/edits/:id/hooks`, then `GET .../hooks/:jobId` until it has answered. `stop` gives up and stops the job. */
+  find(editId: string, stop?: AbortSignal): Promise<HooksOptions>;
+  /** `GET /api/edits/:id/thumbs` */
+  frames(editId: string): Promise<ThumbnailFrame[]>;
+  /** `GET /api/edits/:id/thumbs/:k`, `k` from 1. */
+  picture(editId: string, k: number): Promise<Blob>;
+}
+
 export interface EditsApi {
   /** `POST /api/edits {jobId, clip}`: the clip's document, made the first time it is asked for. */
   open(jobId: string, clip: number): Promise<Edit>;
@@ -118,4 +141,6 @@ export interface EditsApi {
   discardAi?(docId: string, jobId: string): Promise<void>;
   /** There only where the server does it (`BROLL_ENABLED`). */
   broll?: BrollApi;
+  /** There only where the server does it (`HOOKS_ENABLED`). */
+  hooks?: HooksApi;
 }

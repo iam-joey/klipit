@@ -115,7 +115,7 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 - The document's limits stay (20 moves back in source order, 8 readings of the source, 5 parts beginning in a second,
   10 minutes). The editor says them in plain words (`limitSaid` in `model.ts`).
 - A phone (up to 640 px wide, or a low touch screen) has the whole editor: the picture on top, one tool at a time in a
-  panel below it (Trim, Words, Cuts, Style, B-roll, Ask AI). The bar zooms with two fingers or the buttons.
+  panel below it (Trim, Words, Cuts, Style, B-roll, Hooks, Ask AI). The bar zooms with two fingers or the buttons.
 - Browser tests: `npm run test:e2e:phone` (iPhone SE and 14 in WebKit, Pixel 7 in Chromium; the held-finger and pinch
   gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
 - Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
@@ -338,6 +338,30 @@ The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet
 | `POST /api/edits/:id/logo` | `{ rev, place?, size?, opacity? }` | the edit, with the person's logo over the whole video; asked again, moved |
 
 Taking it off is an ordinary `PATCH` (`removeOverlayPatch(doc, "brand_logo")`).
+
+## Hooks, title and thumbnails (built, off: `HOOKS_ENABLED`)
+
+Needs `EDITOR_ENABLED` too. Migration `0014_hooks.sql` (`edits.hooks_json`). An edit then answers `hooks: true`.
+
+| Request | Body | 200 |
+|---|---|---|
+| `POST /api/edits/:id/hooks` | `{ rev }` | `{ jobId, credits, rev }` |
+| `GET\|DELETE /api/edits/:id/hooks/:jobId` | | `{ status, openings, titles, thumbnails, error }`; nothing is applied |
+| `GET /api/edits/:id/hooks` | | `{ openings, titles, thumbnails }`: what was suggested last |
+| `GET /api/edits/:id/thumbs` | | `{ frames: [{ face }] }` |
+| `GET /api/edits/:id/thumbs/:k` | | frame `k` (1 to 3), a JPEG, through the Worker so the page may draw on it |
+
+- The job is `kind: "hooks"` (`clipkit-step hooks`, its own Modal function with the AI keys). It reads `edit.json` and
+  writes `hooks.json`: three lines of the clip that could open it (each with at most 8 words to show), three titles (60
+  characters) and three sets of thumbnail words (4 words). One model request, at most $0.10 (`CLIPKIT_HOOKS_MODEL`).
+  It holds and charges like `ai_edit` (9 credits at the default price), 20 an hour and 60 a day, one at a time.
+- Picking is an ordinary `PATCH`. Opening words are `doc.texts.hook` (`hookPatch`): 1 to 8 words from the start for 0.5
+  to 3 seconds (2 from the panel), drawn in the title's room, and the title follows them. "Open with the best moment" is
+  `doc.opening.first` (`openingPatch`), there when picking named one for the clip (documents made from now on).
+- **Thumbnails**: a new clip's `render` also saves `thumbs/<n>/<k>.jpg`, up to three of the sharp frames its cover was
+  chosen from, at least 2 s apart, and `thumbs/<n>.json` (where the face is). The browser draws the words on one
+  (`packages/captions/src/thumbnail.ts`, brand font and colours) and saves a 1280x720 or 1080x1920 PNG; nothing is sent
+  back. Clips rendered earlier, and gaming clips, have no frames.
 
 ## Templates and brand kit (API and website built)
 

@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::{broll as stock, picks, speech};
+use clipkit_engine::{broll as stock, cover, picks, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, broll, clean};
+use crate::steps::{aiedit, broll, clean, hooks};
 use crate::store::Store;
 use crate::Step;
 
@@ -74,6 +74,8 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
                 None => {
                     reads.extend([own(&format!("clips/{n}.json")), own(speech::TRANSCRIPT_FILE)]);
                     writes.extend(["json", "mp4", "voice-light.m4a", "voice-strong.m4a"].map(|kind| own(&format!("preview/{n}.{kind}"))));
+                    writes.push(own(&format!("thumbs/{n}.json")));
+                    writes.extend((1..=cover::THUMBNAIL_FRAMES).map(|k| own(&format!("thumbs/{n}/{k}.jpg"))));
                     // A whole recording's document is given the framing its render plans.
                     if job.whole() {
                         reads.push(own(clean::DOC_FILE));
@@ -96,10 +98,14 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             writes.push(own(aiedit::PATCH_FILE));
             writes.extend((1..=stock::MOST_INSERTS).map(|n| own(&broll::slot(n))));
         }
+        Step::Hooks => {
+            reads.push(own(aiedit::DOC_FILE));
+            writes.push(own(hooks::HOOKS_FILE));
+        }
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -178,12 +184,12 @@ mod tests {
         assert!(!files(Step::Finish, &with_logo).unwrap().0.iter().any(|key| key.contains("/brand/")));
         let (reads, writes) = files(Step::Finish, &edit).unwrap();
         assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
-        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit, Step::Broll] {
+        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit, Step::Broll, Step::Hooks] {
             assert!(files(step, &edit).is_err(), "{step:?}");
         }
     }
 
-    const STEPS: [Step; 7] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit, Step::Broll];
+    const STEPS: [Step; 8] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit, Step::Broll, Step::Hooks];
 
     #[test]
     fn no_step_is_given_anything_of_another_job_or_user() {

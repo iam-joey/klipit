@@ -18,6 +18,7 @@ import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
+import { HooksBox } from "./HooksBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
@@ -37,7 +38,7 @@ function asProblem(error: unknown): Problem {
   return { code: error.code, message: limit ?? error.message, fix: limit ? null : error.fix, subject: null, detail: error.detail };
 }
 
-type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "ai";
+type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "hooks" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
 function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean }) {
@@ -256,11 +257,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const ai = useAi({
     api,
     rev,
-    settled: async () => {
-      await line.current;
-      if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
-      return latest.current!;
-    },
+    settled: () => settled(),
     // On the version it was made on and on no other, so it is not made again over somebody else's.
     send: async (label: string, suggestion: AiSuggestion) => {
       let saved = false;
@@ -281,6 +278,12 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
   const reviewing = !!ai.preview;
 
+  /** The clip once everything on its way is saved, for what is asked of the server about it. */
+  const settled = async () => {
+    await line.current;
+    if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
+    return latest.current!;
+  };
   // Words chosen on a version that is gone are not chosen any more.
   useEffect(() => setSelected([]), [rev]);
   const cutChosen = (ids: string[]) =>
@@ -614,16 +617,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       edit={edit}
       at={wordAt(edit.doc, time)}
       inert={reviewing}
-      settled={async () => {
-        await line.current;
-        if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
-        return latest.current!;
-      }}
+      settled={settled}
       onRun={(label, work) => inTurn({ label, again: false, work })}
       onRemove={(id) => change("Take b-roll off", (now) => removeOverlayPatch(now, id))}
       onSeek={seek}
     />
   ) : null;
+  const hooks = api.hooks ? <HooksBox key={edit.id} api={api.hooks} edit={edit} inert={reviewing} settled={settled} onChange={change} onSeek={seek} /> : null;
   const asking = api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null;
   const startAgain = (
     <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
@@ -679,6 +679,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
       ["style", "Style", <div className="stack">{looks}{voice}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
+      ...(hooks ? ([["hooks", "Hooks", hooks]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
     ];
     return (
@@ -720,6 +721,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           {voice}
           {templates}
           {broll}
+          {hooks}
           {asking}
           <div className="row spread">
             {startAgain}

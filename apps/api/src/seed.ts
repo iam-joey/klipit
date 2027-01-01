@@ -90,6 +90,11 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
   const highlight = [...new Set((Array.isArray(hook.highlight) ? hook.highlight : []).filter((n): n is number => Number.isInteger(n) && n >= 0 && n < titled))].slice(0, 100);
   const short = line(hook.short, 60);
 
+  // The best moment picking named, so that the editor can offer to open with it.
+  const moment = bag(clip.best_moment);
+  const [from, to] = [num(moment.start), num(moment.end)];
+  const opening = from !== undefined && to !== undefined && from >= 0 && to > from && to - from <= 20 && from <= video.duration ? { start: from, end: to, ...(recipe.best_first === true ? { first: true } : {}) } : undefined;
+
   const ending = bag(recipe.ending);
   const card = pick(ending.card, ["seconds", "text", "colour"]);
   const logo = pick(ending.logo, ["text", "place"]);
@@ -128,6 +133,7 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
     },
     ...(lines.length && bag(recipe.title).mode !== "off" ? { title: { lines, highlight, ...(short ? { short } : {}) } } : {}),
     ...(Object.keys(kindest).length ? { ending: kindest } : {}),
+    ...(opening ? { opening } : {}),
     ...(cuts.length ? { cuts: byNumber("c", cuts.slice(0, MOST_CUTS)) } : {}),
     ...(Object.keys(voice).length ? { audio: { voice } } : {}),
   };
