@@ -22,7 +22,7 @@ use super::library::{Library, RATE};
 use super::place::starts;
 use super::voice;
 use crate::clips::{Censor, ClipFile, Cover, Span, Timeline};
-use crate::intake::media::{guard_inputs, probe, tool};
+use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{Kind as SourceKind, Manifest};
 use crate::music::{self, Bed};
 use crate::paths;
@@ -788,6 +788,7 @@ mod tests {
     use super::*;
     use crate::clips::tests::made;
     use crate::clips::{CueSource, SoundCue, Span, SwearMode};
+    use crate::intake::media::probe;
     use crate::process::scratch;
 
     /// Twelve seconds of "speech" at an arbitrary level: a tone that comes and goes.
