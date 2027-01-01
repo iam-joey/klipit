@@ -134,6 +134,9 @@ pub(super) struct Answers {
     /// The windows the strong model was asked about because the cheap one could not answer.
     #[serde(default)]
     pub(super) fallbacks: usize,
+    /// The verdicts on the ends asked about while the picking went on, by each clip's first and last sentence.
+    #[serde(default)]
+    pub(super) early_ends: Vec<(usize, usize, finish::Verdict)>,
     ranking: Option<Ranking>,
     /// What the model said about whether the clips end where the thought is finished.
     #[serde(default)]
@@ -158,6 +161,7 @@ impl Answers {
                 opening: None,
                 handed_on: Vec::new(),
                 fallbacks: 0,
+                early_ends: Vec::new(),
                 ranking: None,
                 finish: None,
             },
@@ -176,6 +180,7 @@ impl Answers {
         }
         self.handed_on.retain(|pick| fits(pick.first, pick.last) && same(pick.start, sentences[pick.first - 1].start) && same(pick.end, sentences[pick.last - 1].end));
         self.handed_on.truncate(early::MOST);
+        self.early_ends.retain(|end| fits(end.0, end.1));
     }
 
     pub(super) fn save(&self, folder: &Path) -> Result<()> {
@@ -766,12 +771,19 @@ fn finish_endings(
     let verdicts = match &answers.finish {
         Some(saved) if saved.method == finish::METHOD && saved.clips == clips => saved.verdicts.clone(),
         _ => {
-            let chosen: Vec<&Draft> = asked.iter().map(|at| &drafts[*at]).collect();
+            // A cut asked about while the picking went on has its verdict: it is not asked about again.
+            let mut verdicts: Vec<Option<finish::Verdict>> =
+                clips.iter().map(|&(first, last)| answers.early_ends.iter().find(|end| (end.0, end.1) == (first, last)).map(|end| end.2.clone())).collect();
+            let open: Vec<usize> = (0..asked.len()).filter(|slot| verdicts[*slot].is_none()).collect();
+            let chosen: Vec<&Draft> = open.iter().map(|slot| &drafts[asked[*slot]]).collect();
             // Each clip is judged on its own lines, so with two models (a service that takes many requests) a long list is asked in parts side by side.
-            let parts: Vec<&[&Draft]> = chosen.chunks(if job.tiers.is_some() { ENDINGS_AT_MOST } else { chosen.len() }).collect();
+            let parts: Vec<&[&Draft]> = chosen.chunks(if job.tiers.is_some() { ENDINGS_AT_MOST } else { chosen.len().max(1) }).collect();
             let replies = parallel::map_parallel(&parts, AT_ONCE, |part| ask_ends(job, &check, part, "endings"));
             let whole = replies.iter().all(Option::is_some);
-            let verdicts: Vec<_> = parts.iter().zip(replies).flat_map(|(part, reply)| reply.unwrap_or_else(|| vec![None; part.len()])).collect();
+            let said = parts.iter().zip(replies).flat_map(|(part, reply)| reply.unwrap_or_else(|| vec![None; part.len()]));
+            for (slot, verdict) in open.into_iter().zip(said) {
+                verdicts[slot] = verdict;
+            }
             // Only a check that got every answer is kept: a part that failed is asked again another time.
             if whole {
                 answers.finish = Some(finish::Saved { method: finish::METHOD, clips, verdicts: verdicts.clone() });
@@ -1055,6 +1067,20 @@ mod tests {
 
     fn says_later() -> Option<Value> {
         Some(json!({"clips": [{"id": 1, "reason": "the answer follows", "finished": false, "end": 9, "end_finishes": true}]}))
+    }
+
+    #[test]
+    fn a_cut_asked_about_while_the_picking_went_on_is_not_asked_about_again() {
+        let folder = crate::process::scratch("picks-finish-early");
+        let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
+        let (_, mut answers, _) = checked(&folder, &judge, "podcast");
+        let verdict = answers.finish.take().unwrap().verdicts[0].clone().unwrap();
+        answers.early_ends = vec![(1, 8, verdict)];
+        answers.save(&folder).unwrap();
+        let other = Judge { asked: AtomicUsize::new(0), verdict: None };
+        let (kept, answers, _) = checked(&folder, &other, "podcast");
+        assert_eq!((kept[0].last, other.asked.load(Ordering::SeqCst)), (9, 0));
+        assert!(answers.finish.is_some());
     }
 
     #[test]

@@ -448,6 +448,8 @@ fn hand_on(job: &Job, basis: &Basis, mut drafts: Vec<Draft>, answers: &Mutex<Ans
         let check = Check { sentences, talkers, rules, chapters: job.chapters, settled: &job.settled, language: &job.transcript.language };
         let asked: Vec<usize> = (0..drafts.len()).collect();
         let Some(verdicts) = ask_ends(job, &check, &drafts.iter().collect::<Vec<_>>(), "early ending") else { return };
+        let said = drafts.iter().zip(&verdicts).filter_map(|(draft, verdict)| Some((draft.first, draft.last, verdict.clone()?)));
+        answers.lock().unwrap().early_ends.extend(said);
         drafts = check.apply(drafts, &asked, &verdicts, &mut dropped);
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
