@@ -2,6 +2,7 @@
 import { admit } from "./admission";
 import { dropFiles, keepSuggestion } from "./aiedit";
 import { dropBrollFiles, keepBroll } from "./broll";
+import { dropHooksFiles, keepHooks } from "./hooks";
 import { EDIT_KINDS } from "./jobs";
 import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
@@ -135,8 +136,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   }
   const ends = event.type === "done" || event.type === "failed";
   if (event.type === "done") {
-    // What the AI or the b-roll step suggests is kept only when the editor would take it; if not, the job failed.
-    const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : job.kind === "broll" ? await keepBroll(env, job) : [];
+    // What the AI, the b-roll or the hooks step suggests is kept only when the editor would take it; if not, the job failed.
+    const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : job.kind === "broll" ? await keepBroll(env, job) : job.kind === "hooks" ? await keepHooks(env, job) : [];
     statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: "bad_reply" })));
   }
   if (event.type === "failed") statements.push(...finishStatements(env, job.id, "failed", { code: event.errorCode }));
@@ -150,6 +151,7 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (ends) {
     if (job.kind === "ai_edit") ctx.waitUntil(dropFiles(env, job));
     if (job.kind === "broll") ctx.waitUntil(dropBrollFiles(env, job));
+    if (job.kind === "hooks") ctx.waitUntil(dropHooksFiles(env, job));
     if (event.type === "done") ctx.waitUntil(noteShortfall(env, job.id));
     ctx.waitUntil(admit(env));
   }

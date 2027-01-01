@@ -18,6 +18,7 @@ pub mod export;
 pub mod gaming;
 pub mod guess;
 pub mod health;
+pub mod hooks;
 pub mod intake;
 pub mod layouts;
 pub mod library;

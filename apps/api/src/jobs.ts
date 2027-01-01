@@ -142,8 +142,8 @@ const LANE_SQL = `MAX(
  */
 const UNPAID_A_DAY = 5;
 const UNPAID_AI_EDITS_A_DAY = 10;
-/** The kinds of job that change one clip's edit document (aiedit.ts, broll.ts). */
-export const EDIT_KINDS = ["ai_edit", "broll"];
+/** The kinds of job that work on one clip's edit document (aiedit.ts, broll.ts, hooks.ts). */
+export const EDIT_KINDS = ["ai_edit", "broll", "hooks"];
 export const EDIT_KINDS_SQL = `('${EDIT_KINDS.join("', '")}')`;
 /** `?3` is 1 to count the AI edits and b-roll, 0 to count everything else. */
 const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
@@ -231,8 +231,8 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit" | "ai_edit" | "broll";
-  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts), b-roll in `source.broll`. */
+  kind: "clips" | "edit" | "ai_edit" | "broll" | "hooks";
+  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts), b-roll in `source.broll`, hooks in `source.hooks`. */
   source: object;
   options: object;
   credits: number;

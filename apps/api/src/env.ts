@@ -72,6 +72,8 @@ export interface Env {
   AI_EDIT_ENABLED?: string;
   /** "true": the editor offers b-roll. Only once the engine does docs/phase2-editing.md, "B-roll". */
   BROLL_ENABLED?: string;
+  /** "true": the editor offers hooks, titles and thumbnails. Only once the engine does docs/phase2-editing.md, "Hooks, title and thumbnails". */
+  HOOKS_ENABLED?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */

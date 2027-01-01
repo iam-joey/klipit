@@ -55,6 +55,58 @@ const LIFT_MOST: f32 = 1.5;
 const BIGGEST: u32 = 3840;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The most frames kept for thumbnails, and how far apart in the video two of them are at least.
+pub const THUMBNAIL_FRAMES: usize = 3;
+const APART: f64 = 2.0;
+/// A thumbnail's frame is the video's own picture, no wider than this.
+const THUMBNAIL_WIDTH: usize = 1920;
+
+/// A frame that scored well for the cover: when it is (seconds of the source video) and where the face is in it, as shares of the picture.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Moment {
+    pub at: f64,
+    pub across: Option<f64>,
+    pub top: Option<f64>,
+}
+
+/// The best of the frames, best first and none near another.
+fn best_apart(mut scored: Vec<(f64, Moment)>) -> Vec<Moment> {
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut kept: Vec<Moment> = Vec::new();
+    for (_, moment) in scored {
+        if kept.len() < THUMBNAIL_FRAMES && kept.iter().all(|one| (one.at - moment.at).abs() >= APART) {
+            kept.push(moment);
+        }
+    }
+    kept
+}
+
+/// Where the moments the cover was chosen from are noted.
+fn moments_file(cover: &Path) -> PathBuf {
+    cover.with_extension("frames.json")
+}
+
+/// The frames of `clip` for its thumbnails, written as `1.jpg`, `2.jpg`, ... in `out`: the whole picture of the best moments the cover found, with where the
+/// face is in each. Empty for a clip whose cover has not been made.
+pub fn thumbnails(folder: &Path, manifest: &Manifest, clip: &ClipFile, out: &Path) -> Result<Vec<(PathBuf, Moment)>> {
+    let Some(moments) = paths::read_json::<Vec<Moment>>(&moments_file(&path(folder, &clip.id))) else {
+        return Ok(Vec::new());
+    };
+    let part = source_part(folder, manifest, clip)?;
+    std::fs::create_dir_all(out)?;
+    let mut made = Vec::new();
+    for (index, moment) in moments.into_iter().take(THUMBNAIL_FRAMES).enumerate() {
+        let file = out.join(format!("{}.jpg", index + 1));
+        let mut command = grab(&part, moment.at, &format!("scale='min({THUMBNAIL_WIDTH},iw)':-2:flags=lanczos"), &["-q:v", "3"])?;
+        command.arg(&file);
+        let done = process::run(&mut command, None, TIMEOUT)?;
+        if done.success && file.is_file() {
+            made.push((file, moment));
+        }
+    }
+    Ok(made)
+}
+
 /// Where the cover of a clip is kept.
 pub fn path(folder: &Path, id: &str) -> PathBuf {
     folder.join(COVERS_FOLDER).join(format!("{id}.jpg"))
@@ -372,6 +424,7 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
     let shot = main_shot(&frames);
     // The most face and the most detail win; a frame with no face counts as a very small one, so it is used only when no frame has a face.
     let mut best: Option<(usize, Option<Face>, f64)> = None;
+    let mut scored: Vec<(f64, Moment)> = Vec::new();
     for index in (0..frames.len()).filter(|index| if following { talkers[*index].is_some() } else { shot.contains(index) }) {
         let found = faces_in(&mut faces, &rules, &frames[index]);
         let face = match (&talkers[index], &seen.scan) {
@@ -388,6 +441,7 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
             let crop = crop_for(frames[index].width as f64 / frames[index].height as f64, face.as_ref(), clip.shape());
             score *= clear_share(scan, times[index], crop);
         }
+        scored.push((score, Moment { at: times[index], across: face.map(|face| face.across), top: face.map(|face| face.top) }));
         if best.as_ref().is_none_or(|(_, _, top)| score > *top) {
             best = Some((index, face, score));
         }
@@ -399,6 +453,7 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
 
     let folder = out.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
+    paths::write_atomic(&moments_file(out), &serde_json::to_string(&best_apart(scored))?)?;
     let picture = out.with_extension("picture.png");
     let mut command = grab(part, times[index], &filter, &[])?;
     command.arg(&picture);
@@ -428,6 +483,43 @@ mod tests {
         assert!((times[0] - 100.5).abs() < 1e-9 && (times[FRAMES - 1] - 209.5).abs() < 1e-9);
         assert!(times.iter().all(|&t| (100.0..=110.0).contains(&t) || (200.0..=210.0).contains(&t)));
         assert!(times.iter().any(|&t| t < 110.0) && times.iter().any(|&t| t > 200.0));
+    }
+
+    #[test]
+    fn the_thumbnail_frames_are_the_best_ones_and_none_near_another() {
+        let at = |at: f64| Moment { at, across: None, top: None };
+        let kept = best_apart(vec![(1.0, at(30.0)), (9.0, at(10.0)), (8.0, at(11.0)), (5.0, at(20.0)), (0.5, at(40.0))]);
+        assert_eq!(kept.iter().map(|one| one.at).collect::<Vec<_>>(), [10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn the_thumbnail_frames_are_taken_whole_from_the_video() {
+        let folder = crate::process::scratch("thumbnail-frames");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        let made_video = Command::new(media::tool("ffmpeg").unwrap())
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(folder.join("sections/part.mp4"))
+            .status()
+            .unwrap();
+        assert!(made_video.success());
+        let manifest: Manifest = serde_json::from_value(json!({
+            "info": {"key": "x", "kind": "link", "origin": "https://example.com/x", "title": "x", "channel": null, "duration": 10000.0,
+                     "width": 640, "height": 360, "fps": 10.0, "chapters": [], "has_captions": false, "language": null},
+            "audio": null, "speech": "speech.wav",
+            "sections": [{"start": 0.0, "end": 10000.0, "max_height": 1080, "min_height": 0, "file": "sections/part.mp4", "source_start": 0.0, "match_score": 1.0}]
+        }))
+        .unwrap();
+        let clip = made();
+        // A clip whose cover was never made has none.
+        assert!(thumbnails(&folder, &manifest, &clip, &folder.join("out")).unwrap().is_empty());
+        let moments = vec![Moment { at: 1.0, across: Some(0.5), top: Some(0.2) }, Moment { at: 5.0, across: None, top: None }];
+        paths::write_atomic(&moments_file(&path(&folder, &clip.id)), &serde_json::to_string(&moments).unwrap()).unwrap();
+        let frames = thumbnails(&folder, &manifest, &clip, &folder.join("out")).unwrap();
+        assert_eq!(frames.iter().map(|(_, moment)| *moment).collect::<Vec<_>>(), moments);
+        for (file, _) in &frames {
+            assert_eq!(crate::gaming::cover::image_size(file), (640, 360));
+        }
+        std::fs::remove_dir_all(folder).ok();
     }
 
     #[test]

@@ -60,7 +60,7 @@ export function chargeStatements(env: Env, jobId: string, part: string, only: st
  * An AI edit or b-roll that failed, not through our own fault, after the model was paid for: it delivers nothing in parts,
  * so it is charged what it cost. `j` is the job.
  */
-const PAID_AI_EDIT_SQL = `j.kind IN ('ai_edit', 'broll')
+const PAID_AI_EDIT_SQL = `j.kind IN ('ai_edit', 'broll', 'hooks')
   AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = j.id
     AND json_extract(line.value, '$.kind') = 'ai' AND json_extract(line.value, '$.costUsd') > 0)`;

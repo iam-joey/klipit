@@ -11,6 +11,7 @@ import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
 import { assetKeys, brollOn } from "./broll";
+import { hooksOn } from "./hooks";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
@@ -98,6 +99,7 @@ async function view(env: Env, userId: string, edit: EditRow): Promise<Response> 
       // Whether the page offers to ask the AI for a change.
       ai: env.AI_EDIT_ENABLED === "true",
       broll: brollOn(env),
+      hooks: hooksOn(env),
       files: Object.fromEntries(files),
     },
     200,

@@ -42,6 +42,14 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::aiedit::ASKS) {
             return Ok(json!({"edits": [{"op": "zoom", "from": 1, "to": 3}, {"op": "title", "lines": ["A test title"]}], "note": ""}));
         }
+        // Hooks and titles: the first words of the clip, and made-up lines.
+        if prompt.starts_with(crate::hooks::ASKS) {
+            return Ok(json!({
+                "openings": [{"from": 1, "to": 3, "words": "Test hook one"}, {"from": 1, "to": 2, "words": "Test hook two"}, {"from": 2, "to": 3, "words": "Test hook three"}],
+                "titles": ["A test title", "Another test title", "A third test title"],
+                "thumbnails": ["test words", "more words", "last words"],
+            }));
+        }
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }

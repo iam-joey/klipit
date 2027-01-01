@@ -3,7 +3,7 @@
 
 import type { Patch } from "@editdoc/index.ts";
 import { CloudError, webAddress, type ApiRequest } from "../../bridge/cloudApi";
-import type { AiSuggestion, BrollApi, BrollClip, BrollFootage, BrollResult, BrollSuggestion, Edit, EditMedia, EditsApi } from "./edits";
+import type { AiSuggestion, BrollApi, BrollClip, BrollFootage, BrollResult, BrollSuggestion, Edit, EditMedia, EditsApi, HooksApi, HooksOptions } from "./edits";
 
 type Body = Record<string, unknown>;
 const isBody = (value: unknown): value is Body => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,6 +54,16 @@ function readMedia(body: Body): EditMedia {
   return { videoUrl: webAddress(body.videoUrl) ? String(body.videoUrl) : null, start: num(body.start) ? body.start : 0, words };
 }
 
+/** What was suggested, held to its shape. */
+function readHooks(body: Body): HooksOptions {
+  const texts = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string" && !!one) : []);
+  return {
+    openings: list(body.openings).flatMap((one) => (typeof one.words === "string" && one.words && num(one.at) ? [{ words: one.words, line: string(one.line), at: one.at }] : [])),
+    titles: texts(body.titles),
+    thumbnails: texts(body.thumbnails),
+  };
+}
+
 /** What the document's check found wrong, as a sentence for the person. */
 function explained(error: unknown): unknown {
   if (!(error instanceof CloudError) || error.code !== "bad_edit" || error.fix) return error;
@@ -66,6 +76,8 @@ export function createHttpEdits(
   request: ApiRequest,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
   send: typeof fetch = (...sent) => fetch(...sent),
+  /** Where the API is, for the pictures that are read as bytes. */
+  base = "",
 ): EditsApi {
   const call = (method: string, path: string, body?: unknown, options?: Parameters<ApiRequest>[3]) =>
     request(method, path, body, options).catch((error) => {
@@ -75,11 +87,11 @@ export function createHttpEdits(
   const seen = new Map<string, number>();
   const one = (editId: string) => `/api/edits/${id(editId)}`;
   // With `keepalive`: a job is also stopped by a tab that is being closed.
-  const discardJob = async (kind: "ai" | "broll", editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/${kind}/${id(jobId)}`, undefined, { keepalive: true }));
+  const discardJob = async (kind: "ai" | "broll" | "hooks", editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/${kind}/${id(jobId)}`, undefined, { keepalive: true }));
   const discardAi = (editId: string, jobId: string) => discardJob("ai", editId, jobId);
 
   /** Waits for the job that answers, and reads its answer. */
-  async function awaited<T>(kind: "ai" | "broll", editId: string, jobId: string, stop: AbortSignal | undefined, read: (body: Body) => T): Promise<T> {
+  async function awaited<T>(kind: "ai" | "broll" | "hooks", editId: string, jobId: string, stop: AbortSignal | undefined, read: (body: Body) => T): Promise<T> {
     // Stop is acted on in the very turn it is said (a closing tab has no later one): the job is stopped, so that it costs no more and the next request is
     // not refused.
     const cancel = () => void discardJob(kind, editId, jobId).catch(() => {});
@@ -158,6 +170,24 @@ export function createHttpEdits(
     discard: (editId, jobId) => discardJob("broll", editId, jobId),
   };
 
+  const hooks: HooksApi = {
+    get: async (editId) => readHooks(await call("GET", `${one(editId)}/hooks`)),
+    async find(editId, stop) {
+      if (stop?.aborted) throw stopped();
+      const { jobId } = await call("POST", `${one(editId)}/hooks`, { rev: seen.get(editId) });
+      if (typeof jobId !== "string" || !jobId) throw unknownAnswer();
+      return awaited("hooks", editId, jobId, stop, readHooks);
+    },
+    frames: async (editId) =>
+      list((await call("GET", `${one(editId)}/thumbs`)).frames).map(({ face }) => ({ face: isBody(face) && num(face.across) && num(face.top) ? { across: face.across, top: face.top } : null })),
+    // Read as bytes with the session, and not shown by its address: a picture from another origin could not be drawn on and saved.
+    async picture(editId, k) {
+      const answer = await send(`${base}${one(editId)}/thumbs/${k}`, { credentials: "include" }).catch(() => null);
+      if (!answer?.ok) throw new CloudError(answer?.status ?? 0, "no_picture", "The picture could not be had.", "Reload the page and try again.");
+      return answer.blob();
+    },
+  };
+
   const api: EditsApi = {
     open: (jobId, clip) => edit("POST", "/api/edits", { jobId, clip }),
     get: (editId) => edit("GET", one(editId)),
@@ -172,7 +202,7 @@ export function createHttpEdits(
     },
     media: async (of) => readMedia(await call("GET", `${one(of.id)}/media`)),
   };
-  // The editor shows a box only where `aiEdit` or `broll` is there: each answer says whether the server does it.
+  // The editor shows a box only where `aiEdit`, `broll` or `hooks` is there: each answer says whether the server does it.
   async function edit(method: string, path: string, body?: unknown): Promise<Edit> {
     const raw = await call(method, path, body);
     const answer = readEdit(raw);
@@ -184,6 +214,8 @@ export function createHttpEdits(
     }
     if (raw.broll === true) api.broll = broll;
     else delete api.broll;
+    if (raw.hooks === true) api.hooks = hooks;
+    else delete api.hooks;
     return answer;
   }
   return api;

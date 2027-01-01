@@ -133,6 +133,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
             }
             None => tracing::warn!("no preview of clip {n}: the step has no time left for it"),
         }
+        // The frames a thumbnail can be made from, likewise only if there is time.
+        if preview::time_for(budget.as_deref(), work.used_so_far()).is_some() {
+            if let Err(error) = work.time("thumbnail_frames", || thumbnails(job, n, store, work, &folder, &clip)) {
+                tracing::warn!("no thumbnail frames of clip {n}: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+            }
+        }
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
@@ -156,6 +162,20 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "width": exported.report.width,
         "height": exported.report.height,
     }))
+}
+
+/// Puts up `thumbs/<n>/<k>.jpg`, the frames of the clip a thumbnail can be made from, and `thumbs/<n>.json`, where the face is in each.
+fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, clip: &ClipFile) -> Result<()> {
+    let frames = cover::thumbnails(folder, &intake::open(folder)?, clip, &work.scratch.join("thumbs"))?;
+    let mut faces = Vec::new();
+    for (index, (file, moment)) in frames.iter().enumerate() {
+        store.put(&job.key(&format!("thumbs/{n}/{}.jpg", index + 1)), file)?;
+        faces.push(json!({ "across": moment.across, "top": moment.top }));
+    }
+    if !faces.is_empty() {
+        store.put_json(&job.key(&format!("thumbs/{n}.json")), &json!({ "version": 1, "frames": faces }), &work.scratch)?;
+    }
+    Ok(())
 }
 
 /// Puts the caption of the clip file now in the store into `file`, when that has none. A file that cannot be had is done

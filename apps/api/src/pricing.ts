@@ -88,6 +88,14 @@ export function brollPrice(env: Env): { credits: number; runSeconds: number } {
   return { credits: creditsFor(env, BROLL_USD), runSeconds: 90 };
 }
 
+/** What suggesting hooks, titles and thumbnail words is expected to cost: one short request to the model. */
+const HOOKS_USD = 0.03;
+
+/** The hold of a hooks job; what is charged is what it cost, times the margin. */
+export function hooksPrice(env: Env): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, HOOKS_USD), runSeconds: 45 };
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
   const usd = credits / (limits(env).margin * 100);

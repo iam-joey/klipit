@@ -58,13 +58,15 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ai?: { instruction: string; seconds: number };
     /** B-roll asked for (broll.ts). */
     broll?: { seconds: number };
+    /** Hooks asked for (hooks.ts). */
+    hooks?: { seconds: number };
   };
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
   const prefix = `u/${job.user_id}/j/${job.id}/`;
-  const { edit, ai, broll } = source;
+  const { edit, ai, broll, hooks } = source;
   const body = {
     jobId: job.id,
     userId: job.user_id,
@@ -73,7 +75,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(source.videoId && { videoId: source.videoId }),
     options,
     // For a video's clips, the longest video the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: (edit ?? ai ?? broll)?.seconds ?? paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined),
+    maxSeconds: (edit ?? ai ?? broll ?? hooks)?.seconds ?? paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined),
     // docs/phase2-editing.md, "Engine: render an edit".
     ...(edit && {
       kind: "edit",
@@ -83,6 +85,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction } }),
     // docs/phase2-editing.md, "B-roll".
     ...(broll && { kind: "broll" }),
+    // docs/phase2-editing.md, "Hooks, title and thumbnails".
+    ...(hooks && { kind: "hooks" }),
     r2Prefix: prefix,
     // The one place the engine takes these from: what was quoted and what is charged must not differ.
     proxy: { on: limits(env).youtubeProxy, usdPerGb: limits(env).proxyUsdPerGb },

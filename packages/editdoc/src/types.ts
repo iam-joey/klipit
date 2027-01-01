@@ -144,6 +144,13 @@ export interface Ending {
   logo?: { text: string; place?: 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right' | 'bottom_centre' };
 }
 
+/** The best moment of the clip (seconds of the main source), and whether the video opens with it before playing from its start. */
+export interface Opening {
+  start: number;
+  end: number;
+  first?: boolean;
+}
+
 export interface EditDoc {
   format: 'clipkit.edit';
   version: 1;
@@ -156,6 +163,7 @@ export interface EditDoc {
   layouts: Record<string, LayoutSettings>;
   captions: Captions;
   title?: Title;
+  opening?: Opening;
   overlays?: Record<string, Overlay>;
   texts?: Record<string, TextItem>;
   zooms?: Record<string, Zoom>;

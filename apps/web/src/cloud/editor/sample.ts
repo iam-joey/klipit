@@ -38,5 +38,6 @@ export function sampleDoc(id: string): EditDoc {
     },
     captions: { style: "bold", keywords: ["motivation", "started"], words: words() },
     title: { lines: ["Start before you are ready"], highlight: [1] },
+    opening: { start: 20.4, end: 24.8 },
   };
 }
