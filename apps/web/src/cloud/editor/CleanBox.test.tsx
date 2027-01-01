@@ -5,8 +5,8 @@ import { OpeningWords, Punches, type Switched } from "./CleanBox";
 import { sampleDoc } from "./sample";
 
 /** The two controls over a document that their changes are made to. */
-function open() {
-  const made = applyPatch(sampleDoc("a-clip"), { motionStyle: { look: "clean", accent: "#ffe23d", fonts: "bold" } });
+function open(patch: Patch = {}) {
+  const made = applyPatch(sampleDoc("a-clip"), { motionStyle: { look: "clean", accent: "#ffe23d", fonts: "bold" }, ...patch });
   if (!made.ok) throw new Error("the sample cannot be made clean");
   const held: { doc: EditDoc } = { doc: made.doc };
   const switched: Switched = {};
@@ -58,6 +58,27 @@ describe("the clean look's controls", () => {
     expect(words().getAttribute("aria-checked")).toBe("false");
     fireEvent.click(words());
     expect(held.doc.texts?.hook).toMatchObject({ text: "Do it today" });
+  });
+
+  /** The sample with no title and the words of these numbers hidden. */
+  const untitled = (hidden: number[]): Patch => ({ title: null, captions: { words: Object.fromEntries(hidden.map((n) => [`w${n}`, { hidden: true }])) } });
+
+  it("do not bring a hidden word back as an opening word", () => {
+    const held = open(untitled([1]));
+    fireEvent.click(words());
+    expect(held.doc.texts?.hook).toMatchObject({ text: expect.stringMatching(/^people think /) });
+  });
+
+  it("say why the opening words cannot be switched on where the first part has none", () => {
+    const first = Object.entries(sampleDoc("a-clip").captions.words).flatMap(([id, word]) => (word.s < 19.4 ? [Number(id.slice(1))] : []));
+    open(untitled(first));
+    expect((words() as HTMLButtonElement).disabled).toBe(true);
+    screen.getByText("There are no words to start with here. Type some below.");
+    const box = screen.getByRole("textbox", { name: /^Words on the first/ });
+    fireEvent.change(box, { target: { value: "Do it today" } });
+    fireEvent.blur(box);
+    expect((words() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/There are no words/)).toBeNull();
   });
 
   it("switch zooms on, off and back to the same ones", () => {

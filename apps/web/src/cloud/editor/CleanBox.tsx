@@ -13,11 +13,11 @@ export interface Switched {
   zooms?: EditDoc["zooms"];
 }
 
-/** The words a video with no opening words and no title can open with: the first it says. */
+/** The words a video with no opening words and no title can open with: the first it says that its captions show. */
 function firstSaid(doc: EditDoc): string {
   const first = parts(doc)[0]!;
   return Object.values(doc.captions.words)
-    .filter((word) => (word.asset ?? first.asset) === first.asset && word.s >= first.in && word.s < first.out)
+    .filter((word) => (word.asset ?? first.asset) === first.asset && word.s >= first.in && word.s < first.out && !word.hidden)
     .sort((a, b) => a.s - b.s)
     .map((word) => word.show ?? word.text)
     .join(" ");
@@ -27,6 +27,9 @@ function firstSaid(doc: EditDoc): string {
 export function OpeningWords({ doc, field = true, switched, onChange }: { doc: EditDoc; field?: boolean; switched: Switched; onChange: Change }) {
   const shown = doc.texts?.[HOOK_TEXT]?.text ?? "";
   const put = (label: string, words: string) => onChange(label, (now) => (Object.keys(hookPatch(now, words)).length ? hookPatch(now, words) : null));
+  /** What switching them on would put there: nothing where there is no earlier text, no title and the first part says nothing. */
+  const opening = () => switched.words || doc.title?.lines.join(" ") || firstSaid(doc);
+  const none = !shown && !hookText(opening());
   return (
     <>
       <div className="row spread">
@@ -34,13 +37,15 @@ export function OpeningWords({ doc, field = true, switched, onChange }: { doc: E
         <Switch
           label="Show words at the start"
           checked={!!shown}
+          disabled={none}
           onChange={(on) => {
-            if (on) return put("Opening words on", switched.words || doc.title?.lines.join(" ") || firstSaid(doc));
+            if (on) return put("Opening words on", opening());
             switched.words = shown;
             put("Opening words off", "");
           }}
         />
       </div>
+      {none ? <p className="muted small">There are no words to start with here. Type some {field ? "below" : "under Hooks"}.</p> : null}
       {field ? (
         <label className="labelled">
           <span>Words on the first {hookSeconds(doc)} seconds (at most 8)</span>
