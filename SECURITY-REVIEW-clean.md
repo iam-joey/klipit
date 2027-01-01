@@ -1,5 +1,16 @@
 # Security review: the clean look for Edit my video (p2-clean)
 
+**Re-check at 53878e9: PASS.**
+
+- M1 fixed: `check_auto_edit` takes `style` with `clean` only; the test is unchanged and passes.
+- `#rgb` accent fixed in the engine (`Accent` reads three digits) and the captions (spelled out before the meter's opacity),
+  from 2ab5e90; that commit also refuses `motionStyle` while `MOTION_ENABLED` is off. The editor's clean controls never send
+  it, so they still work with the flag off.
+- Tests: engine and step 1762 passed; API 463 passed, typecheck clean; Modal 134 run, OK (9 skipped); captions motion 6
+  passed.
+
+## First review, at d440ded (failed)
+
 **Verdict: FAIL** (1 medium: the feature cannot run in the cloud). No security hole found. Reviewed `git diff main...d440ded`.
 
 ## M1 (medium): the engine's front door refuses `style`
