@@ -20,10 +20,12 @@ const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
 /** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. */
 const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
-/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, and the shape of the video made. */
+/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, and whether motion graphics are added to it. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
+  /** Only ever `true`: left out, there are none. */
+  motion?: true;
 }
 
 interface Source {
@@ -54,14 +56,17 @@ export function youtubeUrl(input: string): string | null {
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
-/** `autoEdit` of the request, each choice in its words; what is left out is the engine's own default. */
-function autoEdit(value: unknown): AutoEdit {
+/**
+ * `autoEdit` of the request, each choice in its words; what is left out is the default. Motion graphics are on unless turned
+ * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked.
+ */
+function autoEdit(value: unknown, motionOpen: boolean): AutoEdit {
   const asked = value ?? {};
-  const bad = () => badInput("The cut is light, normal or strong, and the shape 9:16 or 16:9.");
-  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => key !== "strength" && key !== "format")) throw bad();
-  const { strength = "normal", format = "9:16" } = asked as Record<string, unknown>;
-  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string)) throw bad();
-  return { strength, format } as AutoEdit;
+  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, and motion graphics on or off.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion"].includes(key))) throw bad();
+  const { strength = "normal", format = "9:16", motion = true } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean") throw bad();
+  return { strength, format, ...(motion && motionOpen && { motion: true }) } as AutoEdit;
 }
 
 /**
@@ -74,7 +79,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const asked = (body.options ?? {}) as Record<string, unknown>;
   const kind = body.kind === undefined ? "clips" : body.kind;
   if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
-  const whole = kind === "edit_full" ? autoEdit(body.autoEdit) : null;
+  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true") : null;
   if (whole) {
     if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
     if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");

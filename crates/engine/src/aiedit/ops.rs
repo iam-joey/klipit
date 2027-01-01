@@ -461,7 +461,7 @@ pub(crate) fn address(text: &str) -> bool {
 }
 
 /// Text that may be shown on the video: one line, and no address of a place, on the web or on a machine.
-fn shown(text: &str, most: usize) -> Result<String, String> {
+pub(crate) fn shown(text: &str, most: usize) -> Result<String, String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() || text.chars().count() > most || text.chars().any(|c| c.is_control() || untrusted::unseen(c)) || address(&text) {
         return Err(format!("a text to show must be 1 to {most} characters with no web address or path"));

@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockCloud } from "../bridge/cloudMock";
@@ -48,6 +48,35 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
     await userEvent.click(screen.getByRole("link", { name: "Open in editor" }));
     await screen.findByRole("heading", { name: "Edit clip 1" }, LONG);
+  });
+
+  it("offers motion graphics, on until they are turned off", async () => {
+    const { services } = await open();
+    const made = vi.spyOn(services.api, "createJob");
+    await mode();
+    const group = within(await screen.findByRole("group", { name: "Motion graphics" }));
+    expect(group.getByRole("button", { name: "On" }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
+    await screen.findByText("Uploaded");
+    const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await userEvent.click(group.getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false });
+  });
+
+  it("does not offer motion graphics while they are off", async () => {
+    const { services } = await open({ mock: createMockCloud({ motion: false }) });
+    const made = vi.spyOn(services.api, "createJob");
+    await mode();
+    expect(screen.queryByRole("group", { name: "Motion graphics" })).toBeNull();
+    await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
+    await screen.findByText("Uploaded");
+    const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16" });
   });
 
   it("says why a recording cannot be edited", async () => {

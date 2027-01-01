@@ -224,10 +224,11 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 ```
 { ..., source: { type: "upload", key }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9" } }
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean } }
 ```
 
-- `autoEdit` and each of its fields may be left out (`normal`, `9:16`). Uploads only; no `edit`, no `ai`.
+- `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
+  `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below).
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
@@ -260,8 +261,23 @@ Reads `video.json` and `transcript.json`, writes `clips/1.json` (the clip file o
   (1.18). Both need a face on screen: in other layouts the zooms stay in the document and are not drawn.
 - `9:16` uses the existing layout planning and face framing; `16:9` keeps the whole picture, is `canvas` 1080 x 608 in the
   document (`recipe.size "16:9"` in the clip file) and exports at 1920 x 1080 only.
-- The step prints `{seconds, recording, cuts: {filler, pause, false_start, retake}, modelUsed, clips: 1}`. The API does not
-  receive this; the editor counts `doc.cuts` itself.
+- The step prints `{seconds, recording, cuts: {filler, pause, false_start, retake}, modelUsed, motion, clips: 1}`. The API
+  does not receive this; the editor counts `doc.cuts` itself.
+
+#### Motion graphics in the same job (`tighten/motion.rs`, `autoEdit.motion`)
+
+- After the cuts, a second question to the same model over the words that are left only: for each moment a kind (`count`,
+  `gauge`, `side_text`, `quote`; no stickers), the words it is over, its text or number, and a mark from 1 to 10. It is
+  asked only when what is left of the $0.065 covers its worst price (at most 1500 tokens of answer). No money, no usable
+  answer or a failing model: the edit is made with no motion graphics, which is also a good answer for a dull talk.
+- The engine checks each one and drops what it cannot show: a mark under 7; a text with an address (the filter of titles)
+  or too long; a quote of fewer than 4 words (its text is the words as said, never the model's); a number that is not the
+  one said (figures must match; a number said in words is taken as the model reads it).
+- Taste: the highest marks first, starts at least 9 s of the finished video apart, no two of one kind running, about one
+  for each 9 s in all, 12 at most. 1.2 to 8 s each.
+- They are written to the clip file (`motion`) and to `doc.json` (`motion.m1`, ... pinned to the source), so the render
+  draws them and the editor shows each to change or remove. The renderer keeps them off captions and Instagram's areas as
+  for any motion graphic, and leaves out one with no room.
 
 ### Outputs, under `u/<userId>/j/<jobId>/`
 
@@ -272,7 +288,8 @@ Reads `video.json` and `transcript.json`, writes `clips/1.json` (the clip file o
 
 ### Cost
 
-Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about $0.04 and never over $0.065, so at most
+Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about $0.04 (with the motion graphics question about
+$0.06) and never over $0.065, so at most
 $0.30 an hour of recording plus machines. With Deepgram in place of Groq, speech alone is $0.26 an hour ($0.35 for mixed
 Hindi) and the total passes $0.30.
 
@@ -282,7 +299,8 @@ Behind `EDITOR_ENABLED`. **Deploy the engine image and the Modal app before turn
 video" with it, and an older engine refuses the job.
 
 - `POST /api/jobs` and `/api/jobs/estimate` take `kind: "edit_full"`, `source: { type: "upload", key }`,
-  `options: { language? }` and `autoEdit`. A link, other choices and a recording over 15 minutes (as the probe measured
+  `options: { language? }` and `autoEdit`. `autoEdit.motion` is on unless sent `false`, and is dropped while
+  `MOTION_ENABLED` is off; the price is the same either way. `GET /api/me` says `motion`. A link, other choices and a recording over 15 minutes (as the probe measured
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
@@ -296,7 +314,7 @@ video" with it, and an older engine refuses the job.
   Starting over reads `doc.json` again.
 - Export and "Tell the AI" are those of any edit.
 - `apps/api/src/seed.ts` also records the cuts of an ordinary clip (`cuts`, with no `level`) from its clip file.
-- Website: Home has "Clips" and "Edit my video"; the job page shows the progress, then "Open in editor" and "Download".
+- Website: Home has "Clips" and "Edit my video" (with "Motion graphics: On / Off", on by default, where `me.motion`); the job page shows the progress, then "Open in editor" and "Download".
   The editor shows what was cut (`doc.cuts`) and changes how hard.
 
 ### The whole flow on one computer
