@@ -28,19 +28,24 @@ const proxySql = (job: string) => `(SELECT COALESCE(SUM(CAST(ROUND(json_extract(
 export const priceSql = (env: Env, job = "?1", times = "?2") => `(SELECT (MIN(COALESCE(SUM(cost_microusd), 0) - ${limits(env).proxyCostToUser ? "0" : proxySql(job)},
   ${MAX_JOB_MICRO_USD}) * CAST(${times} AS INTEGER) + 999999) / 1000000 FROM job_events WHERE job_id = ${job})`;
 
+/** What the speech-to-text of job `?1` cost, times the margin in hundredths `times`, in credits, rounded up. */
+const speechPriceSql = (times: string) => `(SELECT (MIN(COALESCE(SUM(CAST(ROUND(json_extract(line.value, '$.costUsd') * 1000000) AS INTEGER)), 0), ${MAX_JOB_MICRO_USD})
+  * CAST(${times} AS INTEGER) + 999999) / 1000000 FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = ?1 AND json_extract(line.value, '$.kind') = 'speech')`;
+
 export const margin = (env: Env) => Math.round(limits(env).margin * 100);
 
 /**
  * Charges what the job has cost and is not yet paid, for one `batch`, out of its own hold and nothing else: the hold is
  * the price the person was shown, and the most they pay. What a job costs above it is ours (watch.ts tells the founder
  * when that adds up). "Edit my video" has a fixed price (pricing.ts): all of its hold is charged once its video is there,
- * or, for a recording the engine had to cut short, `whole` credits of it, and the rest is given back when the job ends.
+ * or, for a recording the engine had to cut short, `whole` credits of it (never less than what the speech-to-text of all
+ * of it cost, times the margin: all its words are in the document), and the rest is given back when the job ends.
  * `part` names the charge (a clip, or the end); `only` is a condition on the job `j`, with `?5` bound to `value`.
  */
 export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number, whole = Number.MAX_SAFE_INTEGER): D1PreparedStatement[] {
   // A whole recording is charged once, with its video: what is then left of the hold is not for the end of the job to take.
   const amount = `CASE WHEN j.kind = 'edit_full' AND EXISTS (SELECT 1 FROM clips WHERE job_id = j.id)
-      THEN CASE WHEN ${CHARGED_SQL} > 0 THEN 0 ELSE MIN(?6, ${JOB_HELD_SQL}) END
+      THEN CASE WHEN ${CHARGED_SQL} > 0 THEN 0 ELSE MIN(MAX(?6, ${speechPriceSql("?2")}), ${JOB_HELD_SQL}) END
     ELSE MIN(${priceSql(env)} - ${CHARGED_SQL}, ${JOB_HELD_SQL}) END`;
   // A part is paid once: `ON CONFLICT` would be too late, as the never-negative trigger runs before it and would undo the
   // whole event.

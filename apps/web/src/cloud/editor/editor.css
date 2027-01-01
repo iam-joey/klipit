@@ -380,11 +380,41 @@
   min-height: 32px;
 }
 
+.cut-summary {
+  font-weight: 600;
+}
+
+.cut-groups {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+/* A kind's heading opens and closes it. */
+.cut-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.cut-kind::before {
+  content: "▸" / "";
+  width: 1em;
+}
+
+.cut-kind[aria-expanded="true"]::before {
+  content: "▾" / "";
+}
+
 .cut-list {
-  max-height: 30vh;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -686,9 +716,13 @@
   gap: 6px;
 }
 
-.sheet-body .cut-list {
+.sheet-body .cut-groups {
   max-height: none;
   overflow: visible;
+}
+
+.sheet-body .cut-kind {
+  min-height: 44px;
 }
 
 .sheet-body .cut-what,

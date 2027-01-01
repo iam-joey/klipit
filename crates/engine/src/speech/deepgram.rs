@@ -89,7 +89,8 @@ impl Deepgram {
     }
 
     /// Sends one sound file and returns Deepgram's reply as it came. The video's key terms go with it; a request that Deepgram
-    /// refuses because of them (a language that does not take them) is sent again without them.
+    /// refuses because of them (a language that does not take them) is sent again without them. Filler words are only
+    /// documented for English, so a request left to find the language that is refused is also tried without them.
     fn listen(
         &self,
         key: &str,
@@ -97,16 +98,24 @@ impl Deepgram {
         language: Option<&str>,
         on_progress: &mut dyn FnMut(f64),
     ) -> Result<String> {
-        let terms = self.terms.lock().map(|terms| terms.clone()).unwrap_or_default();
-        if terms.is_empty() {
-            return self.send(key, audio, language, &[], on_progress);
-        }
-        match self.send(key, audio, language, &terms, on_progress) {
-            Err(error) if refused_key_terms(&error) => {
-                tracing::info!("the speech service does not take key terms here, so it is asked without them");
-                self.send(key, audio, language, &[], on_progress)
+        let mut terms = self.terms.lock().map(|terms| terms.clone()).unwrap_or_default();
+        // Deepgram leaves "um" and "uh" out unless asked for them, and there is nothing to cut that it did not write.
+        let mut fillers = language.is_none_or(super::is_english);
+        let mut first = None;
+        loop {
+            match self.send(key, audio, language, &terms, fillers, on_progress) {
+                Err(error) if !terms.is_empty() && refused_key_terms(&error) => {
+                    tracing::info!("the speech service does not take key terms here, so it is asked without them");
+                    terms.clear();
+                }
+                Err(error) if fillers && language.is_none() && refused(&error) => {
+                    tracing::warn!("the speech service refused the request, so it is asked without filler words");
+                    fillers = false;
+                    first = Some(error);
+                }
+                // If that was not it, the first refusal is the one to report.
+                reply => return reply.map_err(|error| first.unwrap_or(error)),
             }
-            reply => reply,
         }
     }
 
@@ -117,6 +126,7 @@ impl Deepgram {
         audio: &Path,
         language: Option<&str>,
         terms: &[String],
+        fillers: bool,
         on_progress: &mut dyn FnMut(f64),
     ) -> Result<String> {
         let size = audio.metadata()?.len();
@@ -139,6 +149,9 @@ impl Deepgram {
             Some(language) => request.query("language", language),
             None => request.query("detect_language", "true"),
         };
+        if fillers {
+            request = request.query("filler_words", "true");
+        }
         for term in terms {
             request = request.query("keyterm", term);
         }
@@ -312,6 +325,12 @@ impl SpeechModel for Deepgram {
     }
 }
 
+/// Whether Deepgram refused what was asked, not the file or the key.
+fn refused(error: &anyhow::Error) -> bool {
+    let problem = Problem::of(error);
+    problem.code != Code::BadFile && problem.detail.as_deref().is_some_and(|detail| detail.starts_with("HTTP 400"))
+}
+
 /// Whether Deepgram refused a request because of its key terms: a 400 that names them.
 fn refused_key_terms(error: &anyhow::Error) -> bool {
     let problem = Problem::of(error);
@@ -363,6 +382,7 @@ struct Spoken {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::http::fake::{serve, Reply as Answer};
     use crate::process::{json_reply, scratch, serve_once};
     use crate::speech::services;
 
@@ -487,7 +507,7 @@ mod tests {
         let request = server.join().unwrap();
         assert!(
             request
-                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&detect_language=true "),
+                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&detect_language=true&filler_words=true "),
             "{request}"
         );
         assert!(
@@ -534,7 +554,28 @@ mod tests {
         assert!(server
             .join()
             .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en "));
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en&filler_words=true "));
+    }
+
+    #[test]
+    fn fillers_come_back_with_their_times() {
+        // A reply as Deepgram gives it with `filler_words=true`.
+        let reply = r#"{"results":{"channels":[{"detected_language":"en","alternatives":[{"words":[
+            {"word":"um","start":0.4,"end":0.9,"confidence":0.8,"punctuated_word":"Um,"},
+            {"word":"so","start":1.0,"end":1.2,"confidence":0.99,"punctuated_word":"so"},
+            {"word":"uh","start":1.6,"end":2.1,"confidence":0.7,"punctuated_word":"uh,"}]}]}]}}"#;
+        let (deepgram, _server) = stand_in("200 OK", REPLY);
+        let heard = deepgram.parse_reply(reply, Some("en")).unwrap();
+        let said: Vec<(&str, f64, f64)> = heard.words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+        assert_eq!(said, [("Um,", 0.4, 0.9), ("so", 1.0, 1.2), ("uh,", 1.6, 2.1)]);
+    }
+
+    #[test]
+    fn a_refusal_of_filler_words_is_asked_again_without_them() {
+        let server = serve(vec![Answer::json("400 Bad Request", serde_json::json!({"err_code": "Bad Request", "err_msg": "Unsupported parameter."})), Answer::json("200 OK", serde_json::from_str(REPLY).unwrap())]);
+        let deepgram = Deepgram::at(services::find("deepgram").unwrap(), server.url.clone());
+        deepgram.listen("test-key", &sound("deepgram-no-fillers"), None, &mut |_| {}).unwrap();
+        assert!(server.request(0).contains("filler_words=true") && !server.request(1).contains("filler_words"));
     }
 
     #[test]
@@ -669,7 +710,7 @@ mod tests {
         deepgram.listen("test-key", &sound("deepgram-terms"), Some("en"), &mut |_| {}).unwrap();
         let request = server.join().unwrap();
         assert!(
-            request.starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en&keyterm=Jensen+Huang&keyterm=Nvidia "),
+            request.starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&mip_opt_out=true&language=en&filler_words=true&keyterm=Jensen+Huang&keyterm=Nvidia "),
             "{request}"
         );
         // Hindi is still asked for as the mix of languages, with the terms.
@@ -687,7 +728,7 @@ mod tests {
     fn a_refusal_that_names_the_key_terms_is_told_apart_so_that_the_request_is_sent_again_without_them() {
         let refused = |body: &'static str| {
             let (deepgram, server) = stand_in("400 Bad Request", body);
-            let error = deepgram.send("test-key", &sound("deepgram-refused-terms"), Some("en"), &["Nvidia".to_string()], &mut |_| {}).unwrap_err();
+            let error = deepgram.send("test-key", &sound("deepgram-refused-terms"), Some("en"), &["Nvidia".to_string()], false, &mut |_| {}).unwrap_err();
             server.join().unwrap();
             refused_key_terms(&error)
         };

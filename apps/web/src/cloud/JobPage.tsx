@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tic
 import { Dialog } from "../ui/Dialog";
 import { trackOnce } from "./analytics";
 import { ClipCard } from "./ClipCard";
+import { CutSummary } from "./CutSummary";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -13,7 +14,7 @@ import { ClipPosts, usePosting } from "./posting/ClipPosts";
 import { useServices } from "./services";
 import { useUser } from "./session";
 import { active, useJob } from "./useJob";
-import { timeLeft } from "./words";
+import { clipLength, timeLeft } from "./words";
 
 const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
@@ -51,6 +52,13 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
       </div>
     </Card>
   );
+}
+
+/** Why an edited video is shorter than its recording, and what was paid for. */
+function cutShortNote({ kept, of }: { kept: number; of: number }): string {
+  const seconds = Math.round(kept);
+  const [part, it] = seconds === 1 ? ["that 1 second", "it"] : seconds < 60 ? [`those ${seconds} seconds`, "them"] : ["that part", "it"];
+  return `Your recording had picture for only ${clipLength(kept)} of ${clipLength(of)}, so we edited ${part}. You paid for ${it}, plus at least what turning the whole recording into text cost.`;
 }
 
 function JobView({ jobId }: { jobId: string }) {
@@ -127,9 +135,11 @@ function JobView({ jobId }: { jobId: string }) {
           <Link to={another}>Make another</Link>
         </>
       ) : null}
+      {whole && !job.exported && job.editable && job.status === "done" ? <CutSummary jobId={jobId} /> : null}
       {job.clips.length > 0 ? (
         <section className="stack">
           <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
+          {job.cutShort ? <p className="notice">{cutShortNote(job.cutShort)}</p> : null}
           {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
           <ul className={one ? "clip-grid one" : "clip-grid"}>
             {job.clips.map((clip) => (

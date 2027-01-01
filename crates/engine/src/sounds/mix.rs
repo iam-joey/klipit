@@ -819,6 +819,27 @@ mod tests {
         Some(file)
     }
 
+    #[test]
+    fn a_voice_that_stops_before_the_picture_does_is_made_up_with_silence() {
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let folder = scratch("sounds-short-voice");
+        // The sound ends at 11.5 s, half a second before the clip does.
+        let source = folder.join("short.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=11.5", "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
+        let mut clip = clip();
+        clip.sounds.cues.clear();
+        let mixed = folder.join("mixed.wav");
+        mix_voice(&clip, &source, &mixed, &Censor::none(), None).unwrap();
+        let seconds: f64 = probe_seconds(&mixed);
+        assert!((seconds - clip.seconds()).abs() < 0.03, "{seconds} s of sound for {} s of clip", clip.seconds());
+    }
+
+    fn probe_seconds(file: &Path) -> f64 {
+        crate::intake::media::probe(file).unwrap().duration
+    }
+
     fn clip() -> ClipFile {
         let mut clip = made();
         clip.kept = vec![

@@ -16,12 +16,15 @@ use crate::process::{run, run_streaming_stderr};
 use crate::tools;
 
 /// Whisper writes in the style of the text it is shown first. Shown this, it
-/// keeps full stops, commas and capitals; shown nothing, it often drops them.
-const ENGLISH_STYLE: &str =
-    "Hello. This is a conversation, written with full punctuation and capital letters.";
+/// keeps full stops, commas and capitals, which shown nothing it often drops;
+/// and it writes "um" and "uh", which left alone it drops and which can then
+/// not be cut. Measured with large-v3-turbo: OpenAI's own sentence for this
+/// ("Umm, let me think like, hmm...") kept none of them here.
+pub(super) const ENGLISH_STYLE: &str =
+    "Hello. Um, this is a conversation, uh, written with, um, full punctuation and, uh, capital letters.";
 /// This many words in a row in the hint's own order are an echo of it. Three
 /// could be someone really saying "this is a".
-const ECHO_WORDS: usize = 4;
+pub(super) const ECHO_WORDS: usize = 4;
 const PROGRAM: &str = "whisper-cli";
 const TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
@@ -169,11 +172,13 @@ fn readable(bytes: &[u8]) -> String {
 }
 
 /// Removes the style hint where Whisper wrote it back as if it had been said,
-/// which it sometimes does over sound with no speech in it.
+/// which it sometimes does over sound with no speech in it. It may or may not
+/// write the hint's "um"s back, so they count for neither side.
 fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
-    let hint: Vec<String> = hint.split_whitespace().map(plain).collect();
-    let said: Vec<String> = words.iter().map(|word| plain(&word.text)).collect();
-    let mut echoed = vec![false; said.len()];
+    let told = |word: &String| word != "um" && word != "uh";
+    let hint: Vec<String> = hint.split_whitespace().map(plain).filter(told).collect();
+    let (places, said): (Vec<usize>, Vec<String>) = words.iter().map(|word| plain(&word.text)).enumerate().filter(|(_, word)| told(word)).unzip();
+    let mut echoed = vec![false; words.len()];
     let mut at = 0;
     while at < said.len() {
         // The longest run from here that follows the hint's own order, from anywhere in it.
@@ -188,7 +193,7 @@ fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
             .max()
             .unwrap_or(0);
         if run >= ECHO_WORDS {
-            echoed[at..at + run].fill(true);
+            echoed[places[at]..=places[at + run - 1]].fill(true);
         }
         at += run.max(1);
     }
@@ -442,6 +447,8 @@ mod tests {
             kept("Thank you. This is a conversation, and this is a conversation. Okay so"),
             "Thank you. and Okay so"
         );
+        // With the hint's "um"s written back too.
+        assert_eq!(kept("Hello. Um, this is a conversation, uh, written with, um, full punctuation. Bye"), "Bye");
         // Someone really saying the first few words of it is left alone.
         assert_eq!(
             kept("Look, this is a big deal, with full support."),

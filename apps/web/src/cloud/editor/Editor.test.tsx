@@ -31,8 +31,7 @@ const storage = () => {
 async function open(change?: (edits: EditsApi) => void, brand?: NonNullable<Parameters<typeof renderCloud>[1]>["brand"]) {
   const kept = storage();
   const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}), ...(brand ? { brand } : {}) });
-  // (The first test pays for loading the editor, which on a busy machine takes more than the usual second.)
-  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 10_000 });
+  await screen.findByRole("heading", { name: "Edit clip 1" });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
 }
@@ -334,7 +333,7 @@ describe("the editor", () => {
     const make = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(make.disabled).toBe(false));
     await userEvent.click(make);
-    await screen.findAllByRole("link", { name: "Download" }, { timeout: 5000 });
+    await screen.findAllByRole("link", { name: "Download" });
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
@@ -344,9 +343,9 @@ describe("the editor", () => {
     const make = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(make.disabled).toBe(false));
     await userEvent.click(make);
-    const links = await screen.findAllByRole("link", { name: "Edit" }, { timeout: 5000 });
+    const links = await screen.findAllByRole("link", { name: "Edit" });
     await userEvent.click(links[0]!);
-    await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "Edit clip 1" });
     view.unmount();
   });
 
@@ -617,7 +616,7 @@ describe("the editor", () => {
     const { stored } = await open();
     const user = userEvent.setup();
     await user.click(button("Suggest from what is said"));
-    await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 3000 });
+    await screen.findByText("Suggestion: Added 1 motion graphic.");
     expect((await stored()).doc.motion).toBeUndefined();
     await user.click(button("Apply"));
     await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
@@ -778,11 +777,11 @@ describe("the editor", () => {
       const user = userEvent.setup();
       expect(words("Only", "two.")).toEqual([true, true]);
       expect((screen.getByRole("radio", { name: "Normal" }) as HTMLInputElement).checked).toBe(true);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([false, false]));
       expect((await stored()).doc.cutStrength).toBe("strong");
       await saved();
-      expect(screen.getByRole("list", { name: "Cuts" }).textContent).toContain("Repeated take");
+      expect(screen.getByRole("group", { name: "Cuts" }).textContent).toContain("Repeated take");
       await user.click(screen.getByRole("radio", { name: "Normal" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([true, true]));
       expect((await stored()).doc.video.segments).toEqual(sampleDoc("e1").video.segments);
@@ -792,22 +791,132 @@ describe("the editor", () => {
       await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
       await screen.findByRole("heading", { name: "Edit clip 1" });
       const user = userEvent.setup();
-      const cuts = () => screen.getByRole("list", { name: "Cuts" }).textContent;
+      const cuts = () => screen.getByRole("group", { name: "Cuts" }).textContent;
       expect(cuts()).toContain("False start");
       expect(cuts()).toContain("Repeated take");
       expect(cuts()).not.toContain("like,");
       expect(words("like,")).toEqual([true]);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("like,")).toEqual([false]));
       await saved();
       await user.click(button("Bring back", /like,/));
       await waitFor(() => expect(words("like,")).toEqual([true]));
       await saved();
-      await user.click(screen.getByRole("radio", { name: "Light" }));
+      await user.click(screen.getByRole("radio", { name: "Cut less" }));
       // The false starts come back; what was brought back stays.
       await waitFor(() => expect(screen.getAllByRole("button", { name: "What" }).length).toBe(2));
       expect(words("like,")).toEqual([true]);
       await saved();
+    });
+
+    it("sums up the cuts, groups them by kind, and brings a whole kind back as one step", async () => {
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      const summary = () => document.querySelector(".cut-summary")!.textContent!;
+      expect(summary()).toMatch(/^Removed .*false start.*\. Saved \d+:\d\d\.$/);
+      const kind = screen.getByRole("button", { name: /^False starts \d+$/ });
+      expect(kind.getAttribute("aria-expanded")).toBe("true");
+      await userEvent.click(kind);
+      expect(screen.queryByRole("list", { name: "False starts" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Bring back all: False starts" }));
+      await waitFor(() => expect(summary()).not.toContain("false start"));
+      await saved();
+      expect(screen.queryByRole("button", { name: "Bring back all: False starts" })).toBeNull();
+      await userEvent.click(button("Undo"));
+      await waitFor(() => expect(summary()).toContain("false start"));
+    });
+
+    it("plays a place with its cut, jumping over it, and as it was said", async () => {
+      const sounds: Sound[] = [];
+      class Sound {
+        currentTime = 0;
+        readyState = 4;
+        seeking = false;
+        ended = false;
+        paused = true;
+        src = "";
+        onerror: unknown = null;
+        constructor() {
+          sounds.push(this);
+        }
+        getAttribute = () => this.src;
+        play = () => ((this.paused = false), Promise.resolve());
+        pause = () => void (this.paused = true);
+      }
+      vi.stubGlobal("Audio", Sound);
+      await open((edits) => {
+        edits.media = async () => ({ videoUrl: "/v.mp4", start: 10 });
+      });
+      const user = userEvent.setup();
+      // The pause from 19.4 to 20.2 of the source, whose file starts at 10.
+      await user.click(screen.getByRole("button", { name: /^Hear it with the cut: 0\.8 s of silence/ }));
+      const [sound] = sounds;
+      expect([sound!.src, sound!.paused, Math.round(sound!.currentTime * 10) / 10]).toEqual(["/v.mp4", false, 8.4]);
+      sound!.currentTime = 9.4;
+      await waitFor(() => expect(Math.round(sound!.currentTime * 10) / 10).toBe(10.2));
+      sound!.currentTime = 11.2;
+      await waitFor(() => expect(sound!.paused).toBe(true));
+      expect(screen.queryByRole("button", { name: /^Stop:/ })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: /^Hear the original: 0\.8 s of silence/ }));
+      expect(Math.round(sound!.currentTime * 10) / 10).toBe(8.4);
+      sound!.currentTime = 9.5;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Straight through the cut.
+      expect([sound!.currentTime, sound!.paused]).toEqual([9.5, false]);
+      await user.click(screen.getByRole("button", { name: /^Stop: 0\.8 s of silence/ }));
+      expect(sound!.paused).toBe(true);
+      vi.unstubAllGlobals();
+    });
+
+    it("asks for the sound again after it could not be loaded", async () => {
+      const asked: string[] = [];
+      let broken = true;
+      let at = "";
+      class Sound {
+        currentTime = 0;
+        readyState = 0;
+        seeking = false;
+        ended = false;
+        onerror: unknown = null;
+        get src() {
+          return at;
+        }
+        set src(url: string) {
+          asked.push((at = url));
+        }
+        getAttribute = () => at || null;
+        removeAttribute = () => void (at = "");
+        play = () => (broken ? Promise.reject(new Error("no such file")) : Promise.resolve());
+        pause = () => {};
+      }
+      vi.stubGlobal("Audio", Sound);
+      await open((edits) => {
+        edits.media = async () => ({ videoUrl: "/v.mp4", start: 10 });
+      });
+      const press = () => userEvent.click(screen.getByRole("button", { name: /^Hear it with the cut: 0\.8 s of silence/ }));
+      await press();
+      await screen.findByText("That could not be played. Try again.");
+      broken = false;
+      await press();
+      expect(asked).toEqual(["/v.mp4", "/v.mp4"]);
+      expect(screen.queryByText("That could not be played. Try again.")).toBeNull();
+      vi.unstubAllGlobals();
+    });
+
+    it("says why when bringing cuts back would make more parts than a video may have", async () => {
+      // A video in 500 parts, and a filler word alone between two pauses: brought back, it would be the 501st.
+      const full = (id: string): EditDoc => {
+        const doc = sampleDoc(id);
+        const segments = Object.fromEntries(Array.from({ length: 500 }, (_, n) => [`s${n + 1}`, { asset: "main", in: n ? 2 + n * 0.5 : 0, out: n ? 2.3 + n * 0.5 : 0.3 }]));
+        const cut = (from: number, to: number, reason: "pause" | "filler") => ({ in: from, out: to, reason, level: "light" as const });
+        return { ...doc, assets: { main: { ...doc.assets.main!, duration: 600 } }, video: { order: Object.keys(segments), segments }, title: undefined, opening: undefined, captions: { ...doc.captions, keywords: [], words: {} }, cuts: { c1: cut(0.3, 1, "pause"), c2: cut(1, 1.3, "filler"), c3: cut(1.3, 2.5, "pause") } };
+      };
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: storage(), seed: full } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      await userEvent.click(screen.getByRole("button", { name: "Bring back all: Filler words" }));
+      await screen.findByText(/Nothing was brought back: the video would be in more than 500 pieces/);
+      screen.getByRole("button", { name: "Bring back all: Filler words" });
     });
 
     it("shows how hard it was asked to cut before the server has answered", async () => {
@@ -820,7 +929,7 @@ describe("the editor", () => {
           return patch(...sent);
         };
       });
-      const radio = () => screen.getByRole("radio", { name: "Strong" }) as HTMLInputElement;
+      const radio = () => screen.getByRole("radio", { name: "Cut more" }) as HTMLInputElement;
       await userEvent.click(radio());
       expect(radio().checked).toBe(true);
       answer();
@@ -833,8 +942,8 @@ describe("the editor", () => {
       await open();
       const user = userEvent.setup();
       await ask(user, "remove the last part");
-      await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
-      expect(screen.getByRole("radio", { name: "Strong" }).closest("[inert]")).not.toBeNull();
+      await screen.findByText(/^Suggestion:/);
+      expect(screen.getByRole("radio", { name: "Cut more" }).closest("[inert]")).not.toBeNull();
       expect(screen.getByRole("button", { name: "Most" }).closest("[inert]")).not.toBeNull();
     });
   });
@@ -847,7 +956,7 @@ describe("the editor", () => {
       await user.click(screen.getByRole("tab", { name: "Motion" }));
       await user.click(button("Suggest from what is said"));
       await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
-      expect(await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByText("Suggestion: Added 1 motion graphic.")).toBeTruthy();
     });
 
     afterEach(() => vi.unstubAllGlobals());
@@ -952,7 +1061,7 @@ describe("review: asking the AI", () => {
     const { stored, other } = await open();
     const user = userEvent.setup();
     await askFor(user, "remove the last part");
-    await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
+    await screen.findByText(/^Suggestion:/);
     // Another window changes the clip, once. This one does not know.
     const now = await stored();
     await other.patch(now.id, now.rev, { captions: { off: true } }, "Captions off");

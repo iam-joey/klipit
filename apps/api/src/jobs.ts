@@ -32,6 +32,8 @@ export interface AutoEdit {
 
 interface Source {
   type: "youtube" | "upload" | "faceless";
+  /** "Edit my video": the recording's length as measured, which its price is of. */
+  seconds?: number;
   url?: string;
   videoId?: string;
   key?: string;
@@ -129,6 +131,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
     if (seconds > MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE) {
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
+    source.seconds = seconds;
     return { kind, source, options, quote: wholePrice(seconds) } as const;
   }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
@@ -465,11 +468,15 @@ export async function getJob(context: Context): Promise<Response> {
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
   // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
-  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
     .bind(job.id, user.id)
-    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string }>();
+    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null }>();
+  // "Edit my video" ended where the recording's picture stops: how much of it the video is of, and how much there was.
+  const kept = clips[0]?.recording_seconds;
+  const of = (JSON.parse(job.source_json) as Source).seconds;
   return json({
     ...(await summary(env, job)),
+    ...(typeof kept === "number" && of !== undefined && kept < of && { cutShort: { kept, of } }),
     // Whether the website offers to edit these clips (not those of a render, which are edits already).
     editable: env.EDITOR_ENABLED === "true" && (job.kind === "clips" || job.kind === "edit_full"),
     steps: stepStates(job, events),

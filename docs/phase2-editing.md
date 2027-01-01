@@ -253,14 +253,37 @@ A `failed` job releases the hold, and `usage` is reported as for any job, also w
 
 ### `clean` (`crates/engine/src/tighten`, `clipkit-step clean`)
 
-Reads `video.json` and `transcript.json`, writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
+Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.json` (the clip file of the whole recording) and `doc.json`
 (its `EditDoc`, `id` "edit", `rev` 0).
-With `style: "clean"` it also reads `audio` (the grant adds it), to highlight the words the speaker stresses; `render`
+With `style: "clean"` it also highlights the words the speaker stresses, from `audio`; `render`
 then keeps a punch-in only where one person is on screen and not already close, and eases it in over 0.27 s.
 
 - Rules, with no model: filler words, pauses (over 1.5 s light, 0.8 s normal, 0.45 s strong), stumbles and words said
   twice, sentences given up and begun again, lines said again (the better take is kept), "let me start over" and the like,
   and at strong, padding words set off by commas.
+- The sound decides where a cut lands (`tighten/sound.rs`). Speech to text puts words a few tenths off and now and then
+  leaves talk out, so: each word's times are moved to where it is heard; a pause is only what is quiet, and a sound of
+  over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet, never into the time of a word that stays. 0.3 s
+  of quiet is left after a sentence, 0.24 s within one. A sound whose level hardly moves (under 10 dB) says nothing, and
+  the words' times are gone by.
+- "Um" and "uh" can only be cut if something writes or hears them:
+
+  | Where the words come from | What catches a filler |
+  |---|---|
+  | Deepgram, English or detected | `filler_words=true`: it writes them (documented; not tried with a real key) |
+  | Deepgram `multi` (Hindi, Hinglish) | nothing is asked for; only the two checks below |
+  | Groq, English or detected | a prompt with "um"s in it; keeps many, not all (tried on the same model locally, not on Groq) |
+  | Local Whisper, English | the same prompt: 74 fillers written instead of 25 on 82 minutes |
+  | Any, in a pause long enough to be cut | goes with the pause, written or not |
+  | Any, left out by the transcript | by ear (`Sound::hesitations`), only the clearest ones |
+
+  By ear means: a sound with at least 0.15 s of quiet on both sides (more than the stop inside "to-day"), 0.25 to 1.2 s, a
+  voice held on one note with the mouth still, and no word that needs it. It is strict on purpose, since words are held
+  sounds too, and it finds very little: 3 fillers on 82 minutes of real talk with 0.06 s of quiet asked for, of which 1 is
+  left with 0.15 s. Most fillers run into the words beside them and cannot be told apart this way. Normal and strong cut what
+  it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`.
+- A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
+  lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words
   by number from a fixed list (`retake`, `false_start`, `aside`, key lines), as in AI edit: it writes no change, and its
   answer is checked (at most 150 words a cut and 35% of all). It spends at most $0.065 a recording. With no model, no
@@ -319,11 +342,13 @@ video" with it, and an older engine refuses the job.
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
   whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives
-  (a recording ended where its picture stops: the price of that length, and the rest is given back);
+  (a recording ended where its picture stops: the price of that length, but never less than what the speech-to-text of
+  all of it cost us times the margin, and the rest is given back);
   a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
   those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
-  `kind` and its steps; the list of videos has it too).
+  `kind` and its steps; the list of videos has it too). A recording ended where its picture stops also has
+  `cutShort: {kept, of}` (seconds), which the job page puts in words (migration `0016_recording_cut.sql`).
 - On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be
   (missing, refused by `parseEditDoc`, no room), the job still succeeds; `POST /api/edits` tries again and says why.
   Starting over reads `doc.json` again.

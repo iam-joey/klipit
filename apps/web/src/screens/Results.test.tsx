@@ -213,7 +213,7 @@ describe("Results with clips", () => {
     expect((await bridge.getSettings()).export_folder).toBe("/Users/you/Desktop/Clips");
     await user.click(within(dialog).getByRole("button", { name: "Export" }));
     // The notice after the export is for the new place.
-    await waitFor(() => expect(screen.getByText(new RegExp(`exported to /Users/you/Desktop/Clips/`))).toBeTruthy(), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByText(new RegExp(`exported to /Users/you/Desktop/Clips/`))).toBeTruthy());
   });
 
   it("says in the dialog that a folder cannot be saved in, and does not start the export", async () => {
@@ -373,7 +373,7 @@ describe("Results with clips", () => {
     expect(restyle).toHaveBeenCalledWith("youtube-speed", { hook: false });
     // Once the clips are drawn again, every clip says so and the switch reads back off; turning it on sends that alone.
     await screen.findByText("Changing the look of your clips");
-    await waitFor(() => expect(hook().getAttribute("aria-checked")).toBe("false"), { timeout: 4000 });
+    await waitFor(() => expect(hook().getAttribute("aria-checked")).toBe("false"));
     await user.click(hook());
     await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
     expect(restyle).toHaveBeenLastCalledWith("youtube-speed", { hook: true });
@@ -399,7 +399,7 @@ describe("Results with clips", () => {
     expect(restyle).toHaveBeenCalledWith("youtube-speed", { blur_mature: false });
     // Once the clips are drawn again the clip says its blur is off, and the switch reads back off.
     await screen.findByText("Changing the look of your clips");
-    await waitFor(() => expect(blur().getAttribute("aria-checked")).toBe("false"), { timeout: 4000 });
+    await waitFor(() => expect(blur().getAttribute("aria-checked")).toBe("false"));
     expect(within(badged[0]).getByText("18+").getAttribute("title")).toContain("the blur is off");
     await user.click(blur());
     await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
@@ -437,7 +437,7 @@ describe("Results with clips", () => {
     await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
     await screen.findByText("Changing the look of your clips");
     // The panel is back when the clips are made again: the switch is off, no clip names a song, and it cannot be turned on.
-    await waitFor(() => expect(music().hasAttribute("disabled")).toBe(true), { timeout: 4000 });
+    await waitFor(() => expect(music().hasAttribute("disabled")).toBe(true));
     expect(music().getAttribute("aria-checked")).toBe("false");
     expect(songTabs()).toBe(0);
     await user.click(music());
@@ -493,7 +493,7 @@ describe("Results while clips are made", () => {
   it("adds written words to the transcript as they arrive", async () => {
     await open("waiting", { key: "youtube-startup", jobId: 1 }, false);
     const before = (await screen.findByLabelText("Transcript")).textContent!.length;
-    await waitFor(() => expect(screen.getByLabelText("Transcript").textContent!.length).toBeGreaterThan(before), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByLabelText("Transcript").textContent!.length).toBeGreaterThan(before));
   });
 
   it("keeps the cards back until the best clips have a preview, then offers to open the results while the rest are made", async () => {
@@ -502,7 +502,7 @@ describe("Results while clips are made", () => {
     await screen.findByRole("list", { name: "Steps" });
     expect(screen.queryByRole("article")).toBeNull();
     expect(screen.queryByRole("button", { name: "Open results" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Open results" }, { timeout: 9000 }));
+    await user.click(await screen.findByRole("button", { name: "Open results" }));
     // The best clips are there, best first, and the job goes on as a quiet panel.
     expect(titles()[0]).toBe("Nobody survives this boss");
     expect(screen.getByText("Making the rest of your clips")).toBeTruthy();
@@ -511,8 +511,8 @@ describe("Results while clips are made", () => {
     expect(exportButton().hasAttribute("disabled")).toBe(true);
     // More clips arrive as they finish.
     const before = screen.getAllByRole("article").length;
-    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThan(before), { timeout: 4000 });
-  }, 20000);
+    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThan(before));
+  });
 
   it("cancels the job", async () => {
     const user = userEvent.setup();

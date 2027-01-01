@@ -62,7 +62,7 @@ fn made(sentences: &[(f64, &str)], settings: Settings, provider: Option<&dyn Mod
     // A folder of its own: tests run side by side.
     static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let folder = scratch(&format!("tighten-{}", TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    run(&folder, &folder, &info, &transcript, settings, provider).unwrap()
+    run(&folder, &folder, &info, &transcript, None, settings, provider).unwrap()
 }
 
 /// The words a video of these parts says.
@@ -188,10 +188,10 @@ fn a_very_choppy_recording_stays_within_what_a_document_holds() {
 fn a_recording_too_long_or_with_nothing_said_is_refused() {
     let folder = scratch("tighten-refused");
     let (transcript, _) = talk(&SPOKEN);
-    let long = run(&folder, &folder, &info(1000.0), &transcript, Settings::default(), None).unwrap_err();
+    let long = run(&folder, &folder, &info(1000.0), &transcript, None, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&long).code, Code::TooLong);
     let silent = Transcript { words: Vec::new(), sentences: Vec::new(), ..transcript };
-    let silent = run(&folder, &folder, &info(30.0), &silent, Settings::default(), None).unwrap_err();
+    let silent = run(&folder, &folder, &info(30.0), &silent, None, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&silent).code, Code::NoSpeech);
 }
 
@@ -214,7 +214,7 @@ fn review_hundreds_of_cuts_render() {
     let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
     run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
     run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
-    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide, motion: false, style: None }, None).unwrap();
+    let made = run(&folder, &folder, &facts, &transcript, None, Settings { strength: Strength::Strong, format: Format::Wide, motion: false, style: None }, None).unwrap();
     eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
     let clock = std::time::Instant::now();
     let picture = crate::export::source::probe(&video, 0.0).unwrap();
@@ -240,7 +240,136 @@ fn review_a_word_timed_past_the_end_of_the_video_does_not_fail_the_edit() {
     let mut last = transcript.words[transcript.words.len() - 1].clone();
     (last.start, last.end) = (facts.duration + 0.05, facts.duration + 0.3);
     transcript.words.push(last);
-    let made = run(&folder, &folder, &facts, &transcript, Settings::default(), None);
+    let made = run(&folder, &folder, &facts, &transcript, None, Settings::default(), None);
+    assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}
+
+/// A sound that is heard in `heard` and silent elsewhere, `seconds` long.
+fn sound(seconds: f64, heard: &[(f64, f64)]) -> Sound {
+    let samples: Vec<f32> = (0..(seconds * 16_000.0) as usize)
+        .map(|index| {
+            let at = index as f64 / 16_000.0;
+            let loud = heard.iter().any(|&(from, to)| at >= from && at < to);
+            if loud && index % 2 == 0 { 0.2 } else if loud { -0.2 } else { 0.0 }
+        })
+        .collect();
+    Sound::of(&samples).unwrap()
+}
+
+#[test]
+fn talk_the_words_do_not_have_is_not_taken_for_a_pause() {
+    let (transcript, info) = talk(&[(0.0, "We start here now."), (4.0, "And this ends it.")]);
+    let mut heard: Vec<(f64, f64)> = transcript.words.iter().map(|word| (word.start, word.end)).collect();
+    // Two seconds of talk in the gap that no word was made of.
+    heard.push((2.5, 4.5));
+    let sound = sound(info.duration, &heard);
+    let folder = scratch("tighten-sound");
+    let made = run(&folder, &folder, &info, &transcript, Some(&sound), Settings::default(), None).unwrap();
+    assert!(made.clip.kept.iter().any(|span| span.start <= 2.5 && span.end >= 4.5), "{:?}", made.clip.kept);
+    // The silence on both sides of it goes.
+    assert_eq!(made.summary.cuts[&Reason::Pause], 2, "{:?}", made.clip.kept);
+    // Without the sound the words' times are all there is, and it all goes.
+    let blind = run(&folder, &folder, &info, &transcript, None, Settings::default(), None).unwrap();
+    assert!(!blind.clip.kept.iter().any(|span| span.start <= 2.5 && span.end >= 4.5));
+    consistent(&made);
+}
+
+#[test]
+fn an_um_that_no_word_was_made_of_is_cut_from_the_normal_strength_on() {
+    // A gap too short to be a pause that is cut.
+    let (transcript, info) = talk(&[(0.0, "We start here now."), (0.6, "And this ends it.")]);
+    // Each word is a sound whose pitch moves; in the gap, one held on one note.
+    let mut samples = vec![0.0f32; (info.duration * 16_000.0) as usize];
+    let mut voice = |from: f64, to: f64, (low, high): (f64, f64)| {
+        let mut phase = 0.0;
+        let (first, last) = ((from * 16_000.0) as usize, (to * 16_000.0) as usize);
+        for index in first..last.min(samples.len()) {
+            phase += std::f64::consts::TAU * (low + (high - low) * (index - first) as f64 / (last - first) as f64) / 16_000.0;
+            samples[index] = (0.2 * phase.sin() + 0.1 * (2.0 * phase).sin()) as f32;
+        }
+    };
+    for word in &transcript.words {
+        voice(word.start, word.end, (100.0, 220.0));
+    }
+    let end = transcript.words[3].end;
+    voice(end + 0.18, end + 0.52, (120.0, 118.0));
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-um");
+    let at_strength = |strength| run(&folder, &folder, &info, &transcript, Some(&sound), at(strength), None).unwrap();
+    let cut = at_strength(Strength::Normal);
+    assert_eq!(cut.summary.cuts.get(&Reason::Filler), Some(&1), "{:?}", cut.clip.kept);
+    assert!(!cut.clip.kept.iter().any(|span| span.start < end + 0.35 && span.end > end + 0.35), "{:?}", cut.clip.kept);
+    assert_eq!(at_strength(Strength::Light).summary.cuts.get(&Reason::Filler), None);
+    consistent(&cut);
+}
+
+#[test]
+fn things_said_alike_on_purpose_are_all_kept() {
+    let made = made(
+        &[
+            (0.0, "I want you to be happy."),
+            (0.2, "I want you to be healthy."),
+            (0.2, "These connect to retinas, the retinas, the telescope."),
+            (0.2, "Take two eggs."),
+            (0.2, "But with it, it took me there."),
+        ],
+        at(Strength::Normal),
+        None,
+    );
+    assert_eq!(said(&made), "I want you to be happy. I want you to be healthy. These connect to retinas, the retinas, the telescope. Take two eggs. But with it, it took me there.");
+}
+
+/// Security review (cutquality) M1: with no quiet between words, the edges of a cut of "um" move into the words that stay.
+/// FAILS at 80e0819.
+#[test]
+fn review_an_edge_of_a_cut_does_not_go_into_a_word_that_stays() {
+    // Talk with no quiet between the words: "We saw um ten boats."
+    let mut words = Vec::new();
+    for (n, text) in ["We", "saw", "um", "ten", "boats."].iter().enumerate() {
+        words.push(Word { text: (*text).into(), start: ms(n as f64 * 0.4), end: ms(n as f64 * 0.4 + 0.4), confidence: 0.9 });
+    }
+    let sentences = vec![Sentence { text: "We saw um ten boats.".into(), start: 0.0, end: 2.0, first_word: 0, word_count: 5 }];
+    let transcript = Transcript { language: "en".into(), model: "t".into(), words, sentences };
+    // The level is the same all through the talk, but for 2.5 dB less in the middle of "ten".
+    let samples: Vec<f32> = (0..16_000 * 4).map(|index| {
+        let at = index as f64 / 16_000.0;
+        let level = if at >= 2.0 { 0.0 } else if (1.33..1.35).contains(&at) { 0.15 } else { 0.2 };
+        if index % 2 == 0 { level } else { -level }
+    }).collect();
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-review-edge");
+    let made = run(&folder, &folder, &info(4.0), &transcript, Some(&sound), at(Strength::Normal), None).unwrap();
+    let cut = made.doc["cuts"].as_object().unwrap().values().find(|cut| cut["reason"] == "filler").unwrap();
+    let (from, to) = (cut["in"].as_f64().unwrap(), cut["out"].as_f64().unwrap());
+    // "saw" ends at 0.8 and "ten" starts at 1.2.
+    assert!(from >= 0.8 - 0.05 && to <= 1.2 + 0.05, "the cut of \"um\" (0.8 to 1.2) is {from} to {to}");
+}
+
+/// Security review (cutquality) M2: a word whose time was stretched back over an "um" is moved past a word said under it,
+/// the words are then out of order, and the whole edit fails. FAILS at 80e0819.
+#[test]
+fn review_a_word_moved_off_an_um_stays_before_the_next_one() {
+    let words = vec![
+        Word { text: "right".into(), start: 1.0, end: 3.0, confidence: 0.9 },
+        // Another voice, too soft to be heard over the room.
+        Word { text: "yes.".into(), start: 1.1, end: 1.5, confidence: 0.9 },
+    ];
+    let sentences = vec![Sentence { text: "right yes.".into(), start: 1.0, end: 3.0, first_word: 0, word_count: 2 }];
+    let transcript = Transcript { language: "en".into(), model: "t".into(), words, sentences };
+    let mut samples = vec![0.0f32; 16_000 * 4];
+    let mut voice = |from: f64, to: f64, (low, high): (f64, f64)| {
+        let mut phase = 0.0;
+        let (first, last) = ((from * 16_000.0) as usize, (to * 16_000.0) as usize);
+        for index in first..last {
+            phase += std::f64::consts::TAU * (low + (high - low) * (index - first) as f64 / (last - first) as f64) / 16_000.0;
+            samples[index] = (0.2 * phase.sin() + 0.1 * (2.0 * phase).sin()) as f32;
+        }
+    };
+    voice(1.6, 1.95, (120.0, 119.0));
+    voice(2.2, 3.0, (110.0, 210.0));
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-review-order");
+    let made = run(&folder, &folder, &info(4.0), &transcript, Some(&sound), at(Strength::Normal), None);
     assert!(made.is_ok(), "{:#}", made.err().unwrap());
 }
 
@@ -422,7 +551,7 @@ fn both_questions_of_the_longest_recording_fit_within_the_money_for_one_edit() {
     let model = Graphics::new(|_| json!({"moments": []}));
     let (transcript, _) = talk(&sentences);
     let folder = scratch("tighten-motion-cost");
-    run(&folder, &folder, &info(700.0), &transcript, Settings { motion: true, ..Settings::default() }, Some(&model)).unwrap();
+    run(&folder, &folder, &info(700.0), &transcript, None, Settings { motion: true, ..Settings::default() }, Some(&model)).unwrap();
     let question = model.asked.lock().unwrap().clone().unwrap();
     // (Three bytes to a token is the budget's own, high, count; 1500 tokens of answer at Sonnet's 10 USD a million.)
     let worst = (question.len() + 2500) as f64 / 3.0 * 2e-6 + 1500.0 * 10e-6;
