@@ -17,8 +17,8 @@ import { defaultTemplate } from "./templates";
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 /** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
 const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
-/** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. */
-const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
+/** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. An export of an edit only renders. */
+const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, edit: ["render", "finish"], faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
 /** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, and the shape of the video made. */
 export interface AutoEdit {
@@ -403,6 +403,7 @@ async function summary(env: Env, job: JobRow) {
     // For the website, admitted and not yet answered is already running.
     status: job.status === "starting" ? "running" : job.status,
     title: source.title,
+    ...(job.kind === "edit" && { exported: true }),
     createdAt: job.created_at,
     queuePosition,
     etaSeconds,
@@ -442,7 +443,7 @@ function failure(job: JobRow) {
 /** `GET /api/jobs`: the newest 50. */
 export async function listJobs(context: Context): Promise<Response> {
   const user = await requireUser(context);
-  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full', 'faceless') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
+  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full', 'faceless', 'edit') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
     .bind(user.id)
     .all<JobRow>();
   return json({ jobs: await Promise.all(results.map((job) => summary(context.env, job))) });

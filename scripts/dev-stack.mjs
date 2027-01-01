@@ -312,8 +312,9 @@ const web = createServer((request, response) => {
     return void response.end(JSON.stringify({ messages: outside.seen.mails.filter((mail) => mail.to === to) }));
   }
   if (path === "/__broll.mp4" && options["all-on"]) {
-    response.writeHead(200, { "content-type": "video/mp4" });
-    return void response.end(readFileSync(join(state, "broll.mp4")));
+    const file = readFileSync(join(state, "broll.mp4"));
+    response.writeHead(200, { "content-type": "video/mp4", "content-length": file.length });
+    return void response.end(file);
   }
   if (path === "/__sentry" || path.startsWith("/__sentry/")) {
     let body = "";

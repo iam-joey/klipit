@@ -26,6 +26,8 @@ that leaves something out). The document is made from the clip file and from wha
 - Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
   the cost the engine reports × margin, when the clip is delivered, and at most what was held, as for any job.
+- An export is a job of kind `edit`: it is in `GET /api/jobs` with `exported: true`, and its steps are `render` and
+  `finish`.
 
 ## Switches
 

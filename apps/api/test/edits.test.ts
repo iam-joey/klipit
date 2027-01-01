@@ -437,13 +437,16 @@ describe("rendering an edit", () => {
     // A second click makes nothing and holds nothing.
     expect(await read(await render(who, id, 1))).toEqual({ jobId, credits: 0 });
     expect((await balance(who)).held).toBe(credits);
+    // The export is among the person's videos, so that it can be found again.
     const listed = await read(await call("GET", "/api/jobs", undefined, as(who)));
-    expect(listed.jobs.map((job: { jobId: string }) => job.jobId)).toEqual([who.job]);
+    expect(listed.jobs.map((job: { jobId: string; exported?: boolean }) => [job.jobId, job.exported])).toEqual([[jobId, true], [who.job, undefined]]);
 
     await event(jobId, { type: "clip_ready", step: "render", clip: { n: 1, title: "A better title", seconds: 30 }, usage: [{ costUsd: 0.01 }] });
     await event(jobId, { type: "done" });
     const job = await read(await call("GET", `/api/jobs/${jobId}`, undefined, as(who)));
-    expect(job).toMatchObject({ status: "done", clips: [{ n: 1, title: "A better title" }] });
+    expect(job).toMatchObject({ status: "done", exported: true, clips: [{ n: 1, title: "A better title" }] });
+    // It only renders.
+    expect(job.steps.map((step: { name: string }) => step.name)).toEqual(["render", "finish"]);
     expect(await balance(who)).toMatchObject({ held: 0, balance: before.balance - 3 });
     expect((await read(await render(who, id, 1))).jobId).toBe(jobId);
   });

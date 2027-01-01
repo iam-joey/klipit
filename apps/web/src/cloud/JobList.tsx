@@ -53,7 +53,7 @@ export function JobList() {
       {jobs?.map((job) => (
         <Link key={job.jobId} to={paths.job(job.jobId)} className="video-row">
           <span className="grow job-title">{job.title ?? "Video"}</span>
-          {job.kind === "edit_full" ? <span className="muted small">Edited video</span> : null}
+          {job.exported ? <span className="muted small">Exported edit</span> : job.kind === "edit_full" ? <span className="muted small">Edited video</span> : null}
           {job.kind === "faceless" ? <span className="muted small">Made with AI</span> : null}
           {job.createdAt ? <span className="muted small">{day(job.createdAt)}</span> : null}
           <Badge tone={WORDS[job.status][1]}>{WORDS[job.status][0]}</Badge>
