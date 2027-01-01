@@ -84,3 +84,26 @@ so on the job page; or refuse (`cut_short`, no charge) when much of the recordin
 - Silence is added only up to a part's own length, so the render is never longer than the length stated and paid for.
 - Audio alone is refused (`bad_file`), video alone too (`no_speech`). Talk wholly after the picture ends is `cut_short`.
   Sound of 0.3 s with 20 s of picture is made, the rest silent.
+
+## Re-check, `2127708`: PASS (2 low)
+
+API 445 passed and type check clean, engine and step 1733 passed, Modal 133 (one memory test failed in the full run on a
+loaded machine and passes alone).
+
+- **M1 fixed.** The render says `recordingSeconds` (where the picture ends) and the API charges that length's price. My
+  test passes unchanged. Charged for a 15-minute recording (180 held): 1.1, 0 or 0.001 give 10 (the least), 451 gives
+  91, 900 or 3600 give 180; 3601, negative and text are refused; none given charges all. `done` or `failed` afterwards
+  takes no more and nothing stays held. A real run with 1.1 s of picture under 15 minutes of sound says 1.12, the same
+  on a second run.
+- **Old doc sentence removed.**
+
+### L1 (low). The person is not told the video was cut
+
+The job page and editor say nothing; they see a shorter video and a smaller charge. Fix: say it where
+`recordingSeconds` was given.
+
+### L2 (low). A whole transcript for the least price
+
+With 1.1 s of picture under 15 minutes of talk, the edit document still holds every word, for 10 credits, which is a
+little under what that speech costs us. It takes a paid job each time. Fix, if wanted: never charge below the speech
+cost of the recording's full length.
