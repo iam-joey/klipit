@@ -1,6 +1,6 @@
 // Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
 
-import { Suspense } from "react";
+import { Fragment, Suspense, type ReactNode } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { AnalyticsBanner } from "./AnalyticsBanner";
@@ -8,7 +8,7 @@ import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
-import { lazyPage } from "./lazyPage";
+import { lazyPage, PageBoundary } from "./lazyPage";
 import { paths } from "./paths";
 import { Reset } from "./Reset";
 import { useSession, useUser } from "./session";
@@ -45,6 +45,15 @@ const NotFound = () => (
     <Link to={paths.home}>Go to Home</Link>
   </div>
 );
+
+/** A page open to everyone whose code is fetched when it is opened: failing at that stays here, with an upload going on as it was. */
+function Fetched({ children }: { children: ReactNode }) {
+  return (
+    <PageBoundary at={useLocation().pathname}>
+      <Suspense fallback={<Waiting />}>{children}</Suspense>
+    </PageBoundary>
+  );
+}
 
 /** The pages of a video from an idea: there only while the API offers it. */
 function FacelessOnly() {
@@ -84,23 +93,24 @@ function SignedInOnly() {
   if (state.kind === "out") return <Navigate to={paths.signin} replace state={state.returnTo ? { from: `${location.pathname}${location.search}` } : null} />;
   // Keyed by the account, so one person's screens are never kept for the next.
   return (
-    <UploadProvider key={state.user.id}>
+    <Fragment key={state.user.id}>
       <Outlet />
-    </UploadProvider>
+    </Fragment>
   );
 }
 
 export function CloudApp() {
   return (
-    <>
+    // (Above the pages, all of them: leaving the signed-in ones does not stop an upload.)
+    <UploadProvider>
       <div className="dock">
         <AnalyticsBanner />
         <StatusBanner />
       </div>
       <Routes>
         {/* Open to everyone, signed in or not. */}
-        <Route path={paths.privacy} element={<Suspense fallback={<Waiting />}><Privacy /></Suspense>} />
-        <Route path={paths.terms} element={<Suspense fallback={<Waiting />}><Terms /></Suspense>} />
+        <Route path={paths.privacy} element={<Fetched><Privacy /></Fetched>} />
+        <Route path={paths.terms} element={<Fetched><Terms /></Fetched>} />
         <Route path={paths.verify} element={<Verify />} />
         <Route path={paths.reset} element={<Reset />} />
         <Route path={paths.forgot} element={<Forgot />} />
@@ -124,6 +134,6 @@ export function CloudApp() {
           </Route>
         </Route>
       </Routes>
-    </>
+    </UploadProvider>
   );
 }

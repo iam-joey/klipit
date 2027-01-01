@@ -1,11 +1,12 @@
-// The one upload going on. It is kept above the pages, so it carries on while the person looks at another one.
+// The one upload going on. It is kept above every page, so it carries on while the person looks at another one, the privacy policy and the terms
+// among them.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { checkVideo, discardUpload, uploadVideo, type UploadStatus } from "../bridge/cloudUpload";
 import type { Problem } from "../bridge/types";
 import { toProblem } from "../lib/problem";
 import { useServices } from "./services";
-import { useUser } from "./session";
+import { useSession } from "./session";
 
 export interface Upload {
   file: File;
@@ -30,20 +31,24 @@ const Context = createContext<Uploads | null>(null);
 
 export function UploadProvider({ children }: { children: ReactNode }) {
   const { api, transport } = useServices();
-  const { id: userId } = useUser();
-  const [upload, setUpload] = useState<Upload | null>(null);
+  const { state } = useSession();
+  const userId = state.kind === "in" ? state.user.id : null;
+  /** With whose account it was started: one person's is never shown to the next. */
+  const [started, setUpload] = useState<(Upload & { of: string }) | null>(null);
+  const upload = started && started.of === userId ? started : null;
   const running = useRef<AbortController | null>(null);
   const current = useRef<File | null>(null);
-  const deps = useMemo(() => ({ api, transport, userId }), [api, transport, userId]);
+  const deps = useMemo(() => ({ api, transport, userId: userId ?? "" }), [api, transport, userId]);
 
   const start = useCallback(
     (file: File) => {
+      if (userId === null) return;
       running.current?.abort();
       const controller = new AbortController();
       running.current = controller;
       current.current = file;
       const wrong = checkVideo(file);
-      setUpload({ file, status: null, key: null, problem: wrong ? toProblem(wrong) : null });
+      setUpload({ file, status: null, key: null, problem: wrong ? toProblem(wrong) : null, of: userId });
       if (wrong) return;
       // A stopped upload has nothing more to say.
       const change = (next: Partial<Upload>) => !controller.signal.aborted && setUpload((now) => now && { ...now, ...next });
@@ -52,11 +57,18 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         (thrown) => change({ problem: toProblem(thrown) }),
       );
     },
-    [deps],
+    [deps, userId],
   );
 
   // Signing out stops the sending; what was sent is kept for the next time.
-  useEffect(() => () => running.current?.abort(), []);
+  useEffect(
+    () => () => {
+      running.current?.abort();
+      current.current = null;
+      setUpload(null);
+    },
+    [userId],
+  );
 
   const sending = upload !== null && !upload.key && !upload.problem;
   useEffect(() => {
