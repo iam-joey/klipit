@@ -55,10 +55,33 @@ function jpeg(bytes: Uint8Array, view: DataView): Picture | null {
       if (size || length < 8) return null;
       size = { height: view.getUint16(at + 5), width: view.getUint16(at + 7) };
     }
-    if (marker === 0xda) return size ? { type: "image/jpeg", ...size } : null;
+    if (marker === 0xda) return size && endsAtFirstEnd(bytes, view, at + 2 + length) ? { type: "image/jpeg", ...size } : null;
     at += 2 + length;
   }
   return null;
+}
+
+/** From the first scan's data on: the first real end marker (FF D9) must be the file's last two bytes, so nothing can
+ * hide after the picture. Stuffed bytes (FF 00) and restart markers (FF D0-D7) are part of a scan; other markers between
+ * the scans of a progressive picture are walked by their lengths. */
+function endsAtFirstEnd(bytes: Uint8Array, view: DataView, from: number): boolean {
+  for (let at = from; at + 1 < bytes.length; ) {
+    if (bytes[at] !== 0xff) {
+      at += 1;
+      continue;
+    }
+    const marker = bytes[at + 1]!;
+    if (marker === 0x00 || marker === 0xff || (marker >= 0xd0 && marker <= 0xd7)) {
+      at += marker === 0xff ? 1 : 2;
+      continue;
+    }
+    if (marker === 0xd9) return at + 2 === bytes.length;
+    if (at + 4 > bytes.length) return false;
+    const length = view.getUint16(at + 2);
+    if (length < 2 || at + 2 + length > bytes.length) return false;
+    at += 2 + length;
+  }
+  return false;
 }
 
 function webp(bytes: Uint8Array, view: DataView): Picture | null {
