@@ -124,12 +124,14 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (event.clip) {
     // The keys are ours, made from the job and the number; nothing in the event names a file.
     const folder = `u/${job.user_id}/j/${job.id}/clips/${event.clip.n}`;
+    // Said only of a whole recording that was ended early.
+    const recording = job.kind === "edit_full" ? event.clip.recordingSeconds : undefined;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
+        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
          ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds`,
-      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`),
+      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null),
       // A clip is paid for as it is delivered, with everything the job has cost up to it.
       ...chargeStatements(
         env,
@@ -138,7 +140,7 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
         `j.status IN ${ACTIVE} AND EXISTS (SELECT 1 FROM clips c WHERE c.job_id = j.id AND c.n = ?5)`,
         event.clip.n,
         // A recording cut short is priced as one that long. The hold is still the most that is paid.
-        job.kind === "edit_full" && event.clip.recordingSeconds !== undefined ? wholePrice(event.clip.recordingSeconds).credits : undefined,
+        recording === undefined ? undefined : wholePrice(recording).credits,
       ),
     );
   }
