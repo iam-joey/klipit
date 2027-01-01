@@ -3,6 +3,7 @@
 pub mod adjust;
 pub mod aiedit;
 pub mod brand;
+pub mod broll;
 pub mod captions;
 pub mod cover;
 pub mod chat;

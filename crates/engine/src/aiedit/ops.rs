@@ -212,6 +212,18 @@ struct Parsed {
     assets: Value,
 }
 
+/// A word of the finished video, and where its picture is in the source.
+pub(crate) struct Spoken<'a> {
+    /// Seconds of the finished video.
+    pub at: f64,
+    pub end: f64,
+    /// Where it starts in `asset`, in `segment`, which ends `segment_end` seconds into the finished video.
+    pub src: f64,
+    pub asset: &'a str,
+    pub segment: &'a str,
+    pub segment_end: f64,
+}
+
 /// A word as it is heard in the video, in the order of the video.
 struct Heard {
     id: String,
@@ -221,7 +233,7 @@ struct Heard {
     word: Word,
 }
 
-pub(super) struct Doc {
+pub(crate) struct Doc {
     /// The document as it came.
     raw: Value,
     parsed: Parsed,
@@ -234,7 +246,7 @@ fn bad() -> anyhow::Error {
 }
 
 impl Doc {
-    pub(super) fn read(doc: &Value, language: Option<&str>) -> Result<Self> {
+    pub(crate) fn read(doc: &Value, language: Option<&str>) -> Result<Self> {
         if doc["format"] != "clipkit.edit" || doc["version"] != 1 {
             return Err(bad());
         }
@@ -266,7 +278,7 @@ impl Doc {
     }
 
     /// The words as the model is shown them: numbered, a line for each sentence or dozen words.
-    pub(super) fn transcript(&self) -> String {
+    pub(crate) fn transcript(&self) -> String {
         let mut text = String::new();
         let mut on_line = 0;
         for (number, heard) in self.heard.iter().enumerate() {
@@ -282,6 +294,37 @@ impl Doc {
             }
         }
         text
+    }
+
+    /// The words in the order they are heard, the same numbering as [`Doc::transcript`].
+    pub(crate) fn spoken(&self) -> Vec<Spoken<'_>> {
+        let mut ends = Vec::new();
+        for id in &self.parsed.video.order {
+            let segment = &self.parsed.video.segments[id];
+            ends.push(ends.last().copied().unwrap_or(0.0) + segment.out - segment.from);
+        }
+        self.heard
+            .iter()
+            .map(|heard| {
+                let id = &self.parsed.video.order[heard.segment];
+                let segment = &self.parsed.video.segments[id];
+                let src = heard.word.s.max(segment.from);
+                Spoken { at: heard.at, end: heard.at + (heard.word.e.min(segment.out) - src).max(0.0), src, asset: &segment.asset, segment: id, segment_end: ends[heard.segment] }
+            })
+            .collect()
+    }
+
+    /// How long the video is, and when something already lies over it.
+    pub(crate) fn covered(&self) -> (f64, Vec<(f64, f64)>) {
+        let pieces: Vec<Piece> = self.parsed.video.order.iter().map(|id| Piece { id: id.clone(), at: 0, segment: self.parsed.video.segments[id].clone() }).collect();
+        let video = placed(&pieces);
+        let shown = self.parsed.overlays.values().filter_map(|overlay| on_screen(&video, &overlay["from"], &overlay["to"])).collect();
+        (video.1, shown)
+    }
+
+    /// Whether the document already has an asset or an overlay of this name.
+    pub(crate) fn has(&self, list: &str, id: &str) -> bool {
+        !self.raw[list][id].is_null()
     }
 
     /// What the clip looks like now.
