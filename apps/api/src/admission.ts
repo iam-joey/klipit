@@ -76,7 +76,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(source.videoId && { videoId: source.videoId }),
     options,
     // For a video's clips or a whole recording, the longest one the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: (edit ?? ai)?.seconds ?? (whole ? wholePaidSeconds(env, held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
+    maxSeconds: (edit ?? ai)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
     // docs/phase2-editing.md, "AI edit my video".
     ...(whole && { kind: "edit_full", autoEdit: source.auto }),
     // docs/phase2-editing.md, "Engine: render an edit".

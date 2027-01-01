@@ -209,9 +209,10 @@ video" with it, and an older engine refuses the job.
   `options: { language? }` and `autoEdit`. A link, other choices and a recording over 15 minutes (as the probe measured
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
-- Price held (`pricing.ts`, estimates): $0.90 an hour of recording plus $0.09, times the margin; 10 minutes of recording
-  is 72 credits. Charged: what it cost times the margin, never more than held, when the video arrives. Admission, fair
-  share, the queue limit and the cost caps are those of any job. `maxSeconds` is what the hold pays for.
+- Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
+  whole credit (at least 1), whatever the margin. It is held at the start and all of it is charged when the video arrives;
+  a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
+  those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
   `kind` and its steps; the list of videos has it too).
 - On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be

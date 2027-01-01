@@ -120,7 +120,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
     if (seconds > MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE) {
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
-    return { kind, source, options, quote: wholePrice(env, seconds) } as const;
+    return { kind, source, options, quote: wholePrice(seconds) } as const;
   }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
   const linkClips = source.type === "youtube" ? options.maxClips : undefined;
