@@ -190,6 +190,7 @@ wrangler d1 migrations list clipkit-staging --remote -c deploy/cloudflare/.gener
 
 1. [C] `node tools/admin/admin.mjs staging invite create --uses 5`
 2. [F] Sign up on the site with the code, open the emailed link, sign in. Check: mail in the inbox (not spam), 100 credits.
+   For the admin page, [C] sets `ADMIN_EMAILS` to your address and deploys; then open `https://<DOMAIN>/admin`.
 3. [F] Upload **one real talking video, 3 to 5 minutes, English** (yours to use). Check: the quote is about 20 to 25 credits.
 4. [F] Make the clips. Check: they finish, play, have captions, download; note the minutes to first clip.
 5. [C] Money:

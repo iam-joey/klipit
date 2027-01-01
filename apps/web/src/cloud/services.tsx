@@ -4,6 +4,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { createCloudApi, createRequest, type CloudApi } from "../bridge/cloudApi";
 import { xhrTransport, type PartTransport } from "../bridge/cloudUpload";
+import { createHttpAdmin, type AdminApi } from "./admin/api";
 import { createHttpBrand, type BrandApi } from "./brand/api";
 import type { EditsApi } from "./editor/edits";
 import { createHttpEdits } from "./editor/httpEdits";
@@ -19,6 +20,8 @@ export interface Services {
   edits: EditsApi | null;
   /** The brand kit and the templates. null: none (tests). */
   brand: BrandApi | null;
+  /** The admin page's numbers and actions; the API answers them to admins alone. */
+  admin: AdminApi;
   /** Posting clips. Whether it is offered is the API's to say (`Me.posting`). */
   posting: PostingApi | null;
   /** null: no bot check in this build (see Turnstile.tsx). */
@@ -36,6 +39,7 @@ export function createServices(overrides: { fetch?: typeof fetch; transport?: Pa
     edits: overrides.edits ?? createHttpEdits(createRequest(config), undefined, overrides.fetch, config.baseUrl),
     brand: createHttpBrand(createRequest(config), overrides.fetch),
     posting: createHttpPosting(createRequest(config)),
+    admin: createHttpAdmin(createRequest(config)),
     api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,
     onSignedOut: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),

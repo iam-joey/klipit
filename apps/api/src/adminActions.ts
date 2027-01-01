@@ -30,7 +30,7 @@ interface Person {
 }
 
 /** By `user`: an address or an id. */
-async function person(env: Env, body: Body): Promise<Person> {
+export async function person(env: Env, body: Body): Promise<Person> {
   const who = text(body.user).trim().toLowerCase();
   const found = who
     ? await env.DB.prepare("SELECT id, email, created_at, verified_at, disabled, invite_code FROM users WHERE id = ?1 OR email = ?1").bind(who).first<Person>()
@@ -75,15 +75,30 @@ async function invites(env: Env) {
   return { invites: results };
 }
 
+interface JobSeen {
+  id: string;
+  kind: string;
+  status: string;
+  created_at: number;
+  finished_at: number | null;
+  source: string | null;
+  title: string | null;
+  error: string | null;
+  charged: number;
+  refunded: number;
+  cost_usd: number;
+  clips: number;
+}
+
 /** What a job was charged and what of that was given back. `j` is the job. */
 const CHARGED = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = j.id AND kind = 'charge')";
 const REFUNDED = "(SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE job_id = j.id AND kind = 'grant')";
 
-async function user(env: Env, body: Body) {
+export async function user(env: Env, body: Body) {
   const found = await person(env, body);
   const { free, held } = await balances(env, found.id);
   const { results: jobs } = await env.DB.prepare(
-    `SELECT j.id, j.status, j.created_at, j.finished_at, json_extract(j.source_json, '$.type') AS source,
+    `SELECT j.id, j.kind, j.status, j.created_at, j.finished_at, json_extract(j.source_json, '$.type') AS source,
        json_extract(j.source_json, '$.title') AS title, json_extract(j.error_json, '$.code') AS error,
        ${CHARGED} AS charged, ${REFUNDED} AS refunded,
        (SELECT COALESCE(SUM(cost_microusd), 0) / 1000000.0 FROM job_events e WHERE e.job_id = j.id) AS cost_usd,
@@ -91,23 +106,26 @@ async function user(env: Env, body: Body) {
      FROM jobs j WHERE j.user_id = ?1 ORDER BY j.created_at DESC, j.rowid DESC LIMIT 50`,
   )
     .bind(found.id)
-    .all();
+    .all<JobSeen>();
   const { results: ledger } = await env.DB.prepare(
     "SELECT delta, kind, job_id, detail_json, created_at FROM credit_ledger WHERE user_id = ?1 AND kind NOT IN ('hold', 'release') ORDER BY id DESC LIMIT 20",
   )
     .bind(found.id)
-    .all();
+    .all<{ delta: number; kind: string; job_id: string | null; detail_json: string; created_at: number }>();
   const { results: payments } = await env.DB.prepare(
     "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 20",
   )
     .bind(found.id)
-    .all();
+    .all<{ id: string; credits: number; total_cents: number; refunded_cents: number; currency: string; created_at: number }>();
   await audit(env, "admin_lookup", found.id);
   return { user: found, balance: free + held, held, owed: await owedCredits(env, found.id), jobs, ledger, payments };
 }
 
-/** Adds credits, or with a negative number takes back free ones (a correction: the ledger is only added to). */
-async function grant(env: Env, body: Body) {
+/**
+ * Adds credits, or with a negative number takes back free ones (a correction: the ledger is only added to). `account`:
+ * the admin's own account, where it was done from the website (adminWeb.ts).
+ */
+export async function grant(env: Env, body: Body, account?: string) {
   const found = await person(env, body);
   const { reason, ref } = reasonAndRef(body);
   const credits = body.credits;
@@ -123,7 +141,7 @@ async function grant(env: Env, body: Body) {
         `INSERT INTO credit_ledger (user_id, delta, kind, key, detail_json, created_at)
          VALUES (?1, ?2, 'grant', ?3, ?4, ?5)`,
       )
-        .bind(found.id, credits, key, JSON.stringify({ by: "admin", reason }), now())
+        .bind(found.id, credits, key, JSON.stringify({ by: "admin", ...(account && { account }), reason }), now())
         .run();
     } catch (error) {
       if (!String(error).includes("insufficient_credits")) throw error;
@@ -166,7 +184,7 @@ async function refund(env: Env, body: Body) {
  * Starts an account's limit on unpaid cost again (jobs.ts, `lostTooMuch`): a grant of nothing, which marks the place in
  * the ledger that the count begins at.
  */
-async function unpaid(env: Env, body: Body) {
+export async function unpaid(env: Env, body: Body, account?: string) {
   const found = await person(env, body);
   const { reason, ref } = reasonAndRef(body);
   const key = `admin:unpaid:${ref}`;
@@ -177,7 +195,7 @@ async function unpaid(env: Env, body: Body) {
       `INSERT INTO credit_ledger (user_id, delta, kind, key, detail_json, created_at)
        VALUES (?1, 0, 'grant', ?2, ?3, ?4)`,
     )
-      .bind(found.id, key, JSON.stringify({ by: "admin", unpaidReset: true, reason }), now())
+      .bind(found.id, key, JSON.stringify({ by: "admin", ...(account && { account }), unpaidReset: true, reason }), now())
       .run();
     await audit(env, "admin_unpaid", found.id);
   }
@@ -223,9 +241,9 @@ const ACTIONS: Record<string, (env: Env, body: Body, ctx: ExecutionContext) => P
   invite,
   invites,
   user,
-  grant,
+  grant: (env, body) => grant(env, body),
   refund,
-  unpaid,
+  unpaid: (env, body) => unpaid(env, body),
   disable,
   enable,
   delete: remove,

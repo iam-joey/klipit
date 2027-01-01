@@ -118,6 +118,14 @@ while the secret is not set, without a secret (not counted), with a wrong one (t
 minutes) and from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Every action and every
 refused secret is in the `audit` table. A grant is capped per call, not per day.
 
+### The admin page (`/admin` on the website)
+
+`GET /api/admin/overview` and `POST /api/admin/{lookup,grant,unpaid}` (`src/adminWeb.ts`): today's and the week's numbers,
+one account looked up by address, and the same `grant` and `unpaid reset` as the tool, each with a reason. It is for a
+signed-in, confirmed account whose address is in `ADMIN_EMAILS`; everyone else, and everyone while that is empty, gets a
+404. No secret opens it and `ADMIN_ALLOWED_IPS` does not apply to it: a stolen session of such an account can grant
+credits, so give it a password used nowhere else. Lookups and changes are in `audit`, changes with the admin's account id.
+
 ## Settings
 
 Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
@@ -159,6 +167,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
 | `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics and the detailed health answer (after 10 wrong ones in 15 minutes an address is refused) |
+| `ADMIN_EMAILS` | optional; comma-separated account addresses that see the website's admin page (a secret so that they are in no file of the repository) |
 | `SENTRY_DSN` | optional; unexpected errors go to this Sentry project, personal data taken out |
 
 ## Putting it on Cloudflare (needs the founder's account)

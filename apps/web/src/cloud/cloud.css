@@ -437,3 +437,70 @@ a.btn {
 .post-line .row {
   flex-wrap: wrap;
 }
+
+/* ---- Admin ---- */
+
+.admin h3 {
+  margin: 0;
+}
+
+.admin-heading {
+  font-size: 13px;
+  padding-top: 8px;
+}
+
+.admin-email,
+.admin-person {
+  overflow-wrap: anywhere;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 5px 0 5px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  vertical-align: top;
+}
+
+.admin-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-table thead th {
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.admin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.admin-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* A name in a list that opens that person: a finger's height. */
+.admin-person {
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}

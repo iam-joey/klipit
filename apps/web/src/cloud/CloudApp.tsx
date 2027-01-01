@@ -1,14 +1,15 @@
 // Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
 
 import { Fragment, Suspense, type ReactNode } from "react";
-import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
-import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Button, ErrorNotice, Spinner } from "../ui";
 import { AnalyticsBanner } from "./AnalyticsBanner";
 import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
 import { lazyPage, PageBoundary } from "./lazyPage";
+import { NotFound } from "./NotFound";
 import { paths } from "./paths";
 import { Reset } from "./Reset";
 import { useSession, useUser } from "./session";
@@ -26,6 +27,7 @@ const Waiting = () => (
 );
 
 // Home, a video's page and signing in are what most visits are for: the rest is fetched when somebody opens it.
+const AdminPage = lazyPage(() => import("./admin/AdminPage").then((made) => made.AdminPage));
 const Account = lazyPage(() => import("./Account").then((made) => made.Account));
 const BrandPage = lazyPage(() => import("./brand/BrandPage").then((made) => made.BrandPage));
 const IdeaPage = lazyPage(() => import("./Faceless").then((made) => made.IdeaPage));
@@ -38,13 +40,6 @@ const editorCode = () => import("./editor/EditorPage");
 const EditorPage = lazyPage(() => editorCode().then((made) => made.EditorPage));
 // Opened straight at the editor, its code is fetched beside the sign-in check and not after it.
 if (window.location.pathname.startsWith("/edit/")) void editorCode().catch(() => {});
-
-const NotFound = () => (
-  <div className="page">
-    <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
-    <Link to={paths.home}>Go to Home</Link>
-  </div>
-);
 
 /** A page open to everyone whose code is fetched when it is opened: failing at that stays here, with an upload going on as it was. */
 function Fetched({ children }: { children: ReactNode }) {
@@ -130,6 +125,8 @@ export function CloudApp() {
             </Route>
             <Route path="account" element={<Account />} />
             <Route path="templates" element={<BrandPage />} />
+            {/* In no menu; the API shows it to admins alone. */}
+            <Route path={paths.admin} element={<AdminPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>

@@ -43,8 +43,8 @@ export const KEYS = [
 ];
 /** Made here and kept in the Keychain. SIGNUP_HASH_SECRET must never change while the database lives. */
 const MADE = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET', 'FRONT_SECRET'];
-/** Not secret; taken from the shell when given, and remembered. */
-const REMEMBERED = ['MAIL_FROM', 'ALERT_EMAIL', 'DAILY_COST_CAP_USD', 'MODAL_MAX_CONTAINERS', 'LOCATION'];
+/** Not keys; taken from the shell when given, and remembered. */
+const REMEMBERED = ['MAIL_FROM', 'ALERT_EMAIL', 'ADMIN_EMAILS', 'DAILY_COST_CAP_USD', 'MODAL_MAX_CONTAINERS', 'LOCATION'];
 const TEST_DEFAULTS = {
   MAIL_FROM: 'Clipkit <onboarding@resend.dev>', // Resend's test sender: it mails the account's owner only
   DAILY_COST_CAP_USD: '5',
