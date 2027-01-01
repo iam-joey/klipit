@@ -135,12 +135,37 @@ export function trim(doc: EditDoc, id: string, edge: "in" | "out", to: number, h
   return { video: { segments: { [id]: { [edge]: value } } }, ...(Object.keys(words).length ? { captions: { words } } : {}) };
 }
 
-/** The words said in a part, in the order they are said. */
-export function wordsOf(doc: EditDoc, part: Placed): [string, Word][] {
-  return Object.entries(doc.captions.words)
-    .filter(([, word]) => (word.asset ?? part.asset) === part.asset && word.s >= part.in - 0.02 && word.s < part.out)
-    .sort(([, a], [, b]) => a.s - b.s);
+/** The first of `items`, sorted by what `at` says of them, that is at `from` or later. */
+export function firstFrom<T>(items: T[], from: number, at: (item: T) => number): number {
+  let [low, high] = [0, items.length];
+  while (low < high) {
+    const half = (low + high) >> 1;
+    if (at(items[half]!) < from) low = half + 1;
+    else high = half;
+  }
+  return low;
 }
+
+export interface Section {
+  part: Placed;
+  /** The words said in the part, in the order they are said. */
+  words: [string, Word][];
+}
+
+/** The words of each part. The words are put in order once, however many parts there are. */
+export function sections(doc: EditDoc, of: Placed[] = parts(doc)): Section[] {
+  const all = Object.entries(doc.captions.words).sort(([, a], [, b]) => a.s - b.s);
+  return of.map((part) => {
+    const words: [string, Word][] = [];
+    for (let at = firstFrom(all, part.in - 0.02, ([, word]) => word.s); at < all.length && all[at]![1].s < part.out; at++) {
+      if ((all[at]![1].asset ?? part.asset) === part.asset) words.push(all[at]!);
+    }
+    return { part, words };
+  });
+}
+
+/** The words said in a part, in the order they are said. */
+export const wordsOf = (doc: EditDoc, part: Placed): [string, Word][] => sections(doc, [part])[0]!.words;
 
 /** Changes what the caption says for a word. Nothing written takes the word out of the captions; the word as heard puts it back. */
 export function setWord(doc: EditDoc, id: string, text: string): Patch | null {

@@ -10,6 +10,8 @@ import type { EditsApi } from "./edits";
 import { createHttpEdits } from "./httpEdits";
 import { createMockEdits } from "./mockEdits";
 import { sampleDoc } from "./sample";
+import tightened from "./fixtures/tightened.json";
+import type { EditDoc } from "@editdoc/index.ts";
 import { renderCloud } from "../testing";
 
 const storage = () => {
@@ -494,6 +496,28 @@ describe("the editor", () => {
       await user.click(screen.getByRole("radio", { name: "Normal" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([true, true]));
       expect((await stored()).doc.video.segments).toEqual(sampleDoc("e1").video.segments);
+    });
+
+    it("works on a document as the engine writes it for a whole recording", async () => {
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      const user = userEvent.setup();
+      const cuts = () => screen.getByRole("list", { name: "Cuts" }).textContent;
+      expect(cuts()).toContain("False start");
+      expect(cuts()).toContain("Repeated take");
+      expect(cuts()).not.toContain("like,");
+      expect(words("like,")).toEqual([true]);
+      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await waitFor(() => expect(words("like,")).toEqual([false]));
+      await saved();
+      await user.click(button("Bring back", /like,/));
+      await waitFor(() => expect(words("like,")).toEqual([true]));
+      await saved();
+      await user.click(screen.getByRole("radio", { name: "Light" }));
+      // The false starts come back; what was brought back stays.
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "What" }).length).toBe(2));
+      expect(words("like,")).toEqual([true]);
+      await saved();
     });
 
     it("holds the words and the cuts still while a suggestion of the AI is looked at", async () => {

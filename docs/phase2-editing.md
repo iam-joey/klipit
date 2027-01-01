@@ -97,10 +97,13 @@ The editor's transcript cuts chosen words by changing `video.segments` and writi
 `doc.cuts` (see `SpeechCut` in `packages/editdoc/src/types.ts`) says what was left out of the talk and why; the video is
 still only what the segments say, and every change here moves both in one patch (`apps/web/src/cloud/editor/cuts.ts`).
 
-For the engine and the API, which do not fill `cuts` yet in this branch: write a record for every candidate, also the ones
-only a stronger setting takes. `level` is the gentlest setting that takes it (absent: always). Times are the source's and
-must be the segment edges exactly (within 20 ms), so that a cut can be put back. `keep: true` is the person's word that it
-stays: never cut it again. The words under a cut stay in `captions.words`, not hidden.
+Whoever writes records (the clean step of "AI edit my video" does, see below): one for every candidate, also the ones only
+a stronger setting takes; `level` is the gentlest setting that takes it (absent: always); the times are the source's and
+must be the segment edges (within 20 ms). The words under a cut stay in `captions.words`, not hidden.
+
+The strength switch only moves what the switch itself took: it never restores a hand trim or delete, and it leaves a cut
+alone when a part beside it was trimmed or deleted since. `keep: true` is the person's word that a stretch stays: the
+switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 
 ## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 

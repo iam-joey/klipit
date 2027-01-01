@@ -429,7 +429,6 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
                 onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
                 onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
                 onCut={cutChosen}
-                canCut={!!cutWords(doc, selected)}
               />
             </div>
           </Card>

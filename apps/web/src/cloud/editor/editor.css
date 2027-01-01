@@ -237,6 +237,12 @@
   cursor: pointer;
 }
 
+/* Parts out of sight are not laid out or drawn, so that a long clip stays quick. */
+.words-part {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
+}
+
 .words-part h3 {
   margin: 0 0 4px;
   font-weight: 600;

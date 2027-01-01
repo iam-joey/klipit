@@ -2,9 +2,10 @@
 // chooses a run of words. What is chosen can be cut out of the video or hidden from the captions, and one word can be given its right spelling in place.
 
 import type { EditDoc, Placed, Word } from "@editdoc/index.ts";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../ui";
-import { wordsOf } from "./model";
+import { cutWords } from "./cuts";
+import { sections as sectionsOf } from "./model";
 
 export function Transcript({
   doc,
@@ -16,7 +17,6 @@ export function Transcript({
   onFix,
   onHide,
   onCut,
-  canCut,
 }: {
   doc: EditDoc;
   parts: Placed[];
@@ -28,8 +28,6 @@ export function Transcript({
   onFix: (id: string, text: string) => void;
   onHide: (ids: string[], hidden: boolean) => void;
   onCut: (ids: string[]) => void;
-  /** Whether cutting what is chosen leaves a video. */
-  canCut: boolean;
 }) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [several, setSeveral] = useState(false);
@@ -38,9 +36,12 @@ export function Transcript({
   const anchor = useRef<string | null>(null);
   const dragging = useRef(false);
 
-  const sections = parts.map((part) => ({ part, words: wordsOf(doc, part) }));
-  const all = sections.flatMap(({ words }) => words.map(([id]) => id));
-  const chosen = new Set(selected);
+  // The player moves many times a second and a long clip has thousands of words: the words are sorted once for a version, and drawn again only when the
+  // one being said, or what is chosen, changes.
+  const sections = useMemo(() => sectionsOf(doc, parts), [doc, parts]);
+  const all = useMemo(() => sections.flatMap(({ words }) => words.map(([id]) => id)), [sections]);
+  // Whether cutting what is chosen leaves a video.
+  const canCut = useMemo(() => selected.length > 0 && !!cutWords(doc, selected), [doc, selected]);
   const run = (from: string, to: string) => {
     const [a, b] = [all.indexOf(from), all.indexOf(to)];
     return a < 0 || b < 0 ? [to] : all.slice(Math.min(a, b), Math.max(a, b) + 1);
@@ -79,69 +80,79 @@ export function Transcript({
   const one = selected.length === 1 ? selected[0]! : null;
   const allHidden = selected.length > 0 && selected.every((id) => doc.captions.words[id]?.hidden);
 
+  // The words' own handlers find what the screen has now, so that the list need not be made again for them.
+  const latest = useRef({ selected, several, one, run, onSelect, onSeek, save, fix });
+  latest.current = { selected, several, one, run, onSelect, onSeek, save, fix };
+
+  const list = useMemo(() => {
+    const chosen = new Set(selected);
+    return sections.map(({ part, words }, index) => (
+      <section key={part.id} className="words-part" aria-label={`Words of part ${index + 1}`}>
+        <h3 className="muted small">Part {index + 1}</h3>
+        <div className="words">
+          {words.map(([id, word]) => {
+            if (editing?.id === id) {
+              return (
+                <form key={id} className="word-form" onSubmit={(event) => latest.current.save(event)}>
+                  <input
+                    className="field"
+                    aria-label={`Caption for "${word.text}"`}
+                    autoFocus
+                    value={editing.text}
+                    maxLength={100}
+                    onChange={(event) => setEditing({ id, text: event.target.value })}
+                    onKeyDown={(event) => event.key === "Escape" && setEditing(null)}
+                  />
+                  <Button type="submit" variant="primary">
+                    Save
+                  </Button>
+                  <Button type="button" variant="plain" onClick={() => setEditing(null)}>
+                    Cancel
+                  </Button>
+                </form>
+              );
+            }
+            return (
+              <button
+                key={id}
+                type="button"
+                className="word"
+                aria-pressed={chosen.has(id)}
+                data-hidden={word.hidden || undefined}
+                data-changed={word.show !== undefined || undefined}
+                data-now={id === playing || undefined}
+                title={word.hidden ? "Not in the captions" : word.show !== undefined ? `Heard as "${word.text}"` : undefined}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || event.shiftKey || latest.current.several || event.pointerType === "touch") return;
+                  anchor.current = id;
+                  dragging.current = true;
+                }}
+                onPointerEnter={() => {
+                  if (dragging.current && anchor.current) latest.current.onSelect(latest.current.run(anchor.current, id));
+                }}
+                onClick={(event) => {
+                  const now = latest.current;
+                  if ((event.shiftKey || now.several) && now.selected.length && anchor.current) return now.onSelect(now.run(anchor.current, id));
+                  anchor.current = id;
+                  // A second click on the chosen word lets go of it.
+                  now.onSelect(now.one === id && event.detail < 2 ? [] : [id]);
+                  now.onSeek(part.start + Math.max(0, word.s - part.in) + 0.01);
+                }}
+                onDoubleClick={() => latest.current.fix(id)}
+              >
+                {word.show ?? word.text}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    ));
+  }, [sections, selected, editing, playing]);
+
   return (
     <div className="stack">
       <div className="transcript" ref={box} onKeyDown={(event) => event.key === "Escape" && !editing && clear()}>
-        {sections.map(({ part, words }, index) => (
-          <section key={part.id} className="words-part" aria-label={`Words of part ${index + 1}`}>
-            <h3 className="muted small">Part {index + 1}</h3>
-            <div className="words">
-              {words.map(([id, word]) => {
-                if (editing?.id === id) {
-                  return (
-                    <form key={id} className="word-form" onSubmit={save}>
-                      <input
-                        className="field"
-                        aria-label={`Caption for "${word.text}"`}
-                        autoFocus
-                        value={editing.text}
-                        maxLength={100}
-                        onChange={(event) => setEditing({ id, text: event.target.value })}
-                        onKeyDown={(event) => event.key === "Escape" && setEditing(null)}
-                      />
-                      <Button type="submit" variant="primary">
-                        Save
-                      </Button>
-                      <Button type="button" variant="plain" onClick={() => setEditing(null)}>
-                        Cancel
-                      </Button>
-                    </form>
-                  );
-                }
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className="word"
-                    aria-pressed={chosen.has(id)}
-                    data-hidden={word.hidden || undefined}
-                    data-changed={word.show !== undefined || undefined}
-                    data-now={isNow(part, word, time) || undefined}
-                    title={word.hidden ? "Not in the captions" : word.show !== undefined ? `Heard as "${word.text}"` : undefined}
-                    onPointerDown={(event) => {
-                      if (event.button !== 0 || event.shiftKey || several || event.pointerType === "touch") return;
-                      anchor.current = id;
-                      dragging.current = true;
-                    }}
-                    onPointerEnter={() => {
-                      if (dragging.current && anchor.current) onSelect(run(anchor.current, id));
-                    }}
-                    onClick={(event) => {
-                      if ((event.shiftKey || several) && selected.length && anchor.current) return onSelect(run(anchor.current, id));
-                      anchor.current = id;
-                      // A second click on the chosen word lets go of it.
-                      onSelect(one === id && event.detail < 2 ? [] : [id]);
-                      onSeek(part.start + Math.max(0, word.s - part.in) + 0.01);
-                    }}
-                    onDoubleClick={() => fix(id)}
-                  >
-                    {word.show ?? word.text}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+        {list}
       </div>
       {/* Below the words: a bar that grows when a word is chosen must not move the word from under the second click. */}
       <div className="row transcript-tools" role="toolbar" aria-label="Chosen words">

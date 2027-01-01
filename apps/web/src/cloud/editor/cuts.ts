@@ -2,12 +2,14 @@
 // segments say; a record in `doc.cuts` says what was taken out and why. Each change here moves the two together, in one patch.
 
 import { applyPatch, SHORTEST_SEGMENT, type CutStrength, type EditDoc, type Patch, type Placed, type Segment, type SpeechCut, type Word } from "@editdoc/index.ts";
-import { freeId, newWords, parts, unpin, wordsOf, type Heard } from "./model";
+import { firstFrom, freeId, newWords, parts, sections, unpin, type Heard } from "./model";
 
 /** The silence kept beside a word at a cut. */
 const MARGIN = 0.12;
 /** A piece shorter than this with no word in it is not worth keeping. */
 const SLIVER = 0.25;
+/** A quiet stretch shorter than this beside a cut was left out with it (the engine's cutting of a whole recording drops them). */
+const LEFTOVER = 0.6;
 /** Two moments of the source this close are one. */
 const HAIR = 0.02;
 const RANK: Record<CutStrength, number> = { light: 0, normal: 1, strong: 2 };
@@ -29,11 +31,11 @@ export const strengthOf = (doc: EditDoc): CutStrength => doc.cutStrength ?? "nor
 /** Whether this record's stretch is one to leave out at a strength. */
 const wanted = (cut: SpeechCut, strength: CutStrength) => !cut.keep && (cut.level === undefined || RANK[cut.level] <= RANK[strength]);
 
-/** `of` without what `taken` covers. */
+/** `of` without what `taken` covers. `taken` is in the order of the source. */
 function minus(of: Stretch, taken: Stretch[]): Stretch[] {
   const left: Stretch[] = [];
   let from = of.in;
-  for (const one of [...taken].sort((a, b) => a.in - b.in)) {
+  for (const one of taken) {
     if (one.out <= from || one.in >= of.out) continue;
     if (one.in - from > 0.001) left.push({ in: from, out: one.in });
     from = Math.max(from, one.out);
@@ -42,13 +44,33 @@ function minus(of: Stretch, taken: Stretch[]): Stretch[] {
   return left;
 }
 
-const shownOf = (video: Video, asset: string) => Object.values(video.segments).filter((segment) => segment.asset === asset);
+const shownOf = (video: Video, asset: string) =>
+  Object.values(video.segments)
+    .filter((segment) => segment.asset === asset)
+    .sort((a, b) => a.in - b.in);
+
+const leftOut = (cut: Stretch, shown: Stretch[]) => minus(cut, shown).reduce((sum, one) => sum + one.out - one.in, 0) > (cut.out - cut.in) / 2;
 
 /** Whether the video leaves this record's stretch out now (most of it, at least). */
-export function isOut(doc: EditDoc, cut: SpeechCut): boolean {
-  const left = minus(cut, shownOf(doc.video, cut.asset ?? mainAsset(doc)));
-  return left.reduce((sum, one) => sum + one.out - one.in, 0) > (cut.out - cut.in) / 2;
+export const isOut = (doc: EditDoc, cut: SpeechCut): boolean => leftOut(cut, shownOf(doc.video, cut.asset ?? mainAsset(doc)));
+
+/** The words of one video, in the order they are said. */
+const wordsIn = (doc: EditDoc, asset: string): Word[] =>
+  Object.values(doc.captions.words)
+    .filter((word) => (word.asset ?? asset) === asset)
+    .sort((a, b) => a.s - b.s);
+
+/** Those of `words` said (their middles) from `stretch.in` to `stretch.out`. */
+function saidIn(words: Word[], stretch: Stretch): Word[] {
+  const found: Word[] = [];
+  // (No word is ten seconds long, so none that matters starts further back.)
+  for (let at = firstFrom(words, stretch.in - 10, (word) => word.s); at < words.length && words[at]!.s < stretch.out; at++) {
+    if (middle(words[at]!) >= stretch.in && middle(words[at]!) < stretch.out) found.push(words[at]!);
+  }
+  return found;
 }
+
+const quiet = (words: Word[], from: number, to: number) => to - from < LEFTOVER && !saidIn(words, { in: from, out: to }).length;
 
 /** The move the clip's cuts make, when they all make the same one: a new cut makes it too, or the export could not draw it. */
 function movedLike(video: Video): Segment["transition"] {
@@ -57,8 +79,7 @@ function movedLike(video: Video): Segment["transition"] {
 }
 
 /** Takes a stretch of a video out of the segments. `words` says what is worth keeping of a short piece that is left. */
-function takeOut(video: Video, taken: Record<string, unknown>, asset: string, stretch: Stretch, words: Word[]): void {
-  const moved = movedLike(video);
+function takeOut(video: Video, taken: Record<string, unknown>, asset: string, stretch: Stretch, words: Word[], moved: Segment["transition"]): void {
   for (const id of [...video.order]) {
     const segment = video.segments[id]!;
     if (segment.asset !== asset || segment.out <= stretch.in + 0.001 || segment.in >= stretch.out - 0.001) continue;
@@ -68,7 +89,7 @@ function takeOut(video: Video, taken: Record<string, unknown>, asset: string, st
     ].filter((piece) => {
       const length = piece.out - piece.in;
       // What was a whole side of the segment before is kept however short; a shaving is not.
-      return length >= SHORTEST_SEGMENT - 1e-9 && (length >= SLIVER || words.some((word) => middle(word) >= piece.in && middle(word) < piece.out));
+      return length >= SHORTEST_SEGMENT - 1e-9 && (length >= SLIVER || saidIn(words, piece).length > 0);
     });
     const at = video.order.indexOf(id);
     if (!pieces.length) {
@@ -131,52 +152,98 @@ function videoPatch(doc: EditDoc, video: Video): Patch | null {
 }
 
 const copy = (video: Video): Video => ({ order: [...video.order], segments: { ...video.segments } });
-const captionWords = (doc: EditDoc, asset: string) => Object.values(doc.captions.words).filter((word) => (word.asset ?? asset) === asset);
 const fits = (doc: EditDoc, patch: Patch) => applyPatch(doc, patch, { reorder: true }).ok;
 
-/** Cuts harder or more gently: what the new strength takes goes out, what it does not comes back. What the person cut or brought back stays as it is. */
+/**
+ * The stretches the cuts of one video leave out together (cuts that touch, and the quiet leftovers between and beside them). `intact` when the parts
+ * next to a stretch still end and start where it does: when one was trimmed or taken out since, what lies there is no longer the cuts' to give back.
+ */
+function blocks(doc: EditDoc, asset: string, cuts: SpeechCut[], words: Word[]): (Stretch & { intact: boolean; cuts: SpeechCut[] })[] {
+  const joined: (Stretch & { cuts: SpeechCut[] })[] = [];
+  for (const cut of cuts) {
+    const last = joined.at(-1);
+    if (last && (cut.in <= last.out + HAIR || quiet(words, last.out, cut.in))) {
+      last.out = Math.max(last.out, cut.out);
+      last.cuts.push(cut);
+    } else joined.push({ in: cut.in, out: cut.out, cuts: [cut] });
+  }
+  const shown = shownOf(doc.video, asset);
+  const end = doc.assets[asset]!.duration!;
+  const starts = [...shown.map((segment) => segment.in), end];
+  const ends = [0, ...shown.map((segment) => segment.out)].sort((a, b) => a - b);
+  const near = (sorted: number[], at: number) => Math.abs((sorted[firstFrom(sorted, at - HAIR, (one) => one)] ?? Infinity) - at) <= HAIR;
+  return joined.map((block) => {
+    const from = quiet(words, 0, block.in) && !near(ends, block.in) ? 0 : block.in;
+    const to = quiet(words, block.out, end) && !near(starts, block.out) ? end : block.out;
+    return { in: from, out: to, cuts: block.cuts, intact: near(ends, from) && near(starts, to) };
+  });
+}
+
+/**
+ * Cuts harder or more gently. Only the switch moves: what the new strength takes and the old did not goes out, and what the old took and the new does
+ * not comes back. What the person cut, trimmed, deleted or brought back stays as it is.
+ */
 export function setStrength(doc: EditDoc, strength: CutStrength): Patch | null {
-  if (strength === strengthOf(doc)) return null;
-  const records = Object.entries(doc.cuts ?? {}).sort(([, a], [, b]) => a.in - b.in);
+  const old = strengthOf(doc);
+  if (strength === old) return null;
+  const records = Object.values(doc.cuts ?? {}).sort((a, b) => a.in - b.in);
   const main = mainAsset(doc);
-  const of = (cut: SpeechCut) => cut.asset ?? main;
-  const video = copy(doc.video);
-  const stays = records.map(([, cut]) => cut).filter((cut) => cut.keep);
-  const out = records.map(([, cut]) => cut).filter((cut) => wanted(cut, strength));
-  // What comes back, stretches that touch made one: each alone may have no part beside it to grow from.
-  const back: (Stretch & { asset: string })[] = [];
-  for (const [, cut] of records) {
-    if (cut.keep || cut.level === undefined || wanted(cut, strength)) continue;
-    for (const piece of minus(cut, out.filter((other) => of(other) === of(cut)))) {
-      const last = back.at(-1);
-      if (last && last.asset === of(cut) && piece.in <= last.out + HAIR) last.out = Math.max(last.out, piece.out);
-      else back.push({ asset: of(cut), ...piece });
+  const moved = movedLike(doc.video);
+  let video = copy(doc.video);
+  const taken: { asset: string; words: Word[]; pieces: Stretch[] }[] = [];
+  for (const asset of new Set(records.map((cut) => cut.asset ?? main))) {
+    const here = records.filter((cut) => (cut.asset ?? main) === asset);
+    const words = wordsIn(doc, asset);
+    const shown = shownOf(doc.video, asset);
+    const back = (cut: SpeechCut) => cut.level !== undefined && wanted(cut, old) && !wanted(cut, strength);
+    for (const block of blocks(doc, asset, here.filter((cut) => wanted(cut, old) && leftOut(cut, shown)), words)) {
+      const returning = block.cuts.filter(back);
+      if (!block.intact || !returning.length) continue;
+      for (const piece of minus(block, block.cuts.filter((cut) => wanted(cut, strength)))) {
+        if (!returning.some((cut) => cut.in < piece.out - 0.001 && cut.out > piece.in + 0.001)) continue;
+        // One with words of its own is a part again even between two cuts that stay.
+        putBack(video, doc.video.segments, asset, piece, !quiet(words, piece.in, piece.out));
+      }
+    }
+    const stays = here.filter((cut) => cut.keep);
+    for (const cut of here) {
+      if (cut.level === undefined || wanted(cut, old) || !wanted(cut, strength)) continue;
+      taken.push({ asset, words, pieces: minus(cut, stays) });
     }
   }
-  for (const stretch of back) putBack(video, doc.video.segments, stretch.asset, stretch, false);
   let patch = videoPatch(doc, video);
-  for (const [, cut] of records) {
-    if (cut.level === undefined || !wanted(cut, strength)) continue;
+  // All at once, and checked once. Only when the document's limits refuse that (too many cuts in one second) is it halved, so that the rest can be made.
+  const take = (batch: typeof taken) => {
     const tried = copy(video);
-    for (const piece of minus(cut, stays.filter((other) => of(other) === of(cut)))) takeOut(tried, doc.video.segments, of(cut), piece, captionWords(doc, of(cut)));
+    for (const { asset, words, pieces } of batch) for (const piece of pieces) takeOut(tried, doc.video.segments, asset, piece, words, moved);
     const next = videoPatch(doc, tried);
-    // One that the document's limits would refuse (too many cuts in one second) stays in, so that the rest can still be made.
-    if (!next || !fits(doc, next)) continue;
-    Object.assign(video, tried);
-    patch = next;
-  }
+    if (!next) return;
+    if (fits(doc, next)) {
+      video = tried;
+      patch = next;
+    } else if (batch.length > 1) {
+      take(batch.slice(0, batch.length >> 1));
+      take(batch.slice(batch.length >> 1));
+    }
+  };
+  if (taken.length) take(taken);
   return { ...patch, cutStrength: strength };
 }
 
-/** Puts one record's stretch back, and remembers that it is to stay. */
+/** Puts one record's stretch back, with the quiet leftovers beside it, and remembers that it is to stay. */
 export function bringBack(doc: EditDoc, id: string, heard: Heard[] = []): Patch | null {
   const cut = doc.cuts?.[id];
   if (!cut) return null;
   const asset = cut.asset ?? mainAsset(doc);
+  const words = wordsIn(doc, asset);
+  const shown = shownOf(doc.video, asset);
+  const end = doc.assets[asset]!.duration!;
+  const from = [0, ...shown.map((segment) => segment.out)].find((edge) => edge < cut.in - HAIR && quiet(words, edge, cut.in)) ?? cut.in;
+  const to = [...shown.map((segment) => segment.in), end].find((edge) => edge > cut.out + HAIR && quiet(words, cut.out, edge)) ?? cut.out;
   const video = copy(doc.video);
-  putBack(video, doc.video.segments, asset, cut, true);
-  const words = newWords(doc, asset, cut.in, cut.out, heard);
-  return { ...videoPatch(doc, video), cuts: { [id]: { keep: true } }, ...(Object.keys(words).length ? { captions: { words } } : {}) };
+  putBack(video, doc.video.segments, asset, { in: from, out: to }, true);
+  const added = newWords(doc, asset, cut.in, cut.out, heard);
+  return { ...videoPatch(doc, video), cuts: { [id]: { keep: true } }, ...(Object.keys(added).length ? { captions: { words: added } } : {}) };
 }
 
 /** Takes out again what was brought back. */
@@ -185,7 +252,7 @@ export function cutAgain(doc: EditDoc, id: string): Patch | null {
   if (!cut) return null;
   const asset = cut.asset ?? mainAsset(doc);
   const video = copy(doc.video);
-  takeOut(video, doc.video.segments, asset, cut, captionWords(doc, asset));
+  takeOut(video, doc.video.segments, asset, cut, wordsIn(doc, asset), movedLike(doc.video));
   const patch = videoPatch(doc, video);
   return patch && { ...patch, cuts: { [id]: { keep: null } } };
 }
@@ -197,8 +264,7 @@ export function cutAgain(doc: EditDoc, id: string): Patch | null {
 export function cutWords(doc: EditDoc, ids: string[]): { patch: Patch; at: number } | null {
   const chosen = new Set(ids);
   const holes: (Stretch & { asset: string; at: number })[] = [];
-  for (const part of parts(doc)) {
-    const words = wordsOf(doc, part);
+  for (const { part, words } of sections(doc)) {
     for (let first = 0; first < words.length; first++) {
       if (!chosen.has(words[first]![0])) continue;
       let last = first;
@@ -213,9 +279,10 @@ export function cutWords(doc: EditDoc, ids: string[]): { patch: Patch; at: numbe
   }
   if (!holes.length) return null;
   const video = copy(doc.video);
+  const moved = movedLike(doc.video);
   const records: Record<string, SpeechCut> = {};
   for (const { asset, in: from, out } of holes) {
-    takeOut(video, doc.video.segments, asset, { in: from, out }, captionWords(doc, asset));
+    takeOut(video, doc.video.segments, asset, { in: from, out }, wordsIn(doc, asset), moved);
     const id = freeId({ ...doc.cuts, ...records }, "c");
     records[id] = { ...(asset === mainAsset(doc) ? {} : { asset }), in: from, out, reason: "hand" };
   }
@@ -236,20 +303,21 @@ export interface Told {
 export function cutsTold(doc: EditDoc): Told[] {
   const main = mainAsset(doc);
   const placed: Placed[] = parts(doc);
+  const assets = new Map<string, { shown: Segment[]; words: Word[]; parts: Placed[] }>();
+  const of = (asset: string) => {
+    let found = assets.get(asset);
+    if (!found) assets.set(asset, (found = { shown: shownOf(doc.video, asset), words: wordsIn(doc, asset), parts: placed.filter((part) => part.asset === asset) }));
+    return found;
+  };
   return Object.entries(doc.cuts ?? {})
-    .map(([id, cut]) => ({ id, cut, out: isOut(doc, cut) }))
-    .filter(({ cut, out }) => out || cut.keep)
-    .sort((a, b) => a.cut.in - b.cut.in)
-    .map((one) => {
-      const asset = one.cut.asset ?? main;
-      const words = captionWords(doc, asset)
-        .filter((word) => middle(word) >= one.cut.in && middle(word) < one.cut.out)
-        .sort((a, b) => a.s - b.s)
-        .map((word) => word.show ?? word.text)
-        .join(" ");
-      const same = placed.filter((part) => part.asset === asset);
-      const holding = one.out ? undefined : same.find((part) => part.in <= one.cut.in + HAIR && part.out > one.cut.in);
-      const at = holding ? holding.start + Math.max(0, one.cut.in - holding.in) : (same.filter((part) => part.out <= one.cut.in + HAIR).at(-1)?.end ?? same.find((part) => part.in >= one.cut.out - HAIR)?.start ?? 0);
-      return { ...one, words, at };
+    .sort(([, a], [, b]) => a.in - b.in)
+    .flatMap(([id, cut]) => {
+      const { shown, words, parts: same } = of(cut.asset ?? main);
+      const out = leftOut(cut, shown);
+      if (!out && !cut.keep) return [];
+      const holding = out ? undefined : same.find((part) => part.in <= cut.in + HAIR && part.out > cut.in);
+      const at = holding ? holding.start + Math.max(0, cut.in - holding.in) : (same.findLast((part) => part.out <= cut.in + HAIR)?.end ?? same.find((part) => part.in >= cut.out - HAIR)?.start ?? 0);
+      const said = saidIn(words, cut).map((word) => word.show ?? word.text);
+      return [{ id, cut, out, words: said.join(" "), at }];
     });
 }
