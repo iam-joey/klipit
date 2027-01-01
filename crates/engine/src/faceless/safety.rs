@@ -141,10 +141,10 @@ fn number(text: &str) -> bool {
     numbers || pattern(&WORDS, r"(?i)\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple)[ ,.\-]+){6,}(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b").is_match(text)
 }
 
-/// First words that make "5 mile drive" or "one way street" no address.
-const MEASURES: [&str; 35] = [
+/// First words that make "5 mile drive" or "one way street" no address. Not "second": there are Second Streets.
+const MEASURES: [&str; 34] = [
     "mile", "miles", "km", "kilometre", "kilometer", "metre", "meter", "foot", "feet", "year", "years", "day", "days", "hour", "hours", "lakh", "crore", "thousand", "million", "billion", "percent", "lane",
-    "min", "mins", "minute", "minutes", "second", "seconds", "week", "weeks", "wheel", "hard", "tb", "gb", "way",
+    "min", "mins", "minute", "minutes", "seconds", "week", "weeks", "wheel", "hard", "tb", "gb", "way",
 ];
 
 /// A number and a street's name, or a house's number. `text` keeps its capitals, `lower` does not.
@@ -176,7 +176,8 @@ pub fn forbidden(text: &str) -> Option<&'static str> {
     if address(&text) || pattern(&SPELLED, r"\b[a-z0-9\-]+ *[\[({<]? *\b(?:dot|d o t)\b *[\])}>]? *(?:com|net|org|xyz|co *dot *[a-z]{2})\b|\b[a-z0-9\-]{2,} +\. +(?:com|net|org|xyz)\b").is_match(&lower) {
         return Some("it holds a web address");
     }
-    if street(&words, &lower) {
+    // As written too: figures read as letters would hide the number of "No45".
+    if street(&words, &lower) || street(&text, &text.to_lowercase()) {
         return Some("it holds a street or home address");
     }
     if pattern(&PLATE, r"\b[A-Z]{2}[ \-]?\d{1,2}[ \-]?[A-Z]{1,3}[ \-]?\d{4}\b|\b[A-Z]{5}\d{4}[A-Z]\b|(?i)\b[a-z]{2}\d{1,2}[a-z]{1,3}\d{4}\b").is_match(&text) {
