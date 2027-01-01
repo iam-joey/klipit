@@ -157,7 +157,9 @@ test("every tool, by touch", async ({ page, browserName }, info) => {
 
   // The logo: there is none yet, so it is added first, then put on the video and taken off.
   await page.getByRole("link", { name: "Add your logo" }).tap();
-  await page.locator('input[type="file"]').first().setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64") });
+  // (Not until the page is there: the editor has a file field of its own, for b-roll.)
+  await expect(page.getByRole("heading", { name: "Brand kit" })).toBeVisible();
+  await page.getByLabel(/^Picture/).setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64") });
   await page.getByRole("button", { name: "Upload logo" }).tap();
   await expect(page.getByRole("button", { name: "Remove logo" })).toBeVisible();
   await page.goBack();
