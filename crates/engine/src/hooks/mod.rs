@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::aiedit::ops::Doc;
+use crate::aiedit::ops::{address, Doc};
 use crate::model::{self, openrouter, untrusted, AskOptions, ModelProvider};
 use crate::picks::budget;
 use crate::picks::usage::{self, Meter};
@@ -97,11 +97,21 @@ fn held(text: &str, words: usize, chars: usize) -> String {
     kept.join(" ").chars().take(chars).collect()
 }
 
+/// A text that may be put on the video or its picture: held to its limits, and "" when it holds an address of a place. The video's words are a stranger's,
+/// and may ask for one. The whole of it is looked at, before any of it is cut off.
+fn offered(text: &str, words: usize, chars: usize) -> String {
+    let kept = held(text, words, chars);
+    if address(&held(text, usize::MAX, usize::MAX)) || address(&kept) {
+        return String::new();
+    }
+    kept
+}
+
 /// The texts that are left once each is held to its limits, none twice.
 fn texts(given: &[String], words: usize, chars: usize) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for text in given {
-        let text = held(text, words, chars);
+        let text = offered(text, words, chars);
         if !text.is_empty() && !kept.iter().any(|one| one.eq_ignore_ascii_case(&text)) {
             kept.push(text);
         }
@@ -119,7 +129,7 @@ fn read(doc: &Doc, reply: Reply, asked: u32) -> Result<Hooks, String> {
             return Err("an opening names words that are not there".into());
         }
         let said: Vec<&str> = spoken[line.from - 1..line.to].iter().map(|word| word.text).collect();
-        let words = held(&line.words, MOST_HOOK_WORDS, MOST_HOOK_CHARS);
+        let words = offered(&line.words, MOST_HOOK_WORDS, MOST_HOOK_CHARS);
         if !words.is_empty() && !openings.iter().any(|one| one.words.eq_ignore_ascii_case(&words)) {
             openings.push(Opening { words, line: held(&said.join(" "), usize::MAX, MOST_LINE_CHARS), at: (spoken[line.from - 1].at * 100.0).round() / 100.0 });
         }
