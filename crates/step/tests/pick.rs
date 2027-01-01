@@ -212,6 +212,10 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let (result, before) = lines.split_last().unwrap();
     let listed = result["clips"].as_array().unwrap_or_else(|| panic!("{result}"));
+    // First the clip that will most likely be number 1, so that its render can start; its cut is the one then told.
+    let (likely, before) = before.split_first().unwrap();
+    assert!(likely["told"]["likely"].is_string() && likely["told"]["n"] == 1, "{lines:?}");
+    assert_eq!(likely["told"]["likely"], before[0]["told"]["cut"], "{lines:?}");
     // Each clip is told twice: at once, so that its render can start, and again with its caption.
     assert!(!before.is_empty() && before.len() <= 6 && before.len() % 2 == 0, "{lines:?}");
     for (at, pair) in before.chunks(2).enumerate() {
@@ -219,6 +223,7 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
         assert_eq!((&clip["n"], &caption["n"]), (&json!(at + 1), &json!(at + 1)), "{pair:?}");
         assert!(clip["post"].is_null() && caption["post"].is_string(), "{pair:?}");
         let mut whole = clip.clone();
+        assert!(whole.as_object_mut().unwrap().remove("cut").is_some_and(|cut| cut.is_string()), "{clip}");
         whole["post"] = caption["post"].clone();
         assert_eq!(whole, listed[at], "what was told stands in the result");
     }
@@ -232,6 +237,7 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     // A second try, as after a lost machine: the same clips under the same numbers, and nothing paid for twice.
     let paid = asked.load(Ordering::SeqCst);
     let again = step(&root, "pick", json!({ "job": job() }), &vars);
+    // What was handed on is known by now: there is no guess.
     assert_eq!(&again[..again.len() - 1], before);
     assert_eq!(again.last().unwrap()["clips"], result["clips"]);
     assert_eq!(asked.load(Ordering::SeqCst), paid);
@@ -312,6 +318,15 @@ fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
     let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
     assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
     assert_eq!(read(&root, key)["post"], post, "the caption is gone from the clip's file");
+
+    // A render begun before its clip was certain: another cut takes its place while it runs, and that file stays.
+    put(&root, key, early.to_string());
+    let mut other = captioned.clone();
+    other["hook"]["lines"] = json!(["Another cut"]);
+    std::fs::write(root.join("captioned.json"), other.to_string()).unwrap();
+    let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
+    assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
+    assert_eq!(read(&root, key), other, "the early render wrote over the clip that took its place");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -344,5 +359,112 @@ fn a_caption_written_after_its_clip_was_rendered_keeps_what_the_render_wrote_and
     let listed = &lines.last().unwrap()["clips"];
     assert!(listed.as_array().unwrap().iter().all(|clip| roman(&clip["post"])), "{listed}");
     assert!(lines.iter().filter_map(|line| line["told"].get("post")).filter(|post| !post.is_null()).all(roman), "{lines:?}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// SECURITY-REVIEW-speed.md. A render begun ahead reads the clip's file once more and then writes its own over it. What
+// `pick` uploads between the two (the cut that replaced it) must stay: the render that follows reads it from there.
+#[test]
+fn a_cut_put_up_just_as_a_superseded_render_writes_its_clip_back_stays() {
+    let root = folder("superseded-race");
+    ready(&root);
+    const SECONDS: u64 = 600;
+    let mut transcript = read(&root, "u/u1/j/j1/transcript.json");
+    let words = transcript["sentences"][SECONDS as usize / 5]["first_word"].as_u64().unwrap() as usize;
+    transcript["sentences"].as_array_mut().unwrap().truncate(SECONDS as usize / 5);
+    transcript["words"].as_array_mut().unwrap().truncate(words);
+    put(&root, "u/u1/j/j1/transcript.json", transcript.to_string());
+    let mut talk = read(&root, "u/u1/j/j1/video.json");
+    talk["info"]["duration"] = json!(SECONDS);
+    put(&root, "u/u1/j/j1/video.json", talk.to_string());
+    let heard = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("sine=frequency=440:sample_rate=48000:duration={SECONDS}"), "-c:a", "aac", "-f", "mp4"])
+        .arg(root.join("bucket/u/u1/j/j1/audio"))
+        .status()
+        .unwrap();
+    assert!(heard.success());
+    let (address, _) = model();
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    step(&root, "pick", json!({ "job": job() }), &vars);
+    let key = "u/u1/j/j1/clips/1.json";
+    let early = read(&root, key);
+    let mut other = early.clone();
+    other["hook"]["lines"] = json!(["Another cut"]);
+
+    let upload = root.join("bucket/u/u1/uploads/a1/talk.mp4");
+    std::fs::create_dir_all(upload.parent().unwrap()).unwrap();
+    let end = early["kept"].as_array().unwrap().iter().map(|span| span["end"].as_f64().unwrap()).fold(0.0, f64::max);
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc2=size=1280x720:rate=30:duration={:.0}", end + 30.0)])
+        .args(["-f", "lavfi", "-i", &format!("sine=frequency=440:sample_rate=48000:duration={:.0}", end + 30.0)])
+        .args(["-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&upload)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut video = read(&root, "u/u1/j/j1/video.json");
+    video["format"] = json!("mov");
+    put(&root, "u/u1/j/j1/video.json", video.to_string());
+
+    // The clip's file in a bucket of its own: right after the second read of it (the one before the write back) the
+    // picking's upload lands. It keeps a version, so that a write on the condition of the version read is refused too.
+    let stored = Arc::new(Mutex::new((early.to_string(), 1u64)));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/clip.json", listener.local_addr().unwrap());
+    let (held, replacement) = (stored.clone(), other.to_string());
+    std::thread::spawn(move || {
+        let mut reads = 0;
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let (mut first, mut length, mut wanted) = (String::new(), 0, None);
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                let line = line.to_ascii_lowercase();
+                if let Some(value) = line.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if let Some(value) = line.strip_prefix("if-match:") {
+                    wanted = value.trim().trim_matches('"').parse::<u64>().ok();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut held = held.lock().unwrap();
+            if first.starts_with("GET") {
+                let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nETag: \"{}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", held.1, held.0.len(), held.0);
+                reads += 1;
+                if reads == 2 {
+                    *held = (replacement.clone(), held.1 + 1);
+                }
+            } else if wanted.is_some_and(|version| version != held.1) {
+                let _ = write!(reader.get_mut(), "HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            } else {
+                *held = (String::from_utf8(body).unwrap(), held.1 + 1);
+                let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        }
+    });
+
+    let run = |name: &str, input: &Value, var: (&str, &str)| -> Vec<Value> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_clipkit-step"));
+        command.arg(name).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", &root).env("CLIPKIT_STEP_WORK", root.join("work")).env(var.0, var.1);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    let folder_store = format!("fs:{}", root.join("bucket").display());
+    let mut input = json!({ "job": job(), "clip": 1, "for": "render" });
+    input["grant"] = run("grant", &input, ("CLIPKIT_STEP_STORE", &folder_store))[0]["grant"].clone();
+    input.as_object_mut().unwrap().remove("for");
+    input["grant"][key] = json!({ "get": address, "put": address });
+    let rendered = run("render", &input, ("CLIPKIT_FFMPEG", "ffmpeg"));
+    assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
+    let now: Value = serde_json::from_str(&stored.lock().unwrap().0).unwrap();
+    assert_eq!(now["hook"]["lines"], other["hook"]["lines"], "the superseded render put its clip back over the one that took its place");
     std::fs::remove_dir_all(root).unwrap();
 }

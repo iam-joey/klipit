@@ -140,7 +140,7 @@ class InTurn:
     `tells(step, payload)` lists is heard as soon as the step is started, and the renders end before the picking does."""
 
     def __init__(self, backend):
-        self.backend, self.waiting, self.heard = backend, [], []
+        self.backend, self.waiting, self.heard, self.cancelled = backend, [], [], []
 
     def start(self, key, function, step, payload):
         tells = getattr(self.backend, "tells", lambda step, payload: [])
@@ -153,6 +153,10 @@ class InTurn:
         at = next((at for at, (_, _, step, _) in enumerate(self.waiting) if step != "pick"), 0)
         key, function, step, payload = self.waiting.pop(at)
         return key, None, self.backend.run(function, step, payload)
+
+    def cancel(self, key):
+        self.cancelled.append(key)
+        self.waiting = [step for step in self.waiting if step[0] != key]
 
     def close(self):
         self.backend.closed = True

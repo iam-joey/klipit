@@ -337,6 +337,8 @@ describe("the preview", () => {
 
     // The cleaned sound is linked only where the engine made it.
     expect(body.voice).toBeUndefined();
+    // An empty one is what a render puts where it made none.
+    await env.FILES.put(`${files(who)}.voice-light.m4a`, "");
     await env.FILES.put(`${files(who)}.voice-strong.m4a`, "made-up sound");
     const heard = (await read(await media(who, id))).voice;
     expect(Object.keys(heard)).toEqual(["strong"]);
