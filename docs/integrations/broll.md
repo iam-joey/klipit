@@ -42,7 +42,8 @@ pixabay.com/service/license-summary, pixabay.com/service/terms, pixabay.com/api/
 
 ## Keys
 
-`CLIPKIT_PEXELS_KEY`, `CLIPKIT_PIXABAY_KEY`: operator keys, on the machine that runs the step only. Never a person's.
+`CLIPKIT_PEXELS_KEY`, `CLIPKIT_PIXABAY_KEY`: operator keys, on the machine that runs the step (and, without the prefix, the
+API's secrets for search). Never a person's.
 
 ## Placement rules
 
@@ -77,11 +78,17 @@ the export puts the captions above it. An overlay whose asset id starts with `br
 Remove: `{"overlays": {"broll1": null}}`. Swap: search the credit's query again without the ids already used, add the
 new asset and point the overlay at it (`swapBrollPatch`, `removeOverlayPatch` in `packages/editdoc`).
 
-## Left to do
+## Turning it on
 
-The export draws the inserts (`docs/phase2-editing.md`, "overlays and the brand in an export").
+The API, the Modal step and the editor's panel are built (`docs/phase2-editing.md`, "API: b-roll"), tested with fakes.
 
-1. The web preview does not draw overlays. Nothing should offer b-roll to people before it does.
-2. The `clipkit-step broll` step, the API job and the Modal change (`docs/phase2-editing.md`, "b-roll and logo jobs").
-3. Charge: one job, with the spend above; decide the credits.
-4. Swap and remove in the editor, with the credits shown.
+1. Keys: Worker secrets `PIXABAY_KEY` and/or `PEXELS_KEY` (search and preview); the Modal secret `clipkit-stock` with
+   `CLIPKIT_PIXABAY_KEY` / `CLIPKIT_PEXELS_KEY` (the step). The secret has to exist before a deploy, empty or not.
+2. Apply migration `0013_broll.sql`, then set `BROLL_ENABLED="true"`.
+3. Before that: the "Not verified" lines above, and **the gallery**. People search the footage we kept, which a lawyer
+   should hold against both services' "no stock platform" and "no standalone copies" rules. There is no download button,
+   but a search answers with a signed link to the whole file, which a signed-in person can save. If that is too much,
+   the search can stop listing the gallery and only use it to fetch no video twice.
+4. The live links: a first real key has to show that downloads and previews work (see the hosts above).
+
+Not done: the credit line as an option in the export's post caption.

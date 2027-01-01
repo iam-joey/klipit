@@ -1,6 +1,6 @@
-import { applyPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
+import { applyPatch, insertBrollPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { describe, expect, it } from "vitest";
-import { bounds, clock, momentAt, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordsOf } from "./model";
+import { bounds, clock, momentAt, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
 import { sampleDoc } from "./sample";
 
 const doc = () => sampleDoc("a-clip");
@@ -135,5 +135,24 @@ describe("the editor's changes to a document", () => {
 
   it("writes times as a player does", () => {
     expect([clock(0), clock(7.34), clock(61.25), clock(-1)]).toEqual(["0:00.0", "0:07.3", "1:01.3", "0:00.0"]);
+  });
+});
+
+describe("b-roll on the editor's timeline", () => {
+  const footage = { kind: "video" as const, width: 1080, height: 1920, duration: 6, fps: 30 };
+
+  it("puts new footage at the start of the word being said, and lowers it for the preview", () => {
+    const at = wordAt(doc(), 0.1);
+    expect(at.word).not.toBeNull();
+    const made = after(doc(), insertBrollPatch(doc(), "broll_a", footage, at.t));
+    const [insert] = (previewClip(made) as unknown as { overlays: { asset: string; kind: string; start: number; end: number }[] }).overlays;
+    expect(insert).toMatchObject({ asset: "broll_a", kind: "video" });
+    // The preview places it by seconds of the source.
+    expect(insert!.start).toBeCloseTo(made.video.segments.s1!.in + at.t, 2);
+    expect(insert!.end - insert!.start).toBeCloseTo(2.5, 2);
+  });
+
+  it("has no word to offer after the last one", () => {
+    expect(wordAt(doc(), 1000)).toEqual({ t: 1000, word: null });
   });
 });

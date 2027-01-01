@@ -49,6 +49,8 @@ SEQ = {
     ("step_done", "finish"): 5011,
     ("step_started", "aiedit"): 60,
     ("step_done", "aiedit"): 61,
+    ("step_started", "broll"): 70,
+    ("step_done", "broll"): 71,
     ("done", None): 9000,
     ("failed", None): 9999,
 }
@@ -78,7 +80,9 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "spent")
+MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "spent")
+#: The job kinds that are one step over a clip's edit document, and the step of each.
+DOC_KINDS = {"ai_edit": "aiedit", "broll": "broll"}
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
@@ -263,8 +267,9 @@ class Job:
         self.send(event)
 
     def given(self) -> dict:
-        """The job as the steps are told it. What an AI edit is asked goes to its one step beside it."""
-        if self.job.get("kind") != "ai_edit":
+        """The job as the steps are told it. A job over an edit document is a plain one to its step: what an AI edit is
+        asked goes beside it."""
+        if self.job.get("kind") not in DOC_KINDS:
             return self.job
         return {name: value for name, value in self.job.items() if name not in ("kind", "ai")}
 
@@ -284,7 +289,7 @@ class Job:
             function = big
         elif result["error"]["code"] in FINAL:
             return None
-        elif step == "aiedit" and result["error"]["code"] == "bad_reply":
+        elif step in DOC_KINDS.values() and result["error"]["code"] == "bad_reply":
             # The step asked twice already, and its answers are saved: another try would hear the same.
             return None
         elif step == "render" and self.job.get("kind") == "edit" and big in SIZES:
@@ -377,12 +382,12 @@ class Job:
         """A step after its last try: its time is noted, and a failure is raised with what it had paid for."""
         self.timings[step] = {"seconds": round(seconds, 2), "detail": (result.get("output") or {}).get("timings")}
         if not result["ok"]:
-            if step in ("transcript", "pick", "clean", "aiedit"):
+            if step in MODEL_STEPS:
                 self.spent()
             raise StepFailed(step, result["error"])
 
     def spent(self) -> None:
-        """What `transcript`, `pick`, `clean` or `aiedit` paid for in tries that failed, were killed or were stopped."""
+        """What `transcript`, `pick`, `clean`, `aiedit` or `broll` paid for in tries that failed, were killed or were stopped."""
         told = self.trusted("spent")
         if told and told["ok"]:
             self.unsaid += model_usage(told)
@@ -571,12 +576,14 @@ class Job:
         )
         return "render_big" if heavy else "render"
 
-    def ai_edit(self) -> dict:
-        """One change of a clip's edit document, from the person's instruction: one step, which opens no media. The
-        change is in the job's `patch.json` by the time `done` is told."""
-        self.emit("step_started", "aiedit")
-        self.step("aiedit", self.payload("aiedit", instruction=self.job["ai"]["instruction"]))
-        self.emit("step_done", "aiedit", usage=self.told())
+    def doc_change(self, step: str) -> dict:
+        """One change of a clip's edit document, from the person's instruction (`aiedit`) or with stock footage
+        (`broll`): one step, which opens nothing of the person's video. The change is in the job's `patch.json` by the
+        time `done` is told."""
+        self.emit("step_started", step)
+        more = {"instruction": self.job["ai"]["instruction"]} if step == "aiedit" else {}
+        self.step(step, self.payload(step, **more))
+        self.emit("step_done", step, usage=self.told())
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": 0, "failed": []}
 
@@ -597,9 +604,9 @@ class Job:
             if self.job.get("kind") == "edit":
                 step = "render"
                 return self.export(self.edit_machine())
-            if self.job.get("kind") == "ai_edit":
-                step = "aiedit"
-                return self.ai_edit()
+            if self.job.get("kind") in DOC_KINDS:
+                step = DOC_KINDS[self.job["kind"]]
+                return self.doc_change(step)
             shared = self.taken()
             if shared:
                 self.skip("fetch")
@@ -837,7 +844,28 @@ def check_edit(body: dict) -> dict:
         raise ValueError("clipKey is not this job's edit.json")
     if body.get("maxSeconds") is None:
         raise ValueError("maxSeconds is a number of seconds")
-    return {"sourcePrefix": prefix, "clip": clip, "clipKey": edit["clipKey"]}
+    checked = {"sourcePrefix": prefix, "clip": clip, "clipKey": edit["clipKey"]}
+    assets = edit.get("assets")
+    if assets is not None:
+        if not isinstance(assets, dict) or len(assets) > MOST_ASSETS or not all(own_asset(user, *item) for item in assets.items()):
+            raise ValueError("a picture or video of the edit is not this user's")
+        if assets:
+            checked["assets"] = dict(assets)
+    return checked
+
+
+#: The most pictures and videos an edit brings.
+MOST_ASSETS = 40
+
+
+def own_asset(user: str, asset, key) -> bool:
+    """Whether `key` is where this user's file for the edit's `asset` is: their b-roll or their brand logo. A key of ours,
+    never an address; the engine holds it to the same."""
+    if not isinstance(asset, str) or not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", asset):
+        return False
+    if asset == "brand_logo":
+        return re.fullmatch(f"u/{re.escape(user)}/brand/logo-[0-9a-fA-F]{{8,64}}\\.(png|jpg|webp)", key) is not None
+    return asset.startswith("broll_") and key == f"u/{user}/broll/{asset}.mp4"
 
 
 def check_ai(body: dict) -> dict:
@@ -899,6 +927,10 @@ def check_start(body, need_max: bool = True) -> tuple:
         job.update(ai=check_ai(body), kind="ai_edit")
     elif body.get("kind") == "edit_full":
         job.update(check_auto_edit(body))
+    elif body.get("kind") == "broll":
+        if body.get("edit") is not None or body.get("ai") is not None:
+            raise ValueError("a broll job has no edit or instruction")
+        job["kind"] = "broll"
     elif any(body.get(name) is not None for name in ("kind", "edit", "ai")):
         job.update(edit=check_edit(body), kind="edit")
     return job, body["callbackUrl"]

@@ -12,6 +12,7 @@ const KEPT: [string, string][] = [
   ["Being signed in", "30 days at most, or until you sign out or reset your password."],
   ["Links we email you", "Confirmation links work for 24 hours, password links for 30 minutes; their records are removed within a day after that."],
   ["Your logo, brand colours and saved templates", "Until you remove them or delete your account. A logo upload that was not finished: 1 day."],
+  ["B-roll: your own videos and stock footage you chose", "Until you remove it or delete your account. One that no clip shows: 30 days after it was added. An unfinished upload: 1 day."],
   ["Videos you upload", "7 days (longer only while clips are still being made from one). An unfinished upload: 1 day."],
   ["Clips, thumbnails, transcripts and other working files", "30 days after the job ends, then deleted. Download what you want to keep."],
   ["The list of your jobs (link or file name, title, status)", "Until you delete your account."],
@@ -94,6 +95,11 @@ export function Privacy() {
           them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. With "Edit my video" they receive the words of the whole recording. We ask for providers that keep nothing (zero data
           retention) and do not collect data for training.{" "}
           <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
+        </li>
+        <li>
+          <strong>Pixabay and Pexels</strong> (only if you use b-roll): receive a few words to search for stock video, either what you type or words the AI picks from the clip,
+          and nothing about you. Stock video we fetch is kept and may be offered to other people who search for it; what you upload yourself is never shared.{" "}
+          <Confirm>whether b-roll is switched on, and which of the two services are used</Confirm>
         </li>
         <li>
           <strong>Dodo Payments</strong> (only if you buy credits): sells them to you as the merchant of record. It receives your email address and what you enter on its payment page, and keeps

@@ -35,8 +35,23 @@ export function partOf(doc: EditDoc, moment: number): { part: Placed; t: number 
 /** The clip the preview draws: the document through the same lowering the export uses. */
 export function previewClip(doc: EditDoc): PreviewClip {
   const main = doc.assets[parts(doc)[0]!.asset]!;
-  const { clip } = toClipFile(doc, { key: doc.id, origin: "preview", title: "Clip", language: "en", transcript: "preview", width: main.width!, height: main.height!, duration: main.duration! });
+  // `file`: the inserts and the logo are lowered too, for the preview to draw; one with no link is left out there.
+  const { clip } = toClipFile(doc, { key: doc.id, origin: "preview", title: "Clip", language: "en", transcript: "preview", width: main.width!, height: main.height!, duration: main.duration!, file: () => true });
   return clip as unknown as PreviewClip;
+}
+
+/** Where footage added now goes: the start of the word said at `t`, or of the next one, and that word; `t` itself when none is left. */
+export function wordAt(doc: EditDoc, t: number): { t: number; word: string | null } {
+  const moment = momentAt(doc, t);
+  const main = parts(doc)[0]!.asset;
+  const words = Object.values(doc.captions.words)
+    .filter((word) => (word.asset ?? main) === main && word.e > moment + HAIR)
+    .sort((a, b) => a.s - b.s);
+  for (const word of words) {
+    const found = partOf(doc, word.s);
+    if (found) return { t: found.t, word: word.show ?? word.text };
+  }
+  return { t, word: null };
 }
 
 export function freeId(taken: Record<string, unknown>, prefix: string): string {

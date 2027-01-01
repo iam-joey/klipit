@@ -249,7 +249,11 @@ fn talk() -> Value {
 }
 
 fn sources<'a>(folder: &'a Path, cache: &'a Path, stocks: &'a [Box<dyn Stock>], allowed: &'a Allowed, cancel: &'a Cancel) -> Sources<'a> {
-    Sources { folder, cache, stocks, allowed, cancel }
+    Sources { folder, cache, stocks, gallery: &[], allowed, cancel }
+}
+
+fn kept(id: u64, words: &str, duration: f64, (width, height): (u32, u32)) -> Held {
+    Held { source: "pixabay".into(), id, hash: format!("{id:064x}"), page: format!("https://pixabay.com/videos/id-{id}/"), author: "Bo".into(), words: words.into(), duration, width, height, fps: 25.0 }
 }
 
 #[test]
@@ -278,8 +282,8 @@ fn a_moment_the_model_names_becomes_a_video_on_the_clip() {
     let length = overlay["to"]["src"].as_f64().unwrap() - overlay["from"]["src"].as_f64().unwrap();
     assert!((SHORTEST - 0.01..=LONGEST + 0.01).contains(&length), "{overlay}");
     assert_eq!((&overlay["volume"], &overlay["asset"]), (&json!(0), &json!("broll_pixabay_42")));
-    assert_eq!(added.credits[0].page, "https://pixabay.com/videos/id-42/");
-    assert!(added.files[0].1.exists());
+    assert_eq!(added.clips[0].page, "https://pixabay.com/videos/id-42/");
+    assert!(matches!(&added.clips[0].footage, Footage::Fetched(file) if file.exists()));
     assert_eq!(accepted(&doc, &added.patch), json!(["overlays.broll1"]));
 }
 
@@ -293,4 +297,37 @@ fn nothing_is_added_when_no_footage_fits_and_nothing_is_asked_without_a_service(
     assert_eq!(added.patch, json!({}));
     let error = add(&sources(&folder, &cache, &[], &allowed, &cancel), &doc, None, || panic!("a model was asked")).unwrap_err();
     assert_eq!(Problem::of(&error).code, Code::NoKey);
+}
+
+#[test]
+fn a_video_the_gallery_holds_is_used_without_asking_a_service() {
+    let newest_first = [
+        kept(1, "clouds, sky", 9.0, (1080, 1920)),
+        kept(2, "lion, grass", 1.0, (1080, 1920)),
+        kept(3, "a lion walking", 9.0, (1920, 1080)),
+        kept(4, "lion walking, savanna", 9.0, (1080, 1920)),
+        kept(5, "lion walking", 9.0, (1080, 1920)),
+        Held { hash: "../../u/other".into(), ..kept(6, "lion walking", 9.0, (1080, 1920)) },
+    ];
+    let none = BTreeSet::new();
+    let chosen = |query: &str, used: &BTreeSet<(String, u64)>| held(&newest_first, query, 2.0, used).map(|one| one.id);
+    // Tall before wide, the newest of equals; too short, a hash that is not one and another subject are left out.
+    assert_eq!(chosen("lion walking", &none), Some(4));
+    assert_eq!(chosen("lion walking", &BTreeSet::from([("pixabay".to_string(), 4), ("pixabay".to_string(), 5)])), Some(3));
+    assert_eq!(chosen("a red car", &none), None);
+    assert_eq!(chosen("lion roaring loudly", &none), None);
+
+    let doc = talk();
+    let read = Doc::read(&doc, None).unwrap();
+    let words = read.spoken();
+    let (duration, _) = read.covered();
+    let first = 1 + words.iter().position(|word| word.at >= 10.5 && word.at + 3.0 < (duration - TAIL).min(word.segment_end)).unwrap();
+    let (folder, cache, allowed, cancel) = (work(), work(), Allowed::stock(), Cancel::default());
+    let model = Model(json!({"moments": [{"from": first, "to": first + 1, "query": "lion walking"}]}));
+    // No service at all: the gallery is enough.
+    let from = Sources { gallery: &newest_first, ..sources(&folder, &cache, &[], &allowed, &cancel) };
+    let added = add(&from, &doc, Some("en"), || Ok(Box::new(model))).unwrap();
+    assert_eq!(added.clips[0].footage, Footage::Gallery(format!("{:064x}", 4)));
+    assert_eq!(added.patch["overlays"]["broll1"]["asset"], json!("broll_pixabay_4"));
+    assert_eq!(accepted(&doc, &added.patch), json!(["overlays.broll1"]));
 }
