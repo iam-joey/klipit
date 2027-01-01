@@ -58,12 +58,6 @@ const TAIL_LEFT: f64 = 1.5;
 /// The ending is brought down over this many seconds.
 const TAIL_EASE: f64 = 0.5;
 
-/// The most silence a part of the voice is filled out with, where the source's sound stops before the part does (a file often says it is a little longer
-/// than its sound is).
-const MOST_FILLED: f64 = 0.5;
-/// A voice shorter than the video by less than this is the video's length (the export's check allows as much between its sound and its picture).
-const SHORT_BY: f64 = 0.1;
-
 /// How long the voice of the lead fades in and out, so that its two ends do not click against what is next to them (the silence before it, the clip after it).
 const LEAD_FADE: f64 = 0.01;
 
@@ -221,10 +215,10 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
             }
         );
         let (from, to) = ((span.start - origin - lead).max(0.0), span.end - origin + tail);
-        // A part whose sound stops early is made up with silence, so that what follows stays in step with the picture. The cut after the padding takes
-        // back all that was not missing.
+        // A part whose sound stops early (or that lies past its end) is made up with silence to its full length, so that the sound is as long as the
+        // picture and what follows stays in step with it.
         graph.push(format!(
-            "{source}atrim=start={from:.4}:end={to:.4},asetpts=PTS-STARTPTS,apad=pad_dur={MOST_FILLED},atrim=end={:.4}{fades}[k{index}]",
+            "{source}atrim=start={from:.4}:end={to:.4},asetpts=PTS-STARTPTS,apad=whole_dur={:.4}{fades}[k{index}]",
             to - from
         ));
     }
@@ -255,18 +249,6 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
         graph.push("[lead][closed]concat=n=2:v=0:a=1[voice]".to_string());
     }
     graph.join(";")
-}
-
-/// Refuses a `voice` that ends before the clip's video does: more of the source's sound is missing than silence may stand in for.
-fn whole_voice(clip: &ClipFile, voice: &Path) -> Result<()> {
-    let short = clip.video_seconds() - probe(voice)?.duration;
-    if short > SHORT_BY {
-        return Err(Problem::new(Code::CutShort, "The sound of this video stops well before the clip does.")
-            .fix("Export the video again as an MP4, or trim off the end.")
-            .detail(format!("{short:.2} s short, after {MOST_FILLED} s of silence"))
-            .into());
-    }
-    Ok(())
 }
 
 /// Puts down an ending that is much louder than the rest of the clip, in place, and returns how many dB it was put down by (0 when it
@@ -604,7 +586,6 @@ fn mix_inner(
             "pcm_f32le",
             &text(&voice),
         ])?;
-        whole_voice(clip, &voice)?;
         // What goes on top of the voice: the sounds, and the music bed, which is set against the finished voice.
         let mut layers = vec![voice.clone()];
         if sounds > 0 || bleeping {
@@ -765,7 +746,6 @@ pub fn mix_voice(
         args.push(text(out));
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         ffmpeg(&args)?;
-        whole_voice(clip, out)?;
         Ok(level)
     })
 }
@@ -1017,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_that_stops_just_early_is_made_up_with_silence_where_it_is_missing_and_one_that_stops_well_early_is_refused() {
+    fn a_sound_that_stops_early_is_made_up_with_silence_where_it_is_missing_however_much_that_is() {
         let folder = scratch("sounds-short");
         if tool("ffmpeg").is_err() {
             return;
@@ -1026,24 +1006,21 @@ mod tests {
         clip.sounds.cues.clear();
         // The part that ends the source plays first: 7 to 12, then 1 to 5.
         clip.kept.reverse();
-        let lasting = |seconds: f64| {
-            let file = folder.join(format!("{seconds}.wav"));
-            ffmpeg(&["-f", "lavfi", "-i", &format!("sine=frequency=330:duration={seconds}"), "-af", "volume=0.3", "-ar", "48000", &text(&file)]).unwrap();
-            file
-        };
-        let out = folder.join("voice.wav");
-        mix_voice(&clip, &lasting(11.7), &out, &censor, None).unwrap();
-        let samples = samples_of(&out);
-        let level = |from: f64, to: f64| {
-            let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
-            (part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / part.len() as f64).sqrt()
-        };
-        assert!((probe(&out).unwrap().duration - clip.video_seconds()).abs() < 0.05);
-        // Silent where the sound ran out, and the next part starts on time.
-        assert!(level(4.75, 4.95) < 0.05 * level(2.0, 3.0));
-        assert!(level(5.05, 5.25) > 0.5 * level(2.0, 3.0));
-        let refused = mix_voice(&clip, &lasting(10.5), &folder.join("short.wav"), &censor, None).unwrap_err();
-        assert_eq!(Problem::of(&refused).code, Code::CutShort, "{refused:#}");
+        for early in [0.7, 3.0] {
+            let source = folder.join(format!("{early}.wav"));
+            ffmpeg(&["-f", "lavfi", "-i", &format!("sine=frequency=330:duration={}", 12.0 - early), "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
+            let out = folder.join(format!("voice-{early}.wav"));
+            mix_voice(&clip, &source, &out, &censor, None).unwrap();
+            let samples = samples_of(&out);
+            let level = |from: f64, to: f64| {
+                let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
+                (part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / part.len() as f64).sqrt()
+            };
+            assert!((probe(&out).unwrap().duration - clip.video_seconds()).abs() < 0.05, "{early}");
+            // Silent where the sound ran out, and the next part starts on time.
+            assert!(level(5.0 - early + 0.05, 4.95) < 0.05 * level(1.0, 2.0), "{early}");
+            assert!(level(5.05, 5.25) > 0.5 * level(1.0, 2.0), "{early}");
+        }
     }
 
     #[test]

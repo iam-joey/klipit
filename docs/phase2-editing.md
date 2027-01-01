@@ -237,7 +237,7 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
-- A file often says it is a little longer than its picture or its sound. In `render` (any job from an upload), up to
+- A file often says it is longer than its picture or its sound. In `render` (any job from an upload), missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; where more is missing, the clip (and a whole recording's document) ends where the picture does. `cut_short` is only for a clip left with next to no picture.
   0.5 s of missing picture is the last frame held, and of missing sound is silence; more than that where the video needs
   it fails with `cut_short`.
 
