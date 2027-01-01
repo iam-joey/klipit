@@ -233,10 +233,13 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 - `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
-  `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below).
+  `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below), as it stands when the job starts.
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
+- A file often says it is a little longer than its picture or its sound. In `render` (any job from an upload), up to
+  0.5 s of missing picture is the last frame held, and of missing sound is silence; more than that where the video needs
+  it fails with `cut_short`.
 
 ### Steps and events
 

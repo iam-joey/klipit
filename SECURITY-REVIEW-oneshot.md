@@ -41,3 +41,20 @@ was turned off still gets motion graphics. Fix: drop `motion` at dispatch when `
   (the doc says so).
 - `clean` has 600 s and two questions may now each wait 180 s twice; a hanging model on the second could time the step out
   instead of being skipped.
+
+## Re-check of the two lows, `267c7b1`: PASS (1 low, usability)
+
+API 443 passed and type check clean, engine and step 1730 passed, Modal 125 (two memory tests failed once on a loaded
+machine and pass alone).
+
+- **L2 fixed.** `admission.ts` drops `motion` at job start when the switch is off, for edits of a video and AI edits.
+- **L1 fixed.** At most 0.5 s of picture or sound is made up; more is `cut_short`, not retried.
+
+**Low: some uploads that `main` renders are now refused, even where nothing would be lost.** Tried through fetch, clean
+and render: sound ending 0.7 s early with the talk ending just before it (normal strength), and 1 s early (light), give
+`cut_short`, though only silence would be added; so does a picture ending 1 s early while the talk runs on. Made: sound
+0.3 s longer, sound starting 0.7 s late, picture starting 1 s late, a screen recording that stands still (variable frame
+rate), and a short end that the cutting removes anyway. No real phone, OBS or Zoom files were at hand: I expect them to
+differ by under 0.5 s nearly always, but that is not measured. Recommended: for sound, pad each part to its own length
+(`apad=whole_dur=`) and drop `whole_voice` (no longer render, stays in step); for picture, trim the end to the last
+frame, or hold up to 2 s as before. A blanket cut to the shorter stream would lose talk over a still last screen.
