@@ -142,3 +142,20 @@ test('the lowering is what the engine reads', () => {
   if (process.env.UPDATE) writeFileSync(file, text);
   assert.deepEqual(made, JSON.parse(readFileSync(file, 'utf8')));
 });
+
+test('clean voice is lowered as it was chosen, and nothing is said when it is off', () => {
+  const heard = (voice: EditDoc['audio']) => {
+    const d = structuredClone(good[0]!);
+    d.audio = voice;
+    const parsed = parseEditDoc(d);
+    assert.ok(parsed.ok);
+    return toClipFile(parsed.doc, source).clip.voice;
+  };
+  assert.deepEqual(heard({ voice: { clean: 'strong' } }), { clean: 'strong', level: false });
+  assert.deepEqual(heard({ voice: { level: true } }), { clean: 'off', level: true });
+  assert.equal(heard({ voice: { clean: 'off', level: false } }), undefined);
+  assert.equal(heard(undefined), undefined);
+  const d = structuredClone(good[0]!);
+  d.audio = { voice: { clean: 'loud' as 'light' } };
+  assert.equal(parseEditDoc(d).ok, false);
+});

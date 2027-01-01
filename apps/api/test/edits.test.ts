@@ -112,6 +112,12 @@ describe("seeding", () => {
     expect(fromClipFile({ ...CLIP, layout_settings: {}, recipe: { ...CLIP.recipe, size: "16:9" } }, "edit-7", MEASURED)!.canvas.height).toBe(608);
   });
 
+  it("keeps what the clip did to its voice", () => {
+    const doc = fromClipFile({ ...CLIP, voice: { clean: "light", level: true } }, "edit-v", MEASURED)!;
+    expect(doc.audio).toMatchObject({ voice: { clean: "light", level: true }, sfx: {} });
+    expect(fromClipFile({ ...CLIP, voice: { clean: "off", level: false } }, "edit-w", MEASURED)!.audio?.voice).toBeUndefined();
+  });
+
   it("keeps a clip whose later moment plays first, and drops what a document cannot hold", () => {
     const moved = { ...CLIP, kept: [CLIP.kept[1], CLIP.kept[0]], effects: [{ kind: "sparkles", start: 101, end: 102 }] };
     const doc = fromClipFile(moved, "edit-2", MEASURED)!;
@@ -324,6 +330,13 @@ describe("the preview", () => {
     expect(decodeURIComponent(link.pathname)).toContain(`/${files(who)}.mp4`);
     expect(link.searchParams.get("X-Amz-Expires")).toBe("3600");
     expect(link.searchParams.get("X-Amz-Signature")).toBeTruthy();
+
+    // The cleaned sound is linked only where the engine made it.
+    expect(body.voice).toBeUndefined();
+    await env.FILES.put(`${files(who)}.voice-strong.m4a`, "made-up sound");
+    const heard = (await read(await media(who, id))).voice;
+    expect(Object.keys(heard)).toEqual(["strong"]);
+    expect(decodeURIComponent(new URL(heard.strong).pathname)).toContain(`/${files(who)}.voice-strong.m4a`);
 
     const other = await made();
     expect((await media(other, id)).status).toBe(404);

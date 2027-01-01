@@ -27,6 +27,7 @@ import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as p
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
 import { usePhone } from "./useMediaQuery";
+import { cleanedUrl, VoiceBox, type Heard } from "./VoiceBox";
 import "./editor.css";
 
 function asProblem(error: unknown): Problem {
@@ -121,6 +122,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
+  // Which sound the preview plays when there is a cleaned one: a way of listening, not a change to the clip.
+  const [heard, setHeard] = useState<Heard>("after");
   const phone = usePhone();
   /** The words chosen in the transcript. */
   const [selected, setSelected] = useState<string[]>([]);
@@ -456,6 +459,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
 
   const current = partAt(doc, time);
   const at = parts.findIndex((part) => part.id === current.id);
+  const cleaned = cleanedUrl(doc, media);
+  const hear = (which: Heard) => {
+    setHeard(which);
+    preview.current?.listen(which === "after");
+  };
   const length = parts[parts.length - 1]!.end;
   const position = `${clock(time)} of ${clock(length)}`;
 
@@ -490,7 +498,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     <>
       {/* (On a phone the panel with the suggestion says it, and the picture is too small to write over.) */}
       {reviewing && !phone ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} inserts={inserts} />
+      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} inserts={inserts} voice={cleaned ? { url: cleaned, on: heard === "after" } : null} />
     </>
   );
   const words = (
@@ -598,6 +606,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       </label>
     </div>
   );
+  const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox
@@ -668,7 +677,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["trim", "Trim", trimming],
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack">{looks}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack">{looks}{voice}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
     ];
@@ -708,6 +717,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Card inert={reviewing}>{trimming}</Card>
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
+          {voice}
           {templates}
           {broll}
           {asking}

@@ -22,6 +22,8 @@ Whisper speech models     MIT (OpenAI). Downloaded on first use from https://hug
 YuNet face detector       MIT. OpenCV Zoo. models/yunet.onnx
 MediaPipe Face Landmarker Apache-2.0. Google. Converted to ONNX: models/face_landmarks.onnx, models/face_blendshapes.onnx
                           (licence text: models/MEDIAPIPE-LICENSE.txt)
+RNNoise model             BSD-3-Clause. Xiph.Org, Mozilla, Jean-Marc Valin, Mark Borgerding. models/rnnoise.rnnn
+                          (licence text: models/RNNOISE-LICENSE.txt)
 
 Fonts (packages/captions/fonts), SIL Open Font License 1.1, licence texts in packages/captions/fonts/licences/
 ------------------------------------------------------------------------------------------------------------

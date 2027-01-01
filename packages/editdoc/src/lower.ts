@@ -40,6 +40,7 @@ export type EngineClip = ClipFile & {
   captions: { style: string; keywords: string[]; swears: string };
   zooms: { at: number; zoom: number }[];
   sounds: { on: boolean; volume: number; auto: boolean; cues: Cue[] };
+  voice?: { clean: 'off' | 'light' | 'strong'; level: boolean };
   music?: { track: string; offset?: number; level?: number; duck?: number; swell?: number; fade_in_ms?: number; fade_out_ms?: number };
   steps: [];
 };
@@ -186,6 +187,8 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     else unsupported.push('audio.music: no track is known for it');
   }
   if (doc.audio?.voice?.gain) unsupported.push('audio.voice.gain');
+  const { clean = 'off', level = false } = doc.audio?.voice ?? {};
+  const voice = clean !== 'off' || level ? { clean, level } : undefined;
   // Overlays: one entry for each stretch of the source, the asset carrying on where the last stretch stopped.
   const overlays: NonNullable<ClipFile['overlays']> = [];
   for (const [id, overlay] of byId(doc.overlays)) {
@@ -238,6 +241,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ...(overlays.length ? { overlays } : {}),
     recipe,
     sounds: { on: cues.length > 0, volume: 1, auto: false, cues },
+    ...(voice ? { voice } : {}),
     ...(music ? { music } : {}),
     steps: [],
   };

@@ -139,7 +139,8 @@ and nothing is filed under it unless the download really was that video.
 ## The editor: previews and edit renders
 
 `docs/phase2-editing.md` has the contract. Every clip's `render` also leaves `preview/<n>.mp4` (the source picture round the
-clip, 480 high) and `preview/<n>.json` (the words round it); one that cannot be made is only logged. A `start_job` with
+clip, 480 high) and `preview/<n>.json` (the words round it), and the cleaned sound
+`preview/<n>.voice-{light,strong}.m4a`; one that cannot be made is only logged. A `start_job` with
 `kind: "edit"` and `edit: { sourcePrefix, clip, clipKey }` runs one `render` of the edited clip file and then `finish`, with
 the same events. `maxSeconds` is then the longest the finished video may be (the end card and opening moment a clip's style
 adds are not counted). Its machine goes by what the trusted step `weigh` finds in the edit (`edit_machine`), and a second
