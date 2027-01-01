@@ -282,6 +282,59 @@ class AiEdits(unittest.TestCase):
                 orchestrator.check_start({**body, **bad})
 
 
+def auto_job(**more):
+    upload = {"type": "upload", "key": "u/u1/uploads/a1/video.mp4"}
+    return {"kind": "edit_full", "source": upload, "autoEdit": {"strength": "strong", "format": "16:9"}, "maxSeconds": 600, **more}
+
+
+class AutoEdits(unittest.TestCase):
+    """An `edit_full` job: a whole recording is made tight by `clean`, and rendered once. Nothing is picked."""
+
+    def test_a_recording_is_fetched_heard_cleaned_and_rendered_on_the_big_machine(self):
+        backend = Backend()
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(
+            backend.calls,
+            [("fetch", "fetch"), ("transcript", "transcript"), ("clean", "clean"), ("render_big", 1), ("finish", "finish")],
+        )
+        self.assertEqual(backend.payloads[2]["job"]["autoEdit"], {"strength": "strong", "format": "16:9"})
+        self.assertEqual(
+            told(events),
+            [("step_started", "fetch"), ("step_done", "fetch"), ("step_started", "transcript"), ("step_done", "transcript"),
+             ("step_started", "clean"), ("step_done", "clean"), ("step_started", "render"), ("clip_ready", "render"),
+             ("step_done", "render"), ("step_started", "finish"), ("step_done", "finish"), ("done", None)],
+        )
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+
+    def test_a_clean_that_fails_still_says_what_the_model_cost(self):
+        backend = Backend({("clean", "clean"): no("too_long")})
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "clean", "too_long"))
+        self.assertIn(("spent", None), backend.asked)
+        self.assertNotIn(("render_big", 1), backend.calls)
+
+    def test_start_job_takes_an_upload_and_its_settings_only(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **auto_job()}
+        job, _ = orchestrator.check_start(body)
+        self.assertEqual((job["kind"], job["autoEdit"]), ("edit_full", {"strength": "strong", "format": "16:9"}))
+        self.assertNotIn("edit", job)
+        self.assertNotIn("autoEdit", orchestrator.check_start({**body, "autoEdit": None})[0])
+        for bad in (
+            {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}},
+            {"autoEdit": "strong"},
+            {"autoEdit": {"strength": "hard"}},
+            {"autoEdit": {"format": "1:1"}},
+            {"autoEdit": {"captions": True}},
+            {"edit": {"clip": 1}},
+            {"ai": {"instruction": "x"}},
+            {"kind": "clips"},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                orchestrator.check_start({**body, **bad})
+
+
 class Orchestrator(unittest.TestCase):
     def test_a_job_goes_through_the_steps_and_says_so(self):
         outcome, events = run(Backend())
@@ -719,8 +772,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "169"])
-        self.assertEqual(renders("250"), ["250", "119"])
+        self.assertEqual(renders(None), ["300", "159"])
+        self.assertEqual(renders("250"), ["250", "109"])
         self.assertEqual(renders("50"), [])
 
 

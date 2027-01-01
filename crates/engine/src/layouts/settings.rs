@@ -186,6 +186,8 @@ impl Layouts {
             Shape::Tall => self.zones.clone(),
             Shape::Square => self.shapes.square.clone(),
             Shape::Portrait => self.shapes.portrait.clone(),
+            // Never planned (`tighten::wide`).
+            Shape::Wide => self.shapes.square.clone(),
         };
         made.zones.canvas_height = shape.height();
         if room {

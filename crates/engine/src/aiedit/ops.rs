@@ -47,7 +47,7 @@ const MOST_WORDS: usize = 3000;
 /// A pause longer than this is cut when pauses are asked for: shorter than what making a clip already takes out.
 const PAUSE: f64 = 0.6;
 /// The silence kept beside a word at a cut.
-const MARGIN: f64 = 0.12;
+pub(crate) const MARGIN: f64 = 0.12;
 /// A piece shorter than this with no word in it is not worth keeping.
 const SLIVER: f64 = 0.25;
 
