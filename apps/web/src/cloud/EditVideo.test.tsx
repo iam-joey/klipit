@@ -89,9 +89,15 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await userEvent.upload(screen.getByLabelText("Video file"), video("long.mp4"));
     expect((await screen.findByRole("alert", undefined, LONG)).textContent).toContain("over 15 minutes");
     await userEvent.click(screen.getByRole("button", { name: "Make clips from it instead" }));
+    // The box says what it will make now.
+    screen.getByText("We pick the best moments and make short clips from it.");
+    expect(screen.queryByText(/You get one finished video/)).toBeNull();
     const submit = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false), LONG);
     expect(screen.queryByRole("alert")).toBeNull();
+    // Without the file it offers to edit again.
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await ready();
   });
 
   it("is not offered while editing is off", async () => {
