@@ -37,9 +37,10 @@ interface Upload {
 /** The file's name as it is kept: no folders, only plain characters, at most 100. */
 export function cleanName(name: string): string {
   const base = name.split(/[/\\]/).pop()!;
-  const plain = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/\.{2,}/g, ".").replace(/^[.-]+/, "");
-  const dot = plain.lastIndexOf(".");
-  const [stem, extension] = dot > 0 ? [plain.slice(0, dot), plain.slice(dot)] : [plain, ""];
+  const plain = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/\.{2,}/g, ".");
+  const extension = /\.[A-Za-z0-9]{1,10}$/.exec(plain)?.[0] ?? "";
+  // (A name in another script leaves only hyphens: that is no name, and "video" is better than its ending alone.)
+  const stem = plain.slice(0, plain.length - extension.length).replace(/^[.-]+/, "");
   return (stem.slice(0, 100 - extension.length) || "video") + extension;
 }
 
@@ -92,7 +93,8 @@ export async function createUpload(context: Context): Promise<Response> {
   }
 
   const id = randomHex(16);
-  // Not the file's name: the engine titles an upload after its key, and the title goes to the AI services.
+  // Not the file's name in the key: for clips the engine titles an upload after its key, and that title goes to the AI services. Only "Edit my video"
+  // is told the name (admission.ts), whose cutting is told nothing about the video: that keeps the privacy page's word that file names are not sent.
   const key = `u/${user.id}/uploads/${id}/video.${extension}`;
   const partSize = Math.max(PART_BYTES, Math.ceil(size / 10_000 / 1024 ** 2) * 1024 ** 2);
   const multipart = await env.FILES.createMultipartUpload(key, { httpMetadata: { contentType: type } });

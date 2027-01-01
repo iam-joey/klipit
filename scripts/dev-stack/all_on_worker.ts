@@ -7,6 +7,7 @@ import { makePlatforms } from "../../apps/api/test/platforms";
 const real = globalThis.fetch.bind(globalThis);
 const platforms = makePlatforms();
 const LOCAL = new Set(["127.0.0.1", "localhost"]);
+const local = (address: string) => URL.canParse(address) && LOCAL.has(new URL(address).hostname);
 const POSTING = /(^|\.)(googleapis\.com|tiktokapis\.com|facebook\.com)$/;
 
 /** The pages a browser would be sent to, and the stand-in page it gets instead (same query). */
@@ -98,6 +99,8 @@ async function pay(session: string, env: Env, ctx: ExecutionContext): Promise<Re
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    // It gives credits away to whoever asks: deployed anywhere, it serves nothing.
+    if (!local(env.APP_URL) || !local(env.API_URL)) return new Response("this API serves only this computer", { status: 503 });
     appUrl = env.APP_URL;
     const url = new URL(request.url);
     // The login of a platform: allowed at once.

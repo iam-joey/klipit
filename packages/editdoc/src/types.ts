@@ -195,6 +195,8 @@ export interface SpeechCut {
   level?: CutStrength;
   /** The person brought it back: it stays in, whatever the strength. */
   keep?: boolean;
+  /** It was taken from the start of a part: it belongs with what follows it in the video it is of, not with what came before (which may be elsewhere by now). */
+  atStart?: boolean;
 }
 
 export interface EditDoc {

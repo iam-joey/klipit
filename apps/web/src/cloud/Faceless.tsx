@@ -92,7 +92,7 @@ export function IdeaPage() {
               <div className="price" role="status">
                 <strong>Script: up to {creditsText(options.scriptCredits)}</strong>
                 <span className="muted">
-                  then the video: up to {creditsText(length.credits)}
+                  then the video: up to {creditsText(length.credits)}, usually less
                   {free !== null ? ` · you have ${creditsText(free)}` : ""}
                 </span>
               </div>
@@ -234,7 +234,7 @@ function Editor({ jobId, title, draft, length }: { jobId: string; title: string;
           <div className="price" role="status">
             <strong>This video: up to {creditsText(length.credits)}</strong>
             <span className="muted">
-              {length.seconds} seconds{free !== null ? ` · you have ${creditsText(free)}` : ""}
+              {length.seconds} seconds · usually less{free !== null ? ` · you have ${creditsText(free)}` : ""}
             </span>
           </div>
           <p className="muted small">The video is marked “Made with AI”. You answer for what you post.</p>

@@ -9,7 +9,7 @@ import { creditsText } from "../lib/credits";
 import { toProblem } from "../lib/problem";
 import { Button, Card, Spinner } from "../ui";
 import { track } from "./analytics";
-import { creditsChanged, useCreditBalance } from "./credits";
+import { creditsChanged, editMinutes, useCreditBalance } from "./credits";
 import { FormError } from "./form";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -143,6 +143,11 @@ export function NewVideo() {
     <Card>
       <form className="stack" style={{ gap: 16 }} onSubmit={make} noValidate>
         {offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
+        {offered && !request && free !== null && editMinutes(free) ? (
+          <p className="muted small">
+            Your {creditsText(free)} are enough for {editMinutes(free)}.
+          </p>
+        ) : null}
         {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most. The price is 120 credits for each 10 minutes of recording, by its length, and at least 10 credits.</p> : null}
         {upload || whole ? null : (
           <label className="labelled">
@@ -184,9 +189,10 @@ export function NewVideo() {
           <div className="price" role="status">
             {estimate ? (
               <>
-                <strong>{creditsText(estimate.credits)}</strong>
+                {/* "Edit my video" costs what it says; clips are charged by what they cost to make, never more than this. */}
+                <strong>{whole ? creditsText(estimate.credits) : `Up to ${creditsText(estimate.credits)}`}</strong>
                 <span className="muted">
-                  ready in {takes(estimate.etaSeconds)}
+                  {whole ? "" : "usually less · "}ready in {takes(estimate.etaSeconds)}
                   {free !== null ? ` · you have ${creditsText(free)}` : ""}
                 </span>
               </>

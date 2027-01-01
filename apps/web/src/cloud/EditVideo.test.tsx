@@ -25,6 +25,7 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     const { services } = await open({ mock });
     const made = vi.spyOn(services.api, "createJob");
     await mode();
+    screen.getByText("Your 100 credits are enough for about 8 minutes of “Edit my video”.");
     expect(screen.queryByLabelText("YouTube link")).toBeNull();
     expect(screen.queryByRole("group", { name: "Clips, at most" })).toBeNull();
     screen.getByText("Drop your video here");
@@ -62,5 +63,6 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await renderCloud("/", { signedIn: true, mock, editor: { storage: storage() } });
     await screen.findByLabelText("YouTube link");
     expect(screen.queryByRole("button", { name: "Edit my video" })).toBeNull();
+    expect(screen.queryByText(/are enough for/)).toBeNull();
   });
 });

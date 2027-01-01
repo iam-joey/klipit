@@ -312,7 +312,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // A changed clip is drawn again where the player was, or where the change says to look.
   useEffect(() => {
     if (rev === undefined) return;
-    preview.current?.seek(goTo.current === null ? preview.current.time() : goTo.current + lead.current);
+    preview.current?.seek(goTo.current === null ? preview.current.time() : goTo.current + leadSeconds(opening.current));
     goTo.current = null;
   }, [rev, reviewing]);
 
@@ -322,9 +322,17 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const lowered = useMemo(() => (doc ? lowerForPreview(doc, edit?.recipe) : null), [doc, edit?.recipe]);
   const drawn = lowered?.clip ?? null;
   // The player's seconds count the best moment it shows first, when the clip opens with it. Everything on this screen but the picture (the timeline, the
-  // words, where a cut or an addition goes) is in the clip's own seconds: this is the difference.
-  const lead = useRef(0);
-  lead.current = useMemo(() => (drawn ? leadSeconds(leadOfClip(drawn)) : 0), [drawn]);
+  // words, where a cut or an addition goes) is in the clip's own seconds: this is what lies between them.
+  const opening = useRef<ReturnType<typeof leadOfClip>>(null);
+  opening.current = useMemo(() => (drawn ? leadOfClip(drawn) : null), [drawn]);
+  /** The clip's second of the picture the player shows `player` seconds in: in the best moment, the second it was taken from. */
+  const clipAt = useCallback((player: number) => {
+    const first = leadSeconds(opening.current);
+    if (player >= first) return player - first;
+    const source = opening.current!.start + Math.max(0, player);
+    const part = shown.current && partsOf(shown.current).find((one) => source >= one.in && source < one.out);
+    return part ? part.start + source - part.in : 0;
+  }, []);
   /** The places in the clip's motion list that the preview found no room for. */
   const [crowded, setCrowded] = useState<number[]>([]);
   const look = useMemo<StudioLook | null>(
@@ -350,20 +358,20 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
 
   const still = useCallback((into: HTMLCanvasElement) => preview.current?.still(into) ?? false, []);
 
-  /** Where the player is, in the clip's seconds: its start while the best moment is shown before it. */
-  const playerAt = () => (preview.current ? Math.max(0, preview.current.time() - lead.current) : time);
+  /** Where the picture on screen is, in the clip's seconds. */
+  const playerAt = () => (preview.current ? clipAt(preview.current.time()) : time);
   const seek = (t: number) => {
-    preview.current?.seek(t + lead.current);
+    preview.current?.seek(t + leadSeconds(opening.current));
     setTime(preview.current ? playerAt() : t);
   };
   /** The video from its very start, the best moment first: where the words of the first seconds are seen. */
   const seekStart = () => {
     preview.current?.seek(0);
-    setTime(0);
+    setTime(playerAt());
   };
   // While it plays the screen follows ten times a second, not at every frame, but never lags into another part than the player's.
   const told = useCallback((player: number) => {
-    const t = Math.max(0, player - lead.current);
+    const t = clipAt(player);
     const now = shown.current;
     setTime((was) => (now && Math.abs(t - was) < 0.1 && partAt(now, t).id === partAt(now, was).id ? was : t));
   }, []);

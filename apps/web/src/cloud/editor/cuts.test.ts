@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyPatch, parseEditDoc, type EditDoc, type Patch, type SpeechCut } from "@editdoc/index.ts";
 import { bringBack, cutAgain, cutsTold, cutWords, isOut, setStrength } from "./cuts";
-import { parts } from "./model";
+import { move, parts, sections, split } from "./model";
 import { sampleDoc } from "./sample";
 
 const sample = () => sampleDoc("e1");
@@ -66,6 +66,26 @@ describe("bringing a cut back", () => {
     const again = apply(back, cutAgain(back, made));
     expect(spans(again)).toEqual(spans(cut));
     expect(again.cuts![made]!.keep).toBeUndefined();
+  });
+
+  it("knows a word cut from the start of a part by that part, wherever the two sides went", () => {
+    const doc = sample();
+    // Two parts of one, then the first word of the second of them out, then that one moved to the front.
+    const halves = apply(doc, split(doc, parts(doc)[0]!.start + 4));
+    const [first, second] = parts(halves);
+    const head = sections(halves)[1]!.words[0]![0];
+    const cut = apply(halves, cutWords(halves, [head])!.patch);
+    const made = Object.keys(cut.cuts!).find((one) => cut.cuts![one]!.reason === "hand")!;
+    expect(cut.cuts![made]).toMatchObject({ in: second!.in, atStart: true });
+    const moved = apply(cut, move(cut, second!.id, 0));
+    const told = cutsTold(moved).find((one) => one.id === made)!;
+    expect(told.at).toBeCloseTo(0);
+    // Brought back, the word is at the start of that part again, not after the part that now ends the video.
+    const back = apply(moved, bringBack(moved, made));
+    expect(parts(back)[0]!.id).toBe(second!.id);
+    expect(parts(back)[0]!.in).toBeCloseTo(second!.in);
+    expect(back.video.segments[first!.id]).toEqual(halves.video.segments[first!.id]);
+    expect(cutsTold(back).find((one) => one.id === made)!.at).toBeCloseTo(0);
   });
 
   it("gives back the pause between two parts", () => {

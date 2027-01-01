@@ -31,7 +31,7 @@ describe("a video from an idea", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Hinglish" }));
     await userEvent.click(await screen.findByRole("button", { name: "30 sec" }));
     screen.getByText("Script: up to 9 credits");
-    screen.getByText(/then the video: up to 36 credits · you have 100 credits/);
+    screen.getByText(/then the video: up to 36 credits, usually less · you have 100 credits/);
     expect(button("Write the script").disabled).toBe(true);
     await write();
     expect(written).toHaveBeenCalledWith({ idea: "a short story about Hanuman", language: "hinglish", seconds: 30 });
@@ -48,7 +48,7 @@ describe("a video from an idea", () => {
     await userEvent.click(button("Remove line 4"));
     screen.getByText("This video: up to 36 credits");
     // The script was charged what it cost.
-    await screen.findByText(/30 seconds · you have 95 credits/);
+    await screen.findByText(/30 seconds · usually less · you have 95 credits/);
     expect(made).not.toHaveBeenCalled();
     await userEvent.click(button("Make the video"));
     expect(made).toHaveBeenCalledWith(expect.any(String), [

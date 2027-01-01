@@ -161,6 +161,22 @@ describe("the editor", () => {
     expect((await stored()).doc.video.segments.s2).toMatchObject({ in: 20.2, out: 22.2 });
   });
 
+  it("acts on the picture that is seen while the best moment plays", async () => {
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The video's very start shows the best moment: the second 24 of the recording. One step of two seconds on, "here" is 26.
+    await user.keyboard("{ArrowRight}s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    const { segments } = (await stored()).doc.video;
+    expect(segments.s2!.out).toBeCloseTo(26);
+  });
+
   const style = () => (screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value;
   /** Changed in another window, and then cut here, on what was on the screen. */
   async function conflict() {
