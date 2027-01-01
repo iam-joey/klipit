@@ -76,6 +76,8 @@ describe("what the browser keeps (I6)", () => {
     await userEvent.upload(await screen.findByLabelText("Video file"), video("My-Divorce-Hearing.mp4"));
     await waitFor(() => expect(kept.size).toBeGreaterThan(0));
     await userEvent.click(screen.getByRole("link", { name: "Account" }));
+    // (The page's code is fetched when it is first opened.)
+    await screen.findByRole("heading", { name: "Account" });
   }
 
   it("M2: after sign out nothing on this browser names the file or can write to the upload", async () => {

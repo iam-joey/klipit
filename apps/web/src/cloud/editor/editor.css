@@ -344,9 +344,22 @@
   min-height: 34px;
 }
 
+.skip-words:not(:focus-visible),
+.skip-end {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.skip-words {
+  align-self: flex-start;
+}
+
 .word[aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .strength {
@@ -547,6 +560,13 @@
   margin: 4px 8px;
 }
 
+/* The editor fills the screen: what is behind it is not there for the keyboard or a reader of the screen either. */
+.app:has(.editor-phone) > .sidebar,
+.main:has(> .editor-phone) > .legal-links {
+  /* (Not taken out of the layout: the page behind would jump, which a browser counts against the editor.) */
+  visibility: hidden;
+}
+
 /* The picture is as large as the room the panel leaves. */
 .phone-watch {
   container-type: size;
@@ -641,8 +661,13 @@
   gap: 6px;
 }
 
+/* (The tab says it; a reader of the screen still hears the heading.) */
 .sheet-body.words h2 {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .sheet-body.words > .stack > .stack {

@@ -54,7 +54,7 @@ export function Account() {
     <div className="page">
       <PageHeader title="Account">{user.email}</PageHeader>
       <Card>
-        <h3>Credits</h3>
+        <h2 className="card-title">Credits</h2>
         <p className="account-credits">{credits ? creditsText(credits.balance - credits.held) : "…"}</p>
         {user.editor && credits && editMinutes(credits.balance - credits.held) ? <p className="muted small">Enough for {editMinutes(credits.balance - credits.held)}.</p> : null}
         {credits && credits.held > 0 ? <p className="muted small">{creditsText(credits.held)} set aside for videos being made.</p> : null}

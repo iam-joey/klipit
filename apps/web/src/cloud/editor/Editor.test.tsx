@@ -55,6 +55,12 @@ describe("the editor", () => {
     expect((button("Undo") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("lets the keyboard go past the transcript's words in one press", async () => {
+    await open();
+    await userEvent.click(button("Skip the words"));
+    expect(document.activeElement?.className).toBe("skip-end");
+  });
+
   it("cuts, deletes, undoes and redoes from the keyboard", async () => {
     const { stored } = await open();
     const user = userEvent.setup();
@@ -844,6 +850,18 @@ describe("the editor", () => {
       await user.click(tab("Trim"));
       await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
       expect(tab("Motion").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("is one stop of the Tab key for its tools, gone through with the arrows", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      expect(screen.getAllByRole("tab").filter((one) => one.tabIndex === 0)).toEqual([tab("Trim")]);
+      tab("Trim").focus();
+      await user.keyboard("{ArrowRight}");
+      expect([tab("Words").getAttribute("aria-selected"), document.activeElement]).toEqual(["true", tab("Words")]);
+      await user.keyboard("{ArrowLeft}{ArrowLeft}");
+      expect(document.activeElement).toBe(tab("Ask AI"));
     });
 
     it("has every tool, one tab at a time", async () => {
