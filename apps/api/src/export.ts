@@ -41,7 +41,7 @@ export async function exportMe(context: Context): Promise<Response> {
       // `reason`: what our staff wrote when giving or correcting credits.
       "SELECT created_at, delta, kind, job_id, json_extract(detail_json, '$.reason') AS reason FROM credit_ledger WHERE user_id = ?1 ORDER BY id",
       "SELECT id, name, size, type, status, duration_seconds, created_at FROM uploads WHERE user_id = ?1 ORDER BY created_at",
-      `SELECT id, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at
+      `SELECT id, kind, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at
        FROM jobs WHERE user_id = ?1 ORDER BY created_at, rowid`,
       "SELECT job_id, n, title, seconds FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
       "SELECT at, action FROM audit WHERE user_id = ?1 ORDER BY id",
@@ -134,6 +134,9 @@ export async function exportMe(context: Context): Promise<Response> {
         },
         // What the AI was asked to change (a job of the editor).
         instruction: (source.ai as { instruction?: unknown } | undefined)?.instruction,
+        // "Edit my video": how it was asked to be cut.
+        kind: row.kind,
+        autoEdit: source.auto,
         options: parsed(row.options_json),
         template: (source.template as { name?: unknown } | undefined)?.name,
         errorCode: parsed(row.error_json).code ?? null,

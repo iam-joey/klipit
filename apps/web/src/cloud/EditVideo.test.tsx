@@ -1,0 +1,54 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { createMockCloud } from "../bridge/cloudMock";
+import { renderCloud } from "./testing";
+
+const storage = () => {
+  const kept = new Map<string, string>();
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+};
+const open = (more: Parameters<typeof renderCloud>[1] = {}) => renderCloud("/", { signedIn: true, queueMs: 100, stepMs: 60, partSize: 1000, editor: { storage: storage() }, ...more });
+const video = (name: string) => new File([new Uint8Array(3000)], name, { type: "video/mp4" });
+const mode = async () => userEvent.click(await screen.findByRole("button", { name: "Edit my video" }));
+
+describe("Edit my video on the Cloud website", () => {
+  it("uploads a file, takes the two choices, shows the progress and gives the video to edit or download", async () => {
+    const { services } = await open();
+    const made = vi.spyOn(services.api, "createJob");
+    await mode();
+    expect(screen.queryByLabelText("YouTube link")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Clips, at most" })).toBeNull();
+    screen.getByText("Drop your video here");
+    await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
+    await screen.findByText("Uploaded");
+    await userEvent.click(screen.getByRole("button", { name: "Strong" }));
+    await userEvent.click(screen.getByRole("button", { name: "Wide (16:9)" }));
+    const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0]).toMatchObject({ kind: "edit_full", autoEdit: { strength: "strong", format: "16:9" }, source: { type: "upload" }, options: { maxClips: 1 } });
+
+    await screen.findByRole("heading", { name: "Editing your video" });
+    screen.getByText("Cut the talk");
+    screen.getByText("Make the video");
+    await screen.findByRole("heading", { name: "Your video", level: 2 }, { timeout: 5000 });
+    expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Open in editor" }));
+    await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+  });
+
+  it("says why a recording cannot be edited", async () => {
+    await open();
+    await mode();
+    await userEvent.upload(screen.getByLabelText("Video file"), video("long.mp4"));
+    expect((await screen.findByRole("alert", undefined, { timeout: 3000 })).textContent).toContain("over 15 minutes");
+  });
+
+  it("is not offered while editing is off", async () => {
+    const mock = createMockCloud({ editable: false });
+    await renderCloud("/", { signedIn: true, mock, editor: { storage: storage() } });
+    await screen.findByLabelText("YouTube link");
+    expect(screen.queryByRole("button", { name: "Edit my video" })).toBeNull();
+  });
+});

@@ -19,9 +19,21 @@ export interface JobOptions {
   maxClips: number;
 }
 
+/** What makes clips of a video, or ("Edit my video") cuts the whole of an uploaded one tight. */
+export type JobKind = "clips" | "edit_full";
+
+/** The two choices of "Edit my video": how hard the talk is cut, and the shape of the video made. */
+export interface AutoEdit {
+  strength: "light" | "normal" | "strong";
+  format: "9:16" | "16:9";
+}
+
 export interface JobRequest {
   source: JobSource;
   options: JobOptions;
+  /** Left out: clips. */
+  kind?: "edit_full";
+  autoEdit?: AutoEdit;
 }
 
 export interface Estimate {
@@ -47,6 +59,7 @@ export interface Clip {
 }
 
 export interface Job {
+  kind: JobKind;
   status: JobStatus;
   /** Place in line, 1 first; null once it is running. */
   queuePosition: number | null;
@@ -62,6 +75,7 @@ export interface Job {
 
 export interface JobSummary {
   jobId: string;
+  kind: JobKind;
   status: JobStatus;
   title: string | null;
   /** Unix seconds. */
@@ -177,6 +191,7 @@ export function webAddress(value: unknown): boolean {
 // The contract names the fields of a job but not the words for its states, so the obvious synonyms are read too.
 const STATUS: Record<string, JobStatus> = { queued: "queued", pending: "queued", running: "running", done: "done", completed: "done", succeeded: "done", failed: "failed", canceled: "canceled", cancelled: "canceled" };
 const status = (value: unknown): JobStatus => STATUS[String(value)] ?? "running";
+const jobKind = (value: unknown): JobKind => (value === "edit_full" ? "edit_full" : "clips");
 
 function step(value: unknown): JobStep {
   const raw = isBody(value) ? value : {};
@@ -191,6 +206,7 @@ export function readJob(value: unknown): Job {
   const raw = isBody(value) ? value : {};
   const error = isBody(raw.error) ? raw.error : null;
   return {
+    kind: jobKind(raw.kind),
     status: status(raw.status),
     editable: raw.editable === true,
     queuePosition: num(raw.queuePosition),
@@ -321,7 +337,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
       const body = await request("GET", "/api/jobs");
       return list(body.jobs ?? body.items)
         .filter(isBody)
-        .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt) }))
+        .map((job) => ({ jobId: String(job.jobId ?? job.id ?? ""), kind: jobKind(job.kind), status: status(job.status), title: text(job.title), createdAt: num(job.createdAt) }))
         .filter((job) => job.jobId);
     },
     job: async (jobId) => readJob(await request("GET", `/api/jobs/${id(jobId)}`)),

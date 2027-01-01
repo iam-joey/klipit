@@ -5,7 +5,8 @@ import { onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql
 import { callEngine, unknownToEngine } from "./engine";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
-import { paidSeconds } from "./pricing";
+import { paidSeconds, wholePaidSeconds } from "./pricing";
+import type { AutoEdit } from "./jobs";
 
 const START_TRIES = 5;
 /** While the engine does not know our token (a key being changed, a deploy half done): once a minute, for half an hour. */
@@ -17,6 +18,7 @@ const STARTS_A_CALL = 48;
 export interface StartingJob {
   id: string;
   user_id: string;
+  kind: string;
   source_json: string;
   options_json: string;
   start_attempts: number;
@@ -39,7 +41,7 @@ async function claim(env: Env): Promise<StartingJob | null> {
          AND ${spentSql(env, "?1", "?4")} < ?5
          AND ${userSpentSql(env, "j.user_id", "?1")} < ${userCapSql("j.user_id", "?6", "?7")}
        ORDER BY j.lane, j.created_at, j.rowid LIMIT 1)
-     RETURNING id, user_id, source_json, options_json, start_attempts`,
+     RETURNING id, user_id, kind, source_json, options_json, start_attempts`,
   )
     .bind(now(), maxRunningGlobal, maxRunningPerUser, await probeKey(), Math.round(dailyCostCapUsd * 1_000_000), ...userCapsMicro(env))
     .first<StartingJob>();
@@ -56,6 +58,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     edit?: { from: string; clip: number; seconds: number };
     /** A change asked of the AI (aiedit.ts). */
     ai?: { instruction: string; seconds: number };
+    /** "Edit my video" (kind `edit_full`, jobs.ts). A later render or AI edit of it carries this too. */
+    auto?: AutoEdit;
   };
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
@@ -63,6 +67,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
   const prefix = `u/${job.user_id}/j/${job.id}/`;
   const { edit, ai } = source;
+  const whole = job.kind === "edit_full";
   const body = {
     jobId: job.id,
     userId: job.user_id,
@@ -70,8 +75,10 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
     options,
-    // For a video's clips, the longest video the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: (edit ?? ai)?.seconds ?? paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined),
+    // For a video's clips or a whole recording, the longest one the hold pays for; for an edit's jobs, how long the clip is.
+    maxSeconds: (edit ?? ai)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
+    // docs/phase2-editing.md, "AI edit my video".
+    ...(whole && { kind: "edit_full", autoEdit: source.auto }),
     // docs/phase2-editing.md, "Engine: render an edit".
     ...(edit && { kind: "edit", edit: { sourcePrefix: `u/${job.user_id}/j/${edit.from}/`, clip: edit.clip, clipKey: `${prefix}edit.json` } }),
     // docs/phase2-editing.md, "AI edit".

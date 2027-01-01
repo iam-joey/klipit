@@ -100,6 +100,16 @@ describe("seeding", () => {
     expect(clip.sounds.cues).toEqual([{ at: 101, name: "pop" }]);
     expect(clip.hook).toEqual(CLIP.hook);
     expect(clip.recipe).toMatchObject({ captions: { anim: "popin" }, ending: { fade_out: 0.5 } });
+    // What the making of the clip cut, to be brought back.
+    expect(doc.cuts).toEqual({ c1: { in: 120, out: 130, reason: "filler" } });
+  });
+
+  it("records no cut where parts play out of order, and keeps a wide clip wide", () => {
+    expect(fromClipFile({ ...CLIP, kept: [CLIP.kept[1], CLIP.kept[0]] }, "edit-5", MEASURED)!.cuts).toBeUndefined();
+    // A cold open: the later part first, then the whole stretch with its cut.
+    const opened = { ...CLIP, kept: [{ start: 150, end: 153 }, ...CLIP.kept], cuts: [{ reason: "pause" }, { reason: "hand" }] };
+    expect(fromClipFile(opened, "edit-6", MEASURED)!.cuts).toEqual({ c1: { in: 120, out: 130, reason: "hand" } });
+    expect(fromClipFile({ ...CLIP, layout_settings: {}, recipe: { ...CLIP.recipe, size: "16:9" } }, "edit-7", MEASURED)!.canvas.height).toBe(608);
   });
 
   it("keeps a clip whose later moment plays first, and drops what a document cannot hold", () => {
