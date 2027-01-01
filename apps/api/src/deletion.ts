@@ -32,6 +32,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       "DELETE FROM probe_failures WHERE user_id = ?1",
       "DELETE FROM templates WHERE user_id = ?1",
       "DELETE FROM brand_kits WHERE user_id = ?1",
+      "DELETE FROM broll_clips WHERE user_id = ?1",
       "DELETE FROM test_outbox WHERE email = (SELECT email FROM users WHERE id = ?1)",
       // What staff wrote about this person: on their credits, and on an invite that was theirs alone.
       "UPDATE credit_ledger SET detail_json = json_remove(detail_json, '$.reason') WHERE user_id = ?1 AND json_type(detail_json, '$.reason') IS NOT NULL",

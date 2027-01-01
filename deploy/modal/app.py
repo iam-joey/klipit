@@ -164,6 +164,11 @@ def aiedit(step: str, payload: dict) -> dict:
     return _run("aiedit", step, payload)
 
 
+@app.function(**_on("broll"))
+def broll(step: str, payload: dict) -> dict:
+    return _run("broll", step, payload)
+
+
 @app.function(**_on("fetch_big"))
 def fetch_big(step: str, payload: dict) -> dict:
     return _run("fetch_big", step, payload)
@@ -288,6 +293,7 @@ STEP_FUNCTIONS = {
     "render": render,
     "finish": finish,
     "aiedit": aiedit,
+    "broll": broll,
     "fetch_big": fetch_big,
     "transcript_big": transcript_big,
     "pick_big": pick_big,

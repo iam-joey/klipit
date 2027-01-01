@@ -22,14 +22,16 @@ const ERASED: Record<string, string> = {
   edit_steps: "user_id",
   probe_failures: "user_id",
   brand_kits: "user_id",
+  broll_clips: "user_id",
   templates: "user_id",
   test_outbox: "email",
 };
 /**
  * Tables that stay: ids, amounts and hashes (credit_ledger, the payment tables, job_events, audit), the folder still to be swept (purges),
- * hashed limits gone within a day (rate_events), and tables about nobody.
+ * hashed limits gone within a day (rate_events), and tables about nobody (the gallery of stock footage and the stock
+ * searches, which hold a few words and no account, and go within a day).
  */
-const KEPT = ["checkouts", "payments", "payment_disputes", "payment_events", "payment_notices", "credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks"];
+const KEPT = ["checkouts", "payments", "payment_disputes", "payment_events", "payment_notices", "credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks", "gallery", "stock_searches"];
 
 async function tables(): Promise<string[]> {
   const { results } = await env.DB.prepare(
@@ -71,6 +73,7 @@ async function lived(): Promise<Account & { job: string; files: string[] }> {
     sql("INSERT INTO edit_steps (edit_id, seq, user_id, by, label, patch_json, inverse_json, created_at) VALUES (?1, 1, ?2, 'person', ?3, '{}', '{}', 1000)", `edit-${who.id}`, who.id, `Step of ${who.id}`),
     sql("INSERT INTO probe_failures (user_id, video, at) VALUES (?1, ?2, unixepoch())", who.id, `video-${who.id}`),
     sql("INSERT INTO brand_kits (user_id, colours_json, font, updated_at) VALUES (?1, '[\"#ff8800\"]', 'Inter Bold', 1000)", who.id),
+    sql("INSERT INTO broll_clips (user_id, asset, status, source, bytes, created_at) VALUES (?1, 'broll_up_1', 'ready', 'upload', 5, 1000)", who.id),
     sql("INSERT INTO templates (id, user_id, name, style_json, created_at, updated_at) VALUES (?1, ?2, ?3, '{\"zoom\":1}', 1000, 1000)", `template-${who.id}`, who.id, `Template of ${who.id}`),
     sql("INSERT INTO test_outbox (email, kind, token) VALUES (?1, 'reset', 'x')", who.email),
     sql("INSERT INTO email_tokens (token_hash, user_id, kind, created_at, expires_at) VALUES (?1, ?2, 'reset', 1000, 2000)", `token-hash-${who.id}`, who.id),

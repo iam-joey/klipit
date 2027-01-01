@@ -10,6 +10,7 @@ import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, st
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
+import { assetKeys, brollOn } from "./broll";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, readJson, text, type Context } from "./http";
@@ -78,21 +79,26 @@ export async function own(context: Context): Promise<{ userId: string; edit: Edi
   return { userId: user.id, edit };
 }
 
-async function view(env: Env, edit: EditRow): Promise<Response> {
+async function view(env: Env, userId: string, edit: EditRow): Promise<Response> {
   const can = await env.DB.prepare("SELECT COALESCE(SUM(undone = 0), 0) AS done, COALESCE(SUM(undone), 0) AS undone FROM edit_steps WHERE edit_id = ?1")
     .bind(edit.id)
     .first<{ done: number; undone: number }>();
+  const doc = JSON.parse(edit.doc_json) as EditDoc;
+  // Links to the b-roll and logo its overlays show, for the preview. They work for 30 to 60 minutes.
+  const files = await Promise.all(Object.entries(await assetKeys(env, userId, doc)).map(async ([asset, key]) => [asset, await downloadUrl(env, key)] as const));
   return json(
     {
       id: edit.id,
       jobId: edit.job_id,
       clip: edit.clip,
       rev: edit.rev,
-      doc: JSON.parse(edit.doc_json) as unknown,
+      doc,
       canUndo: can!.done > 0,
       canRedo: can!.undone > 0,
       // Whether the page offers to ask the AI for a change.
       ai: env.AI_EDIT_ENABLED === "true",
+      broll: brollOn(env),
+      files: Object.fromEntries(files),
     },
     200,
     { etag: `"${edit.rev}"` },
@@ -152,7 +158,7 @@ export async function createEdit(context: Context): Promise<Response> {
     .first();
   if (!clip) throw notFound();
   const made = await find();
-  if (made) return view(env, made);
+  if (made) return view(env, user.id, made);
 
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
   const { clip: file, measured } = await sources(env, user.id, jobId, n);
@@ -180,7 +186,7 @@ export async function createEdit(context: Context): Promise<Response> {
     ...(step ? addStep(env, user.id, id, mark, step) : []),
   ]);
   const edit = await find();
-  if (edit) return view(env, edit);
+  if (edit) return view(env, user.id, edit);
   const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
     .bind(user.id)
     .first<{ n: number; used: number }>();
@@ -191,8 +197,8 @@ export async function createEdit(context: Context): Promise<Response> {
 
 /** `GET /api/edits/:id` */
 export async function getEdit(context: Context): Promise<Response> {
-  const { edit } = await own(context);
-  return view(context.env, edit);
+  const { userId, edit } = await own(context);
+  return view(context.env, userId, edit);
 }
 
 interface PreviewWords {
@@ -238,7 +244,7 @@ function baseRev(request: Request, body: Record<string, unknown>): number {
 }
 
 /** The request of a change, undo, redo or start over: the edit, and the rev it has to be at. */
-async function change(context: Context) {
+export async function change(context: Context) {
   const { userId, edit } = await own(context);
   const sent = await readBody(context.request, MOST_PATCH_BYTES);
   // Undo and redo may say the rev in `If-Match` alone, with nothing to send.
@@ -271,7 +277,7 @@ async function write(env: Env, userId: string, edit: EditRow, doc: EditDoc, adde
     if (!newest) throw notFound();
     throw newest.rev === edit.rev ? full() : stale(newest.rev);
   }
-  return view(env, { ...edit, rev: doc.rev, doc_json: written });
+  return view(env, userId, { ...edit, rev: doc.rev, doc_json: written });
 }
 
 /** Writes a step of history at the end. */
@@ -304,14 +310,18 @@ export async function patchEdit(context: Context): Promise<Response> {
   const { userId, edit, body, doc } = await change(context);
   const { env } = context;
   if (forbidden(body.patch)) throw badEdit([{ path: "assets", message: "what the source video is cannot be changed" }]);
-  const applied = applyPatch(doc, body.patch, OPTIONS);
-  if (!applied.ok) throw badEdit(applied.errors);
   const label = [...text(body.label).replace(/[\p{Cc}\p{Cf}]+/gu, " ")].slice(0, 80).join("").trim();
-  const sent = JSON.stringify(body.patch);
   // Who made the change is ours to say: the AI's when it is, to the letter, what the server keeps as its suggestion.
   const suggestion = suggestionOf(edit);
-  const by = suggestion?.rev === edit.rev && JSON.stringify(suggestion.patch) === sent ? ("ai" as const) : ("person" as const);
-  const step = { by, label, patch: sent, inverse: JSON.stringify(applied.inverse) };
+  const by = suggestion?.rev === edit.rev && JSON.stringify(suggestion.patch) === JSON.stringify(body.patch) ? ("ai" as const) : ("person" as const);
+  return commit(env, userId, edit, doc, body.patch, by, label);
+}
+
+/** One change, checked, written as the next rev with the step that undoes it. */
+export async function commit(env: Env, userId: string, edit: EditRow, doc: EditDoc, patch: unknown, by: "person" | "ai", label: string): Promise<Response> {
+  const applied = applyPatch(doc, patch, OPTIONS);
+  if (!applied.ok) throw badEdit(applied.errors);
+  const step = { by, label, patch: JSON.stringify(patch), inverse: JSON.stringify(applied.inverse) };
   return write(env, userId, edit, applied.doc, bytes(step.patch) + bytes(step.inverse), (mark) => addStep(env, userId, edit.id, mark, step));
 }
 
@@ -391,6 +401,8 @@ export async function renderEdit(context: Context): Promise<Response> {
   if (!parsed.ok) throw badEdit(parsed.errors);
   const { clip: file, measured } = await sources(env, userId, edit.job_id, edit.clip);
   const about = (file.video ?? {}) as Record<string, unknown>;
+  // The files of its overlays, by this person's own keys; an overlay whose file is not there cannot be exported.
+  const keys = await assetKeys(env, userId, parsed.doc);
   let lowered;
   try {
     lowered = toClipFile(parsed.doc, {
@@ -402,6 +414,7 @@ export async function renderEdit(context: Context): Promise<Response> {
       width: measured.width,
       height: measured.height,
       duration: measured.duration,
+      file: (asset) => Object.hasOwn(keys, asset),
     });
   } catch (error) {
     if (error instanceof SourceMismatch) throw badEdit(error.issues);
@@ -431,7 +444,7 @@ export async function renderEdit(context: Context): Promise<Response> {
     queued = await queueJob(env, userId, {
       id,
       kind: "edit",
-      source: { ...marker, edit: { ...marker.edit, seconds } },
+      source: { ...marker, edit: { ...marker.edit, seconds, ...(Object.keys(keys).length && { assets: keys }) } },
       options: JSON.parse(from.options_json) as object,
       credits,
       runSeconds,

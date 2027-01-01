@@ -3,12 +3,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type { EditDoc, Patch, Placed } from "@editdoc/index.ts";
+import { removeOverlayPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
 import { captionStyleNames } from "../../screens/studio/captionsKit";
-import { StudioPreview, type PreviewHandle } from "../../screens/studio/Preview";
+import { StudioPreview, type PreviewHandle, type PreviewInsert } from "../../screens/studio/Preview";
 import { Button, Card, ErrorNotice, PageHeader, Spinner, Switch } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
 import { ShortcutsDialog, ShortcutsLink } from "../../ui/Shortcuts";
@@ -16,10 +16,11 @@ import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
+import { BrollBox } from "./BrollBox";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
+import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim, wordAt } from "./model";
 import { Timeline } from "./Timeline";
 import { Words } from "./Words";
 import { useMediaQuery } from "./useMediaQuery";
@@ -255,6 +256,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, media, doc],
   );
   const parts = useMemo(() => (doc ? partsOf(doc) : []), [doc]);
+  const files = edit?.files;
+  const inserts = useMemo(
+    () => ((drawn as { overlays?: (Omit<PreviewInsert, "url"> & { asset: string })[] } | null)?.overlays ?? []).flatMap((one) => (files?.[one.asset] ? [{ ...one, url: files[one.asset]! }] : [])),
+    [drawn, files],
+  );
 
   const seek = (t: number) => {
     preview.current?.seek(t);
@@ -397,7 +403,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       <div className="editor-columns">
         <div className="editor-watch">
           {reviewing ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
+          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} inserts={inserts} />
         </div>
         <div className="stack editor-work">
           <Card inert={reviewing}>
@@ -470,6 +476,22 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           ) : (
             <>
               {brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null}
+              {api.broll ? (
+                <BrollBox
+                  api={api.broll}
+                  edit={edit}
+                  at={wordAt(edit.doc, time)}
+                  inert={reviewing}
+                  settled={async () => {
+                    await line.current;
+                    if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
+                    return latest.current!;
+                  }}
+                  onRun={(label, work) => inTurn({ label, again: false, work })}
+                  onRemove={(id) => change("Take b-roll off", (now) => removeOverlayPatch(now, id))}
+                  onSeek={seek}
+                />
+              ) : null}
               {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
               <div className="row spread">
                 <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>

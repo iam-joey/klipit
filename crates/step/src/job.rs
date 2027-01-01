@@ -67,7 +67,7 @@ pub struct Edit {
     /// The edited clip file, in this job's own folder.
     pub clip_key: String,
     /// The stored file of each asset the edit's overlays show, by the asset's id: this user's own b-roll
-    /// (`u/<userId>/j/<id>/assets/<asset>.mp4`) and brand logo (`u/<userId>/brand/logo-<hex>.<ext>`, as `brand_logo`).
+    /// (`u/<userId>/broll/<asset>.mp4`, the asset's id starting `broll_`) and brand logo (`u/<userId>/brand/logo-<hex>.<ext>`, as `brand_logo`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assets: BTreeMap<String, String>,
 }
@@ -202,8 +202,7 @@ impl Job {
             let name = key.strip_prefix(&format!("u/{user}/brand/logo-")).and_then(|name| name.split_once('.'));
             return name.is_some_and(|(hex, kind)| (8..=64).contains(&hex.len()) && hex.chars().all(|c| c.is_ascii_hexdigit()) && ["png", "jpg", "webp"].contains(&kind));
         }
-        let job = key.strip_prefix(&format!("u/{user}/j/")).and_then(|rest| rest.strip_suffix(&format!("/assets/{asset}.mp4")));
-        job.is_some_and(is_id)
+        asset.starts_with("broll_") && key == format!("u/{user}/broll/{asset}.mp4")
     }
 
     /// The id of the earlier job an edit is of, when its folder is one of this user's jobs.
@@ -288,19 +287,23 @@ mod tests {
             job.edit.as_mut().unwrap().assets.insert(asset.into(), key.into());
             job.check().is_ok()
         };
-        assert!(with("broll_pexels_7", "u/u1/j/j9/assets/broll_pexels_7.mp4"));
+        assert!(with("broll_pexels_7", "u/u1/broll/broll_pexels_7.mp4"));
+        assert!(with("broll_up_0123456789abcdef", "u/u1/broll/broll_up_0123456789abcdef.mp4"));
         assert!(with("brand_logo", "u/u1/brand/logo-0123456789abcdef.png"));
         for (asset, key) in [
-            ("broll_pexels_7", "u/u2/j/j9/assets/broll_pexels_7.mp4"),
-            ("broll_pexels_7", "u/u1/j/j9/assets/other.mp4"),
-            ("broll_pexels_7", "u/u1/j/../assets/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u2/broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/broll/other.mp4"),
+            ("broll_pexels_7", "u/u1/j/../broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/j/j9/broll/slot-1.mp4"),
+            ("broll_pexels_7", "gallery/broll_pexels_7.mp4"),
             ("broll_pexels_7", "https://videos.pexels.com/7.mp4"),
             ("broll_pexels_7", "u/u1/uploads/a1/talk.mp4"),
+            ("talk", "u/u1/broll/talk.mp4"),
             ("brand_logo", "u/u2/brand/logo-0123456789abcdef.png"),
             ("brand_logo", "u/u1/brand/upload"),
             ("brand_logo", "u/u1/brand/logo-0123456789abcdef.svg"),
             ("brand_logo", "u/u1/brand/logo-../../x.png"),
-            ("../x", "u/u1/j/j9/assets/../x.mp4"),
+            ("../x", "u/u1/broll/../x.mp4"),
         ] {
             assert!(!with(asset, key), "{asset} {key}");
         }

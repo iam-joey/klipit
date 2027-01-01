@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  applyPatch, FONTS, logoPatch, MOST_OVERLAY_PIECES, parseEditDoc, removeOverlayPatch, swapBrollPatch, toClipFile, type EditDoc, type Patch,
+  applyPatch, FONTS, insertBrollPatch, layout, logoPatch, MOST_OVERLAY_PIECES, parseEditDoc, removeOverlayPatch, swapBrollPatch, toClipFile, type EditDoc, type Patch,
 } from '../src/index.ts';
 import { example, source } from './helpers.ts';
 
@@ -80,4 +80,24 @@ test('a brand look names only fonts that come with the captions, and colours', (
   for (const brand of [{ font: 'Comic Sans' }, { accent: 'red' }, { accent: 'url(https://example.com)' }, { image: 'x' }]) {
     assert.ok(!applyPatch(example('podcast-clip'), { brand }).ok, JSON.stringify(brand));
   }
+});
+
+test('b-roll added by hand starts on the asked moment, stays with its words, and ends with the shot at the latest', () => {
+  const doc = example('podcast-clip');
+  const asset = { kind: 'video' as const, width: 1080, height: 1920, duration: 9, fps: 30 };
+  const lay = layout(doc, { frames: false });
+  const [first] = lay.segments;
+  const added = applied(doc, insertBrollPatch(doc, 'broll_up_1', asset, 1)!);
+  assert.deepEqual(added.overlays!.ins1, { asset: 'broll_up_1', from: { src: first!.in + 1, seg: first!.id }, to: { src: first!.in + 3.5, seg: first!.id }, in: 0, fit: 'cover', volume: 0 });
+  assert.deepEqual(overlaysOf(added).unsupported, []);
+  assert.ok(overlaysOf(added).overlays.some((one) => one.asset === 'broll_up_1'));
+  // A second one takes the next name; near the end of a shot it is cut short, and with no room there is none.
+  const again = applied(added, insertBrollPatch(added, 'broll_up_1', asset, first!.end - 1, { corner: true })!);
+  const small = again.overlays!.ins2!;
+  assert.ok((small.to as { src: number }).src <= first!.out && small.rect!.width < 540, JSON.stringify(small));
+  assert.equal(insertBrollPatch(doc, 'broll_up_1', asset, first!.end - 0.2), null);
+  assert.equal(insertBrollPatch(doc, 'broll_up_1', asset, lay.duration), null);
+  assert.equal(insertBrollPatch(doc, 'broll_up_1', asset, -1), null);
+  assert.equal(insertBrollPatch(doc, 'main', asset, 1), null);
+  assert.equal(insertBrollPatch(doc, 'broll_up_1', { ...asset, kind: 'image' }, 1), null);
 });

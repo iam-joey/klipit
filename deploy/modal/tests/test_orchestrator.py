@@ -282,6 +282,74 @@ class AiEdits(unittest.TestCase):
                 orchestrator.check_start({**body, **bad})
 
 
+class Broll(unittest.TestCase):
+    """A `broll` job is one step over the edit document, never a new video."""
+
+    def test_finding_broll_is_one_step_that_is_told_and_paid_for(self):
+        class Asked(Backend):
+            def run(self, function, step, payload):
+                answer = super().run(function, step, payload)
+                answer["output"]["usage"] = [{"kind": "ai", "provider": "openrouter", "units": 900, "costUsd": 0.01}]
+                return answer
+
+        backend = Asked()
+        outcome, events = run(backend, kind="broll", maxSeconds=41)
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls, [("broll", "broll")])
+        self.assertNotIn("kind", backend.payloads[0]["job"])
+        self.assertNotIn("instruction", backend.payloads[0])
+        self.assertEqual(told(events), [("step_started", "broll"), ("step_done", "broll"), ("done", None)])
+        self.assertEqual([line["costUsd"] for e in events for line in e.get("usage") or [] if line["kind"] == "ai"], [0.01])
+
+    def test_broll_that_fails_still_says_what_it_cost(self):
+        for code, tries in (("bad_reply", 1), ("took_too_long", 2), ("no_key", 2)):
+            backend = Backend({("broll", "broll"): no(code)})
+            outcome, _ = run(backend, kind="broll", maxSeconds=41)
+            self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "broll", code))
+            self.assertEqual(len(backend.calls), tries, code)
+            self.assertIn(("spent", None), backend.asked)
+
+    def test_start_job_takes_a_broll_job_with_nothing_beside_it(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", "kind": "broll", "maxSeconds": 41}
+        job, _ = orchestrator.check_start(body)
+        self.assertEqual(job["kind"], "broll")
+        self.assertFalse({"edit", "ai"} & set(job))
+        for bad in ({"edit": {"clip": 1}}, {"ai": {"instruction": "x"}}, {"maxSeconds": None}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                orchestrator.check_start({**body, **bad})
+
+    def test_an_edit_brings_only_the_users_own_footage_and_logo(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **edit_job()}
+
+        def taken(assets):
+            return orchestrator.check_start({**body, "edit": {**body["edit"], "assets": assets}})[0]["edit"].get("assets")
+
+        good = {
+            "broll_pexels_7": "u/u1/broll/broll_pexels_7.mp4",
+            "broll_up_0123456789abcdef": "u/u1/broll/broll_up_0123456789abcdef.mp4",
+            "brand_logo": "u/u1/brand/logo-0123456789abcdef.png",
+        }
+        self.assertEqual(taken(good), good)
+        self.assertIsNone(taken({}))
+        for asset, key in (
+            ("broll_pexels_7", "u/u2/broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/broll/other.mp4"),
+            ("broll_pexels_7", "gallery/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "https://videos.pexels.com/7.mp4"),
+            ("broll_pexels_7", 7),
+            ("talk", "u/u1/broll/talk.mp4"),
+            ("brand_logo", "u/u2/brand/logo-0123456789abcdef.png"),
+            ("brand_logo", "u/u1/brand/logo-0123456789abcdef.svg"),
+            ("brand_logo", "u/u1/brand/logo-0123456789abcdef.png\n"),
+            ("broll_../x", "u/u1/broll/broll_../x.mp4"),
+        ):
+            with self.assertRaises(ValueError, msg=f"{asset} {key!r}"):
+                taken({asset: key})
+        for bad in ([], "x", {f"broll_{n}": f"u/u1/broll/broll_{n}.mp4" for n in range(41)}):
+            with self.assertRaises(ValueError):
+                taken(bad)
+
+
 class Orchestrator(unittest.TestCase):
     def test_a_job_goes_through_the_steps_and_says_so(self):
         outcome, events = run(Backend())
@@ -719,8 +787,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "169"])
-        self.assertEqual(renders("250"), ["250", "119"])
+        self.assertEqual(renders(None), ["300", "164"])
+        self.assertEqual(renders("250"), ["250", "114"])
         self.assertEqual(renders("50"), [])
 
 

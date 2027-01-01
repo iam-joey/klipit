@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::{picks, speech};
+use clipkit_engine::{broll as stock, picks, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::aiedit;
+use crate::steps::{aiedit, broll};
 use crate::store::Store;
 use crate::Step;
 
@@ -74,10 +74,15 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.push(own(aiedit::DOC_FILE));
             writes.push(own(aiedit::PATCH_FILE));
         }
+        Step::Broll => {
+            reads.extend([own(aiedit::DOC_FILE), own(broll::GALLERY_FILE)]);
+            writes.push(own(aiedit::PATCH_FILE));
+            writes.extend((1..=stock::MOST_INSERTS).map(|n| own(&broll::slot(n))));
+        }
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit | Step::Broll) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -156,12 +161,12 @@ mod tests {
         assert!(!files(Step::Finish, &with_logo).unwrap().0.iter().any(|key| key.contains("/brand/")));
         let (reads, writes) = files(Step::Finish, &edit).unwrap();
         assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
-        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit] {
+        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit, Step::Broll] {
             assert!(files(step, &edit).is_err(), "{step:?}");
         }
     }
 
-    const STEPS: [Step; 6] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit];
+    const STEPS: [Step; 7] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit, Step::Broll];
 
     #[test]
     fn no_step_is_given_anything_of_another_job_or_user() {

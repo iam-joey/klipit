@@ -45,6 +45,54 @@ describe("the edit API's adapter", () => {
     expect(asked.every((one) => one.credentials === "include")).toBe(true);
   });
 
+  it("asks the b-roll routes, sends a video of one's own to where the server says, and reads only web links", async () => {
+    const clip = { asset: "broll_up_1", source: "upload", author: "", page: "", duration: 4, previewUrl: "https://files.example/b.mp4" };
+    const put = vi.fn(async () => new Response(null));
+    const answers = [
+      { ...EDIT, broll: true },
+      { results: [{ source: "pixabay", id: 7, words: "city", author: "Ann", page: "javascript:alert(1)", duration: 5, previewUrl: "https://api.example/p" }, { source: "pixabay", id: 8, duration: 5, previewUrl: "javascript:alert(1)" }] },
+      clip,
+      { asset: "broll_up_1", url: "https://files.example/put", headers: { "content-type": "video/mp4" } },
+      clip,
+      { ...EDIT, broll: true, rev: 1, files: { broll_up_1: "https://files.example/b.mp4", other: "javascript:alert(1)" } },
+      { jobId: "j9", credits: 12, rev: 1 },
+      { jobId: "j9", status: "ready", summary: "Found 0 b-roll inserts.", clips: [] },
+      {},
+    ];
+    const asked: unknown[] = [];
+    const edits = createHttpEdits(
+      async (method, path, body) => {
+        asked.push([method, path, body]);
+        return answers.shift() as never;
+      },
+      async () => {},
+      put as unknown as typeof fetch,
+    );
+    expect(edits.broll).toBeUndefined();
+    await edits.get("e1");
+    const broll = edits.broll!;
+    const found = await broll.search("city at night");
+    expect(found).toEqual([{ source: "pixabay", id: 7, words: "city", author: "Ann", page: "", duration: 5, previewUrl: "https://api.example/p" }]);
+    await broll.add(found[0]!, "city at night");
+    const file = new File(["x"], "a.mp4", { type: "video/mp4" });
+    await broll.upload(file);
+    expect(put).toHaveBeenCalledWith("https://files.example/put", { method: "PUT", headers: { "content-type": "video/mp4" }, body: file, credentials: "omit" });
+    expect((await broll.insert("e1", 0, { asset: "broll_up_1", at: 2, corner: false })).files).toEqual({ broll_up_1: "https://files.example/b.mp4" });
+    expect(await broll.find("e1")).toEqual({ jobId: "j9", rev: 1, summary: "Found 0 b-roll inserts.", clips: [] });
+    await broll.discard("e1", "j9");
+    expect(asked).toEqual([
+      ["GET", "/api/edits/e1", undefined],
+      ["GET", "/api/broll/search?q=city%20at%20night", undefined],
+      ["POST", "/api/broll/clips", { source: "pixabay", id: 7, q: "city at night" }],
+      ["POST", "/api/broll/upload", { type: "video/mp4", size: 1 }],
+      ["POST", "/api/broll/upload/broll_up_1/complete", {}],
+      ["POST", "/api/edits/e1/inserts", { rev: 0, asset: "broll_up_1", at: 2, corner: false }],
+      ["POST", "/api/edits/e1/broll", { rev: 1 }],
+      ["GET", "/api/edits/e1/broll/j9", undefined],
+      ["DELETE", "/api/edits/e1/broll/j9", undefined],
+    ]);
+  });
+
   it("throws the API's own errors, with the first fault of a refused change said", async () => {
     const { edits, signedOut } = over(
       problem(409, { code: "stale_edit", message: "This edit was changed somewhere else.", rev: 4 }),

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub use fetch::Allowed;
-pub use stock::{from_env, File, Found, Pexels, Pixabay, Stock};
+pub use stock::{from_env, File, Found, Pexels, Pixabay, Stock, PEXELS_KEY, PIXABAY_KEY};
 
 use crate::aiedit::ops::{Doc, Spoken};
 use crate::export::Cancel;
@@ -47,7 +47,8 @@ const APART: f64 = 2.5;
 /// The most of the video that may lie under inserts, and one insert for every so many seconds.
 const MOST_SHARE: f64 = 0.35;
 const SECONDS_EACH: f64 = 5.0;
-const MOST_INSERTS: usize = 8;
+/// The most inserts of one clip.
+pub const MOST_INSERTS: usize = 8;
 /// How many of the found videos are tried before a moment is left without one.
 const TRIES: usize = 3;
 
@@ -68,15 +69,52 @@ pub struct Moment {
     pub query: String,
 }
 
-/// Where an insert came from, for the credit and for swapping it later.
+/// A stock video our gallery already holds: used again without asking a service or downloading anything. The API makes the
+/// list (`gallery` of `docs/phase2-editing.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    /// "pexels" or "pixabay", and the video's number there.
+    pub source: String,
+    pub id: u64,
+    /// The SHA-256 of the file, which is its name in the gallery.
+    pub hash: String,
+    pub page: String,
+    pub author: String,
+    /// What the service says is in it, and what it was searched by.
+    pub words: String,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+}
+
+/// Where the file of an insert is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Footage {
+    /// Downloaded now.
+    Fetched(PathBuf),
+    /// In the gallery, under this hash.
+    Gallery(String),
+}
+
+/// One video of the inserts, with where it came from, for the credit, the gallery and for swapping it later.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Credit {
+pub struct Clip {
+    /// The asset of the edit document, and the overlay that shows it.
+    pub asset: String,
     pub overlay: String,
     pub source: String,
     pub id: u64,
     pub page: String,
     pub author: String,
     pub query: String,
+    pub words: String,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    #[serde(skip)]
+    pub footage: Footage,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,9 +122,8 @@ pub struct Added {
     /// A JSON merge patch of the edit document; an empty object when nothing was added.
     pub patch: Value,
     pub summary: String,
-    pub credits: Vec<Credit>,
-    /// The new assets of the document and the files they are.
-    pub files: Vec<(String, PathBuf)>,
+    /// The new assets of the document.
+    pub clips: Vec<Clip>,
     /// Requests sent to the model.
     pub asked: u32,
 }
@@ -188,6 +225,8 @@ pub struct Sources<'a> {
     /// Search answers, kept for a day.
     pub cache: &'a Path,
     pub stocks: &'a [Box<dyn Stock>],
+    /// Looked in first, the newest first.
+    pub gallery: &'a [Held],
     pub allowed: &'a Allowed,
     pub cancel: &'a Cancel,
 }
@@ -196,8 +235,8 @@ pub struct Sources<'a> {
 /// edit document that lays them over it. `provider` is only called for when there is something to ask.
 pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: impl FnOnce() -> Result<Box<dyn ModelProvider>>) -> Result<Added> {
     let read = Doc::read(doc, language)?;
-    let none = |summary: &str, asked| Ok(Added { patch: json!({}), summary: summary.into(), credits: Vec::new(), files: Vec::new(), asked });
-    if sources.stocks.is_empty() {
+    let none = |summary: &str, asked| Ok(Added { patch: json!({}), summary: summary.into(), clips: Vec::new(), asked });
+    if sources.stocks.is_empty() && sources.gallery.is_empty() {
         return Err(Problem::new(Code::NoKey, "B-roll needs a stock video service, and none is set up.").into());
     }
     let words = read.spoken();
@@ -221,27 +260,60 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
     }
 
     let (mut assets, mut overlays) = (Map::new(), Map::new());
-    let (mut credits, mut files) = (Vec::new(), Vec::new());
+    let mut clips = Vec::new();
     let mut used = BTreeSet::new();
     let mut failed = None;
     let mut number = 0;
+    let ms = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
     for moment in &moments {
-        let Some((found, file, probe)) = fetch_one(sources, moment, &used, &mut failed)? else { continue };
-        used.insert((found.source.clone(), found.id));
-        let asset = format!("broll_{}_{}", found.source, found.id);
-        let overlay = loop {
+        let mut clip = match held(sources.gallery, &moment.query, moment.seconds, &used) {
+            Some(held) => Clip {
+                asset: String::new(),
+                overlay: String::new(),
+                source: held.source.clone(),
+                id: held.id,
+                page: held.page.clone(),
+                author: held.author.clone(),
+                query: moment.query.clone(),
+                words: held.words.clone(),
+                duration: held.duration,
+                width: held.width,
+                height: held.height,
+                fps: held.fps,
+                footage: Footage::Gallery(held.hash.clone()),
+            },
+            None => {
+                let Some((found, file, probe)) = fetch_one(sources, moment, &used, &mut failed)? else { continue };
+                Clip {
+                    asset: String::new(),
+                    overlay: String::new(),
+                    source: found.source,
+                    id: found.id,
+                    page: found.page,
+                    author: found.author,
+                    query: moment.query.clone(),
+                    words: found.words,
+                    duration: probe.duration,
+                    width: probe.width,
+                    height: probe.height,
+                    fps: probe.fps,
+                    footage: Footage::Fetched(file),
+                }
+            }
+        };
+        used.insert((clip.source.clone(), clip.id));
+        clip.asset = format!("broll_{}_{}", clip.source, clip.id);
+        clip.overlay = loop {
             number += 1;
             let id = format!("broll{number}");
             if !read.has("overlays", &id) {
                 break id;
             }
         };
-        let ms = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
         let anchor = |src: f64| json!({"src": ms(src), "asset": moment.asset, "seg": moment.segment});
-        assets.insert(asset.clone(), json!({"kind": "video", "width": probe.width, "height": probe.height, "duration": ms(probe.duration), "fps": ms(probe.fps)}));
-        overlays.insert(overlay.clone(), json!({"asset": asset, "from": anchor(moment.src), "to": anchor(moment.src + moment.seconds), "in": 0, "fit": "cover", "volume": 0}));
-        credits.push(Credit { overlay, source: found.source, id: found.id, page: found.page, author: found.author, query: moment.query.clone() });
-        files.push((asset, file));
+        assets.insert(clip.asset.clone(), json!({"kind": "video", "width": clip.width, "height": clip.height, "duration": ms(clip.duration), "fps": ms(clip.fps)}));
+        overlays.insert(clip.overlay.clone(), json!({"asset": clip.asset, "from": anchor(moment.src), "to": anchor(moment.src + moment.seconds), "in": 0, "fit": "cover", "volume": 0}));
+        clips.push(clip);
     }
     if overlays.is_empty() {
         return match failed {
@@ -250,7 +322,34 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
         };
     }
     let summary = format!("Added {} b-roll {}.", overlays.len(), if overlays.len() == 1 { "insert" } else { "inserts" });
-    Ok(Added { patch: json!({"assets": assets, "overlays": overlays}), summary, credits, files, asked })
+    Ok(Added { patch: json!({"assets": assets, "overlays": overlays}), summary, clips, asked })
+}
+
+/// The video of the gallery that shows `query` best: at least half of its telling words are said of it, it is long enough
+/// and not used yet. A tall one goes before a wide one.
+fn held<'a>(gallery: &'a [Held], query: &str, seconds: f64, used: &BTreeSet<(String, u64)>) -> Option<&'a Held> {
+    let wanted: BTreeSet<&str> = query.split_whitespace().filter(|word| word.chars().count() > 2).collect();
+    let usable = |one: &&Held| {
+        matches!(one.source.as_str(), "pexels" | "pixabay")
+            && one.hash.len() == 64
+            && one.hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && one.duration >= seconds
+            && !used.contains(&(one.source.clone(), one.id))
+    };
+    let score = |one: &Held| {
+        let said = one.words.to_lowercase();
+        let said: BTreeSet<&str> = said.split(|c: char| !c.is_alphanumeric()).collect();
+        wanted.intersection(&said).count()
+    };
+    gallery
+        .iter()
+        .filter(usable)
+        .map(|one| (score(one), one.height > one.width, one))
+        .filter(|(matched, _, _)| *matched > 0 && matched * 2 >= wanted.len())
+        // `max_by_key` takes the last of equals: reversed, the newest.
+        .rev()
+        .max_by_key(|(matched, tall, _)| (*matched, *tall))
+        .map(|(_, _, one)| one)
 }
 
 /// One video for a moment: each service in turn, its best few. A service or a file that fails is passed over, and the

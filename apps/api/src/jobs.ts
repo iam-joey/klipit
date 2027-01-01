@@ -135,17 +135,20 @@ const LANE_SQL = `MAX(
  * A job that fails or is cancelled before its first clip costs us and not the person, so one person gets only so many of
  * those a day. Failures that are our own fault do not count. What they cost counts towards the person's daily cap too.
  * A mitigation: what to do about many accounts is the founder's decision (SECURITY-REVIEW-lane3.md, N1).
- * AI edits cost far less and are counted by themselves, charged or not: those that fail stop no video work
+ * AI edits and b-roll cost far less and are counted by themselves, charged or not: those that fail stop no video work
  * (SECURITY-REVIEW-aiapi.md, L1).
  */
 const UNPAID_A_DAY = 5;
 const UNPAID_AI_EDITS_A_DAY = 10;
-/** `?3` is 1 to count the AI edits, 0 to count everything else. */
+/** The kinds of job that change one clip's edit document (aiedit.ts, broll.ts). */
+export const EDIT_KINDS = ["ai_edit", "broll"];
+export const EDIT_KINDS_SQL = `('${EDIT_KINDS.join("', '")}')`;
+/** `?3` is 1 to count the AI edits and b-roll, 0 to count everything else. */
 const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
-  AND (j.kind = 'ai_edit') = ?3
+  AND (j.kind IN ${EDIT_KINDS_SQL}) = ?3
   AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
-  AND (j.kind = 'ai_edit' OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`;
+  AND (j.kind IN ${EDIT_KINDS_SQL} OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`;
 
 /** Of the last purchase, this share may be lost to jobs that are never charged, on top of `UNPAID_BUDGET_USD`. */
 const UNPAID_PURCHASE_SHARE = 0.1;
@@ -193,7 +196,7 @@ async function lostTooMuch(env: Env, userId: string): Promise<boolean> {
 const todaySql = (since: string) => `(${HELD_SQL} +
   (SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE user_id = ?1 AND kind = 'charge' AND created_at > ${since}))`;
 
-/** Everything that stops a person getting a new job: a video's clips, an edited clip's render or an AI edit. */
+/** Everything that stops a person getting a new job: a video's clips, an edited clip's render, an AI edit or b-roll. */
 export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"] = "clips"): Promise<void> {
   const { dailyCostCapUsd } = limits(env);
   if (env.ADMISSION_PAUSED === "1") throw paused();
@@ -206,7 +209,7 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
     console.warn("the daily cost cap is reached", JSON.stringify({ usd }));
     throw paused();
   }
-  const ai = kind === "ai_edit";
+  const ai = EDIT_KINDS.includes(kind);
   const unpaid = await env.DB.prepare(UNPAID_SQL).bind(userId, now() - 24 * 60 * 60, ai ? 1 : 0).first<{ n: number }>();
   if (unpaid!.n >= (ai ? UNPAID_AI_EDITS_A_DAY : UNPAID_A_DAY)) {
     const what = ai ? "Several AI edits today were cancelled or could not be made." : "Several of your videos today were cancelled or could not be made into clips.";
@@ -225,8 +228,8 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit" | "ai_edit";
-  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts). */
+  kind: "clips" | "edit" | "ai_edit" | "broll";
+  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts), b-roll in `source.broll`. */
   source: object;
   options: object;
   credits: number;
@@ -235,7 +238,7 @@ export interface NewJob {
 
 /**
  * Puts a job in line and takes its hold, in one transaction. False when the same rev of the same edit is already being
- * rendered or has been, or when the person's AI is already working on an edit: nothing is made or held then.
+ * rendered or has been, or when a job of the same kind is already working on an edit: nothing is made or held then.
  */
 export async function queueJob(env: Env, userId: string, job: NewJob): Promise<boolean> {
   const { maxQueuedPerUser, dailyCap } = limits(env);
@@ -251,7 +254,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
          WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
            AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)
            AND NOT EXISTS (${sameRenderSql("?3")})
-           AND (?10 <> 'ai_edit' OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}))`,
+           AND (?10 NOT IN ${EDIT_KINDS_SQL} OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?10 AND status IN ${ACTIVE}))`,
       ).bind(userId, id, source, JSON.stringify(job.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap, job.kind),
       env.DB.prepare(
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
@@ -264,7 +267,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
   }
   if (made.meta.changes) return true;
   if (await sameRender(env, userId, job.source)) return false;
-  if (job.kind === "ai_edit" && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = 'ai_edit' AND status IN ${ACTIVE}`).bind(userId).first())) return false;
+  if (EDIT_KINDS.includes(job.kind) && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?2 AND status IN ${ACTIVE}`).bind(userId, job.kind).first())) return false;
   const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(userId).first<{ n: number }>();
   if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
   throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");

@@ -80,6 +80,14 @@ export function aiEditPrice(env: Env): { credits: number; runSeconds: number } {
   return { credits: creditsFor(env, AI_EDIT_USD), runSeconds: 60 };
 }
 
+/** What finding b-roll for a clip is expected to cost: one request to the model and a few downloads. */
+const BROLL_USD = 0.04;
+
+/** The hold of a b-roll job; what is charged is what it cost, times the margin. */
+export function brollPrice(env: Env): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, BROLL_USD), runSeconds: 90 };
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
   const usd = credits / (limits(env).margin * 100);
