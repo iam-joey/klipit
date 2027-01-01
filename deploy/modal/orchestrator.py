@@ -70,6 +70,8 @@ LONG_EDIT, LONG_PLAN = 180, 90
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
+#: The most clips `pick` hands on early (`early::MOST` in the engine): so many may come on top of those asked for.
+MOST_EARLY = 3
 #: A look at the job's files that cannot be had is tried this many times, a little longer apart (seconds) each time.
 SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 
@@ -406,6 +408,8 @@ class Job:
         if not clips:
             raise StepFailed("pick", {"code": "no_picks", "message": "There was no clip to make."})
         numbers = [clip.get("n") if isinstance(clip, dict) else None for clip in clips] if isinstance(clips, list) else [None]
+        # A clip told early that the picker's last ranking left out of the places comes on top of them.
+        most = min(most + MOST_EARLY, MOST_CLIPS)
         if len(numbers) > most or not all(type(n) is int and 1 <= n <= most for n in numbers) or len(set(numbers)) != len(numbers):
             raise StepFailed("pick", {"code": "unexpected", "message": "The picker answered with clips that were not asked for."})
         return numbers
@@ -434,6 +438,8 @@ class Job:
         done, failed, later, per_clip = [], [], [], {}
         #: Each render's input by clip number: a clip is started once, however often it is told of.
         payloads: dict = {}
+        #: The captions `pick` tells of after its clips, by number: it writes them while the renders run.
+        posts: dict = {}
         #: What has not ended, by "pick" or clip number: (step, function, since when).
         going: dict = {}
         picking_tries, picking_seconds, gave_up = 1, 0.0, None
@@ -455,6 +461,8 @@ class Job:
 
         def ready(n, result, usage):
             clip = self.clip(n, result["output"])
+            # A render that started before the caption was written does not know it.
+            clip["post"] = clip["post"] or posts.get(n)
             done.append(clip)
             self.emit("clip_ready", "render", clip=clip, usage=usage, seq=CLIP_SEQ + n)
 
@@ -464,10 +472,13 @@ class Job:
             while going:
                 key, clip, result = running.next()
                 if result is None:
-                    # Only the number is taken from what the step tells: it reads a stranger's sound.
+                    # Only the number and the caption are taken from what the step tells: it reads a stranger's sound.
                     n = clip.get("n")
-                    if type(n) is int and 1 <= n <= self.most_clips() and n not in payloads:
-                        render([n])
+                    if type(n) is int and 1 <= n <= self.most_clips():
+                        if isinstance(clip.get("post"), str):
+                            posts[n] = text(clip["post"], 4000)
+                        if n not in payloads:
+                            render([n])
                     continue
                 step, machine, _ = going.pop(key)
                 usage = self.usage_of(step, machine, result)
@@ -525,6 +536,9 @@ class Job:
                 self.unsaid += usage
             log.warning("clip %s could not be made: %s", n, result["error"]["message"])
             failed.append((n, result["error"]))
+        # A caption told after its clip was made still goes in the job's result.
+        for clip in done:
+            clip["post"] = clip["post"] or posts.get(clip["n"])
         self.timings["clips"] = per_clip
         if gave_up:
             if not done:

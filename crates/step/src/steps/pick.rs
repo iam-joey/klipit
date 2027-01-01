@@ -1,8 +1,8 @@
 //! `pick`: the best moments of the video, each made into a clip file that a `render` works from.
 //!
 //! The strongest clips are handed on while the picking goes on: each is uploaded at once and named in a line of its own on
-//! stdout, `{"told":{"n":1,...}}`, so that its render can start. The step's result is still the last line, and lists every
-//! clip, those too.
+//! stdout, `{"told":{"n":1,...}}`, so that its render can start. Its Instagram caption is written meanwhile and told in a
+//! second line, `{"told":{"n":1,"post":...}}`. The step's result is still the last line, and lists every clip, those too.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,7 +54,6 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
                 // Only a podcast's clips are told early.
                 match tell(job, store, work, &video.info, &folder, &transcript, pick, number) {
                     Ok(clip) => {
-                        println!("{}", json!({ "told": clip }));
                         told.insert(number, clip);
                     }
                     // It is made with the others, under the same number.
@@ -64,7 +63,8 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         })?;
         let content_type = done.picks.content_type().to_string();
         let mut best = done.picks.best();
-        best = &best[..most.min(best.len())];
+        // A clip handed on that the final ranking left out of the places comes on top of them.
+        best = &best[..(most + told.len()).min(MOST_CLIPS).min(best.len())];
         if best.is_empty() {
             return Err(Problem::new(Code::NoPicks, "No moment worth a clip was found in this video.").into());
         }
@@ -97,10 +97,41 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
 #[allow(clippy::too_many_arguments)]
 fn tell(job: &Job, store: &Store, work: &Work, info: &VideoInfo, folder: &Path, transcript: &Transcript, pick: &picks::Pick, n: usize) -> Result<Value> {
     let made = clips::make_ranked(&work.home, folder, info, transcript, std::slice::from_ref(pick), n, "podcast", Cleanup::Auto)?;
-    post::fill_quietly(folder, info);
+    let summary = made.clips.first().ok_or_else(|| anyhow!("no clip was made"))?;
     // The answers first: whoever has heard of a clip must hear of the same one again.
     store.put(&job.key(picks::ANSWERS_FILE), &folder.join(picks::ANSWERS_FILE))?;
-    upload(job, store, made.clips.first().ok_or_else(|| anyhow!("no clip was made"))?, n)
+    let mut clip = upload(job, store, summary, n)?;
+    println!("{}", json!({ "told": clip }));
+    // The caption does not hold up the render: it is written once the render can start, and follows.
+    post::fill_quietly(folder, info);
+    match caption(job, store, work, summary, n) {
+        Ok(Some(post)) => {
+            println!("{}", json!({ "told": { "n": n, "post": post } }));
+            clip["post"] = json!(post);
+        }
+        Ok(None) => {}
+        // The clip is out; only its caption is missing.
+        Err(error) => tracing::warn!("the caption of clip {n} was not saved: {error:#}"),
+    }
+    Ok(clip)
+}
+
+/// Adds the caption of clip `n` to its file in the store, and gives it as it is shown. The file there may be the one its
+/// render has written meanwhile: only the caption is put in it.
+fn caption(job: &Job, store: &Store, work: &Work, summary: &Summary, n: usize) -> Result<Option<String>> {
+    let Some(post) = clips::load(&summary.file)?.post else { return Ok(None) };
+    let (key, copy) = (job.key(&format!("clips/{n}.json")), work.scratch.join(format!("caption-{n}.json")));
+    store.get(&key, &copy)?;
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&copy)?)?;
+    stored.as_object_mut().ok_or_else(|| anyhow!("the clip's file is not one"))?.insert("post".into(), json!(post));
+    std::fs::write(&copy, stored.to_string())?;
+    store.put(&key, &copy)?;
+    Ok(Some(shown(&post)))
+}
+
+/// The words drawn on the video are in Roman letters; what is shown beside it is too, whatever the model wrote.
+fn shown(text: &str) -> String {
+    speech::roman::transliterate_text(text)
 }
 
 /// Uploads the clip file of clip `n` and gives what the step says of it.
@@ -110,10 +141,10 @@ fn upload(job: &Job, store: &Store, summary: &Summary, n: usize) -> Result<Value
     let card = clip.scorecard.as_ref().ok_or_else(|| anyhow!("a clip without its scores"))?;
     Ok(json!({
         "n": n,
-        "title": summary.title,
+        "title": shown(&summary.title),
         "seconds": (summary.after * 10.0).round() / 10.0,
         "score": (card.total * 10.0).round() / 10.0,
         "reason": card.reason,
-        "post": clip.post,
+        "post": clip.post.as_deref().map(shown),
     }))
 }

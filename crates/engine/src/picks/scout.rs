@@ -380,7 +380,64 @@ fn judge_ahead(job: &Job, basis: &Basis, whole: &RangeInclusive<usize>, finds: &
     }
     // What the checks throw out here is counted when these clips go through them again with all the others.
     let mut dropped = Dropped::default();
-    let mut drafts = refined(job, basis, whole, &proposals, &clips, talkers, &mut dropped);
+    let drafts = refined(job, basis, whole, &proposals, &clips, talkers, &mut dropped);
+    hand_on(job, basis, drafts, answers, talkers, events, dropped);
+}
+
+/// The opening of the video: its sentences within the first [`early::OPENING_SECONDS`] of the part chosen. `None` for a video
+/// short enough that the first pass is soon done with all of it.
+fn opening(job: &Job, plan: &[Window]) -> Option<Window> {
+    let sentences = &job.transcript.sentences;
+    let (first, last) = (*plan[0].numbers.start(), *plan[plan.len() - 1].numbers.end());
+    let (from, end) = (plan[0].from, plan[plan.len() - 1].until);
+    if end - from < early::OPENING_AT_LEAST {
+        return None;
+    }
+    let until = sentences[first - 1..last].partition_point(|sentence| sentence.end <= from + early::OPENING_SECONDS) + first - 1;
+    (until > first).then(|| Window { numbers: first..=until, from, until: sentences[until - 1].end })
+}
+
+const OPENING: &str = "\nThis part is only the opening of a longer video, looked at first so that a clip is soon ready. Give only clips that are clearly worth watching by themselves; give none rather than a weak one.\n";
+
+/// Asks the strong model for the best of the opening by itself, so that the first clip does not wait for the first pass to read
+/// the whole video. Its clips pass the same checks as any, and are chosen from with the rest. Nothing here can fail the picking.
+#[allow(clippy::too_many_arguments)]
+fn judge_opening(job: &Job, basis: &Basis, window: &Window, answers: &Mutex<Answers>, tiers: &Tiers, talkers: &[Option<u32>], events: &Sender<Event>) {
+    let asked: Vec<(Option<LengthKind>, usize)> = match job.settled.lengths.as_slice() {
+        [] => vec![(None, early::OPENING_CLIPS)],
+        kinds => kinds.iter().map(|kind| (Some(*kind), early::OPENING_CLIPS.div_ceil(kinds.len()))).collect(),
+    };
+    let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &asked, job.chapters) + OPENING;
+    let ask = || -> Result<Vec<Candidate>> {
+        let options = tiers.strong.options(job.stoppable(&basis.model.prompt));
+        let reply = model::ask_json(&job.meter.step(job.provider, "early picks of the opening"), &prompt, &prompts::window_schema(&job.settled), &options)?;
+        Ok(reply_clips(job.provider, &reply)?)
+    };
+    let clips = match ask() {
+        Ok(clips) => clips,
+        Err(error) => return tracing::warn!("the opening could not be picked from first, and is read with the rest: {error:#}"),
+    };
+    {
+        let mut answers = answers.lock().unwrap();
+        answers.opening = Some(clips.clone());
+        if let Err(error) = answers.save(job.folder) {
+            return tracing::warn!("the clips of the opening could not be saved: {error:#}");
+        }
+    }
+    let mut dropped = Dropped::default();
+    let drafts = of_the_opening(job, basis, window, &clips, talkers, &mut dropped);
+    hand_on(job, basis, drafts, answers, talkers, events, dropped);
+}
+
+/// The model's clips of the opening after the checks of their words.
+fn of_the_opening(job: &Job, basis: &Basis, window: &Window, clips: &[Candidate], talkers: &[Option<u32>], dropped: &mut Dropped) -> Vec<Draft> {
+    checks::refine_with(clips, window.numbers.clone(), &job.transcript.sentences, &job.transcript.words, talkers, &job.settled, basis.opening.as_ref(), job.chapters, dropped)
+}
+
+/// Puts `drafts` through the rest of the checks and hands on the best that are good enough while there is a place.
+#[allow(clippy::too_many_arguments)]
+fn hand_on(job: &Job, basis: &Basis, mut drafts: Vec<Draft>, answers: &Mutex<Answers>, talkers: &[Option<u32>], events: &Sender<Event>, mut dropped: Dropped) {
+    let sentences = &job.transcript.sentences;
     if let Some(teaser) = cold_open::last_sentence(sentences) {
         drafts.retain(|draft| draft.first > teaser);
     }
@@ -437,8 +494,21 @@ pub(super) fn drafts(
     }
     let (events, told) = mpsc::channel();
     let for_job = crate::credits::current();
+    // The opening by itself, beside the first pass, as the first of the requests made ahead.
+    let start_of_video = opening(job, plan).filter(|_| job.early);
+    let ask_opening = start_of_video.as_ref().filter(|_| answers.lock().unwrap().opening.is_none());
+    if start_of_video.is_some() {
+        ahead.0.lock().unwrap().1 += 1;
+    }
     let groups = std::thread::scope(|scope| {
         let (whole, ahead) = (&whole, &ahead);
+        if let Some(window) = ask_opening {
+            let (events, for_job) = (events.clone(), for_job.clone());
+            scope.spawn(move || {
+                let _credits = crate::credits::enter_as(for_job);
+                judge_opening(job, basis, window, answers, tiers, talkers, &events);
+            });
+        }
         let asking = std::thread::Builder::new().spawn_scoped(scope, move || {
             let _credits = crate::credits::enter_as(for_job.clone());
             let read = |done: usize, total: usize| {
@@ -496,7 +566,12 @@ pub(super) fn drafts(
     for judged in &answers.early_finals {
         drafts.extend(refined(job, basis, &whole, &proposals_named(&answers.scouted, &judged.proposals), &judged.clips, talkers, dropped));
     }
-    Ok((drafts, groups.len() + answers.early_finals.len()))
+    let mut opening_asked = 0;
+    if let (Some(window), Some(clips)) = (&start_of_video, &answers.opening) {
+        drafts.extend(of_the_opening(job, basis, window, clips, talkers, dropped));
+        opening_asked = 1;
+    }
+    Ok((drafts, groups.len() + answers.early_finals.len() + opening_asked))
 }
 
 /// The finds that are the stretches named, in that order.

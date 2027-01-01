@@ -91,6 +91,14 @@ function answer(prompt, schema) {
     const clips = Array.from({ length: ids }, (_, at) => ({ id: at + 1, hook: 5 + ((at + 1) % 5), moment: 6, stands_alone: 7, energy: 8, share: 6, ...(prompt.includes('"on_topic"') && { on_topic: 2 }) }));
     return ["ranking", 900 + 50 * ids, { clips }];
   }
+  // The best of the opening, asked by itself: a strong clip some way in, as a real model's would be.
+  if (prompt.includes("only the opening of a longer video") && item) {
+    // Past five minutes: the stand-in's much alike sentences read as a teaser before that.
+    const [first, begins] = lines.find(([, at]) => at >= 320) ?? lines[0];
+    const clip = clipOf(item, first, [...lines].reverse().find(([, at]) => at <= begins + 36)[0]);
+    for (const score of Object.keys(clip.scores ?? {})) clip.scores[score] = 9;
+    return ["opening", 1500, { clips: [clip] }];
+  }
   // One model reading a window by itself.
   if (lines.length && item) {
     const [first, begins] = lines[1] ?? lines[0];
