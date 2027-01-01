@@ -1,6 +1,6 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
-import { animation, BESIDE, fadeLook, LINE_PLACE, PUNCH_LINE, type Placing, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, TITLE_PLACES, titleLook, titlePlace, type Place, type Plan, type TitlePlace } from './animations.ts';
+import { animation, BESIDE, CLEAN_CHEST, fadeLook, LINE_PLACE, PUNCH_LINE, type Placing, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, TITLE_PLACES, titleLook, titlePlace, type Place, type Plan, type TitlePlace } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, pictureOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
@@ -157,6 +157,18 @@ function titleZone(clip: ClipFile, part: number): Rect {
 const facesSpan = (faces: Rect[]): { top: number; bottom: number } => ({ top: Math.min(...faces.map((face) => face.y)), bottom: Math.max(...faces.map((face) => face.y + face.height)) });
 
 /**
+ * Whether a part of a clean video shows the whole of its picture in the middle of the frame (a title card of the source's own, which is not to be
+ * cropped): its words are then under the picture, where the layout planned them, not over it.
+ */
+function fitted(clip: ClipFile, part: number): boolean {
+  const picture = pictureOf(clip, part);
+  return isClean(clip) && !!picture && picture.height < 0.6 * canvasOf(clip).height;
+}
+
+/** Where a clip's captions go: as its style says, but `chest` is the clean look's own there. */
+const spot = (clip: ClipFile, where: Place): Place | Placing => (isClean(clip) && where === 'chest' ? CLEAN_CHEST : where);
+
+/**
  * The room for the captions of a part of the clip. `below` is the one the layout planned. The other places put it over the picture (round
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. What else a place does (a room
  * of its own height, keeping off the faces) is in its row of `PLACES`.
@@ -164,7 +176,7 @@ const facesSpan = (faces: Rect[]): { top: number; bottom: number } => ({ top: Ma
 function captionZone(clip: ClipFile, part: number, where: Place | Placing, givenTitle?: Rect): Rect {
   const { captions } = zonesOf(clip, part);
   const picture = pictureOf(clip, part);
-  if (where === 'below' || !picture) return captions;
+  if (where === 'below' || !picture || fitted(clip, part)) return captions;
   // (`givenTitle`: the room the title would have, when it is being decided where the title goes.)
   const title = givenTitle ?? titleRoom(clip, part);
   const lowest = captions.y + captions.height;
@@ -184,7 +196,8 @@ function captionZone(clip: ClipFile, part: number, where: Place | Placing, given
   if (titled && y < title.y + title.height && y + height > title.y) {
     y = title.y + title.height + height <= lowest ? title.y + title.height : Math.max(0, title.y - height);
   }
-  const faces = placing.clearOfFaces || placing.underFaces ? (clip.parts[part]?.faces ?? []) : [];
+  const seen = placing.clearOfFaces || placing.underFaces ? (clip.parts[part]?.faces ?? []) : [];
+  const faces = placing.grow ? seen.map((face) => ({ ...face, height: Math.round(face.height * (1 + placing.grow!)) })) : seen;
   if (placing.beside && faces.length) {
     // The widest free room level with the faces, inside the picture: left of them, between two of them, or right of them.
     const across = [...faces].sort((a, b) => a.x - b.x);
@@ -362,14 +375,16 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
     const anchor = (behind ? placing?.behind?.anchors?.[named] : undefined) ?? style.anchor;
     // The lit word stands out instead of the keyword. The clean look highlights one word of every line: the one chosen for it,
     // else the one its own rules find.
+    // A hollow word is a rare thing: only a chosen one is.
     const chosen = group.words.findIndex((word) => keywords.has(norm(word.text)));
-    const keyword = style.keyword && (moves.lit ? -1 : chosen >= 0 || !clean ? chosen : pointOf(group.words.map((word) => word.text)));
+    const keyword = style.keyword && (moves.lit ? -1 : chosen >= 0 || !clean || style.keyword.hollow ? chosen : pointOf(group.words.map((word) => word.text)));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
     // A style that lights words on a box puts its keyword on one too.
     const boxed = style.highlight?.box && !moves.lit && typeof keyword === 'number' && keyword >= 0 ? keyword : -1;
     const popping = stressed.some(Boolean) || moves.lit || moves.wordPop !== null || boxed >= 0;
-    const texts = group.words.map((word) => cased(word.text, style.case));
+    // The clean look's words have no full stops or commas, as its reels have none.
+    const texts = group.words.map((word) => cased(clean ? word.text.replace(/(?<=.)[.,;:]+$/u, '') : word.text, style.case));
     const runs: block.Run[] = texts.map((text, index) => {
       const special = style.keyword !== null && index === keyword;
       return {
@@ -377,6 +392,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         font: (special && style.keyword?.font) || style.font,
         size: (special && style.keyword?.size) || style.size,
         colour: special && style.keyword ? style.keyword.colour : (group.speaker && style.speakerColours?.[group.speaker]) || style.colour,
+        ...(special && style.keyword?.hollow ? { hollow: true } : {}),
         glows: style.glow !== null && (style.glow.words === 'all' || special),
         // Room for the pop, so that the word jumps over its own space and not over the words round it.
         peak: Math.max(stressed[index]?.peak ?? 1, wordPeak),
@@ -539,11 +555,32 @@ function titleAt(clip: ClipFile, part: number, where: TitlePlace): Rect {
 const HOOK_LARGER = 1.25;
 const HOOK_LINES = 3;
 
+/**
+ * The band of a style that has one (`TitleStyle.band`), as shares of the frame's height: how tall it is, how far under the middle of the captions it
+ * starts, and the lowest its bottom edge may be (what Instagram writes over a reel starts below that).
+ */
+const BAND = { height: 0.104, under: 0.047, lowest: 0.84, top: 0.06 };
+/** The room kept at each side of the band's words, in pixels of the frame. */
+const BAND_SIDE = 60;
+
+/** Where the band goes in a part: across the frame under the captions; with no room there, over them; with none there either (a face), near the top. */
+function bandZone(clip: ClipFile, part: number, where: Place | Placing): Rect {
+  const frame = canvasOf(clip);
+  const [height, away] = [Math.round(BAND.height * frame.height), Math.round(BAND.under * frame.height)];
+  const captions = captionZone(clip, part, where);
+  const middle = Math.round(captions.y + captions.height / 2);
+  const band = (y: number): Rect => ({ x: 0, y, width: frame.width, height });
+  if (middle + away + height <= BAND.lowest * frame.height) return band(middle + away);
+  const over = band(middle - away - height);
+  // Over a whole picture it would be on the picture itself.
+  return over.y >= 0 && !fitted(clip, part) && !touchesFace(over, clip.parts[part]?.faces ?? [], FACE_GAP) ? over : band(Math.round(BAND.top * frame.height));
+}
+
 /** Until when the hook's words are on screen (seconds of the video as played); 0 when there are none. */
 const hookEnd = (clip: ClipFile, duration: number, snap: Snap) => (clip.hook_words ? Math.min(duration, snap(clip.hook_words.seconds)) : 0);
 
-/** The hook's words on the first seconds of the video, large, in the title's room; the title comes after them. */
-function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration: number, snap: Snap): Item[] {
+/** The hook's words on the first seconds of the video, large, in the title's room (or on the style's band); the title comes after them. */
+function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration: number, snap: Snap, where: Place | Placing): Item[] {
   const end = hookEnd(clip, duration, snap);
   const words = (clip.hook_words?.text ?? '').split(/\s+/).filter(Boolean);
   if (end <= 0 || words.length === 0) return [];
@@ -555,7 +592,7 @@ function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration
     const from = Math.max(0, run.start);
     const to = Math.min(end, run.end);
     if (to - from <= EPS) continue;
-    const zone = titleZone(clip, part);
+    const zone = style.band ? bandZone(clip, part, where) : titleZone(clip, part);
     const size = Math.round((style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size) * HOOK_LARGER);
     lit = false;
     const line = words.map((word): block.Run => {
@@ -563,14 +600,26 @@ function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration
       lit ||= marked;
       return { text: cased(word, style.case), font: style.font, size, colour: (marked && style.highlight) || style.colour, glows: style.glow !== null && (style.glow.words === 'all' || marked) };
     });
-    const text = placed(zone, style.anchor, true, [line], lookOf(style), HOOK_LINES);
+    const room = style.band ? { ...zone, x: zone.x + BAND_SIDE, width: zone.width - 2 * BAND_SIDE } : zone;
+    const text = placed(room, style.anchor, true, [line], lookOf(style), HOOK_LINES);
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state(t) {
         const scale = stylePop(style.pop, t);
         return { key: `h${part}|${scale}`, view: { scale, steps: [] } };
       },
-      paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
+      paint: (ctx, view) => {
+        if (style.band) {
+          const shade = ctx.createLinearGradient(0, zone.y, 0, zone.y + zone.height);
+          shade.addColorStop(0, style.band[0]);
+          shade.addColorStop(1, style.band[1]);
+          ctx.save();
+          ctx.fillStyle = shade;
+          ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
+          ctx.restore();
+        }
+        text.paint(ctx, view.scale, () => 1);
+      },
     });
   }
   return items;
@@ -987,7 +1036,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   const plain = marks.filter((mark) => !mark.line);
   const captions = grouped.flatMap((stretch) => {
     const groups = stretch.groups.filter((group) => group.end - group.start > EPS);
-    return stretch.line ? captionItems(clip, stretch.style, groups, snap, [], LINE_PLACE, STILL, flat, style.name) : captionItems(clip, stretch.style, groups, snap, plain, where, moves, flat, style.name);
+    return stretch.line ? captionItems(clip, stretch.style, groups, snap, [], LINE_PLACE, STILL, flat, style.name) : captionItems(clip, stretch.style, groups, snap, plain, spot(clip, where), moves, flat, style.name);
   });
   const frame = options.frame ?? canvasOf(clip);
   const card = templateItems(clip, parts, time.duration, fps);
@@ -1000,7 +1049,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     if (sticker) item.shown.end = Math.min(item.shown.end, Math.max(item.shown.start, sticker.shown.start));
   }
   const words = captions.filter((item) => item.shown.end - item.shown.start > EPS);
-  const titles = [...hookItems(clip, style.title, parts, time.duration, snap), ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers))];
+  const titles = [...hookItems(clip, style.title, parts, time.duration, snap, spot(clip, where)), ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers))];
   const crowded: number[] = [];
   const made = [
     ...card.items,

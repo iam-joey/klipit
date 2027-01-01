@@ -22,6 +22,8 @@ const BREAKS_AFTER = '.?!,';
 const LEAD = 0.04;
 const LINGER = 0.4;
 const SHORTEST = 0.2;
+/** A word this long may be on screen by itself in a style of two words at a time. */
+const ALONE = 5;
 
 /** What a group is made from, before its times are worked out: its words, and the first and last of those it is on screen for. */
 interface Draft {
@@ -66,7 +68,8 @@ export function groupWords(
     current.push(word);
   }
   if (current.length) runs.push(current);
-  if (style.pairs && !byWord) pair(runs, style.pause);
+  // A style of two words at a time lets a long word stand alone, as its reel does.
+  if (style.pairs && !byWord) pair(runs, style.pause, style.words <= 2 ? ALONE : Infinity);
 
   const drafts: Draft[] = byWord
     ? runs.flatMap((run) => run.map((word, index): Draft => ({ words: run.slice(Math.max(0, index - style.words + 1), index + 1), from: word, to: word })))
@@ -89,12 +92,13 @@ export function groupWords(
 }
 
 /** Gives a word that is a group by itself a neighbour: it joins the group before or after, or takes a word of a full one. Never across a sentence's end. */
-function pair(runs: CaptionWord[][], pause: number): void {
+function pair(runs: CaptionWord[][], pause: number, alone: number): void {
   const along = (a: CaptionWord, b: CaptionWord) => !'.?!'.includes(a.text.slice(-1)) && a.part === b.part && a.speaker === b.speaker && b.start - a.end <= pause * 2;
   for (let i = 0; i < runs.length; i++) {
     const run = runs[i]!;
     if (run.length > 1) continue;
     const word = run[0]!;
+    if (word.text.replace(/[^\p{L}\p{M}\p{N}]+/gu, '').length >= alone) continue;
     const before = runs[i - 1];
     const after = runs[i + 1];
     if (before && along(before[before.length - 1]!, word)) {
@@ -117,7 +121,7 @@ const NUMBERS = new Set('zero two three four five six seven eight nine ten eleve
 /** Words that say little on their own, in English and in Hindi written in Roman letters. */
 const SMALL = new Set(
   ('a an the and or but if so of to in on at for from with by as is am are was were be been being do does did done have has had will would can could should may might must not no yes it its this that these those there here he she they them his her their we us our you your i me my mine ' +
-    'what which who whom when where why how all any some more most very just also then than too only even much many few lot like really actually basically literally going gonna want wanna got get gets make made know thing things something anything because about into over under out up down again still one mean obviously honestly personally definitely probably totally absolutely guys okay yeah well sure maybe kind sort feel guess think ' +
+    'what which who whom when where why how all any some more most very just also then than too only even much many few lot like really actually basically literally going gonna want wanna got get gets make made know thing things something anything because about into over under out up down again still one mean obviously honestly personally definitely probably totally absolutely always never guys okay yeah well sure maybe kind sort feel guess think ' +
     'hai hain ho hu hoon tha thi the ka ki ke ko se me mein par pe aur ya toh to bhi nahi nahin na ji haan kya kyu kyun kaise jab tab agar lekin magar phir fir ye yeh wo woh yah vah is us iss uss hum aap tum main mai mera meri mere apna apni apne aapka aapko aapke hamara unka unki unke uska uski uske jo koi kuch sab bahut bohot thoda ek liye wala wali wale waala raha rahe rahi kar karo karna karte karti karta kiya gaya gayi hoga hogi honge hota hoti hote sakta sakte sakti chahiye matlab yaani waise bas abhi').split(' '),
 );
 

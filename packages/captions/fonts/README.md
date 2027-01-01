@@ -28,4 +28,5 @@ bundled whole, as its authors publish it:
 | Great Vibes | GreatVibes-Regular.ttf | the handwritten word of `script_accent` and `floating` |
 | Barlow Condensed (Light) | BarlowCondensed-Light.ttf | `thin_beside` |
 | Quicksand (Light) | Quicksand-Light.ttf | `scatter` |
+| Anton | Anton-Regular.ttf | `clean`, the captions of the clean look |
 | Noto Serif (Condensed Bold) | NotoSerif-CondensedBold.ttf | the two-line serif title (`serif_two` in `src/animations.ts`) |

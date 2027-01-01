@@ -335,8 +335,16 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         recipe["size"] = json!("16:9");
     }
     let design = settings.style.map(Style::design);
-    if let Some(style) = design {
-        recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent});
+    match design {
+        // The clean look's words have their own font and colour, over a picture that fills the frame (a video too small for
+        // that keeps the room under it: `layouts::plan`).
+        Some(_) if settings.style == Some(Style::Clean) => {
+            if settings.format != Format::Wide {
+                recipe["captions"] = json!({"place": clips::CaptionPlace::Chest});
+            }
+        }
+        Some(style) => recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent}),
+        None => {}
     }
     let start = kept.first().map_or(0.0, |span| span.start);
     let mut clip = ClipFile {
@@ -354,7 +362,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         layout_settings: BTreeMap::new(),
         planned_for: None,
         studio_choice: None,
-        captions: clips::Captions { style: if settings.style == Some(Style::Clean) { "bold" } else { clips::default_style("podcast") }.into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
+        captions: clips::Captions { style: if settings.style == Some(Style::Clean) { "clean" } else { clips::default_style("podcast") }.into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
         zooms,
         effects: Vec::new(),
         overlays: Vec::new(),
@@ -513,19 +521,22 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     Ok(Made { clip, doc, summary })
 }
 
-/// Adds the words the speaker stresses to those the captions of the clean look highlight, from the recording's sound at
-/// `speech`. Sound that cannot be read leaves the highlights to the captions' own rules (a number, else a key word).
+/// Chooses the words the captions of the clean look highlight (`clean::highlights`), with the stresses of the recording's sound at
+/// `speech`. Sound that cannot be read leaves them to be chosen from the words alone.
 pub fn stress(home: &Path, speech: &Path, made: &mut Made) {
     if !made.clip.clean() {
         return;
     }
-    match crate::moments::clip::stresses(home, speech, &made.clip) {
-        Ok(found) => {
-            made.clip.captions.keywords = clean::highlights(found.iter().map(|(word, strength)| (word.as_str(), *strength)));
-            made.doc["captions"]["keywords"] = json!(made.clip.captions.keywords);
-        }
-        Err(error) => tracing::warn!("no stressed words: {}", crate::logging::redact(&format!("{error:#}"))),
-    }
+    let found = crate::moments::clip::stresses(home, speech, &made.clip).unwrap_or_else(|error| {
+        tracing::warn!("no stressed words: {}", crate::logging::redact(&format!("{error:#}")));
+        Vec::new()
+    });
+    let clip = &made.clip;
+    let said = clip.words.iter().filter(|word| clip.kept.iter().any(|span| word.start >= span.start && word.start < span.end)).map(|word| word.text.as_str());
+    let point = clip.hook_words.as_ref().map_or("", |hook| hook.text.as_str());
+    let keywords = clean::highlights(said, found.iter().map(|(word, strength)| (word.as_str(), *strength)), point);
+    made.doc["captions"]["keywords"] = json!(keywords);
+    made.clip.captions.keywords = keywords;
 }
 
 fn too_long(what: &str) -> anyhow::Error {

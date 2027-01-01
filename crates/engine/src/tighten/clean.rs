@@ -8,7 +8,7 @@ use crate::clips::{self, Span};
 use crate::speech::{ms, Sentence, Word};
 
 /// How close a punch-in comes.
-pub const PUNCH: f64 = 1.12;
+pub const PUNCH: f64 = 1.15;
 /// A punch in, or back out, no sooner and no later than this after the last one (seconds of the finished video).
 const LEAST: f64 = 4.0;
 const MOST: f64 = 8.0;
@@ -49,26 +49,70 @@ pub(super) fn punches(kept: &[Span], words: &[Word], sentences: &[Sentence]) -> 
     }
 }
 
-/// Words that are stressed but say nothing on their own, in English and in Hindi written in Roman letters.
-const PLAIN: [&str; 85] = [
-    "that", "this", "with", "have", "just", "like", "your", "they", "them", "what", "when", "then", "than", "because", "about", "would", "could", "should", "really", "very", "going", "there", "their", "from", "will", "been", "were", "some", "also", "into", "which", "where", "here", "want", "know", "thing", "things", "actually", "basically", "these", "those", "only", "even", "much", "more", "most", "hain", "nahi", "nahin", "bahut", "kuch", "lekin", "agar", "phir", "matlab", "apna", "apne", "karna", "karte", "liye", "mean", "obviously", "honestly", "personally", "definitely", "probably", "totally", "absolutely", "literally", "guys", "okay", "yeah", "well", "sure", "maybe", "kind", "sort", "feel", "guess", "think", "won't", "don't", "can't", "it's", "that's",
-];
-/// The most stressed words a video is given to highlight.
-const MOST_STRESSED: usize = 8;
+/// Words that are never highlighted: fillers, adverbs, pronouns, helping and everyday verbs, and the like in Hindi written in Roman letters.
+const PLAIN: &str = "about absolutely actually after again almost also always amazing another anyone anything around away back basically because been before being better both called came cannot come comes coming could couple definitely didn does doing done down during each either else enough even ever every everyone everything exactly feel feeling find first from gave getting give goes going funny gonna good great guess guys happen happened happens have having hello here honestly into itself just kind know knows last least less like liked literally little look looked looking lots made make makes making many main maybe mean means might more most much must myself need needs never next nice nobody nothing obviously okay once only other others over people personally please pretty probably quite rather really right said same says seen should show since some someone something sometimes sort start started starting starts still stuff such super sure take takes taking tell telling than thank thanks that their them then there these they thing things think thinking this those though through time times today together told tomorrow tonight totally tried tries trying under until upon very want wanted wanting wants watch watching ways welcome well went were what whatever when where whether which while whole whom whose will with within without would yeah year years yesterday your yours yourself \
+aapka aapke aapki aapko abhi accha agar andar apna apne apni baad baare baat baatein bada bade badi bahar bahot bahut batao bataye bhai bhot bilkul bohot chahiye chahe dekh dekhiye dekho ekjaampal example exampal dena deta dete diya gaya gayi hain hamara hamare hamesha hamko hoga hogi honge hota hote hoti humko isko iske jaaye jaisa jaise jata jate jati jaye jayega kabhi kaise kaisa karenge karega karegi karein karke karna karne karta karte karti kisi kiya kiye kuch kyaare kyunki kyun lekin lena leta lete liya liye matlab milta milti mein mera mere meri mujhe hisaab hisab pahla pahle pata pehla pehle phir raha rahe rahi raho sabhi saare saath sakta sakte sakti samajh samjho sirf thoda theek tumhara tumko unka unke unki uska uske uski usko waise wahan wala wale wali yaani yahan zyada";
+/// Words that are numbers ("one" is left out: it is mostly "one of").
+const NUMBERS: &str = "two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion lakh crore percent double triple half hazaar";
+/// Words that end in "ly" and are not adverbs.
+const LY: &str = "apply assembly anomaly family italy monopoly rally reply supply";
+/// The most words a video is given to highlight.
+const MOST_HIGHLIGHTS: usize = 8;
+/// A word with less than this going for it (said once and not stressed, say) is not highlighted.
+const LEAST_SCORE: f64 = 1.0;
 
-/// The words to highlight among `stressed` (each with its strength): those that say something, the strongest first.
-pub(super) fn highlights<'a>(stressed: impl Iterator<Item = (&'a str, f32)>) -> Vec<String> {
-    let mut best: BTreeMap<String, f32> = BTreeMap::new();
+/// `text` as a word is matched: its letters, digits and apostrophes, small.
+fn bare(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect()
+}
+
+/// What "vlog" and "vlogs" have in common.
+fn stem(word: &str) -> &str {
+    word.strip_suffix('s').filter(|rest| rest.len() > 3).unwrap_or(word)
+}
+
+fn listed(list: &str, word: &str) -> bool {
+    list.split_whitespace().any(|one| one == word)
+}
+
+fn number(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_digit()) || listed(NUMBERS, word)
+}
+
+/// Whether a word says something by itself.
+fn says_something(word: &str) -> bool {
+    number(word) || (word.chars().count() >= 4 && !word.contains('\'') && !listed(PLAIN, word) && (!word.ends_with("ly") || listed(LY, word)))
+}
+
+/// The words to highlight of what is `said`, the strongest first: numbers, the words of the opening line (`point`: what the talk is about),
+/// those the talk comes back to, and those the speaker stresses (`stressed`, each with its strength). Never a filler. One form of each word.
+pub(super) fn highlights<'a>(said: impl Iterator<Item = &'a str>, stressed: impl Iterator<Item = (&'a str, f32)>, point: &str) -> Vec<String> {
+    // For each stem: how often each form of it is said, and how hard it is stressed at most.
+    let mut found: BTreeMap<String, (BTreeMap<String, usize>, f32)> = BTreeMap::new();
+    for word in said.map(bare).filter(|word| says_something(word)) {
+        *found.entry(stem(&word).to_string()).or_default().0.entry(word).or_default() += 1;
+    }
     for (text, strength) in stressed {
-        let word: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect();
-        if word.chars().count() >= 4 && !PLAIN.contains(&word.as_str()) {
-            let held = best.entry(word).or_insert(strength);
+        if let Some((_, held)) = found.get_mut(stem(&bare(text))) {
             *held = held.max(strength);
         }
     }
-    let mut best: Vec<(String, f32)> = best.into_iter().collect();
-    best.sort_by(|a, b| b.1.total_cmp(&a.1));
-    best.into_iter().take(MOST_STRESSED).map(|(word, _)| word).collect()
+    let point: BTreeSet<String> = point.split_whitespace().map(bare).map(|word| stem(&word).to_string()).collect();
+    let mut best: Vec<(f64, usize, String)> = found
+        .into_iter()
+        .filter_map(|(root, (forms, strength))| {
+            let count: usize = forms.values().sum();
+            let form = forms.into_iter().max_by_key(|(_, count)| *count)?.0;
+            let score = if number(&form) { 3.0 } else { 0.0 }
+                + if point.contains(&root) { 2.5 } else { 0.0 }
+                + if count > 1 { count.min(5) as f64 * 0.4 } else { 0.0 }
+                // (Any stress counts, and a hard one for more.)
+                + if strength > 0.0 { 0.6 + f64::from(strength) * 1.5 } else { 0.0 };
+            (score >= LEAST_SCORE).then_some((score, count, form))
+        })
+        .collect();
+    best.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+    best.into_iter().take(MOST_HIGHLIGHTS).map(|(_, _, word)| word).collect()
 }
 
 #[cfg(test)]
@@ -102,8 +146,17 @@ mod tests {
     }
 
     #[test]
-    fn only_words_that_say_something_are_highlighted_the_strongest_first() {
-        let stressed = [("because", 0.9), ("Nothing,", 0.5), ("sab", 0.9), ("exams", 0.8), ("nothing", 0.7)];
-        assert_eq!(highlights(stressed.into_iter()), ["exams", "nothing"]);
+    fn numbers_the_point_and_what_comes_back_are_highlighted_and_never_a_filler() {
+        let said = "I always really just studied for 9 years and the exams, the exams, those exams were totally nothing like studying honestly because that's medicine";
+        let stressed = [("always", 0.9), ("really", 0.9), ("just", 0.8), ("honestly", 0.9), ("that's", 0.9), ("medicine", 0.9)];
+        let chosen = highlights(said.split_whitespace(), stressed.into_iter(), "Nine years of study. Nothing left.");
+        // The number, the word that comes back and the stressed one; no filler however hard it is said.
+        assert_eq!(chosen, ["9", "medicine", "exams"]);
+        // The words of the opening line are the point, whatever else is said once.
+        assert_eq!(highlights("your comfort zone is a small place".split_whitespace(), std::iter::empty(), "Leave your comfort zone"), ["comfort", "zone"]);
+        // One form of a word, and no more than a few.
+        let many = (0..20).map(|n| format!("word{n} word{n} word{n}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(highlights(many.split_whitespace(), std::iter::empty(), "").len(), MOST_HIGHLIGHTS);
+        assert_eq!(highlights("vlog vlogs vlogs".split_whitespace(), std::iter::empty(), ""), ["vlogs"]);
     }
 }

@@ -25,7 +25,7 @@ use super::kinds::two_up::TwoUp;
 use super::{backdrop, burned};
 use super::frames::median;
 use super::kinds::full_frame_on_blur::FullFrameOnBlur;
-use super::scan::{Face, Scan};
+use super::scan::{Face, Scan, TextBox};
 use super::settings::{self, Settings, Tuning};
 use super::slot::{
     self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH, FALLBACK,
@@ -281,7 +281,9 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let mut shots: BTreeMap<usize, Present> = BTreeMap::new();
     let mut uncut = std::collections::BTreeSet::new();
     let used = used_of_shots(clip, scan);
-    for atom in atoms(clip, scan) {
+    // A title card of the source's own is not to be cropped: the clean look shows the whole picture while one is on.
+    let cards = if clip.clean() { title_cards(scan) } else { Vec::new() };
+    for atom in split_at(atoms(clip, scan), &cards) {
         let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
         let ground = Ground { atom: &atom, people, said, size, camera, settings, groups: inputs.content_type != "gaming" };
@@ -314,7 +316,11 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
                 (None, None) => Err(format!("there is no layout called \"{wanted}\"")),
             }
         };
+        let middle = (atom.start + atom.end) / 2.0;
+        let card = cards.iter().find(|card| card.from <= middle && middle < card.to);
         match made {
+            // (No fallback is noted: the usual picture would crop the card as well, and `plan_with` counts those.)
+            Ok(made) if card.is_some_and(|card| made.iter().any(|stretch| card.cut_by(stretch))) => stretches.push(whole(&atom, size, settings)),
             Ok(made) => stretches.extend(made),
             Err(reason) => {
                 report.fallbacks.push(Fallback {
@@ -330,7 +336,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
         parts_of(clip, &stretches, people, (scan, &shared.tones), to_video, &settings.layouts, lean),
-        if clip.clean() { punched(clip, &stretches) } else { zooms_of(clip, &stretches, scan) },
+        if clip.clean() { punched(clip, &stretches, to_video) } else { zooms_of(clip, &stretches, scan) },
     );
     let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera, &look, &settings.layouts);
     let planned_for = PlannedFor { version: PLAN_VERSION, look };
@@ -503,6 +509,91 @@ fn atoms(clip: &ClipFile, scan: &Scan) -> Vec<Atom> {
         });
     }
     atoms
+}
+
+/// Lines of text at least this tall (a share of the picture's height) and wide (of its width) are a title card's, not a caption's or a logo's.
+const CARD_TALL: f32 = 0.08;
+const CARD_WIDE: f32 = 0.25;
+/// A line seen at one place in this share of the looks read for text, or more, is part of the set (a sign, a poster), not a card.
+const CARD_SET: f64 = 0.35;
+/// With fewer looks than this there is no telling a card from the set.
+const CARD_LOOKS: usize = 6;
+/// A card is taken to be on this long before the first look that shows it and after the last (they are a second apart), and to start
+/// or end at a camera cut this near.
+const CARD_PAD: f64 = 0.75;
+const CARD_SNAP: f64 = 1.5;
+
+/// A title card the source puts on its own picture: when, in seconds of the source, and where its lines are, in pixels of the scanned video.
+struct Card {
+    from: f64,
+    to: f64,
+    lines: Vec<Area>,
+}
+
+impl Card {
+    /// Whether the picture of `stretch` leaves out any of the card.
+    fn cut_by(&self, stretch: &Stretch) -> bool {
+        stretch.fit.crops.get("picture").is_some_and(|crop| self.lines.iter().any(|line| crop.holds(line) < 0.95))
+    }
+}
+
+/// The title cards of the scanned video: large text that is there in two looks in a row (a second or more) and is not there most of the
+/// time. Found only where text can be read (`Sample::texts`).
+fn title_cards(scan: &Scan) -> Vec<Card> {
+    let looks: Vec<_> = scan.samples.iter().filter_map(|sample| Some((sample.t, sample.texts.as_ref()?))).collect();
+    if looks.len() < CARD_LOOKS {
+        return Vec::new();
+    }
+    let (width, height) = (scan.width as f32, scan.height as f32);
+    let middle = |line: &TextBox| (line.x + line.width / 2.0, line.y + line.height / 2.0);
+    let of_the_set = |line: &TextBox| {
+        let here = middle(line);
+        let seen = looks
+            .iter()
+            .filter(|(_, lines)| lines.iter().any(|other| (middle(other).0 - here.0).abs() < 0.1 * width && (middle(other).1 - here.1).abs() < 0.1 * height))
+            .count();
+        seen as f64 >= CARD_SET * looks.len() as f64
+    };
+    let big: Vec<(f64, Vec<Area>)> = looks
+        .iter()
+        .map(|&(t, lines)| {
+            let lines = lines
+                .iter()
+                .filter(|line| line.height >= CARD_TALL * height && line.width >= CARD_WIDE * width && !of_the_set(line))
+                .map(|line| Area::new(f64::from(line.x), f64::from(line.y), f64::from(line.width), f64::from(line.height)))
+                .collect();
+            (t, lines)
+        })
+        .collect();
+    let near_cut = |t: f64| scan.cuts.iter().copied().filter(|cut| (cut - t).abs() <= CARD_SNAP).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
+    big.split(|(_, lines)| lines.is_empty())
+        .filter(|run| run.len() >= 2)
+        .map(|run| {
+            let (first, last) = (run[0].0, run[run.len() - 1].0);
+            Card {
+                from: near_cut(first).filter(|cut| *cut <= first).unwrap_or(first - CARD_PAD),
+                to: near_cut(last).filter(|cut| *cut >= last).unwrap_or(last + CARD_PAD),
+                lines: run.iter().flat_map(|(_, lines)| lines.iter().copied()).collect(),
+            }
+        })
+        .collect()
+}
+
+/// `atoms`, cut as well where a card comes on and goes off; no piece shorter than a glance is made of it.
+fn split_at(atoms: Vec<Atom>, cards: &[Card]) -> Vec<Atom> {
+    const LEAST: f64 = 0.3;
+    let mut pieces = Vec::new();
+    for atom in atoms {
+        let mut from = atom.start;
+        for edge in cards.iter().flat_map(|card| [card.from, card.to]) {
+            if edge > from + LEAST && edge < atom.end - LEAST {
+                pieces.push(Atom { start: from, end: edge, shot: atom.shot });
+                from = edge;
+            }
+        }
+        pieces.push(Atom { start: from, ..atom });
+    }
+    pieces
 }
 
 /// The camera with the face seen in it.
@@ -1295,7 +1386,7 @@ fn parts_of(
                 )
             })
             .collect();
-        let faces = faces_on_frame(stretch, people.get(&stretch.shot).map_or(&[], Vec::as_slice), layouts);
+        let faces = faces_on_frame(stretch, people.get(&stretch.shot).map_or(&[], Vec::as_slice), layouts, clip.clean());
         let part = Part {
             start: stretch.start,
             layout: stretch.layout.name().to_string(),
@@ -1348,8 +1439,9 @@ fn parts_of(
 
 /// The faces of the people in the camera shot of `stretch`, where they land on the frame while it plays: the box each one's
 /// face covered over the stretch (its highest to its lowest), mapped through the picture's crop and placement. Nothing for a
-/// layout that shows no one picture.
-fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layouts) -> Vec<Rect> {
+/// layout that shows no one picture. `usual`: where the face mostly was (`usual_box`), not everywhere it ever was; the clean look's
+/// words sit right under a chin, and one nod must not send them down the frame for the whole part.
+fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layouts, usual: bool) -> Vec<Rect> {
     let (Some(crop), Some(shown)) = (
         stretch.fit.crops.get("picture"),
         stretch.fit.placement.get("picture"),
@@ -1359,7 +1451,7 @@ fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layo
     people
         .iter()
         .filter_map(|person| {
-            person
+            let seen: Vec<Area> = person
                 .track
                 .iter()
                 .filter(|point| point.t >= stretch.start - 1e-6 && point.t < stretch.end)
@@ -1367,11 +1459,30 @@ fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layo
                     let (x, y, width, height) = point.bounds();
                     Area::new(x, y, width, height)
                 })
-                .reduce(Area::union)
-                .map(|seen| seen.mapped(crop, shown).to_rect(CANVAS_WIDTH, slot::canvas_height(&layouts.zones)))
+                .collect();
+            let held = if usual { usual_box(&seen) } else { seen.into_iter().reduce(Area::union) };
+            held.map(|seen| seen.mapped(crop, shown).to_rect(CANVAS_WIDTH, slot::canvas_height(&layouts.zones)))
         })
         .filter(|face| face.y + face.height > 0 && face.height > 1)
         .collect()
+}
+
+/// A face box reaches this share of its height under the chin (it is the model's box, a quarter taller than the face: `vision.rs`).
+const UNDER_CHIN: f64 = 0.1;
+
+/// Where a face was most of the time, from its forehead to its chin: the few looks that reached furthest out are left out of each edge.
+fn usual_box(seen: &[Area]) -> Option<Area> {
+    if seen.is_empty() {
+        return None;
+    }
+    let at = |share: f64, edge: fn(&Area) -> f64| {
+        let mut values: Vec<f64> = seen.iter().map(edge).collect();
+        values.sort_by(f64::total_cmp);
+        values[((values.len() - 1) as f64 * share).round() as usize]
+    };
+    let (left, top) = (at(0.1, |face| face.x), at(0.1, |face| face.y));
+    let (right, chin) = (at(0.85, Area::right), at(0.75, |face| face.bottom() - UNDER_CHIN * face.height));
+    Some(Area::new(left, top, right - left, chin - top))
 }
 
 /// Adds `more` faces to `into`: one that lies over the same person (most of its width over one already there) widens that one.
@@ -1401,6 +1512,10 @@ fn join_faces(into: &mut Vec<Rect>, more: Vec<Rect>) {
 
 /// The zoom that hides each jump cut: in a little on the first, back out on the next. It is only used where the
 /// layout can take it, and a camera cut hides a jump on its own, so the zoom is let go there.
+///
+/// A whole recording made tight goes by which kept part is playing instead: in on every other one, whatever the camera
+/// does. It may be rendered in pieces (`export::split`) that each see only their own stretch of it, and this way a piece
+/// starts as the one before it ended.
 fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
     let stretch_at = |time: f64| {
         stretches
@@ -1418,10 +1533,7 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         zooms: Vec::new(),
     };
     let mut shot = stretches.first().map(|stretch| stretch.shot);
-    // A piece of a long video goes on as close as the piece before it ended.
-    if let Some(first) = stretches.first().filter(|first| clip.zoomed_in && first.fit.zoom >= LEAST_ZOOM) {
-        zoom.to(first.start, first.fit.zoom);
-    }
+    let whole = clip.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit");
     for (at, cut) in events {
         let Some(here) = stretch_at(at) else { continue };
         let room = if here.fit.zoom >= LEAST_ZOOM {
@@ -1429,6 +1541,11 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         } else {
             1.0
         };
+        if whole {
+            let part = clip.kept.iter().rposition(|span| span.start <= at + 1e-6).unwrap_or(0) + usize::from(clip.zoomed_in);
+            zoom.to(at, if part % 2 == 1 { room } else { 1.0 });
+            continue;
+        }
         match cut {
             None => {
                 // A new stretch: a camera cut lets the zoom go; a change of crop keeps it as far as the crop can take it.
@@ -1453,15 +1570,27 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
     zoom.zooms
 }
 
-/// A face this share of the picture's height, or more, is close enough as it is: no punch-in on it.
+/// A face this share of the picture's height, or more, is close already: a punch-in on it is only a small push.
 const CLOSE: f64 = 0.4;
+/// How close that push comes.
+const SOFT: f64 = 1.08;
+/// The most a punch-in may enlarge the video's own pixels on the frame, so that a small video is not made much softer: a 720p video fills a
+/// 9:16 frame at 2.67 times, and comes 1.09 closer; a 1080p one (1.78 times) comes all the way.
+const MOST_PUSHED: f64 = 2.92;
 
 /// The punch-ins a clip of the clean look brings with it, left on only where the picture can take them: one person in the
-/// speaker's frame, not already close, and still whole in it when it comes closer.
-fn punched(clip: &ClipFile, stretches: &[Stretch]) -> Vec<Zoom> {
-    let takes = |stretch: &Stretch| {
-        let (Some(face), Some(crop)) = (stretch.view.focus, stretch.fit.crops.get("picture")) else { return false };
-        stretch.layout.name() == SpeakerFocus.name() && face.height < CLOSE * crop.height
+/// speaker's frame. One who is close already comes only a little closer.
+fn punched(clip: &ClipFile, stretches: &[Stretch], to_video: f64) -> Vec<Zoom> {
+    // A frame holds its face with room to spare (`face_fit`), more than the small push takes.
+    let most = |stretch: &Stretch| {
+        let (Some(face), Some(crop), Some(placed)) = (stretch.view.focus, stretch.fit.crops.get("picture"), stretch.fit.placement.get("picture")) else { return 1.0 };
+        if stretch.layout.name() != SpeakerFocus.name() {
+            return 1.0;
+        }
+        // (Never under the small push: a punch that cannot be seen is none.)
+        let sharp = (MOST_PUSHED / (placed.width / (crop.width * to_video))).max(SOFT);
+        let most = if face.height < CLOSE * crop.height { sharp } else { SOFT };
+        (most * 100.0).floor() / 100.0
     };
     let mut edges: Vec<f64> = clip.zooms.iter().map(|step| step.at).chain(stretches.iter().map(|stretch| stretch.start)).collect();
     edges.sort_by(f64::total_cmp);
@@ -1469,7 +1598,7 @@ fn punched(clip: &ClipFile, stretches: &[Stretch]) -> Vec<Zoom> {
     for at in edges {
         let asked = clip.zooms.iter().rfind(|step| step.at <= at + 1e-6).map_or(1.0, |step| step.zoom);
         let here = stretches.iter().rfind(|stretch| stretch.start <= at + 1e-6);
-        zoom.to(at, if here.is_some_and(takes) { asked } else { 1.0 });
+        zoom.to(at, asked.min(here.map_or(1.0, most)));
     }
     zoom.zooms
 }
@@ -1908,16 +2037,32 @@ mod tests {
             1,
             "both shots have the face where it was, so the crop is the same"
         );
-        // A piece of a long video that begins zoomed in goes on from there: the first jump cut lets go.
-        let mut later = clip();
-        later.zoomed_in = true;
-        let went = super::plan(&later, &inputs(&scan, &settings, "podcast")).zooms;
-        let went: Vec<(f64, bool)> = went.iter().take(2).map(|zoom| (zoom.at, zoom.zoom > 1.0)).collect();
-        assert_eq!(went, [(later.kept[0].start, true), (10.88, false)]);
     }
 
     #[test]
-    fn a_clean_video_keeps_its_own_punch_ins_unless_the_face_is_already_close() {
+    fn a_piece_of_a_whole_recording_zooms_as_the_whole_does_after_a_camera_cut() {
+        let settings = settings();
+        // The camera cut at 11.5 is before the last piece starts, which that piece does not see.
+        let scan = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
+        let mut whole = clip();
+        whole.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
+        // How close the picture is as each kept part of `clip` starts.
+        let closer = |clip: &ClipFile| {
+            let zooms = plan(clip, &inputs(&scan, &settings, "podcast")).zooms;
+            clip.kept.iter().map(|span| zooms.iter().rfind(|zoom| zoom.at <= span.start + 1e-6).is_some_and(|zoom| zoom.zoom > 1.0)).collect::<Vec<_>>()
+        };
+        assert_eq!(closer(&whole), [false, true, false]);
+        for first in 1..3 {
+            let mut piece = whole.clone();
+            piece.kept.drain(..first);
+            piece.cuts.drain(..first);
+            piece.zoomed_in = first % 2 == 1;
+            assert_eq!(closer(&piece), closer(&whole)[first..], "from part {first}");
+        }
+    }
+
+    #[test]
+    fn a_clean_video_keeps_its_own_punch_ins_and_comes_only_a_little_closer_to_a_face_that_is_close_already() {
         let settings = settings();
         let mut clean = clip();
         clean.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
@@ -1926,9 +2071,44 @@ mod tests {
         // Jump cuts bring no zoom of their own, and the camera cut at 11.5 does not let the punch go: the face is still in its place.
         let far = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
         assert_eq!(plan(&clean, &inputs(&far, &settings, "podcast")).zooms, clean.zooms);
-        // A face that fills much of the picture is not brought closer.
+        // A face that fills much of the picture gets a small push in place of the punch.
         let close = scan(Vec::new(), |_| vec![Face { width: 520.0, height: 660.0, ..face(700.0, 200.0, 0.5) }]);
-        assert!(plan(&clean, &inputs(&close, &settings, "podcast")).zooms.is_empty());
+        let pushed = plan(&clean, &inputs(&close, &settings, "podcast")).zooms;
+        assert_eq!(pushed.iter().map(|step| (step.at, step.zoom)).collect::<Vec<_>>(), [(11.0, SOFT), (15.5, 1.0)]);
+        // A shot with nobody to come closer to has none.
+        let empty = scan(Vec::new(), |_| Vec::new());
+        assert!(plan(&clean, &inputs(&empty, &settings, "podcast")).zooms.is_empty());
+    }
+
+    #[test]
+    fn a_clean_video_shows_the_whole_picture_while_a_title_card_of_the_source_is_on_and_a_push_is_capped_on_a_small_video() {
+        let settings = settings();
+        let mut clean = clip();
+        clean.recipe = Some(serde_json::from_value(json!({"name": "edit", "captions": {"place": "chest"}})).unwrap());
+        clean.motion_style = Some(serde_json::from_value(json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"})).unwrap());
+        clean.zooms = vec![Zoom { at: 11.0, zoom: 1.15 }];
+        let mut read = scan(Vec::new(), |_| vec![face(900.0, 200.0, 0.5)]);
+        let (w, h) = (read.width as f32, read.height as f32);
+        let line = |x: f32, y: f32, wide: f32, tall: f32| TextBox { x: x * w, y: y * h, width: wide * w, height: tall * h, words: 2 };
+        // A sign on the wall in every look, and a big title across the picture for three seconds.
+        for (at, sample) in read.samples.iter_mut().enumerate().filter(|(at, _)| at % 5 == 0) {
+            let mut lines = vec![line(0.7, 0.1, 0.28, 0.1)];
+            if (25..40).contains(&at) {
+                lines.push(line(0.05, 0.5, 0.9, 0.2));
+            }
+            sample.texts = Some(lines);
+        }
+        let plan = plan(&clean, &inputs(&read, &settings, "podcast"));
+        let layouts: Vec<&str> = plan.parts.iter().map(|part| part.layout.as_str()).collect();
+        assert_eq!(layouts, ["speaker_focus", "full_frame_on_blur", "speaker_focus"]);
+        assert!((plan.parts[1].start - 12.25).abs() < 1e-6 && (plan.parts[2].start - 15.55).abs() < 1.0, "{:?}", plan.parts.iter().map(|part| part.start).collect::<Vec<_>>());
+        // No punch on the card. This video is 1920 x 1080 and fills the frame at 1.78 times: it comes all the way.
+        assert!(plan.zooms.iter().any(|step| step.zoom == 1.15), "{:?}", plan.zooms);
+        // One with half as many pixels comes only as far as it can without being much softer.
+        let mut small = clean.clone();
+        (small.video.width, small.video.height) = (1280, 720);
+        let pushed = super::plan(&small, &inputs(&read, &settings, "podcast")).zooms;
+        assert!(pushed.iter().any(|step| (step.zoom - 1.09).abs() < 1e-9) && pushed.iter().all(|step| step.zoom <= 1.09), "{pushed:?}");
     }
 
     #[test]
@@ -2088,7 +2268,6 @@ mod tests {
 
     #[test]
     fn the_game_subtitles_are_found_in_the_lower_middle_and_a_hud_or_a_single_look_is_not_one() {
-        use super::super::scan::TextBox;
         let mut scanned = scan(Vec::new(), |_| Vec::new());
         let (w, h) = (f64::from(scanned.width) as f32, f64::from(scanned.height) as f32);
         let line = |x0: f32, x1: f32, y: f32, words: u32| TextBox { x: x0 * w, y: y * h, width: (x1 - x0) * w, height: 0.04 * h, words };

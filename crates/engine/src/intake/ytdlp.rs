@@ -97,6 +97,15 @@ fn saved_bytes(dest: &Path) -> u64 {
     saved(dest).iter().map(|file| file.1).sum()
 }
 
+/// How much of `file` was among `there`: its part, which is what a download carries on from, or the whole of it.
+fn kept(there: &[(PathBuf, u64)], file: &str) -> u64 {
+    let Some(name) = Path::new(file).file_name() else { return 0 };
+    let mut part = name.to_os_string();
+    part.push(".part");
+    let of = |name: &std::ffi::OsStr| there.iter().find(|found| found.0.file_name() == Some(name)).map(|found| found.1);
+    of(&part).or_else(|| of(name)).unwrap_or(0)
+}
+
 /// A flag that is never set, for the downloads that cannot be stopped.
 static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -259,16 +268,30 @@ fn download(
             let mut command = base_command(route)?;
             // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
             command.args(["--progress", "--newline", "--progress-template"]);
-            command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
+            command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.filename)s"));
             configure(&mut command, route);
             source(&mut command);
-            let before = saved_bytes(dest);
+            let there = saved(dest);
+            let before: u64 = there.iter().map(|file| file.1).sum();
+            // When a site will not carry on from the part on disk, the file is written from its start, and it grows by less than
+            // what arrived. yt-dlp's count of a file's bytes falls back when that happens: what it had replaced is added to the
+            // growth. Each file has its own count: a try can fetch two, or save under another name than the one before it.
+            let (mut high, mut lost) = (BTreeMap::new(), 0);
             let ran = run_watched(
                 &mut command,
                 net.download_limit(url, Duration::from_secs(2 * 3600)),
                 STALL_AFTER,
                 cancel,
                 |line| {
+                    if let Some((got, file)) = downloaded_bytes(line) {
+                        let high = high.entry(file.to_string()).or_insert_with(|| kept(&there, file));
+                        // Only a fall to under half: a piece of a stream that is fetched again makes the count dip a little.
+                        if got < *high / 2 {
+                            lost += *high;
+                            *high = got;
+                        }
+                        *high = got.max(*high);
+                    }
                     if let Some((percent, detail)) = parse_progress(line) {
                         on_progress(Progress {
                             percent: Some(percent),
@@ -279,7 +302,7 @@ fn download(
                 },
             );
             // Counted however the try ended: what arrived is paid for.
-            count(route, page + saved_bytes(dest).saturating_sub(before));
+            count(route, page + (saved_bytes(dest) + lost).saturating_sub(before));
             let out = ran?;
             if out.success {
                 Ok(out)
@@ -991,6 +1014,12 @@ pub fn parse_progress(line: &str) -> Option<(f32, String)> {
         _ => String::new(),
     };
     Some((percent, detail))
+}
+
+/// The bytes one of our progress lines says are there of the file being fetched, and that file's path.
+fn downloaded_bytes(line: &str) -> Option<(u64, &str)> {
+    let mut parts = line.trim().strip_prefix(PROGRESS_MARK)?.splitn(5, '|').skip(3);
+    Some((parts.next()?.trim().parse().ok()?, parts.next()?))
 }
 
 /// Works out why yt-dlp failed, from what it printed. yt-dlp reports every

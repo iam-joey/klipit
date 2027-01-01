@@ -151,7 +151,8 @@ fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
         let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
         let (clip, doc) = (read("clips/1.json"), read("doc.json"));
         assert_eq!(doc["motionStyle"]["look"], "clean");
-        assert_eq!(doc["captions"]["style"], "bold");
+        assert_eq!(doc["captions"]["style"], "clean");
+        assert_eq!(doc["captions"]["place"], if punched { Value::Null } else { json!("chest") }, "{format}");
         assert_eq!(doc["texts"]["hook"]["text"], "Test opening words");
         assert_eq!(clip["zooms"].as_array().unwrap().len(), 1, "{clip}");
 

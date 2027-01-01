@@ -214,8 +214,8 @@ pub fn pieces(clip: &ClipFile, fps: f64) -> Vec<ClipFile> {
         .enumerate()
         .map(|(n, group)| {
             let mut piece = keeping(clip, group, fps);
-            // The zoom that hides jump cuts goes in and out at each in turn: a piece goes on from where the cuts before it
-            // left it. The punch-ins of the clean look are at their own moments, which every piece has.
+            // The zoom that hides jump cuts is in on every other kept part (`layouts::plan`): a piece is told whether its first
+            // is one. The punch-ins of the clean look are at their own moments, which every piece has.
             piece.zoomed_in = !clip.clean() && group.first().is_some_and(|part| part.span % 2 == 1);
             if n > 0 {
                 opened(&mut piece);
