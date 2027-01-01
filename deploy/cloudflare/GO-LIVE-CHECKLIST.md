@@ -140,7 +140,7 @@ cp deploy/cloudflare/env.example deploy/cloudflare/env/staging.env
 ```
 - [F] R2 > Manage API Tokens: **Object Read & Write, bucket `clipkit-files-staging` only**. Put both values in
   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
-- [F] Copy the whole env file into the password manager. `SIGNUP_HASH_SECRET` must never change.
+- [F] Copy the whole env file into the password manager. `SIGNUP_HASH_SECRET` must never change, and `DELETION_NOTE_KEY` only as the incident plan says.
 - Check: setup ends with "Set up" or "Done" and no `!` line about DNS; dashboard shows D1 `clipkit-staging`, buckets
   `clipkit-files-staging` and `clipkit-backups-staging`, queue `clipkit-admit-staging`, Pages `clipkit-web-staging`.
 

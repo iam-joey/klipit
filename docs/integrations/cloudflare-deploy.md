@@ -56,7 +56,7 @@ secrets, the backup Worker, the website, then a look from outside.
 | `BACKUP_AGE_RECIPIENT` | `backup/keygen.mjs` | needed |
 | `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY` | the services | needed with the engine |
 | `MODAL_START_URL`, `MODAL_PROBE_URL` | `modal deploy` (filled by `deploy.sh`; the same token) | needed |
-| `MODAL_START_TOKEN`, `ENGINE_EVENTS_SECRET`, `SIGNUP_HASH_SECRET`, `ADMIN_SECRET` | `setup.sh` makes them | |
+| `MODAL_START_TOKEN`, `ENGINE_EVENTS_SECRET`, `SIGNUP_HASH_SECRET`, `DELETION_NOTE_KEY`, `ADMIN_SECRET` | `setup.sh` makes them | |
 | `ADMIN_ALLOWED_IPS` | the founder's addresses, comma-separated | any |
 | `ALERT_EMAIL` | where alerts and the daily summary go (`docs/monitoring.md`) | needed in production |
 | `ADMIN_EMAILS` | the account addresses that see the admin page at `/admin`, comma-separated | nobody |

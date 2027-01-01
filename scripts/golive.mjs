@@ -42,7 +42,7 @@ export const KEYS = [
   { name: 'MODAL_TOKEN_SECRET', modal: true },
 ];
 /** Made here and kept in the Keychain. SIGNUP_HASH_SECRET must never change while the database lives. */
-const MADE = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'ADMIN_SECRET', 'FRONT_SECRET'];
+const MADE = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'SIGNUP_HASH_SECRET', 'DELETION_NOTE_KEY', 'ADMIN_SECRET', 'FRONT_SECRET'];
 /** Not keys; taken from the shell when given, and remembered. */
 const REMEMBERED = ['MAIL_FROM', 'ALERT_EMAIL', 'ADMIN_EMAILS', 'DAILY_COST_CAP_USD', 'MODAL_MAX_CONTAINERS', 'LOCATION'];
 const TEST_DEFAULTS = {
@@ -501,8 +501,8 @@ export async function golive(argv) {
   for (const name of MADE) {
     // From the Keychain alone: a value left in the shell would not be the one the front reads.
     values[name] = kept(SERVICE, name);
-    // The one the Worker holds is not made anew: addresses already hashed with it would no longer be found.
-    if (!values[name] && !(name === 'SIGNUP_HASH_SECRET' && have.includes(name))) {
+    // The ones the Worker holds are not made anew: addresses hashed and deletions signed with them would no longer count.
+    if (!values[name] && !(['SIGNUP_HASH_SECRET', 'DELETION_NOTE_KEY'].includes(name) && have.includes(name))) {
       values[name] = apply ? newSecret() : `<made:${name}>`;
       made.push(name);
       if (apply) keep(name, values[name]);

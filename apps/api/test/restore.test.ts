@@ -86,6 +86,22 @@ describe("a deleted account that a restore brings back", () => {
     expect(await read(await apply())).toEqual({ deleted: 0 });
   });
 
+  it("stays deleted when the keys are changed: its own is listed as earlier, the sign-up one does not matter", async () => {
+    const who = await account();
+    await remove(who);
+    const changed = { ...env, SIGNUP_HASH_SECRET: "n".repeat(64), DELETION_NOTE_KEY: "m".repeat(64) };
+    expect(await wasDeleted(changed, who.id)).toBe(false);
+    expect(await wasDeleted({ ...changed, DELETION_NOTE_KEY_PREVIOUS: `${"x".repeat(64)}, ${env.DELETION_NOTE_KEY}` }, who.id)).toBe(true);
+    expect(await wasDeleted({ ...env, SIGNUP_HASH_SECRET: "n".repeat(64) }, who.id)).toBe(true);
+  });
+
+  it("is not deleted with no note: without the key the deletion fails", async () => {
+    const who = await account();
+    const answer = await call("DELETE", "/api/me", { password: PASSWORD }, { cookie: who.cookie, ip: who.ip, env: { DELETION_NOTE_KEY: "" } });
+    expect(answer.status).toBe(500);
+    expect(await count("SELECT COUNT(*) AS n FROM users WHERE id = ?1", who.id)).toBe(1);
+  });
+
   it("is not deleted on the word of whoever else can write to the bucket", async () => {
     const who = await account();
     await env.FILES.put(DELETED + who.id, "not signed");

@@ -232,8 +232,13 @@ fn a_very_choppy_recording_stays_within_what_a_document_holds() {
 fn a_recording_too_long_or_with_nothing_said_is_refused() {
     let folder = scratch("tighten-refused");
     let (transcript, _) = talk(&SPOKEN);
-    let long = run(&folder, &folder, &info(1000.0), &transcript, None, Settings::default(), None).unwrap_err();
-    assert_eq!(Problem::of(&long).code, Code::TooLong);
+    let too_long = |seconds: f64| {
+        let ran = run(&folder, &folder, &info(seconds), &transcript, None, Settings::default(), None);
+        ran.err().is_some_and(|error| Problem::of(&error).code == Code::TooLong)
+    };
+    assert_eq!((most_recording(), longest_recording()), (900.0, 901.0));
+    assert!(!too_long(900.0) && !too_long(901.0));
+    assert!(too_long(901.5) && too_long(1000.0));
     let silent = Transcript { words: Vec::new(), sentences: Vec::new(), ..transcript };
     let silent = run(&folder, &folder, &info(30.0), &silent, None, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&silent).code, Code::NoSpeech);

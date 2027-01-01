@@ -92,7 +92,7 @@ function fail(message) {
 function secrets() {
   const file = join(state, "secrets.json");
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const made = Object.fromEntries(["MODAL_START_TOKEN", "ENGINE_EVENTS_SECRET", "SIGNUP_HASH_SECRET", "ADMIN_SECRET"].map((name) => [name, randomBytes(32).toString("hex")]));
+  const made = Object.fromEntries(["MODAL_START_TOKEN", "ENGINE_EVENTS_SECRET", "SIGNUP_HASH_SECRET", "DELETION_NOTE_KEY", "ADMIN_SECRET"].map((name) => [name, randomBytes(32).toString("hex")]));
   writeFileSync(file, JSON.stringify(made), { mode: 0o600 });
   return made;
 }
@@ -194,6 +194,7 @@ const vars = {
   MODAL_START_TOKEN: secret.MODAL_START_TOKEN,
   ENGINE_EVENTS_SECRET: secret.ENGINE_EVENTS_SECRET,
   SIGNUP_HASH_SECRET: secret.SIGNUP_HASH_SECRET,
+  DELETION_NOTE_KEY: secret.DELETION_NOTE_KEY,
   ADMIN_SECRET: secret.ADMIN_SECRET,
   TURNSTILE_VERIFY_URL: `${outside.url}/turnstile`,
   // Cloudflare's published always-pass test secret.

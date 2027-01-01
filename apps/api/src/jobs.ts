@@ -7,7 +7,7 @@ import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
-import { MAX_JOB_MICRO_USD, MAX_SECONDS, MOST_RECORDING_SECONDS, MOST_RECORDING_SPARE, price, wholePrice } from "./pricing";
+import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
@@ -129,7 +129,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const seconds = await length();
   if (seconds > MAX_SECONDS) throw badInput("That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video.");
   if (whole) {
-    if (seconds > MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE) {
+    if (seconds > LONGEST_RECORDING_SECONDS) {
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
     source.seconds = seconds;

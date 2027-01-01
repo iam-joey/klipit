@@ -8,6 +8,7 @@ MODAL_PROBE_URL=http://127.0.0.1:8799/probe
 MODAL_START_TOKEN=local-made-up-modal-start-token-0000
 ENGINE_EVENTS_SECRET=local-made-up-events-secret-000000
 SIGNUP_HASH_SECRET=local-made-up-signup-secret-000000
+DELETION_NOTE_KEY=local-made-up-deletion-note-key-0000
 # Cloudflare's published always-pass test secret.
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 TURNSTILE_VERIFY_URL=http://127.0.0.1:8799/turnstile

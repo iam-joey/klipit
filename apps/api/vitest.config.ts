@@ -22,6 +22,7 @@ export default defineConfig({
           MODAL_START_TOKEN: "test-modal-token-0123456789abcdef",
           ENGINE_EVENTS_SECRET: "test-events-secret-0123456789abcdef",
           SIGNUP_HASH_SECRET: "test-signup-secret-0123456789abcdef",
+          DELETION_NOTE_KEY: "test-deletion-note-key-0123456789ab",
           TURNSTILE_SECRET_KEY: "test-turnstile",
           RESEND_API_KEY: "test-resend",
           EDITOR_ENABLED: "true",
