@@ -89,7 +89,7 @@ Shared cache (same YouTube video for many users): `cache/yt/<videoId>/{audio,vid
   bigger machine if it runs out of memory, and posts events to `callbackUrl`:
   `POST /internal/jobs/:id/events`, header `X-Clipkit-Signature: hex(HMAC-SHA256(secret, body))`, body
   `{ jobId, ts, seq, type: "step_started"|"step_done"|"clip_ready"|"failed"|"done", step?, clip?, usage?: [{ kind, provider, units, costUsd }], error?: { code } }`.
-  `ts` is unix seconds, at most 5 minutes off; `clip_ready` has `clip: { n, title, seconds }` and its files are already at
+  `ts` is unix seconds, at most 5 minutes off; `clip_ready` has `clip: { n, title, seconds, reason? }` (`reason`: in a line, why the moment was picked) and its files are already at
   `<r2Prefix>clips/<n>.mp4` and `<n>.jpg`. Events are idempotent by `(jobId, seq)`. An answer of `{"cancel":true}` or a 404
   means stop; there is no cancel call.
 - Credits: when the job is created, hold the estimate (from the probed length), and tell the engine the longest video that
@@ -131,7 +131,7 @@ Jobs and credits:
 - `POST /api/jobs` → `{jobId}`. Too few credits: 402 `out_of_credits` with `needed` and `balance`, before any work starts.
 - Both can answer: 422 with why the video cannot be had, 503 `service_down` or `busy`, 429 `busy`.
 - `GET /api/jobs` → `{jobs:[{jobId,status,title,createdAt,queuePosition,etaSeconds}]}` (newest 50) ·
-  `GET /api/jobs/:id` → the same fields and `{steps:[{name,state}], clips:[{n,title,seconds,previewUrl,downloadUrl,thumbnailUrl}], error}`.
+  `GET /api/jobs/:id` → the same fields and `{steps:[{name,state}], clips:[{n,title,seconds,previewUrl,downloadUrl,thumbnailUrl,reason?}], error}`.
   `status` is `queued`, `running`, `done`, `failed` or `cancelled`.
 - `DELETE /api/jobs/:id` (cancel; delivered clips stay and stay charged)
 - `GET /api/credits` → `{balance, held, daily_cap, history, packs, owed}`; `balance` includes what is held. `packs` is

@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { readJob, type Job, type JobSummary } from "../bridge/cloudApi";
 import { renderCloud } from "./testing";
@@ -40,5 +41,43 @@ describe("the page of a recording that was edited only as far as it has a pictur
     vi.spyOn(services.api, "job").mockResolvedValue(readJob(done));
     await screen.findByRole("heading", { name: "Your video" }, { timeout: 3000 });
     expect(screen.queryByText(/had picture for only/)).toBeNull();
+  });
+});
+
+describe("the page of a video being made into clips", () => {
+  const clip = (n: number, reason?: string) => ({ n, title: `Moment ${n}`, seconds: 32, previewUrl: `/${n}.mp4`, downloadUrl: `/${n}.mp4?download=1`, thumbnailUrl: null, ...(reason && { reason }) });
+  const making: Job = { ...EXPORT, exported: false, steps: [{ name: "fetch", state: "done" }, { name: "pick", state: "running" }, { name: "render", state: "running" }], title: "A talk" };
+
+  it("says what is happening, then hands over the first clip while the rest are made", async () => {
+    const { services } = await renderCloud("/jobs/early", { signedIn: true });
+    const job = vi.spyOn(services.api, "job").mockResolvedValue(making);
+    await screen.findByText(/Looking for the best moments\. Your first clip shows here/);
+    job.mockResolvedValue(readJob({ ...making, clips: [clip(1, "Opens on a surprise.")] }));
+    await screen.findByText("Your first clip is ready.");
+    screen.getByRole("heading", { name: "1 clip so far" });
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(screen.getByText("0:32").parentElement!.textContent).toBe("0:32 · Opens on a surprise.");
+    screen.getByRole("link", { name: "Download" });
+    expect(screen.queryByRole("button", { name: "Download all" })).toBeNull();
+  });
+
+  it("saves every clip at one press", async () => {
+    const { services } = await renderCloud("/jobs/done", { signedIn: true });
+    vi.spyOn(services.api, "job").mockResolvedValue({ ...making, status: "done", steps: [], clips: [clip(1), clip(2)] });
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.getAttribute("href")!);
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(saved).toEqual(["/1.mp4?download=1", "/2.mp4?download=1"]));
+    screen.getByText(/allow it to save several files/);
+    click.mockRestore();
+  });
+
+  it("offers the file instead of a video YouTube would not give", async () => {
+    const { services } = await renderCloud("/jobs/gone", { signedIn: true });
+    vi.spyOn(services.api, "job").mockResolvedValue({ ...making, status: "failed", steps: [], error: { code: "private", message: "That video is private.", fix: "Upload the file instead." } });
+    await screen.findByRole("link", { name: "Upload the video file" });
+    screen.getByText("That video is private.");
   });
 });

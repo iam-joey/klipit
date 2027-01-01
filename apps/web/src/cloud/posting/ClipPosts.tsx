@@ -121,7 +121,8 @@ export function ClipPosts({ jobId, clip, aiMade, posting }: { jobId: string; cli
   const [asking, setAsking] = useState(false);
   const mine = posting.posts.filter((post) => post.clip === clip.n);
   return (
-    <div className="stack">
+    // Its button stands beside the clip's others; where the clip went is listed under them.
+    <div className="clip-posts">
       <Button onClick={() => setAsking(true)}>Post…</Button>
       {mine.length ? (
         <ul className="post-lines" aria-label={`Posts of ${clip.title}`}>

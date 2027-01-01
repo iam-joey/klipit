@@ -488,6 +488,7 @@ class Job:
             "title": text(output.get("title"), 200),
             "seconds": number(output.get("seconds"), 0, 3600) or 0,
             "score": number(output.get("score"), 0, 100),
+            "reason": text(output.get("reason"), 300),
             "key": f"{prefix}.mp4",
             "thumbKey": f"{prefix}.jpg" if output.get("thumbKey") else None,
             "post": text(post, 4000) if isinstance(post, str) else None,

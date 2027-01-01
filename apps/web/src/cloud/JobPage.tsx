@@ -5,7 +5,7 @@ import { ordinal } from "../lib/format";
 import { Badge, Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tick, type TickState } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { trackOnce } from "./analytics";
-import { ClipCard } from "./ClipCard";
+import { ClipCard, downloadAll } from "./ClipCard";
 import { CutSummary } from "./CutSummary";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
@@ -14,16 +14,22 @@ import { ClipPosts, usePosting } from "./posting/ClipPosts";
 import { useServices } from "./services";
 import { useUser } from "./session";
 import { active, useJob } from "./useJob";
-import { clipLength, timeLeft } from "./words";
+import { clipLength, linkHelp, timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
+const STEPS: Record<string, string> = { fetch: "Get your video", transcript: "Listen to what is said", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
+/** What is happening while clips are made, before there is one to show. */
+const NOW: Record<string, string> = { fetch: "Getting your video. A long one takes a little longer.", transcript: "Listening to every word.", pick: "Looking for the best moments.", render: "Making your first clip.", finish: "Almost done." };
 
 function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
   const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
   const queued = job.status === "queued";
   const whole = job.kind === "edit_full";
   const one = whole || job.exported || job.kind === "faceless";
+  // Clips come one by one. With the first there to be watched, the page is for it: this card says only how far the rest are.
+  const first = !one && job.clips.length > 0;
+  // (The picking and the making run side by side; what the person waits for first is told of first.)
+  const now = !one && !queued ? NOW[job.steps.find((step) => step.state === "running")?.name ?? ""] : undefined;
   return (
     <Card>
       <div className="stack">
@@ -32,14 +38,23 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
           <span className="muted">{timeLeft(job.etaSeconds)}</span>
         </div>
         <ProgressBar value={job.steps.length ? (share / job.steps.length) * 100 : 0} tone={queued ? "paused" : "accent"} label="Progress" />
-        <ol className="steps" aria-label="Steps">
-          {job.steps.map((step) => (
-            <li key={step.name} data-state={step.state}>
-              <Tick state={TICKS[step.state]} />
-              <span className={step.state === "waiting" ? "muted" : undefined}>{one && step.name === "render" ? "Make the video" : (STEPS[step.name] ?? step.name)}</span>
-            </li>
-          ))}
-        </ol>
+        {first ? (
+          <p role="status">
+            <strong>Your first clip is ready.</strong> Watch it below while we make the rest.
+          </p>
+        ) : (
+          <>
+            {now ? <p role="status">{now} Your first clip shows here as soon as it is ready.</p> : null}
+            <ol className="steps" aria-label="Steps">
+              {job.steps.map((step) => (
+                <li key={step.name} data-state={step.state}>
+                  <Tick state={TICKS[step.state]} />
+                  <span className={step.state === "waiting" ? "muted" : undefined}>{one && step.name === "render" ? "Make the video" : (STEPS[step.name] ?? step.name)}</span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
         {reconnecting ? (
           <p className="notice" role="status">
             Reconnecting… The work goes on meanwhile.
@@ -66,6 +81,8 @@ function JobView({ jobId }: { jobId: string }) {
   const user = useUser();
   const { job, problem, reconnecting, refresh } = useJob(jobId);
   const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const posting = usePosting(jobId);
   const cancel = useSubmit(async () => {
     await api.cancelJob(jobId);
@@ -119,10 +136,10 @@ function JobView({ jobId }: { jobId: string }) {
       {running ? <Progress job={job} reconnecting={reconnecting} onCancel={() => setAsking(true)} /> : null}
       {job.status === "failed" ? (
         <>
-          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (job.exported ? "This video could not be exported." : whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
+          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (job.exported ? "This video could not be exported." : whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: linkHelp(job.error?.code).fix ?? job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
           <div>
             <Link className="btn primary large" to={another}>
-              Try another video
+              {linkHelp(job.error?.code).byFile ? "Upload the video file" : "Try another video"}
             </Link>
           </div>
         </>
@@ -138,7 +155,26 @@ function JobView({ jobId }: { jobId: string }) {
       {whole && !job.exported && job.editable && job.status === "done" ? <CutSummary jobId={jobId} /> : null}
       {job.clips.length > 0 ? (
         <section className="stack">
-          <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
+          <div className="row spread">
+            <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
+            {!running && job.clips.length > 1 ? (
+              <Button
+                busy={saving}
+                onClick={() => {
+                  setSaving(true);
+                  setSaved(true);
+                  void downloadAll(job.clips).finally(() => setSaving(false));
+                }}
+              >
+                Download all
+              </Button>
+            ) : null}
+          </div>
+          {saved ? (
+            <p className="muted small" role="status">
+              If your browser asks, allow it to save several files. If some are missing, use Download on each clip.
+            </p>
+          ) : null}
           {job.cutShort ? <p className="notice">{cutShortNote(job.cutShort)}</p> : null}
           {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
           <ul className={one ? "clip-grid one" : "clip-grid"}>
