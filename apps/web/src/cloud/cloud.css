@@ -207,6 +207,12 @@ a.btn {
   }
 }
 
+/* A card's own heading: the page's second level, at the size these cards have. */
+.card-title {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+
 /* ---- A new video ---- */
 
 .price {

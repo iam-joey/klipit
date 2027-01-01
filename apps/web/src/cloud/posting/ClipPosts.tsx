@@ -1,6 +1,6 @@
 // Posting from a job's page: a button on each clip, and under it where that clip went or is going.
 
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { Clip } from "../../bridge/cloudApi";
 import type { Problem } from "../../bridge/types";
 import { toProblem } from "../../lib/problem";
@@ -9,7 +9,8 @@ import { FormError } from "../form";
 import { useServices } from "../services";
 import { useUser } from "../session";
 import { PLATFORM_NAMES, type SocialAccount, type SocialPost } from "./api";
-import { PostDialog } from "./PostDialog";
+
+const PostDialog = lazy(() => import("./PostDialog").then((made) => ({ default: made.PostDialog })));
 
 /** How often posts on their way are asked about. */
 const POLL_MS = 10_000;
@@ -129,17 +130,19 @@ export function ClipPosts({ jobId, clip, aiMade, posting }: { jobId: string; cli
         </ul>
       ) : null}
       {asking ? (
-        <PostDialog
-          jobId={jobId}
-          clip={clip}
-          aiMade={aiMade}
-          accounts={posting.accounts}
-          onClose={() => setAsking(false)}
-          onPosted={() => {
-            setAsking(false);
-            posting.refresh();
-          }}
-        />
+        <Suspense fallback={null}>
+          <PostDialog
+            jobId={jobId}
+            clip={clip}
+            aiMade={aiMade}
+            accounts={posting.accounts}
+            onClose={() => setAsking(false)}
+            onPosted={() => {
+              setAsking(false);
+              posting.refresh();
+            }}
+          />
+        </Suspense>
       ) : null}
     </div>
   );

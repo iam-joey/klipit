@@ -846,6 +846,21 @@ describe("the editor", () => {
       expect(tab("Motion").getAttribute("aria-selected")).toBe("true");
     });
 
+    it("is one stop of the Tab key for its tools, gone through with the arrows, and the words can be skipped", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      expect(screen.getAllByRole("tab").filter((one) => one.tabIndex === 0)).toEqual([tab("Trim")]);
+      tab("Trim").focus();
+      await user.keyboard("{ArrowRight}");
+      expect([tab("Words").getAttribute("aria-selected"), document.activeElement]).toEqual(["true", tab("Words")]);
+      await user.keyboard("{ArrowLeft}{ArrowLeft}");
+      expect(document.activeElement).toBe(tab("Ask AI"));
+      await user.click(tab("Words"));
+      await user.click(button("Skip the words"));
+      expect(document.activeElement?.className).toBe("skip-end");
+    });
+
     it("has every tool, one tab at a time", async () => {
       onAPhone();
       const { stored } = await open();

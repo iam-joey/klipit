@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
+import { Spinner } from "../ui";
 import { creditsText } from "../lib/credits";
 import { APP_NAME } from "../lib/steps";
 import { Brand } from "./Brand";
@@ -41,7 +43,16 @@ export function Shell() {
         </span>
       </nav>
       <main className="main">
-        <Outlet />
+        {/* A page whose code is on its way: the way around stays. */}
+        <Suspense
+          fallback={
+            <div className="cloud-centre">
+              <Spinner />
+            </div>
+          }
+        >
+          <Outlet />
+        </Suspense>
         <LegalLinks />
       </main>
     </div>

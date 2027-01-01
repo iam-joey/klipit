@@ -3,20 +3,16 @@
 import { lazy, Suspense } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
-import { Account } from "./Account";
 import { AnalyticsBanner } from "./AnalyticsBanner";
 import { CheckEmail } from "./CheckEmail";
-import { IdeaPage, ScriptPage } from "./Faceless";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
 import { paths } from "./paths";
-import { Privacy } from "./Privacy";
 import { Reset } from "./Reset";
 import { useSession, useUser } from "./session";
 import { Shell } from "./Shell";
 import { StatusBanner } from "./StatusBanner";
-import { Terms } from "./Terms";
 import { SignIn } from "./SignIn";
 import { SignUp } from "./SignUp";
 import { UploadProvider } from "./uploads";
@@ -28,10 +24,19 @@ const Waiting = () => (
   </div>
 );
 
+// Home, a video's page and signing in are what most visits are for: the rest is fetched when somebody opens it.
+const Account = lazy(() => import("./Account").then((made) => ({ default: made.Account })));
 const BrandPage = lazy(() => import("./brand/BrandPage").then((made) => ({ default: made.BrandPage })));
+const IdeaPage = lazy(() => import("./Faceless").then((made) => ({ default: made.IdeaPage })));
+const ScriptPage = lazy(() => import("./Faceless").then((made) => ({ default: made.ScriptPage })));
+const Privacy = lazy(() => import("./Privacy").then((made) => ({ default: made.Privacy })));
+const Terms = lazy(() => import("./Terms").then((made) => ({ default: made.Terms })));
 
-// The editor brings the caption fonts, styles and stickers with it: fetched when somebody opens it.
-const EditorPage = lazy(() => import("./editor/EditorPage").then((made) => ({ default: made.EditorPage })));
+// The editor brings the caption fonts, styles and stickers with it.
+const editorCode = () => import("./editor/EditorPage");
+const EditorPage = lazy(() => editorCode().then((made) => ({ default: made.EditorPage })));
+// Opened straight at the editor, its code is fetched beside the sign-in check and not after it.
+if (window.location.pathname.startsWith("/edit/")) void editorCode().catch(() => {});
 
 const NotFound = () => (
   <div className="page">
@@ -93,8 +98,8 @@ export function CloudApp() {
       </div>
       <Routes>
         {/* Open to everyone, signed in or not. */}
-        <Route path={paths.privacy} element={<Privacy />} />
-        <Route path={paths.terms} element={<Terms />} />
+        <Route path={paths.privacy} element={<Suspense fallback={<Waiting />}><Privacy /></Suspense>} />
+        <Route path={paths.terms} element={<Suspense fallback={<Waiting />}><Terms /></Suspense>} />
         <Route path={paths.verify} element={<Verify />} />
         <Route path={paths.reset} element={<Reset />} />
         <Route path={paths.forgot} element={<Forgot />} />
@@ -107,27 +112,13 @@ export function CloudApp() {
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="jobs/:id" element={<JobPage />} />
-            <Route
-              path="edit/:jobId/:clip"
-              element={
-                <Suspense fallback={<Waiting />}>
-                  <EditorPage />
-                </Suspense>
-              }
-            />
+            <Route path="edit/:jobId/:clip" element={<EditorPage />} />
             <Route element={<FacelessOnly />}>
               <Route path="faceless" element={<IdeaPage />} />
               <Route path="faceless/:id" element={<ScriptPage />} />
             </Route>
             <Route path="account" element={<Account />} />
-            <Route
-              path="templates"
-              element={
-                <Suspense fallback={<Waiting />}>
-                  <BrandPage />
-                </Suspense>
-              }
-            />
+            <Route path="templates" element={<BrandPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>

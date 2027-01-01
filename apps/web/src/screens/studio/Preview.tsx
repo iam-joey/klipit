@@ -4,6 +4,7 @@ import { clipSeconds, leadOfClip, leadSeconds, spanAt, type Behind, type Opening
 import type { Lead } from "@captions/played.ts";
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, partLookFilters, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
 import { Button } from "../../ui";
+import { clockText } from "../../lib/instagram";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 import { drawCutMove, drawPicture, onPictureLoaded, scaled, VIGNETTES } from "./draw";
@@ -408,7 +409,12 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       tell.current?.(t);
       // (None on the card after the clip.)
       placeInserts(frame.current, latest.current.inserts, player.cardFrom !== null ? null : source, player.playing);
-      if (slider.current && document.activeElement !== slider.current) slider.current.value = String(Math.round((t / length) * SLIDER_STEPS));
+      if (slider.current) {
+        if (document.activeElement !== slider.current) slider.current.value = String(Math.round((t / length) * SLIDER_STEPS));
+        // A reader of the screen says the time, not a step of the slider.
+        const said = `${clockText(t)} of ${clockText(length)}`;
+        if (written.said !== said) slider.current.setAttribute("aria-valuetext", (written.said = said));
+      }
 
       const canvas = picture.current;
       const over = overlay.current;

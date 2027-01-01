@@ -79,9 +79,22 @@ function PhonePanel({ tabs, tab, setTab, still, asking }: { tabs: [Tab, string, 
           </div>
         ))}
       </section>
-      <div className="phone-tabs" role="tablist" aria-label="What to change">
+      {/* One stop for the keyboard's Tab key: the arrows go from tool to tool. */}
+      <div
+        className="phone-tabs"
+        role="tablist"
+        aria-label="What to change"
+        onKeyDown={(event) => {
+          const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+          if (!by) return;
+          event.preventDefault();
+          const [next] = tabs[(tabs.findIndex(([key]) => key === tab) + by + tabs.length) % tabs.length]!;
+          setTab(next);
+          document.getElementById(`tab-${next}`)?.focus();
+        }}
+      >
         {tabs.map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-controls={`panel-${key}`} aria-selected={tab === key} onClick={() => setTab(key)}>
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-controls={`panel-${key}`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}>
             {label}
           </button>
         ))}
@@ -508,8 +521,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   if (!edit && problem?.code === "not_yet") return <NotOpen jobId={jobId} />;
 
   if (!edit || !doc || !drawn || !look || !media) {
+    // (Each of the editor's three pages has a key of its own: one takes another's place, it is not that one moved across the screen.)
     return (
-      <div className="page wide">
+      <div key="opening" className="page wide">
         <PageHeader title="Edit clip" />
         {problem ? (
           <>
@@ -774,7 +788,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
     ];
     return (
-      <div className="editor editor-phone">
+      <div key="phone" className="editor editor-phone">
         <div className="phone-head">
           <Link className="btn" to={paths.job(jobId)} aria-label="Back to the clips">
             ‹
@@ -793,7 +807,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   }
 
   return (
-    <div className="page wide editor">
+    <div key="desk" className="page wide editor">
       <div className="editor-head">
         <div>
           <Link to={paths.job(jobId)}>Back to the clips</Link>

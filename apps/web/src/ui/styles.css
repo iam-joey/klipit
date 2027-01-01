@@ -48,8 +48,8 @@
     --text-2: #a4a4ac;
     --text-3: #75757d;
 
-    --accent: #8a74ff;
-    --accent-hover: #9d8aff;
+    --accent: #9d8aff;
+    --accent-hover: #ab9bff;
     --accent-soft: rgba(138, 116, 255, 0.16);
     --on-accent: #14122a;
 
@@ -201,7 +201,8 @@ a.video-row,
 
 .nav-item[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  /* The darker one: the accent itself is too pale for words on its own tint. */
+  color: var(--accent-hover);
 }
 
 .main {

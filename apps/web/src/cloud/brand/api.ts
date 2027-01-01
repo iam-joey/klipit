@@ -1,7 +1,7 @@
 // The brand kit and the saved templates (apps/api/src/brand.ts and templates.ts), over the Cloud website's client: the same session, the same errors.
 // A logo's file goes straight to storage by a link the API signs; what comes back is held to its shape.
 
-import { parseStyle, type TemplateStyle } from "@editdoc/index.ts";
+import type { TemplateStyle } from "@editdoc/index.ts";
 import { CloudError, webAddress, type ApiRequest } from "../../bridge/cloudApi";
 
 export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -52,8 +52,10 @@ function readKit(body: Body): BrandKit {
   return { colours: texts(body.colours).filter((colour) => /^#[0-9a-fA-F]{6}$/.test(colour)), font: typeof body.font === "string" ? body.font : null, fonts: texts(body.fonts), logo };
 }
 
-function readTemplates(body: Body): Templates {
+async function readTemplates(body: Body): Promise<Templates> {
   if (!Array.isArray(body.templates) || typeof body.limit !== "number") throw unknownAnswer();
+  // The check of a style is the edit document's, which the first page has no use for: fetched with the first answer that holds templates.
+  const { parseStyle } = await import("@editdoc/index.ts");
   const templates = list(body.templates)
     .filter(isBody)
     .flatMap((template) => {
