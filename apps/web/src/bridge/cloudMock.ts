@@ -116,6 +116,15 @@ const MOCK_PACKS = [
 const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
 const CLIP_TITLES = ["The part nobody tells you", "Why it took ten years", "He said it on air", "The one rule I keep", "What changed my mind", "Start before you are ready"];
+const CLIP_REASONS = ["Opens on a surprise and answers it before the end.", "A short story with a clear turn people will want to finish.", "A bold line that people are likely to argue about.", "One piece of advice, said simply, that is easy to send to a friend.", "A change of mind, told honestly, with the reason for it.", "A strong first line that stops the scroll."];
+/** A link with one of these in it is a video YouTube will not give, with the API's words (apps/api/src/failures.ts). */
+const REFUSED_LINKS: Record<string, [code: string, message: string, fix: string]> = {
+  private: ["private", "That video is private.", "Upload the file instead."],
+  "age-limited": ["age_restricted", "That video is age-restricted.", "Upload the file instead."],
+  "live-stream": ["live_stream", "That stream is still live.", "Try again when it has ended."],
+  "missing-vid": ["not_found", "That video was not found.", "Check the link."],
+  "hours-video": ["bad_input", "That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video."],
+};
 
 /** Why a mock job fails, in the API's codes and words (apps/api/src/failures.ts); null when it does not. */
 type Failure = keyof typeof FAILURES | null;
@@ -344,6 +353,7 @@ export function createMockCloud(options: MockOptions = {}) {
         previewUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?sig=${now()}`,
         downloadUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?download=1&sig=${now()}`,
         thumbnailUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.jpg?sig=${now()}`,
+        ...(!job.whole && !job.faceless && { reason: CLIP_REASONS[i % CLIP_REASONS.length] }),
       })),
       ...(status === "failed" && job.fails ? { error: { code: job.fails, message: FAILURES[job.fails][0], fix: FAILURES[job.fails][1] } } : {}),
     };
@@ -357,14 +367,15 @@ export function createMockCloud(options: MockOptions = {}) {
   }
 
   /**
-   * What a source would cost. By its link or name: "long" is priced high, "private" cannot be had, "silent" and "overrun"
-   * fail later.
+   * What a source would cost. By its link or name: "long" is priced high, the marks of `REFUSED_LINKS` cannot be had,
+   * "silent" and "overrun" fail later.
    */
   function price(source: unknown, user: User): { credits: number; etaSeconds: number; title: string; fails: Failure } | MockResponse {
     const from = source as { type?: string; url?: string; key?: string };
     const failure = (text: string): Failure => (text.includes("silent") ? "no_speech" : text.includes("overrun") ? "too_long_for_credits" : null);
     if (from?.type === "youtube" && from.url) {
-      if (from.url.includes("private")) return fail(422, "private", "That video is private.", "Upload the file instead.");
+      const refused = Object.entries(REFUSED_LINKS).find(([mark]) => from.url!.includes(mark))?.[1];
+      if (refused) return fail(422, ...refused);
       return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, title: from.url, fails: failure(from.url) };
     }
     if (from?.type === "upload") {

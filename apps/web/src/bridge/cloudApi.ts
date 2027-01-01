@@ -102,6 +102,8 @@ export interface Clip {
   previewUrl: string;
   downloadUrl: string;
   thumbnailUrl: string | null;
+  /** In a line, why this moment was picked; only clips picked from a longer video have it. */
+  reason?: string;
 }
 
 export interface Job {
@@ -276,7 +278,7 @@ export function readJob(value: unknown): Job {
       .filter(isBody)
       // A link is only followed when it is a web address or a path: never `javascript:` or the like.
       .filter((clip) => webAddress(clip.previewUrl) && webAddress(clip.downloadUrl))
-      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null }))
+      .map((clip) => ({ n: num(clip.n) ?? 0, title: text(clip.title) ?? "Clip", seconds: num(clip.seconds) ?? 0, previewUrl: String(clip.previewUrl), downloadUrl: String(clip.downloadUrl), thumbnailUrl: webAddress(clip.thumbnailUrl) ? String(clip.thumbnailUrl) : null, ...(text(clip.reason) && { reason: String(clip.reason) }) }))
       .sort((a, b) => a.n - b.n),
     error: problemOf(raw.error),
     title: text(raw.title),
