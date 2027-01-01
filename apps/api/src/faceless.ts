@@ -25,6 +25,23 @@ const MOST_PICTURE = 400;
 const MOST_TITLE = 100;
 const MOST_SCRIPT_BYTES = 64 * 1024;
 
+/**
+ * E-mail, web and street addresses and phone numbers: nothing of a video may point at somebody. Only the plain forms;
+ * the engine's filter is what refuses the rest (docs/phase3-faceless.md, "Safety").
+ */
+const CONTACT = [
+  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+\.\p{L}{2,}/u,
+  /(?:https?:\/\/|www\.)\S/iu,
+  // In small letters only, so that a missed space after a full stop ("home.In the") is not a web address.
+  /[a-z0-9-]{2,}\.(?:com|net|org|in|io|co|me|ly|app|info|xyz)(?![\p{L}\p{N}])/u,
+  // Ten digits or more, as a number is written. Commas do not join them, so a large sum is not one.
+  /(?:\p{Nd}[\s().-]{0,2}){10,}/u,
+  /(?<![\p{L}\p{N}])\p{Nd}{1,5}[A-Za-z]?,?\s+(?:\p{Lu}[\p{L}'.-]*\s+){1,3}(?:[Ss]treet|St|[Rr]oad|Rd|[Aa]venue|[Ll]ane|[Bb]oulevard|[Dd]rive|[Nn]agar|[Mm]arg|[Cc]olony|[Gg]ali)(?![\p{L}])/u,
+  /(?<![\p{L}])(?:house|flat|plot)\s+(?:no\.?|number)\s*\p{Nd}/iu,
+];
+const hasContact = (...values: (string | undefined)[]) => values.some((value) => value !== undefined && CONTACT.some((form) => form.test(value)));
+const noContacts = () => badInput("Leave out addresses, phone numbers and e-mail or web addresses.");
+
 export interface Line {
   text: string;
   /** What the voice reads, in the language's own letters; the engine makes it from `text` where it is not there. */
@@ -54,8 +71,8 @@ export interface FacelessJob {
 /** `start_job`'s `faceless`: a script job is told what to write and within what, a video job where its script is. */
 export function engineFaceless(job: FacelessJob, prefix: string): object {
   const { language, seconds, idea, scriptJobId } = job;
-  const { lines: maxLines, words: maxWords } = FACELESS_LENGTHS[seconds];
-  return { language, seconds, maxLines, maxWords, ...(scriptJobId ? { scriptKey: `${prefix}script.json` } : { idea }) };
+  const { lines: maxLines, words: maxWords, chars: maxChars } = FACELESS_LENGTHS[seconds];
+  return { language, seconds, maxLines, maxWords, maxChars, ...(scriptJobId ? { scriptKey: `${prefix}script.json` } : { idea }) };
 }
 
 const scriptKey = (userId: string, jobId: string) => `u/${userId}/j/${jobId}/script.json`;
@@ -67,10 +84,14 @@ async function person(context: Context): Promise<string> {
   return user.id;
 }
 
-/** One line of text with no control characters, no longer than `most`; null when it is anything else or too long. */
+/**
+ * One line of text with no control characters or broken letters, no longer than `most`; null when it is anything else, too
+ * long, or holds nothing that can be seen (joiners and fillers only).
+ */
 function plain(value: unknown, most: number): string | null {
   if (typeof value !== "string") return null;
-  const out = value.replace(/[\p{Cc}\p{Cf}]+/gu, (found) => (/^[\u200c\u200d]+$/.test(found) ? found : " ")).replace(/\s+/g, " ").trim();
+  const out = value.replace(/\p{Cs}/gu, "\ufffd").replace(/[\p{Cc}\p{Cf}]+/gu, (found) => (/^[\u200c\u200d]+$/.test(found) ? found : " ")).replace(/\s+/g, " ").trim();
+  if (out && !/[\p{L}\p{N}]/u.test(out.replace(/\p{Default_Ignorable_Code_Point}/gu, ""))) return null;
   return [...out].length <= most ? out : null;
 }
 
@@ -82,6 +103,7 @@ function lines(value: unknown, seconds: FacelessSeconds): Line[] | null {
   if (!Array.isArray(value) || value.length < LEAST_LINES || value.length > most.lines) return null;
   const out: Line[] = [];
   let total = 0;
+  let characters = 0;
   for (const given of value as unknown[]) {
     const line = (given ?? {}) as Record<string, unknown>;
     const shown = plain(line.text, MOST_TEXT);
@@ -90,9 +112,10 @@ function lines(value: unknown, seconds: FacelessSeconds): Line[] | null {
     if (!shown || say === null || picture === null) return null;
     // The voice is held to the same length as what is read: it is what costs.
     total += Math.max(words(shown), words(say));
+    characters += Math.max([...shown].length, [...say].length);
     out.push({ text: shown, ...(say && { say }), ...(picture && { picture }) });
   }
-  return total <= most.words ? out : null;
+  return total <= most.words && characters <= most.chars ? out : null;
 }
 
 /** The script a script job wrote, checked; null when there is none that can be used. */
@@ -102,7 +125,8 @@ async function readScript(env: Env, userId: string, jobId: string, seconds: Face
   const body = jsonObject(new Uint8Array(await file.arrayBuffer()));
   const title = plain(body?.title, MOST_TITLE);
   const checked = lines(body?.lines, seconds);
-  return title && checked ? { title, lines: checked } : null;
+  if (!title || !checked || hasContact(title, ...checked.flatMap((line) => [line.text, line.say, line.picture]))) return null;
+  return { title, lines: checked };
 }
 
 /** For the `done` of a job of either kind (events.ts): null fails it, as it delivered nothing that can be used. */
@@ -127,6 +151,7 @@ export async function facelessOptions(context: Context): Promise<Response> {
       credits: facelessPrice(env, Number(seconds) as FacelessSeconds).credits,
       maxLines: most.lines,
       maxWords: most.words,
+      maxChars: most.chars,
     })),
   });
 }
@@ -144,6 +169,7 @@ export async function askScript(context: Context): Promise<Response> {
   const body = await readJson(request);
   const idea = plain(body.idea, MOST_IDEA);
   if (!idea || [...idea].length < LEAST_IDEA) throw badInput(`Say what the video is about in ${LEAST_IDEA} to ${MOST_IDEA} characters.`);
+  if (hasContact(idea)) throw noContacts();
   const { language = "en", seconds = 60 } = body;
   if (typeof language !== "string" || !LANGUAGES.includes(language)) throw badInput("The language is en, hi or hinglish.");
   if (typeof seconds !== "number" || !Object.hasOwn(FACELESS_LENGTHS, seconds)) throw badInput("A video is 30, 45 or 60 seconds.");
@@ -229,8 +255,11 @@ export async function makeVideo(context: Context): Promise<Response> {
   const approved = lines(asked, seconds);
   const most = FACELESS_LENGTHS[seconds];
   if (!approved) {
-    throw badInput(`A video of ${seconds} seconds takes ${LEAST_LINES} to ${most.lines} lines, ${most.words} words in all, and ${MOST_TEXT} characters a line.`);
+    throw badInput(
+      `A video of ${seconds} seconds takes ${LEAST_LINES} to ${most.lines} lines, ${most.words} words and ${most.chars} characters in all, and ${MOST_TEXT} characters a line.`,
+    );
   }
+  if (hasContact(...approved.flatMap((line) => [line.text, line.picture]))) throw noContacts();
   const script = JSON.stringify({ title: draft.title, lines: approved });
 
   const same = async () => {

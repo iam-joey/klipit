@@ -109,11 +109,12 @@ export function brollPrice(env: Env): { credits: number; runSeconds: number } {
 }
 
 // "Type an idea, get a faceless video" (docs/phase3-faceless.md, "Price"). By the video's length: the most it may cost us
-// (the engine spends no more than `usd`), and what its script may hold.
+// (the engine spends no more than `usd`), and what its script may hold, in words and (so that words cannot be run
+// together) in characters.
 export const FACELESS_LENGTHS = {
-  30: { usd: 0.12, lines: 8, words: 85 },
-  45: { usd: 0.15, lines: 12, words: 125 },
-  60: { usd: 0.17, lines: 15, words: 170 },
+  30: { usd: 0.12, lines: 8, words: 85, chars: 600 },
+  45: { usd: 0.15, lines: 12, words: 125, chars: 900 },
+  60: { usd: 0.17, lines: 15, words: 170, chars: 1200 },
 } as const;
 export type FacelessSeconds = keyof typeof FACELESS_LENGTHS;
 export const FACELESS_SCRIPT_USD = 0.03;

@@ -87,9 +87,9 @@ describe("the switch and the quote", () => {
       languages: ["en", "hi", "hinglish"],
       scriptCredits: 9,
       lengths: [
-        { seconds: 30, credits: 36, maxLines: 8, maxWords: 85 },
-        { seconds: 45, credits: 45, maxLines: 12, maxWords: 125 },
-        { seconds: 60, credits: 51, maxLines: 15, maxWords: 170 },
+        { seconds: 30, credits: 36, maxLines: 8, maxWords: 85, maxChars: 600 },
+        { seconds: 45, credits: 45, maxLines: 12, maxWords: 125, maxChars: 900 },
+        { seconds: 60, credits: 51, maxLines: 15, maxWords: 170, maxChars: 1200 },
       ],
     });
   });
@@ -140,6 +140,32 @@ describe("the script", () => {
     const poor = await person(5 - WELCOME);
     expect((await ask(poor)).status).toBe(402);
     expect(outside.started).toHaveLength(0);
+  });
+
+  it("takes no address or phone number, in the idea, the lines or the engine's draft, and nothing invisible", async () => {
+    const who = await person();
+    const contacts = [
+      "Visit 12 Baker Street, London", "the house at 221B Baker St", "write to some.one@example.org", "see www.example.com today",
+      "go to example.in now", "call +91 98765-43210", "call ९८७६५४३२१० now", "come to house no. 14",
+    ];
+    for (const idea of [...contacts, "\u200d\u200d\u200d", "\u3164\u3164\u3164", "... !!"]) {
+      expect([idea, (await ask(who, { idea })).status]).toEqual([idea, 400]);
+    }
+    expect(await count("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1", who.id)).toBe(0);
+    // A year, a large sum and a road in a story are none of these.
+    const script = await drafted(who, DRAFT, { idea: "1857 to 1947: how 30,00,00,000 people walked the road" });
+    const line = { text: "Ek line." };
+    for (const contact of contacts) {
+      expect([contact, (await make(who, script, [line, line, { text: contact }])).status]).toEqual([contact, 400]);
+      expect([contact, (await make(who, script, [line, line, { text: "ok", picture: contact }])).status]).toEqual([contact, 400]);
+    }
+    for (const bad of [{ ...DRAFT, title: "www.example.com" }, { ...DRAFT, lines: [...DRAFT.lines, { text: "ok", picture: "the door of 12 Baker Street" }] }]) {
+      expect(await look(who, await drafted(who, bad))).toMatchObject({ status: "failed" });
+    }
+    // Half a letter is replaced before the engine's strict readers see it.
+    outside.started.length = 0;
+    expect((await ask(who, { idea: "a monkey \ud800 story" })).status).toBe(200);
+    expect(outside.started[0]!.body).toMatchObject({ faceless: { idea: "a monkey \ufffd story" } });
   });
 
   it("fails when the engine's script is none, too long or not there", async () => {
@@ -245,6 +271,8 @@ describe("the video", () => {
       [line, line, { text: "ok", picture: "p".repeat(401) }],
       [line, line, { text: "ok", picture: 4 }],
       [line, line, { text: "word ".repeat(84) }],
+      // Few words, but far too many letters.
+      Array(8).fill({ text: "a".repeat(100) }),
     ]) {
       expect((await call("POST", "/api/faceless/videos", { scriptJobId: script, lines }, as(who))).status).toBe(400);
     }
@@ -253,7 +281,51 @@ describe("the video", () => {
     expect(await count("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND kind = 'faceless'", who.id)).toBe(0);
   });
 
-  it("stops at the daily cost cap, and leaves no file when the credits do not pay for it", async () => {
+  it("charges once however often it is told, and only for a video that arrived", async () => {
+    const who = await person(200);
+    const script = await drafted(who);
+    const clip = { type: "clip_ready", step: "render", clip: { n: 1, title: "t", seconds: 30 }, usage: usage(0.05, "image") };
+
+    const failed = (await read(await make(who, script))).jobId as string;
+    await event(failed, { type: "failed", step: "pictures", error: { code: "not_allowed" }, usage: usage(0.05, "image") });
+    expect(await free(who)).toBe(195);
+
+    const done = (await read(await make(who, script))).jobId as string;
+    await event(done, clip);
+    await event(done, { type: "done" });
+    await event(done, { type: "done" });
+    await event(done, { type: "failed", error: { code: "unexpected" } });
+    expect(await free(who)).toBe(180);
+
+    const late = (await read(await make(who, script))).jobId as string;
+    await event(late, clip);
+    await event(late, { type: "failed", step: "render", error: { code: "crashed" } });
+    expect(await free(who)).toBe(165);
+  });
+
+  it("stops at the pause, the caps of everybody and of one account, and the hourly limits", async () => {
+    const who = await person();
+    const script = await drafted(who);
+    const body = { scriptJobId: script, lines: DRAFT.lines };
+    const status = async (more: Partial<Env>) => (await call("POST", "/api/faceless/videos", body, as(who, more))).status;
+    expect(await status({ ADMISSION_PAUSED: "1" })).toBe(503);
+    expect(await status({ DAILY_COST_CAP_USD: "0.01" })).toBe(503);
+    expect((await ask(who, {}, { DAILY_COST_CAP_USD: "0.01" })).status).toBe(503);
+
+    for (let made = 0; made < 7; made++) {
+      const response = await make(who, script);
+      expect(response.status).toBe(made < 6 ? 200 : 429);
+      if (response.ok) await call("DELETE", `/api/jobs/${(await read(response)).jobId}`, undefined, as(who));
+    }
+    // One script this hour already.
+    for (let asked = 1; asked < 16; asked++) {
+      const response = await ask(who, { idea: `story number ${asked}` });
+      expect(response.status).toBe(asked < 15 ? 200 : 429);
+      if (response.ok) await call("DELETE", `/api/jobs/${(await read(response)).jobId}`, undefined, as(who));
+    }
+  });
+
+  it("stops at the account's cost cap, and leaves no file when the credits do not pay for it", async () => {
     const who = await person(30 - WELCOME);
     const script = await drafted(who);
     const short = await make(who, script);

@@ -31,7 +31,7 @@ The script, `script.json` under a job's folder (at most 64 KB):
 
 Every route: signed in (401), then the switch (503).
 
-- `GET /api/faceless` → `{languages, scriptCredits, lengths: [{seconds, credits, maxLines, maxWords}]}`: the quote.
+- `GET /api/faceless` → `{languages, scriptCredits, lengths: [{seconds, credits, maxLines, maxWords, maxChars}]}`: the quote.
 - `POST /api/faceless/scripts {idea, language?: "en"|"hi"|"hinglish", seconds?: 30|45|60}` → `{jobId, credits}`
 - `GET /api/faceless/scripts/:jobId` → `{jobId, status: "working"|"ready"|"failed", language, seconds, title?, lines?, error?}`
 - `POST /api/faceless/videos {scriptJobId, lines: [{text, picture?}]}` → `{jobId, credits}`. `lines` is the script as
@@ -62,10 +62,11 @@ load), word timings $0.005, render $0.005, safety checks $0.001: **$0.11**, and 
 |---|---|---|---|
 | Lines (at least 3) | 8 | 12 | 15 |
 | Words in all (the longer of `text` and `say` of each line) | 85 | 125 | 170 |
+| Characters in all (counted the same way) | 600 | 900 | 1200 |
 | Pictures drawn, retries included | 11 | 16 | 20 |
 | Longest video the engine may make (`maxSeconds`) | 38 s | 56 s | 75 s |
 
-Idea 3 to 300 characters; title 100; a line's `text` 200, `say` 300, `picture` 400. Scripts 15 an hour and 40 a day,
+Text with nothing to see in it (joiners, fillers) is refused, and broken letters are replaced. Idea 3 to 300 characters; title 100; a line's `text` 200, `say` 300, `picture` 400. Scripts 15 an hour and 40 a day,
 videos 6 an hour and 15 a day. Every job also meets the usual pause, cost caps, unpaid budget and queue limits. Files go
 after 30 days with the job's, and so does the stored idea; both are in the data export.
 
@@ -74,9 +75,14 @@ after 30 days with the job's, and so does the stored idea; both are in the data 
 - **No real people or brands in pictures.** No named or recognisable real person (living or dead), no logo, trade mark,
   product or copyrighted character, no writing inside a picture. Gods and figures of myth and history before photography
   are drawn, respectfully. Every picture is a drawing, never photo-real.
+- **No way to somebody.** No street address, home or workplace of a person, web or e-mail address, phone number, vehicle
+  or ID number, or other detail of a private person: not spoken, not shown, not drawn. The API refuses the plain forms of
+  addresses and phone numbers in the idea and in approved lines (400), and drops a draft that has one; that is a
+  backstop, the filter below is the check.
 - **Prompt filtering, in the engine, before anything is paid for beyond the check:**
-  1. The idea, then every line and picture description (also those the person changed), go to a cheap model that answers
-     allowed or not. Not allowed: real people and brands as above; sexual content, and anything sexual or harmful about
+  1. Every text is judged before it is used, whoever wrote it: the idea; the title, lines and descriptions the script step
+     writes; the lines and descriptions the person changed; and every `say` or description a later step fills in. A cheap
+     model answers allowed or not. Not allowed: real people, brands and private details (addresses among them) as above; sexual content, and anything sexual or harmful about
      children; gore, self-harm, hate, harassment; attacks on a religion; political persuasion; health, legal or money
      advice; claims of news or fact about real events. Refused: the job fails `not_allowed`. An answer that cannot be read
      is a refusal.
@@ -92,14 +98,15 @@ after 30 days with the job's, and so does the stored idea; both are in the data 
 `start_job` takes `kind: "faceless_script" | "faceless"`:
 
 `{ jobId, userId, source: {type: "faceless"}, options: {language, maxClips: 1}, kind, maxSeconds, maxUsd,
-   faceless: {language, seconds, maxLines, maxWords, idea | scriptKey}, r2Prefix, callbackUrl, proxy }`
+   faceless: {language, seconds, maxLines, maxWords, maxChars, idea | scriptKey}, r2Prefix, callbackUrl, proxy }`
 
 1. `script` (the script job's one step): filter the idea; ask the model (through OpenRouter) for a title and lines within
-   `maxLines` and `maxWords`, each distinct (a hook first, an ending that lands); filter them; write
+   `maxLines`, `maxWords` and `maxChars`, each distinct (a hook first, an ending that lands); filter title and lines; write
    `<r2Prefix>script.json`. Events `step_started`, `step_done` (`script`), `done`.
 2. `voice`: read `script.json`, fill missing `say`, filter, speak each line with Veena (GPU function), join with short
    pauses, level to -14 LUFS, take word times from speech to text, and write the captions' words from `text`.
-3. `pictures`: fill missing descriptions, draw one per line at 720x1280, within the retry limit.
+3. `pictures`: fill missing descriptions, **filter each one before it is drawn** (a description made from the person's
+   line can name what the line did not), draw one per line at 720x1280, within the retry limit.
 4. `render`: each picture for as long as its line is spoken, a slow zoom or pan, a short dissolve, pop-in word cards,
    captions, the AI label. Writes `<r2Prefix>clips/1.mp4`, `clips/1.jpg` and `clips/1.json`; events `clip_ready` (n 1),
    `done`.
