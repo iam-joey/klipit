@@ -270,3 +270,11 @@ describe("the default template on new videos", () => {
     expect(await open(who, await made(who))).toMatchObject({ rev: 0, canUndo: false });
   });
 });
+
+// Security review (SECURITY-REVIEW-brand.md, L1). Fails until fixed.
+describe("review: a logo is only a picture", () => {
+  it("refuses a JPEG with something after its end, also when that ends like a JPEG", () => {
+    const polyglot = new Uint8Array([...jpeg(), ...ascii("<html><script>alert(1)</script></html>"), 0xff, 0xd9]);
+    expect(probePicture(polyglot)).toBeNull();
+  });
+});
