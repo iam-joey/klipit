@@ -260,6 +260,10 @@ fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -
     let mut doc: Value = store.get_json(&key, &work.scratch)?;
     let clip = clips::load(file)?;
     (doc["framing"], doc["layouts"]) = tighten::framing(&clip);
+    // The framing drops a punch-in of the clean look where the person is close already: the document says what was drawn.
+    if clip.clean() {
+        doc["zooms"] = tighten::punched_zooms(&clip);
+    }
     if shortened {
         doc["video"] = tighten::video(&clip);
     }

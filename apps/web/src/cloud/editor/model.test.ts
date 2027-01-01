@@ -1,6 +1,6 @@
-import { applyPatch, insertBrollPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
+import { applyPatch, hookPatch, hookSeconds, insertBrollPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { describe, expect, it } from "vitest";
-import { bounds, clock, limitSaid, lowerForPreview, momentAt, move, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
+import { bounds, clock, highlight, highlighted, limitSaid, lowerForPreview, momentAt, move, partAt, partOf, parts, previewClip, punches, punchIn, PUNCH, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
 import { sampleDoc } from "./sample";
 
 const doc = () => sampleDoc("a-clip");
@@ -201,5 +201,38 @@ describe("b-roll on the editor's timeline", () => {
 
   it("has no word to offer after the last one", () => {
     expect(wordAt(doc(), 1000)).toEqual({ t: 1000, word: null });
+  });
+});
+
+describe("the clean look's changes", () => {
+  it("keeps the opening words on as long as they were, three seconds for new ones of a clean video", () => {
+    const clean = after(doc(), { motionStyle: { look: "clean", accent: "#ffe23d", fonts: "bold" } });
+    expect([hookSeconds(doc()), hookSeconds(clean)]).toEqual([2, 3]);
+    const made = after(clean, hookPatch(clean, "Start before you are ready"));
+    expect(made.texts!.hook!.to).toEqual({ t: 3 });
+    expect(after(made, hookPatch(made, "Start now")).texts!.hook!.to).toEqual({ t: 3 });
+  });
+
+  it("adds a punch-in on a word, not over another, and lists them as they play", () => {
+    const made = after(doc(), punchIn(doc(), 4));
+    const [one] = punches(made);
+    expect(Object.values(made.zooms!).at(-1)!.keys).toEqual([{ at: 0, scale: PUNCH }]);
+    // (The word being said then began a little before.)
+    expect(one!.t).toBeGreaterThan(3);
+    expect(one!.t).toBeLessThanOrEqual(4 + 0.02);
+    expect(punchIn(made, one!.t + 0.5)).toBeNull();
+    // One before it ends where it begins.
+    const two = after(made, punchIn(made, 1));
+    expect(punches(two).map((punch) => punch.t)).toEqual([...punches(two).map((punch) => punch.t)].sort((a, b) => a - b));
+    expect(punches(two)).toHaveLength(2);
+    expect(previewClip(two).zooms.filter((step) => step.zoom === PUNCH).length).toBeGreaterThan(0);
+  });
+
+  it("highlights words wherever they are said and lets them go", () => {
+    const made = after(doc(), highlight(doc(), Object.keys(doc().captions.words).slice(0, 2), true));
+    expect(highlighted(made, Object.keys(doc().captions.words).slice(0, 2))).toBe(true);
+    expect(highlight(made, Object.keys(doc().captions.words).slice(0, 2), true)).toBeNull();
+    const off = after(made, highlight(made, Object.keys(doc().captions.words).slice(0, 2), false));
+    expect(highlighted(off, Object.keys(doc().captions.words).slice(0, 1))).toBe(false);
   });
 });

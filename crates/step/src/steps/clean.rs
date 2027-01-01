@@ -1,6 +1,7 @@
 //! `clean` ("AI edit my video"): a whole recording made tight (`clipkit_engine::tighten`). From the transcript and what is
 //! known of the video it writes the job's one clip file, which `render` then frames and exports like any other, and the
-//! edit document with a record of every cut, which the API stores for the editor. It opens no media.
+//! edit document with a record of every cut, which the API stores for the editor. It opens no media, but for the sound
+//! of a video in the clean look.
 
 use anyhow::Result;
 use clipkit_engine::problem::{Code, Problem};
@@ -23,11 +24,19 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         return Err(Problem::new(Code::Unexpected, "The words of this video are missing.").into());
     }
     let transcript = speech::saved(&folder)?;
+    // The clean look highlights the words the speaker stresses, which takes the sound.
+    let sound = match settings.style {
+        Some(tighten::Style::Clean) => Some(work.audio(job, store, &video, &folder)?),
+        None => None,
+    };
     // Without a model the rules alone cut.
     let provider = model::default_provider().ok();
     // Saved in here: a step whose files are lost has told nothing, so what the model cost is told later.
     let summary = carry::around(job, store, work, &folder, || {
-        let made = work.time("model", || tighten::run(&work.home, &folder, &video.info, &transcript, settings, provider.as_deref()))?;
+        let mut made = work.time("model", || tighten::run(&work.home, &folder, &video.info, &transcript, settings, provider.as_deref()))?;
+        if let Some(sound) = &sound {
+            tighten::stress(&work.home, sound, &mut made);
+        }
         let file = work.scratch.join("clip.json");
         clips::save(&file, &made.clip)?;
         store.put(&job.key("clips/1.json"), &file)?;

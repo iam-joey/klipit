@@ -116,6 +116,18 @@ impl From<Accent> for String {
     }
 }
 
+impl Accent {
+    /// The yellow of the captions' key words.
+    pub const YELLOW: Self = Self(0xff_e2_3d);
+}
+
+impl super::ClipFile {
+    /// Whether this is "Edit my video" in the clean look: its zooms are punch-ins of its own, not the ones that hide jump cuts.
+    pub fn clean(&self) -> bool {
+        self.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit") && self.motion_style.is_some_and(|style| style.look == Look::Clean)
+    }
+}
+
 /// The most characters of the small line under a side text.
 pub const MOTION_SUB: usize = 60;
 

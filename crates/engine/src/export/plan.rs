@@ -7,7 +7,7 @@
 //! so one plan fits every size. The caption pictures (drawn at 1080 x 1920) are scaled to it and laid over the joined
 //! picture, and the sound track made for the clip is its sound.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -63,7 +63,12 @@ pub struct Stretch {
     /// Which of the clip's parts shows it, and the zoom it is at.
     pub part: usize,
     pub zoom: f64,
+    /// A punch-in or out of the clean look: the zoom it eases from, over the whole of the stretch.
+    pub ramp: Option<f64>,
 }
+
+/// How long a punch-in of the clean look takes to come in or go out, in seconds.
+const EASE: f64 = 0.27;
 
 /// What ffmpeg is to be run with.
 #[derive(Debug, Clone, PartialEq)]
@@ -249,14 +254,25 @@ pub fn stretches(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> Vec<Stretch>
                 .filter(|at| inside(*at))
                 .map(to_frame),
         );
+        // Where a punch-in of the clean look changes inside a kept span, and what it changes from. At a cut there is nothing to ease.
+        let mut ramps: BTreeMap<i64, f64> = BTreeMap::new();
+        if clip.clean() {
+            for (index, step) in clip.zooms.iter().enumerate().filter(|(_, step)| inside(step.at)) {
+                let frame = to_frame(step.at);
+                ramps.insert(frame, index.checked_sub(1).map_or(1.0, |before| clip.zooms[before].zoom));
+                edges.insert((frame + (EASE * fps).round() as i64).min(span.count));
+            }
+        }
         let edges: Vec<i64> = edges.into_iter().collect();
         let mut these: Vec<Stretch> = Vec::new();
         for pair in edges.windows(2) {
             // Decided at the middle of the stretch's first frame.
             let at = span.from + (pair[0] as f64 + 0.5) / fps;
             let (part, zoom) = (part_at(&clip.parts, at), zoom_at(&clip.zooms, at));
+            // A new framing of the picture is a cut of its own: no ease across it.
+            let ramp = ramps.get(&pair[0]).copied().filter(|from| *from != zoom && these.last().is_some_and(|previous| previous.part == part));
             match these.last_mut() {
-                Some(previous) if previous.part == part && previous.zoom == zoom => {
+                Some(previous) if previous.part == part && previous.zoom == zoom && previous.ramp.is_none() && ramp.is_none() => {
                     previous.frames += pair[1] - pair[0]
                 }
                 _ => these.push(Stretch {
@@ -264,6 +280,7 @@ pub fn stretches(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> Vec<Stretch>
                     frames: pair[1] - pair[0],
                     part,
                     zoom,
+                    ramp,
                 }),
             }
         }
@@ -503,12 +520,14 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurr
         // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
         SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | CAMERA_BAND | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
-            if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
+            // While a punch eases, the picture is cut at the wider of its two zooms and brought closer frame by frame.
+            let zoom = stretch.ramp.map_or(stretch.zoom, |from| from.min(stretch.zoom));
+            if layout == SPEAKER_FOCUS && zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
                 let closer = zoomed(
                     &Area::from(crop),
                     &Area::from(crop_of(part, clip, "focus")?),
-                    stretch.zoom,
+                    zoom,
                     size,
                 );
                 crop = Rect {
@@ -519,7 +538,18 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurr
                 };
             }
             let placed = placement(clip, layout, "picture", size)?;
-            let place = place_filter(placed, resize, size, frame_height, sharpens(layout, crop, placed, size));
+            let mut place = place_filter(placed, resize, size, frame_height, sharpens(layout, crop, placed, size));
+            if let (SPEAKER_FOCUS, Some(from)) = (layout, stretch.ramp) {
+                // Toward the face, which stays where it is; on the picture before it is placed on black.
+                let (x, y) = Area::from(crop_of(part, clip, "focus")?).centre();
+                let (_, _, width, height) = placed;
+                let at = (
+                    (x - f64::from(crop.x)) / f64::from(crop.width) * f64::from(width),
+                    (y - f64::from(crop.y)) / f64::from(crop.height) * f64::from(height),
+                );
+                let ease = format!(",{}", effects::ease_zoom((width, height), at, (from / zoom, stretch.zoom / zoom), stretch.frames));
+                place.insert_str(place.find(",pad=").unwrap_or(place.len()), &ease);
+            }
             graph.push(format!(
                 "[t{n}]{},{place},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
@@ -1981,6 +2011,24 @@ mod tests {
         assert_eq!(readings([100, 0, 50]), [0, 1, 1]);
         assert_eq!(readings([0, 100, 50, 150, 60]), [0, 0, 1, 0, 1]);
         assert_eq!(readings([]), [0usize; 0]);
+    }
+
+    #[test]
+    fn a_punch_of_the_clean_look_eases_inside_a_kept_part_and_not_at_a_cut() {
+        let mut clip = planned();
+        // In at 11.5, inside the second kept part, and out at 14.88, where the third begins.
+        clip.zooms = vec![Zoom { at: 11.5, zoom: 1.12 }, Zoom { at: 14.88, zoom: 1.0 }];
+        let spans = frame_spans(&clip, &picture());
+        assert!(stretches(&clip, &spans, 25.0).iter().all(|stretch| stretch.ramp.is_none()), "no other video eases");
+        clip.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
+        clip.motion_style = Some(serde_json::from_value(json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"})).unwrap());
+        let shown = stretches(&clip, &spans, 25.0);
+        // 0.27 s is 7 frames: they ease from 1.0, and the rest of the punch is held.
+        assert_eq!(
+            shown.iter().map(|stretch| (stretch.frames, stretch.zoom, stretch.ramp)).collect::<Vec<_>>(),
+            [(13, 1.0, None), (15, 1.0, None), (7, 1.12, Some(1.0)), (22, 1.12, None), (31, 1.0, None)]
+        );
+        assert_eq!(shown.iter().map(|stretch| stretch.frames).sum::<i64>(), total_frames(&spans));
     }
 
     #[test]

@@ -330,7 +330,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
         parts_of(clip, &stretches, people, (scan, &shared.tones), to_video, &settings.layouts, lean),
-        zooms_of(clip, &stretches, scan),
+        if clip.clean() { punched(clip, &stretches) } else { zooms_of(clip, &stretches, scan) },
     );
     let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera, &look, &settings.layouts);
     let planned_for = PlannedFor { version: PLAN_VERSION, look };
@@ -1449,6 +1449,27 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
     zoom.zooms
 }
 
+/// A face this share of the picture's height, or more, is close enough as it is: no punch-in on it.
+const CLOSE: f64 = 0.4;
+
+/// The punch-ins a clip of the clean look brings with it, left on only where the picture can take them: one person in the
+/// speaker's frame, not already close, and still whole in it when it comes closer.
+fn punched(clip: &ClipFile, stretches: &[Stretch]) -> Vec<Zoom> {
+    let takes = |stretch: &Stretch| {
+        let (Some(face), Some(crop)) = (stretch.view.focus, stretch.fit.crops.get("picture")) else { return false };
+        stretch.layout.name() == SpeakerFocus.name() && face.height < CLOSE * crop.height
+    };
+    let mut edges: Vec<f64> = clip.zooms.iter().map(|step| step.at).chain(stretches.iter().map(|stretch| stretch.start)).collect();
+    edges.sort_by(f64::total_cmp);
+    let mut zoom = Zooming { now: 1.0, zooms: Vec::new() };
+    for at in edges {
+        let asked = clip.zooms.iter().rfind(|step| step.at <= at + 1e-6).map_or(1.0, |step| step.zoom);
+        let here = stretches.iter().rfind(|stretch| stretch.start <= at + 1e-6);
+        zoom.to(at, if here.is_some_and(takes) { asked } else { 1.0 });
+    }
+    zoom.zooms
+}
+
 /// The zoom as it changes through the clip.
 struct Zooming {
     now: f64,
@@ -1883,6 +1904,21 @@ mod tests {
             1,
             "both shots have the face where it was, so the crop is the same"
         );
+    }
+
+    #[test]
+    fn a_clean_video_keeps_its_own_punch_ins_unless_the_face_is_already_close() {
+        let settings = settings();
+        let mut clean = clip();
+        clean.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
+        clean.motion_style = Some(serde_json::from_value(json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"})).unwrap());
+        clean.zooms = vec![Zoom { at: 11.0, zoom: 1.12 }, Zoom { at: 15.5, zoom: 1.0 }];
+        // Jump cuts bring no zoom of their own, and the camera cut at 11.5 does not let the punch go: the face is still in its place.
+        let far = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
+        assert_eq!(plan(&clean, &inputs(&far, &settings, "podcast")).zooms, clean.zooms);
+        // A face that fills much of the picture is not brought closer.
+        let close = scan(Vec::new(), |_| vec![Face { width: 520.0, height: 660.0, ..face(700.0, 200.0, 0.5) }]);
+        assert!(plan(&clean, &inputs(&close, &settings, "podcast")).zooms.is_empty());
     }
 
     #[test]

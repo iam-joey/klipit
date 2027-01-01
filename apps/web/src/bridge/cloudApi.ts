@@ -37,6 +37,8 @@ export interface AutoEdit {
   format: "9:16" | "16:9";
   /** Only sent where the API offers them. */
   motion?: boolean;
+  /** The clean look; nothing in the app asks for it yet. */
+  style?: "clean";
 }
 
 export interface JobRequest {

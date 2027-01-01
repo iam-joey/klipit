@@ -94,7 +94,7 @@ describe("asking for an edit of a video", () => {
     expect(off.status).toBe(503);
     expect(await read(off)).toMatchObject({ code: "not_yet" });
     expect((await post(request(key, { source: { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" } }))).status).toBe(400);
-    for (const autoEdit of [{ strength: "off" }, { format: "1:1" }, { speed: 2 }, "strong", []]) {
+    for (const autoEdit of [{ strength: "off" }, { format: "1:1" }, { speed: 2 }, { style: "loud" }, { style: { look: "clean" } }, { style: true }, "strong", []]) {
       expect((await post(request(key, { autoEdit }))).status, JSON.stringify(autoEdit)).toBe(400);
     }
     expect((await post(request(key, { kind: "magic" }))).status).toBe(400);
@@ -181,6 +181,12 @@ describe("motion graphics in an edit of a video", () => {
     }
     expect(await read(await call("GET", "/api/me", undefined, as(who, MOTION_ON)))).toMatchObject({ motion: true });
     expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ motion: false });
+  });
+
+  it("leave the clean look as it was asked for, and nothing asks for it unless told", async () => {
+    expect(await asked({ style: "clean" }, {})).toEqual({ strength: "normal", format: "9:16", style: "clean" });
+    expect(await asked({ style: "clean", format: "16:9" }, MOTION_ON)).toEqual({ strength: "normal", format: "16:9", motion: true, style: "clean" });
+    expect(await asked({}, {})).not.toHaveProperty("style");
   });
 
   it("are not asked for when they were switched off while the job waited in line", async () => {

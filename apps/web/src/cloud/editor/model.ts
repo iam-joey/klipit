@@ -1,6 +1,6 @@
 // What the editor's buttons mean, as changes (JSON Merge Patches) to the document, and what the preview draws from it. Nothing here touches the page.
 
-import { layout, MOST_SECONDS, PER_SECOND, segmentAt, toClipFile, type EditDoc, type Patch, type Placed, type Segment, type Word } from "@editdoc/index.ts";
+import { layout, MOST_SECONDS, PER_SECOND, segmentAt, toClipFile, type Anchor, type EditDoc, type Patch, type Placed, type Segment, type Word } from "@editdoc/index.ts";
 import type { PreviewClip } from "../../lib/studio";
 import type { EditMedia } from "./edits";
 
@@ -255,4 +255,59 @@ export function setTitle(doc: EditDoc, text: string): Patch | null {
 export function clock(seconds: number): string {
   const tenths = Math.round(Math.max(0, seconds) * 10);
   return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
+}
+
+/** A word as the captions compare it with their key words (`norm` in `packages/captions/src/scene.ts`). */
+const plain = (text: string) => [...text.toLowerCase()].filter((ch) => /[\p{L}\p{N}%]/u.test(ch)).join("");
+
+const saidAs = (doc: EditDoc, ids: string[]) => ids.flatMap((id) => (doc.captions.words[id] ? [plain(doc.captions.words[id]!.show ?? doc.captions.words[id]!.text)] : [])).filter(Boolean);
+
+/** Whether every one of these words is among the highlighted ones. */
+export function highlighted(doc: EditDoc, ids: string[]): boolean {
+  const chosen = new Set(doc.captions.keywords.map(plain));
+  const words = saidAs(doc, ids);
+  return words.length > 0 && words.every((word) => chosen.has(word));
+}
+
+/** Highlights these words wherever they are said, or stops doing that. */
+export function highlight(doc: EditDoc, ids: string[], on: boolean): Patch | null {
+  const words = [...new Set(saidAs(doc, ids))];
+  const rest = doc.captions.keywords.filter((word) => !words.includes(plain(word)));
+  // (A document holds a hundred: the newest stay.)
+  const keywords = on ? [...rest, ...words].slice(-100) : rest;
+  return keywords.join(" ") === doc.captions.keywords.join(" ") ? null : { captions: { keywords } };
+}
+
+/** How close a punch-in comes (`tighten::PUNCH`), and how long one added by hand holds, in seconds. */
+export const PUNCH = 1.12;
+const PUNCH_HOLD = 5;
+
+const sourceOf = (anchor: Anchor) => ("src" in anchor ? anchor.src : null);
+
+/** The punch-ins of the video in the order they play, each with when it comes in. One on footage that was cut is left out. */
+export function punches(doc: EditDoc): { id: string; t: number }[] {
+  return Object.entries(doc.zooms ?? {})
+    .flatMap(([id, zoom]) => {
+      const from = sourceOf(zoom.from);
+      // (One that begins in what was cut comes in with the first moment of it that is left.)
+      const to = sourceOf(zoom.to);
+      const left = from === null || to === null ? undefined : parts(doc).find((part) => part.in < to && part.out > from);
+      return left ? [{ id, t: left.start + Math.max(0, from! - left.in) }] : [];
+    })
+    .sort((a, b) => a.t - b.t);
+}
+
+/** A punch-in from the word said at `t`, until the next one or a few seconds on; null where one is on already or no word is left. */
+export function punchIn(doc: EditDoc, t: number): Patch | null {
+  const found = wordAt(doc, t);
+  if (found.word === null) return null;
+  const from = momentAt(doc, found.t);
+  const others = Object.values(doc.zooms ?? {}).flatMap((zoom) => {
+    const [a, b] = [sourceOf(zoom.from), sourceOf(zoom.to)];
+    return a === null || b === null ? [] : [{ from: a, to: b }];
+  });
+  if (others.some((one) => one.from - HAIR <= from && from < one.to - HAIR)) return null;
+  const main = doc.assets[parts(doc)[0]!.asset]!;
+  const to = Math.min(from + PUNCH_HOLD, main.duration!, ...others.filter((one) => one.from > from).map((one) => one.from));
+  return { zooms: { [freeId(doc.zooms ?? {}, "z")]: { from: { src: from }, to: { src: to }, keys: [{ at: 0, scale: PUNCH }] } } };
 }

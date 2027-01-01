@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { applyPatch, MOST_MOTION, removeOverlayPatch, wordsMotionPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
+import { applyPatch, MOST_MOTION, removeOverlayPatch, wordsMotionPatch, type EditDoc, type Patch, type Placed, HOOK_TEXT } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
@@ -19,6 +19,7 @@ import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
+import { OpeningWords, Punches } from "./CleanBox";
 import { HooksBox } from "./HooksBox";
 import { MotionBox, motionSays, motionShown } from "./MotionBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
@@ -28,7 +29,7 @@ import { LookBox } from "./LookBox";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, lowerForPreview, remove, setTitle, setWord, split, trim, wordAt } from "./model";
+import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, lowerForPreview, remove, setTitle, setWord, split, trim, wordAt, highlight } from "./model";
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
 import { usePhone } from "./useMediaQuery";
@@ -605,6 +606,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         onSeek={seek}
         onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
         onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
+        onHighlight={(ids, on) => change(on ? "Highlight words" : "Take the highlight off", (now) => highlight(now, ids, on))}
         onCut={cutChosen}
         onMotion={edit.motion ? addMotion : undefined}
         touch={phone}
@@ -708,6 +710,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <span>Title (leave empty for none)</span>
         <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
       </label>
+      {/* (The hooks panel has this field where the server offers hooks.) */}
+      {!api.hooks && (doc.motionStyle?.look === "clean" || doc.texts?.[HOOK_TEXT]) ? <OpeningWords doc={doc} onChange={change} /> : null}
+      {doc.motionStyle?.look === "clean" ? <Punches doc={doc} time={time} onChange={change} onSeek={seek} /> : null}
     </div>
   );
   const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;
