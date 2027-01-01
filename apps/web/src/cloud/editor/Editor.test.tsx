@@ -28,11 +28,10 @@ const storage = () => {
 };
 
 /** The editor of a clip, over a stand-in whose documents the test can reach too. */
-async function open(change?: (edits: EditsApi) => void) {
+async function open(change?: (edits: EditsApi) => void, brand?: NonNullable<Parameters<typeof renderCloud>[1]>["brand"]) {
   const kept = storage();
-  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
-  // (The first test pays for loading the editor, which on a busy machine takes more than the usual second.)
-  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 10_000 });
+  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}), ...(brand ? { brand } : {}) });
+  await screen.findByRole("heading", { name: "Edit clip 1" });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
 }
@@ -53,6 +52,12 @@ describe("the editor", () => {
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLTextAreaElement).value).toBe("Start before you are ready");
     expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
     expect((button("Undo") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("lets the keyboard go past the transcript's words in one press", async () => {
+    await open();
+    await userEvent.click(button("Skip the words"));
+    expect(document.activeElement?.className).toBe("skip-end");
   });
 
   it("cuts, deletes, undoes and redoes from the keyboard", async () => {
@@ -137,6 +142,44 @@ describe("the editor", () => {
       expect([doc.captions.style, doc.captions.off, doc.title?.lines]).toEqual(["box", true, ["A new title"]]);
     });
     await saved();
+  });
+
+  it("keeps to the clip's own seconds when the video opens with the best moment", async () => {
+    // A clip long enough to be opened with six seconds of its second part: the player's own seconds start with those.
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The second part's start, by the keyboard on the bar, then two seconds on.
+    partButtons()[1]!.focus();
+    await user.keyboard("{Enter}{ArrowRight}");
+    expect(document.body.textContent).toContain("0:11.4 of 0:29.2");
+    // The picture is at that moment: after the six seconds of the best moment, in a video of 35.2.
+    const picture = screen.getByRole("slider", { name: "Position in the clip" }) as HTMLInputElement;
+    await waitFor(() => expect(Math.round(Number(picture.value))).toBe(Math.round(((6 + 11.4) / 35.2) * 1000)));
+    await user.keyboard("s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    expect((await stored()).doc.video.segments.s2).toMatchObject({ in: 20.2, out: 22.2 });
+  });
+
+  it("acts on the picture that is seen while the best moment plays", async () => {
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The video's very start shows the best moment: the second 24 of the recording. One step of two seconds on, "here" is 26.
+    await user.keyboard("{ArrowRight}s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    const { segments } = (await stored()).doc.video;
+    expect(segments.s2!.out).toBeCloseTo(26);
   });
 
   const style = () => (screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value;
@@ -290,7 +333,7 @@ describe("the editor", () => {
     const make = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(make.disabled).toBe(false));
     await userEvent.click(make);
-    await screen.findAllByRole("link", { name: "Download" }, { timeout: 5000 });
+    await screen.findAllByRole("link", { name: "Download" });
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
@@ -300,9 +343,9 @@ describe("the editor", () => {
     const make = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(make.disabled).toBe(false));
     await userEvent.click(make);
-    const links = await screen.findAllByRole("link", { name: "Edit" }, { timeout: 5000 });
+    const links = await screen.findAllByRole("link", { name: "Edit" });
     await userEvent.click(links[0]!);
-    await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "Edit clip 1" });
     view.unmount();
   });
 
@@ -473,18 +516,32 @@ describe("the editor", () => {
     ]);
   });
 
-  it("adds a motion graphic at the player, turns it into another kind, rewords it, switches them off and takes it off", async () => {
+  /** Chooses one word of the transcript and puts a graphic over it. */
+  const addMotionAt = async (user: ReturnType<typeof userEvent.setup>, word: string) => {
+    await user.click(button(word));
+    await user.click(button("Add motion"));
+  };
+
+  it("adds a motion graphic over chosen words, changes it, moves its start and end, and deletes it", async () => {
     const { stored } = await open();
     const user = userEvent.setup();
     const made = async () => (await stored()).doc.motion ?? {};
-    await user.click(button("Add at the player"));
-    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", from: { src: 10 } }));
-    // There is one there now.
-    await user.click(button("Add at the player"));
-    expect((await screen.findByRole("alert")).textContent).toContain("no room");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "count");
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+    await addMotionAt(user, "motivation");
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", text: "motivation" }));
+    // It is marked on the bar, and open with its fields.
+    expect((await screen.findByRole("button", { name: /^Motion graphic at .*motivation/ })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    // There is one at those words now.
+    await addMotionAt(user, "motivation");
+    expect((await screen.findByRole("alert")).textContent).toContain("already a graphic");
+    const first = (await made()).m1!;
+    await user.click(button("End later"));
+    await waitFor(async () => expect((await made()).m1!.to).not.toEqual(first.to));
+    await user.click(button("Start later"));
+    await waitFor(async () => expect((await made()).m1!.from).not.toEqual(first.from));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show as" }), "count");
     await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "count", value: 100 }));
-    expect((await made()).m1!.sub).toBeUndefined();
     const target = await screen.findByRole("textbox", { name: "Count up to" });
     await user.clear(target);
     await user.type(target, "99,000");
@@ -492,18 +549,48 @@ describe("the editor", () => {
     await waitFor(async () => expect((await made()).m1!.value).toBe(99000));
     await user.selectOptions(screen.getByRole("combobox", { name: "After" }), "+");
     await waitFor(async () => expect((await made()).m1!.suffix).toBe("+"));
-    await user.click(screen.getByRole("switch", { name: "Show motion graphics" }));
-    await waitFor(async () => expect((await stored()).doc.motionOff).toBe(true));
-    await user.click(screen.getByRole("button", { name: /^Remove the graphic/ }));
+    expect(screen.getByRole("button", { name: /^Motion graphic at .*99,000\+/ })).toBeTruthy();
+    // A tap on its row closes it, and one on its mark opens it again.
+    const row = within(screen.getByRole("list", { name: "Motion graphics in this video" })).getByRole("button", { name: /99,000/ });
+    await user.click(row);
+    expect(screen.queryByRole("combobox", { name: "Show as" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    await user.click(button("Delete this graphic"));
     await waitFor(async () => expect(await made()).toEqual({}));
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+  });
+
+  it("takes every motion graphic off at once, which Undo brings back, and switches them on when they are off", async () => {
+    const { stored, other } = await open();
+    const user = userEvent.setup();
+    const made = async () => Object.keys((await stored()).doc.motion ?? {});
+    await addMotionAt(user, "motivation");
+    await screen.findByRole("button", { name: /^Motion graphic at/ });
+    await user.click(button("Remove all motion"));
+    await waitFor(async () => expect(await made()).toEqual([]));
+    expect(screen.queryByRole("button", { name: "Remove all motion" })).toBeNull();
+    await user.click(button("Undo"));
+    await waitFor(async () => expect(await made()).toEqual(["m1"]));
+
+    // Switched off by someone else (the upload's choice, or the AI).
+    const now = await other.open("job1", 1);
+    await other.patch(now.id, now.rev, { motionOff: true }, "Motion off");
+    await user.click(await screen.findByRole("button", { name: /^Motion graphic at/ }));
+    await user.click(button("Start later"));
+    await user.click(await screen.findByRole("button", { name: "Keep the newer version" }));
+    await user.click(await screen.findByRole("button", { name: "Switch on" }));
+    await waitFor(async () => expect((await stored()).doc.motionOff).toBeUndefined());
+    expect(screen.queryByRole("button", { name: "Switch on" })).toBeNull();
   });
 
   it("says why a motion graphic with no room is not shown", async () => {
     crowd.places = [0];
     const { stored } = await open();
     expect(screen.queryByText(/Not shown: there is no room/)).toBeNull();
-    await userEvent.click(button("Add at the player"));
+    await addMotionAt(userEvent.setup(), "motivation");
     await screen.findByText(/Not shown: there is no room for it/);
+    expect(screen.getByRole("button", { name: /^Motion graphic at/ }).hasAttribute("data-off")).toBe(true);
     await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
     crowd.places = null;
   });
@@ -512,7 +599,7 @@ describe("the editor", () => {
     const { stored } = await open();
     const user = userEvent.setup();
     await user.click(button("Suggest from what is said"));
-    await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 3000 });
+    await screen.findByText("Suggestion: Added 1 motion graphic.");
     expect((await stored()).doc.motion).toBeUndefined();
     await user.click(button("Apply"));
     await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
@@ -523,7 +610,9 @@ describe("the editor", () => {
       const first = edits.open;
       edits.open = async (...sent) => ({ ...(await first(...sent)), motion: false });
     });
-    expect(screen.queryByRole("switch", { name: "Show motion graphics" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Motion graphics" })).toBeNull();
+    await userEvent.click(button("motivation"));
+    expect(screen.queryByRole("button", { name: "Add motion" })).toBeNull();
   });
 
   it("searches for footage, puts it in at the word the player is at, swaps it and takes it off", async () => {
@@ -537,7 +626,7 @@ describe("the editor", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search footage" }), "city at night");
     await user.click(button("Search"));
     const results = await screen.findByRole("group", { name: "Search results" });
-    await user.click(within(results).getAllByRole("button", { name: "Add" })[0]!);
+    await user.click(within(results).getAllByRole("button", { name: "Add to video" })[0]!);
     await waitFor(async () => expect(Object.keys((await stored()).doc.overlays ?? {})).toEqual(["ins1"]));
     expect((await stored()).doc.overlays!.ins1).toMatchObject({ asset: "broll_pixabay_1", volume: 0, fit: "cover" });
     // Nothing before its word; at its start the preview shows it.
@@ -549,8 +638,8 @@ describe("the editor", () => {
       return found!;
     });
     expect(video.muted).toBe(true);
-    await user.click(within(list).getByRole("button", { name: "Swap" }));
-    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use here" })[1]!);
+    await user.click(within(list).getByRole("button", { name: "Change footage" }));
+    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use this one" })[1]!);
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_2"));
     await user.click(await within(list).findByRole("button", { name: "Remove" }));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
@@ -567,6 +656,52 @@ describe("the editor", () => {
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_9"));
     await user.click(button("Undo"));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
+  });
+
+  it("puts a colour look over the whole video or a stretch of it, with its strength", async () => {
+    const { stored, container } = await open();
+    const user = userEvent.setup();
+    const tile = (name: string) => within(screen.getByRole("group", { name: "Colour looks" })).getByRole("button", { name });
+    expect(tile("None").getAttribute("aria-pressed")).toBe("true");
+    await user.click(tile("Vintage"));
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage" }));
+    await waitFor(() => expect(tile("Vintage").getAttribute("aria-pressed")).toBe("true"));
+    const slider = screen.getByRole("slider", { name: "Strength of the colour look" });
+    fireEvent.change(slider, { target: { value: "60" } });
+    expect((await stored()).doc.look).toEqual({ name: "vintage" });
+    fireEvent.pointerUp(slider);
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage", strength: 0.6 }));
+    // The preview has the filter for that strength.
+    expect(container.querySelector("#studio-look-vintage-60")).not.toBeNull();
+
+    await user.click(button("Part of the video"));
+    await user.click(tile("Black and white"));
+    await waitFor(async () => expect(Object.values((await stored()).doc.effects ?? {})).toMatchObject([{ kind: "look", strength: 0.6, params: { name: "mono" } }]));
+    expect((await stored()).doc.look).toBeUndefined();
+    const list = await screen.findByRole("list", { name: "Looks on parts of the video" });
+    expect(list.textContent).toContain("0:00.0 to 0:05.0: Black and white");
+    await user.click(within(list).getByRole("button", { name: /^Remove/ }));
+    await waitFor(async () => expect((await stored()).doc.effects ?? {}).toEqual({}));
+  });
+
+  it("puts the person's logo on the video, moves it and takes it off", async () => {
+    const { stored, container } = await open(undefined, (brand) => brand.setLogo(new File(["x"], "logo.png", { type: "image/png" })));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Put logo on video" }));
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo).toMatchObject({ asset: "brand_logo" }));
+    expect(container.querySelector("img.studio-insert")).not.toBeNull();
+    const corner = (await stored()).doc.overlays!.brand_logo!.rect!;
+    await user.selectOptions(screen.getByRole("combobox", { name: "Where the logo goes" }), "bottom_left");
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo!.rect!.y).toBeGreaterThan(corner.y));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Where the logo goes" }) as HTMLSelectElement).value).toBe("bottom_left"));
+    await user.click(button("Take logo off"));
+    await waitFor(async () => expect((await stored()).doc.overlays?.brand_logo).toBeUndefined());
+  });
+
+  it("says how to add a logo when there is none", async () => {
+    await open();
+    expect(await screen.findByRole("link", { name: "Add your logo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Put logo on video" })).toBeNull();
   });
 
   it("has no b-roll box where the server does not do it", async () => {
@@ -625,11 +760,11 @@ describe("the editor", () => {
       const user = userEvent.setup();
       expect(words("Only", "two.")).toEqual([true, true]);
       expect((screen.getByRole("radio", { name: "Normal" }) as HTMLInputElement).checked).toBe(true);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([false, false]));
       expect((await stored()).doc.cutStrength).toBe("strong");
       await saved();
-      expect(screen.getByRole("list", { name: "Cuts" }).textContent).toContain("Repeated take");
+      expect(screen.getByRole("group", { name: "Cuts" }).textContent).toContain("Repeated take");
       await user.click(screen.getByRole("radio", { name: "Normal" }));
       await waitFor(() => expect(words("Only", "two.")).toEqual([true, true]));
       expect((await stored()).doc.video.segments).toEqual(sampleDoc("e1").video.segments);
@@ -639,22 +774,132 @@ describe("the editor", () => {
       await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
       await screen.findByRole("heading", { name: "Edit clip 1" });
       const user = userEvent.setup();
-      const cuts = () => screen.getByRole("list", { name: "Cuts" }).textContent;
+      const cuts = () => screen.getByRole("group", { name: "Cuts" }).textContent;
       expect(cuts()).toContain("False start");
       expect(cuts()).toContain("Repeated take");
       expect(cuts()).not.toContain("like,");
       expect(words("like,")).toEqual([true]);
-      await user.click(screen.getByRole("radio", { name: "Strong" }));
+      await user.click(screen.getByRole("radio", { name: "Cut more" }));
       await waitFor(() => expect(words("like,")).toEqual([false]));
       await saved();
       await user.click(button("Bring back", /like,/));
       await waitFor(() => expect(words("like,")).toEqual([true]));
       await saved();
-      await user.click(screen.getByRole("radio", { name: "Light" }));
+      await user.click(screen.getByRole("radio", { name: "Cut less" }));
       // The false starts come back; what was brought back stays.
       await waitFor(() => expect(screen.getAllByRole("button", { name: "What" }).length).toBe(2));
       expect(words("like,")).toEqual([true]);
       await saved();
+    });
+
+    it("sums up the cuts, groups them by kind, and brings a whole kind back as one step", async () => {
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { seed: (id) => ({ ...(structuredClone(tightened.normal) as EditDoc), id }) } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      const summary = () => document.querySelector(".cut-summary")!.textContent!;
+      expect(summary()).toMatch(/^Removed .*false start.*\. Saved \d+:\d\d\.$/);
+      const kind = screen.getByRole("button", { name: /^False starts \d+$/ });
+      expect(kind.getAttribute("aria-expanded")).toBe("true");
+      await userEvent.click(kind);
+      expect(screen.queryByRole("list", { name: "False starts" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Bring back all: False starts" }));
+      await waitFor(() => expect(summary()).not.toContain("false start"));
+      await saved();
+      expect(screen.queryByRole("button", { name: "Bring back all: False starts" })).toBeNull();
+      await userEvent.click(button("Undo"));
+      await waitFor(() => expect(summary()).toContain("false start"));
+    });
+
+    it("plays a place with its cut, jumping over it, and as it was said", async () => {
+      const sounds: Sound[] = [];
+      class Sound {
+        currentTime = 0;
+        readyState = 4;
+        seeking = false;
+        ended = false;
+        paused = true;
+        src = "";
+        onerror: unknown = null;
+        constructor() {
+          sounds.push(this);
+        }
+        getAttribute = () => this.src;
+        play = () => ((this.paused = false), Promise.resolve());
+        pause = () => void (this.paused = true);
+      }
+      vi.stubGlobal("Audio", Sound);
+      await open((edits) => {
+        edits.media = async () => ({ videoUrl: "/v.mp4", start: 10 });
+      });
+      const user = userEvent.setup();
+      // The pause from 19.4 to 20.2 of the source, whose file starts at 10.
+      await user.click(screen.getByRole("button", { name: /^Hear it with the cut: 0\.8 s of silence/ }));
+      const [sound] = sounds;
+      expect([sound!.src, sound!.paused, Math.round(sound!.currentTime * 10) / 10]).toEqual(["/v.mp4", false, 8.4]);
+      sound!.currentTime = 9.4;
+      await waitFor(() => expect(Math.round(sound!.currentTime * 10) / 10).toBe(10.2));
+      sound!.currentTime = 11.2;
+      await waitFor(() => expect(sound!.paused).toBe(true));
+      expect(screen.queryByRole("button", { name: /^Stop:/ })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: /^Hear the original: 0\.8 s of silence/ }));
+      expect(Math.round(sound!.currentTime * 10) / 10).toBe(8.4);
+      sound!.currentTime = 9.5;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Straight through the cut.
+      expect([sound!.currentTime, sound!.paused]).toEqual([9.5, false]);
+      await user.click(screen.getByRole("button", { name: /^Stop: 0\.8 s of silence/ }));
+      expect(sound!.paused).toBe(true);
+      vi.unstubAllGlobals();
+    });
+
+    it("asks for the sound again after it could not be loaded", async () => {
+      const asked: string[] = [];
+      let broken = true;
+      let at = "";
+      class Sound {
+        currentTime = 0;
+        readyState = 0;
+        seeking = false;
+        ended = false;
+        onerror: unknown = null;
+        get src() {
+          return at;
+        }
+        set src(url: string) {
+          asked.push((at = url));
+        }
+        getAttribute = () => at || null;
+        removeAttribute = () => void (at = "");
+        play = () => (broken ? Promise.reject(new Error("no such file")) : Promise.resolve());
+        pause = () => {};
+      }
+      vi.stubGlobal("Audio", Sound);
+      await open((edits) => {
+        edits.media = async () => ({ videoUrl: "/v.mp4", start: 10 });
+      });
+      const press = () => userEvent.click(screen.getByRole("button", { name: /^Hear it with the cut: 0\.8 s of silence/ }));
+      await press();
+      await screen.findByText("That could not be played. Try again.");
+      broken = false;
+      await press();
+      expect(asked).toEqual(["/v.mp4", "/v.mp4"]);
+      expect(screen.queryByText("That could not be played. Try again.")).toBeNull();
+      vi.unstubAllGlobals();
+    });
+
+    it("says why when bringing cuts back would make more parts than a video may have", async () => {
+      // A video in 500 parts, and a filler word alone between two pauses: brought back, it would be the 501st.
+      const full = (id: string): EditDoc => {
+        const doc = sampleDoc(id);
+        const segments = Object.fromEntries(Array.from({ length: 500 }, (_, n) => [`s${n + 1}`, { asset: "main", in: n ? 2 + n * 0.5 : 0, out: n ? 2.3 + n * 0.5 : 0.3 }]));
+        const cut = (from: number, to: number, reason: "pause" | "filler") => ({ in: from, out: to, reason, level: "light" as const });
+        return { ...doc, assets: { main: { ...doc.assets.main!, duration: 600 } }, video: { order: Object.keys(segments), segments }, title: undefined, opening: undefined, captions: { ...doc.captions, keywords: [], words: {} }, cuts: { c1: cut(0.3, 1, "pause"), c2: cut(1, 1.3, "filler"), c3: cut(1.3, 2.5, "pause") } };
+      };
+      await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: storage(), seed: full } });
+      await screen.findByRole("heading", { name: "Edit clip 1" });
+      await userEvent.click(screen.getByRole("button", { name: "Bring back all: Filler words" }));
+      await screen.findByText(/Nothing was brought back: the video would be in more than 500 pieces/);
+      screen.getByRole("button", { name: "Bring back all: Filler words" });
     });
 
     it("shows how hard it was asked to cut before the server has answered", async () => {
@@ -667,7 +912,7 @@ describe("the editor", () => {
           return patch(...sent);
         };
       });
-      const radio = () => screen.getByRole("radio", { name: "Strong" }) as HTMLInputElement;
+      const radio = () => screen.getByRole("radio", { name: "Cut more" }) as HTMLInputElement;
       await userEvent.click(radio());
       expect(radio().checked).toBe(true);
       answer();
@@ -680,23 +925,59 @@ describe("the editor", () => {
       await open();
       const user = userEvent.setup();
       await ask(user, "remove the last part");
-      await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
-      expect(screen.getByRole("radio", { name: "Strong" }).closest("[inert]")).not.toBeNull();
+      await screen.findByText(/^Suggestion:/);
+      expect(screen.getByRole("radio", { name: "Cut more" }).closest("[inert]")).not.toBeNull();
       expect(screen.getByRole("button", { name: "Most" }).closest("[inert]")).not.toBeNull();
     });
   });
 
   describe("on a phone", () => {
+    it("goes to the AI's tool when it is asked from another", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: "Motion" }));
+      await user.click(button("Suggest from what is said"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByText("Suggestion: Added 1 motion graphic.")).toBeTruthy();
+    });
+
     afterEach(() => vi.unstubAllGlobals());
 
     const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
     const tab = (name: string) => screen.getByRole("tab", { name });
 
+    it("shows a motion graphic's tool when one is added from the words, or tapped on the bar", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      await user.click(tab("Words"));
+      await user.click(button("motivation"));
+      await user.click(button("Add motion"));
+      await waitFor(() => expect(tab("Motion").getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByRole("combobox", { name: "Show as" })).toBeTruthy();
+      await user.click(tab("Trim"));
+      await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+      expect(tab("Motion").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("is one stop of the Tab key for its tools, gone through with the arrows", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      expect(screen.getAllByRole("tab").filter((one) => one.tabIndex === 0)).toEqual([tab("Trim")]);
+      tab("Trim").focus();
+      await user.keyboard("{ArrowRight}");
+      expect([tab("Words").getAttribute("aria-selected"), document.activeElement]).toEqual(["true", tab("Words")]);
+      await user.keyboard("{ArrowLeft}{ArrowLeft}");
+      expect(document.activeElement).toBe(tab("Ask AI"));
+    });
+
     it("has every tool, one tab at a time", async () => {
       onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Motion", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
       for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
       // The keys of a keyboard plugged in do what they do elsewhere.
@@ -763,7 +1044,7 @@ describe("review: asking the AI", () => {
     const { stored, other } = await open();
     const user = userEvent.setup();
     await askFor(user, "remove the last part");
-    await screen.findByText(/^Suggestion:/, {}, { timeout: 3000 });
+    await screen.findByText(/^Suggestion:/);
     // Another window changes the clip, once. This one does not know.
     const now = await stored();
     await other.patch(now.id, now.rev, { captions: { off: true } }, "Captions off");

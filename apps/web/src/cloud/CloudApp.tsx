@@ -1,22 +1,19 @@
 // Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
 
-import { lazy, Suspense } from "react";
+import { Fragment, Suspense, type ReactNode } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
-import { Account } from "./Account";
 import { AnalyticsBanner } from "./AnalyticsBanner";
 import { CheckEmail } from "./CheckEmail";
-import { IdeaPage, ScriptPage } from "./Faceless";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
+import { lazyPage, PageBoundary } from "./lazyPage";
 import { paths } from "./paths";
-import { Privacy } from "./Privacy";
 import { Reset } from "./Reset";
 import { useSession, useUser } from "./session";
 import { Shell } from "./Shell";
 import { StatusBanner } from "./StatusBanner";
-import { Terms } from "./Terms";
 import { SignIn } from "./SignIn";
 import { SignUp } from "./SignUp";
 import { UploadProvider } from "./uploads";
@@ -28,10 +25,19 @@ const Waiting = () => (
   </div>
 );
 
-const BrandPage = lazy(() => import("./brand/BrandPage").then((made) => ({ default: made.BrandPage })));
+// Home, a video's page and signing in are what most visits are for: the rest is fetched when somebody opens it.
+const Account = lazyPage(() => import("./Account").then((made) => made.Account));
+const BrandPage = lazyPage(() => import("./brand/BrandPage").then((made) => made.BrandPage));
+const IdeaPage = lazyPage(() => import("./Faceless").then((made) => made.IdeaPage));
+const ScriptPage = lazyPage(() => import("./Faceless").then((made) => made.ScriptPage));
+const Privacy = lazyPage(() => import("./Privacy").then((made) => made.Privacy));
+const Terms = lazyPage(() => import("./Terms").then((made) => made.Terms));
 
-// The editor brings the caption fonts, styles and stickers with it: fetched when somebody opens it.
-const EditorPage = lazy(() => import("./editor/EditorPage").then((made) => ({ default: made.EditorPage })));
+// The editor brings the caption fonts, styles and stickers with it.
+const editorCode = () => import("./editor/EditorPage");
+const EditorPage = lazyPage(() => editorCode().then((made) => made.EditorPage));
+// Opened straight at the editor, its code is fetched beside the sign-in check and not after it.
+if (window.location.pathname.startsWith("/edit/")) void editorCode().catch(() => {});
 
 const NotFound = () => (
   <div className="page">
@@ -39,6 +45,15 @@ const NotFound = () => (
     <Link to={paths.home}>Go to Home</Link>
   </div>
 );
+
+/** A page open to everyone whose code is fetched when it is opened: failing at that stays here, with an upload going on as it was. */
+function Fetched({ children }: { children: ReactNode }) {
+  return (
+    <PageBoundary at={useLocation().pathname}>
+      <Suspense fallback={<Waiting />}>{children}</Suspense>
+    </PageBoundary>
+  );
+}
 
 /** The pages of a video from an idea: there only while the API offers it. */
 function FacelessOnly() {
@@ -78,23 +93,24 @@ function SignedInOnly() {
   if (state.kind === "out") return <Navigate to={paths.signin} replace state={state.returnTo ? { from: `${location.pathname}${location.search}` } : null} />;
   // Keyed by the account, so one person's screens are never kept for the next.
   return (
-    <UploadProvider key={state.user.id}>
+    <Fragment key={state.user.id}>
       <Outlet />
-    </UploadProvider>
+    </Fragment>
   );
 }
 
 export function CloudApp() {
   return (
-    <>
+    // (Above the pages, all of them: leaving the signed-in ones does not stop an upload.)
+    <UploadProvider>
       <div className="dock">
         <AnalyticsBanner />
         <StatusBanner />
       </div>
       <Routes>
         {/* Open to everyone, signed in or not. */}
-        <Route path={paths.privacy} element={<Privacy />} />
-        <Route path={paths.terms} element={<Terms />} />
+        <Route path={paths.privacy} element={<Fetched><Privacy /></Fetched>} />
+        <Route path={paths.terms} element={<Fetched><Terms /></Fetched>} />
         <Route path={paths.verify} element={<Verify />} />
         <Route path={paths.reset} element={<Reset />} />
         <Route path={paths.forgot} element={<Forgot />} />
@@ -107,31 +123,17 @@ export function CloudApp() {
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="jobs/:id" element={<JobPage />} />
-            <Route
-              path="edit/:jobId/:clip"
-              element={
-                <Suspense fallback={<Waiting />}>
-                  <EditorPage />
-                </Suspense>
-              }
-            />
+            <Route path="edit/:jobId/:clip" element={<EditorPage />} />
             <Route element={<FacelessOnly />}>
               <Route path="faceless" element={<IdeaPage />} />
               <Route path="faceless/:id" element={<ScriptPage />} />
             </Route>
             <Route path="account" element={<Account />} />
-            <Route
-              path="templates"
-              element={
-                <Suspense fallback={<Waiting />}>
-                  <BrandPage />
-                </Suspense>
-              }
-            />
+            <Route path="templates" element={<BrandPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Route>
       </Routes>
-    </>
+    </UploadProvider>
   );
 }

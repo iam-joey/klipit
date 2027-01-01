@@ -60,7 +60,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         }
         Step::Fetch => {
             writes.extend([own("video.json"), own("audio")]);
-            if let Source::Upload { key } = &job.source {
+            if let Source::Upload { key, .. } = &job.source {
                 reads.push(key.clone());
             }
         }
@@ -84,7 +84,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         Step::Render => {
             let n = input.clip.filter(|n| (1..=MOST_CLIPS).contains(n)).ok_or_else(|| anyhow!("which clip was not said"))?;
             reads.extend([made("video.json"), made("audio"), made(speech::speakers::SPEAKERS_FILE), made(picks::PICKS_FILE)]);
-            if let Source::Upload { key } = &job.source {
+            if let Source::Upload { key, .. } = &job.source {
                 reads.push(key.clone());
             }
             writes.extend(["json", "mp4", "jpg"].map(|kind| own(&format!("clips/{n}.{kind}"))));
@@ -145,7 +145,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
 /// `probe` reads the upload it is asked about, and writes nothing.
 pub fn probe(source: &Source, store: &Store) -> Result<Value> {
     let reads = match source {
-        Source::Upload { key } => vec![key.clone()],
+        Source::Upload { key, .. } => vec![key.clone()],
         Source::Youtube { .. } | Source::Faceless => Vec::new(),
     };
     addresses(reads, Vec::new(), store)

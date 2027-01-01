@@ -63,7 +63,8 @@ fn measure(file: &Path) -> Result<f64> {
 /// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
 /// file. Returns how long it really is.
 pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
-    if !decode(file, demuxer, most, &["-c:a", "aac", "-b:a", "64k", "-f", "mp4"], dest)? {
+    // The encoder's fast search: an hour takes half as long, and at this rate speech is heard no worse.
+    if !decode(file, demuxer, most, &["-c:a", "aac", "-aac_coder", "fast", "-b:a", "64k", "-f", "mp4"], dest)? {
         return Err(unreadable("the sound could not be decoded"));
     }
     measure(dest)
@@ -213,17 +214,25 @@ pub fn part_size(width: u32, height: u32) -> (u32, u32) {
     (even(width), even(height))
 }
 
+/// The most seconds the last frame of a part is held for, where its picture ends early.
+const HELD: f64 = 2.0;
+
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
-/// (quickly, at near-lossless quality), since a copy could only start on a keyframe.
-pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
+/// (quickly, at near-lossless quality), since a copy could only start on a keyframe. The clip needs the picture for the
+/// first `needed` seconds of it: where it stops more than [`HELD`] before that, the seconds of the part it does run
+/// for are returned, and the clip has to end there. A part with no picture at all is refused.
+pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<Option<f64>> {
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
     let (wide, high) = part_size(width, height);
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
-    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale={wide}:{high}"), "-r", &format!("{fps:.3}")]);
+    // A file's picture can end before its sound does (or before the length it gives): the last frame is held for what is
+    // missing, never past the end of what was asked for.
+    let filter = format!("scale={wide}:{high},tpad=stop_mode=clone:stop_duration={HELD}");
+    command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &filter, "-r", &format!("{fps:.3}"), "-t", &format!("{length:.3}")]);
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
     let out = run(&mut command, None, LIMIT)?;
@@ -235,7 +244,29 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
             () => Problem::new(Code::Unexpected, "That part of the video could not be read.").into(),
         });
     }
-    Ok(())
+    // Two frames either way are the rounding of the cut.
+    let reached = picture_seconds(dest)?;
+    if needed - reached <= (2.0 / fps).max(0.1) {
+        return Ok(None);
+    }
+    // It fell short with the last frame held all it may be, so the picture itself ran that much less.
+    match reached - HELD {
+        seconds if seconds > 0.0 => Ok(Some(seconds)),
+        _ => Err(no_picture()),
+    }
+}
+
+/// There is no picture to make the clip of.
+pub fn no_picture() -> anyhow::Error {
+    Problem::new(Code::CutShort, "This video has no picture for the clip.").fix("Export the video again as an MP4.").into()
+}
+
+/// How long the picture of a part we wrote runs: nothing when there is none.
+fn picture_seconds(file: &Path) -> Result<f64> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "default=nw=1:nk=1"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    Ok(out.stdout.trim().parse().unwrap_or(0.0))
 }
 
 /// The tallest the editor's preview is.

@@ -273,8 +273,8 @@ export async function getMe({ request, env }: Context): Promise<Response> {
   const user = await currentUser(env, request);
   if (!user) throw notSignedIn(env);
   // `posting`: where clips can be posted to. `editor`: whether the website shows the editor's pages (the brand kit and templates). `faceless`: the page for videos
-  // from an idea.
-  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", posting: enabledPlatforms(env) });
+  // from an idea. `motion`: whether "Edit my video" offers motion graphics.
+  return json({ ...who(user), editor: env.EDITOR_ENABLED === "true", faceless: env.FACELESS_ENABLED === "true", motion: env.MOTION_ENABLED === "true", posting: enabledPlatforms(env) });
 }
 
 /** `DELETE /api/me {password?}`: the account, its rows and its files. An old session must give the password. */

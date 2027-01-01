@@ -8,15 +8,44 @@ import { join, resolve } from 'node:path';
 import { API_SECRETS, arguments_, check, isMain, load, names, PREVIOUS, renderAll, ROOT, save } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
-/** Secret values go to programs in a file only this user can read, gone right after. */
-function withSecretFile(values, work) {
+/** The folders of secrets files that are there now. */
+const secretFolders = new Set();
+let guarded = false;
+const removeFolder = (folder) => {
+  rmSync(folder, { recursive: true, force: true });
+  secretFolders.delete(folder);
+};
+
+/**
+ * Ctrl-C, a closed terminal or `kill` end the script without its `finally`: with a listener they do not end it at once.
+ * The program that was stopped returns (this script waits for it with nothing else running), the file is removed, and then
+ * the listener ends the script.
+ */
+function removeOnSignals() {
+  if (guarded) return;
+  guarded = true;
+  for (const [signal, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]]) {
+    process.on(signal, () => {
+      secretFolders.forEach(removeFolder);
+      process.exit(128 + number);
+    });
+  }
+}
+
+/** Secret values go to programs in a file only this user can read, gone right after. A dry run writes nothing. */
+export function withSecretFile(apply, values, work) {
+  if (!apply) return work('<secrets file>');
+  removeOnSignals();
   const folder = mkdtempSync(join(tmpdir(), 'clipkit-deploy-'));
+  secretFolders.add(folder);
   const file = join(folder, 'secrets.json');
   try {
     writeFileSync(file, JSON.stringify(values), { mode: 0o600 });
     return work(file);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    removeFolder(folder);
+    // A signal that came to this script alone is still unread: one more turn of the event loop, and its listener runs.
+    setImmediate(() => {});
   }
 }
 
@@ -24,7 +53,7 @@ function withSecretFile(values, work) {
 const modalApp = () => process.env.MODAL_APP ?? 'deploy/modal/app.py';
 
 /** The engine: its three secrets, then `modal deploy`, whose start_job and probe addresses the API is told. */
-function deployEngine(tools, { environment, values, envFile }) {
+export function deployEngine(tools, { environment, values, envFile, keep = (key, url) => save(envFile, { [key]: url }) }) {
   const n = names(environment, values);
   const modalEnv = environment === 'production' ? 'main' : environment;
   const need = ['MODAL_START_TOKEN', 'ENGINE_EVENTS_SECRET', 'GROQ_API_KEY', 'DEEPGRAM_API_KEY', 'OPENROUTER_API_KEY'];
@@ -47,17 +76,22 @@ function deployEngine(tools, { environment, values, envFile }) {
       CLIPKIT_DEEPGRAM_API_KEY: values.DEEPGRAM_API_KEY,
       CLIPKIT_OPENROUTER_API_KEY: values.OPENROUTER_API_KEY,
     },
+    // `broll` names it, so the app does not deploy without it; empty, b-roll finds only gallery footage.
+    'clipkit-stock': {
+      CLIPKIT_PIXABAY_KEY: values.PIXABAY_KEY ?? '',
+      CLIPKIT_PEXELS_KEY: values.PEXELS_KEY ?? '',
+    },
     'clipkit-api': {
       // Only the new one: the API still tries the one before until this is up.
       MODAL_START_TOKEN: values.MODAL_START_TOKEN,
       CLIPKIT_CALLBACK_SECRET: values.ENGINE_EVENTS_SECRET,
-      CLIPKIT_CALLBACK_HOSTS: values.DOMAIN,
+      CLIPKIT_CALLBACK_HOSTS: values.CALLBACK_HOST || values.DOMAIN,
       // For a run that does not say (the API's start_job does): the same price as the API quotes with.
       CLIPKIT_PROXY_USD_PER_GB: values.PROXY_USD_PER_GB,
     },
   };
   for (const [name, content] of Object.entries(secrets)) {
-    withSecretFile(content, (file) =>
+    withSecretFile(tools.apply, content, (file) =>
       tools.modal(['secret', 'create', name, '--from-json', file, '--force', '--env', modalEnv], {
         show: `modal secret create ${name} (${Object.keys(content).join(', ')}) --env ${modalEnv}`,
       }),
@@ -66,6 +100,8 @@ function deployEngine(tools, { environment, values, envFile }) {
   const done = tools.modal(['deploy', '--env', modalEnv, modalApp()], {
     quiet: true,
     env: {
+      // Wide, so that the addresses it prints are not broken over lines.
+      COLUMNS: '200',
       ...(values.MODAL_MAX_CONTAINERS && { CLIPKIT_MAX_CONTAINERS: values.MODAL_MAX_CONTAINERS }),
       ...(values.MODAL_PROXY_SECRET && { CLIPKIT_PROXY_SECRET: values.MODAL_PROXY_SECRET }),
     },
@@ -76,11 +112,34 @@ function deployEngine(tools, { environment, values, envFile }) {
     const url = new RegExp(`https://[\\w.-]*-${word}[\\w.-]*\\.modal\\.run`).exec(done.out)?.[0];
     if (url && url !== values[key]) {
       values[key] = url;
-      save(envFile, { [key]: url });
+      keep(key, url);
       tools.log(`  ${key} saved: ${url}`);
     }
     if (!values[key]) throw new Stop(`modal deploy printed no ${word} address: set ${key} in ${envFile}`);
   }
+}
+
+/** Installs and builds the website, by programs that are given no key, and looks the build over for secrets. Its folder. */
+export function buildWeb(tools, values) {
+  tools.install('apps/web');
+  const web = join(ROOT, 'apps/web');
+  tools.npm(['run', 'build:cloud'], {
+    cwd: web,
+    // Every setting the build reads, so that nothing of this shell's or of a local .env file gets into the bundle.
+    env: {
+      VITE_TURNSTILE_SITEKEY: values.TURNSTILE_SITEKEY,
+      VITE_FILES_ORIGIN: `https://${values.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      VITE_API_BASE: '',
+      VITE_POSTHOG_KEY: values.POSTHOG_KEY ?? '',
+      VITE_POSTHOG_HOST: values.POSTHOG_HOST ?? '',
+      VITE_SENTRY_DSN: values.SENTRY_DSN ?? '',
+      CLIPKIT_TEST_BUILD: '',
+    },
+  });
+  // WEB_DIST: the tests, whose stand-in for npm builds nothing.
+  const dist = process.env.WEB_DIST ?? join(web, 'dist-cloud');
+  tools.run(process.execPath, [join(ROOT, 'tools/security-tests/scan-secrets.mjs'), dist], { show: 'scan-secrets.mjs apps/web/dist-cloud' });
+  return dist;
 }
 
 /** From outside, as a visitor would. A new domain can take some minutes to answer. */
@@ -143,24 +202,7 @@ export async function deploy(argv, log = console.log) {
   // given no key.
   log('\nInstall and build');
   tools.install('deploy/cloudflare/backup');
-  tools.install('apps/web');
-  const web = join(ROOT, 'apps/web');
-  tools.npm(['run', 'build:cloud'], {
-    cwd: web,
-    // Every setting the build reads, so that nothing of this shell's or of a local .env file gets into the bundle.
-    env: {
-      VITE_TURNSTILE_SITEKEY: values.TURNSTILE_SITEKEY,
-      VITE_FILES_ORIGIN: `https://${values.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-      VITE_API_BASE: '',
-      VITE_POSTHOG_KEY: values.POSTHOG_KEY ?? '',
-      VITE_POSTHOG_HOST: values.POSTHOG_HOST ?? '',
-      VITE_SENTRY_DSN: values.SENTRY_DSN ?? '',
-      CLIPKIT_TEST_BUILD: '',
-    },
-  });
-  // WEB_DIST: the tests, whose stand-in for npm builds nothing.
-  const dist = process.env.WEB_DIST ?? join(web, 'dist-cloud');
-  tools.run(process.execPath, [join(ROOT, 'tools/security-tests/scan-secrets.mjs'), dist], { show: 'scan-secrets.mjs apps/web/dist-cloud' });
+  const dist = buildWeb(tools, values);
 
   const deployTheEngine = () => {
     log('\nThe engine (Modal)');
@@ -186,7 +228,7 @@ export async function deploy(argv, log = console.log) {
   const deployTheApi = () => {
     log('\nAPI (Worker)');
     const secrets = Object.fromEntries(API_SECRETS.filter((key) => values[key]).map((key) => [key, values[key]]));
-    withSecretFile(secrets, (file) =>
+    withSecretFile(tools.apply, secrets, (file) =>
       tools.wrangler(['deploy', '-c', config, '--secrets-file', file], {
         cwd: folder,
         show: `wrangler deploy -c ${config} --secrets-file (${Object.keys(secrets).join(', ')})`,

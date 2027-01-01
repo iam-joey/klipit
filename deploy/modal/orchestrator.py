@@ -70,7 +70,7 @@ CLIP_SEQ = 1000
 FINAL = {
     "age_restricted", "bad_file", "bad_input", "geo_blocked", "key_refused", "no_credit", "no_picks", "no_speech",
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
-    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit", "not_allowed",
+    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit", "not_allowed", "cut_short",
 }
 
 #: A source with more pixels than this is rendered on the big machine.
@@ -150,21 +150,37 @@ class Running:
         self.begin, self.came, self.going = begin, queue.Queue(), {}
 
     def start(self, key, function: str, step: str, payload: dict) -> None:
-        wait, stop = self.begin(function, step, payload, lambda clip: self.came.put((key, clip, None, None)))
+        # Tells this start's words from those of an earlier one under the same key.
+        token = object()
+        wait, stop = self.begin(function, step, payload, lambda clip: self.came.put((key, token, clip, None, None)))
 
         def waiting():
             try:
-                self.came.put((key, None, wait(), None))
+                self.came.put((key, token, None, wait(), None))
             except BaseException as error:  # noqa: BLE001 - raised in `next`, or nobody would ever hear of it
-                self.came.put((key, None, None, error))
+                self.came.put((key, token, None, None, error))
 
         thread = threading.Thread(target=waiting, daemon=True)
-        self.going[key] = (stop, thread)
+        self.going[key] = (stop, thread, token)
         thread.start()
+
+    def heard(self, key, token) -> bool:
+        return key in self.going and self.going[key][2] is token
+
+    def cancel(self, key) -> None:
+        """Stops the step under `key`, which has not ended, and hears no more of it."""
+        stop = self.going.pop(key)[0]
+        try:
+            stop()
+        except Exception:  # noqa: BLE001 - it ends on its own
+            log.warning("a step could not be stopped", exc_info=True)
 
     def next(self) -> tuple:
         """The next thing any of them says: (key, a clip told of, None) or (key, None, its result)."""
-        key, clip, result, error = self.came.get()
+        while True:
+            key, token, clip, result, error = self.came.get()
+            if self.heard(key, token):
+                break
         if error is not None:
             raise error
         if result is not None:
@@ -175,7 +191,7 @@ class Running:
         """Stops whatever `next` has not said the end of, and gives it a moment to be gone. Returns {key: result} for
         those that did end: what they say they used is not to be lost."""
         later = []
-        for stop, _ in self.going.values():
+        for stop, _, _ in self.going.values():
             try:
                 later.append(stop())
             except Exception:  # noqa: BLE001 - it ends on its own; the others are still to be stopped
@@ -184,12 +200,12 @@ class Running:
         for wait in filter(callable, later):
             wait()
         until = time.monotonic() + 5
-        for _, thread in self.going.values():
+        for _, thread, _ in self.going.values():
             thread.join(max(0.0, until - time.monotonic()))
         results = {}
         while not self.came.empty():
-            key, _, result, _ = self.came.get()
-            if result is not None and key in self.going:
+            key, token, _, result, _ = self.came.get()
+            if result is not None and self.heard(key, token):
                 results[key] = result
         self.going = {}
         return results
@@ -439,6 +455,11 @@ class Job:
         self.emit("step_started", step)
         self.emit("step_done", step, usage=[])
 
+    def renders_ahead(self) -> bool:
+        """Whether a render may be begun before its clip is certain. One that is thrown away has cost its machine's
+        seconds, and for a link behind the proxy the bytes of its part of the video too, which is too much to risk."""
+        return (self.job.get("source") or {}).get("type") == "upload" or (self.job.get("proxy") or {}).get("on") is False
+
     def most_clips(self) -> int:
         return min((self.job.get("options") or {}).get("maxClips") or MOST_CLIPS, MOST_CLIPS)
 
@@ -459,7 +480,10 @@ class Job:
         """A rendered clip as the job has it: its number and its files are ours; the rest is only words and measures."""
         prefix = f"u/{self.job['userId']}/j/{self.job['jobId']}/clips/{n}"
         post = output.get("post")
+        # Said of a whole recording that had to be ended early: it is paid for only so far.
+        recorded = number(output.get("recordingSeconds"), 0, 3600)
         return {
+            **({} if recorded is None else {"recordingSeconds": recorded}),
             "n": n,
             "title": text(output.get("title"), 200),
             "seconds": number(output.get("seconds"), 0, 3600) or 0,
@@ -472,7 +496,9 @@ class Job:
     def clips(self, function: str) -> tuple:
         """Picks, and renders side by side with it: a clip's render starts as soon as `pick` tells of the clip, and the
         rest when the picking has ended. Each is told of as soon as it is ready; the ones that failed get their second
-        try after. Returns (clips, the numbers that failed, each with its error).
+        try after. The first clip's render may start before that, on the clip `pick` says it will most likely be
+        (`likely`): it is told of only when `pick` then names the same cut, and is thrown away otherwise. Returns
+        (clips, the numbers that failed, each with its error).
 
         When the picking fails after renders were started, they finish: the job then ends `partial`, told to the API as
         `failed`, so that only the clips delivered are paid for."""
@@ -484,6 +510,9 @@ class Job:
         #: What has not ended, by "pick" or clip number: (step, function, since when).
         going: dict = {}
         picking_tries, picking_seconds, gave_up = 1, 0.0, None
+        #: While the first clip's render is ahead of the word on it: the cut it renders, and its end if that came first.
+        early, held = None, None
+        announced = False
         running = self.backend.running()
 
         def start(key, step, machine, payload):
@@ -491,9 +520,11 @@ class Job:
             going[key] = (step, machine, time.monotonic())
 
         def render(numbers):
+            nonlocal announced
             if not numbers:
                 return
-            if not payloads:
+            if not announced:
+                announced = True
                 self.emit("step_started", "render")
             granted = {n: self.payload("render", clip=n) for n in numbers}
             payloads.update(granted)
@@ -507,15 +538,50 @@ class Job:
             done.append(clip)
             self.emit("clip_ready", "render", clip=clip, usage=usage, seq=CLIP_SEQ + n)
 
+        def rendered(n, result, usage):
+            per_clip[n] = (result.get("output") or {}).get("timings")
+            if result["ok"]:
+                ready(n, result, usage)
+            else:
+                self.unsaid += usage
+                later.append((n, result))
+
+        def settle(cut):
+            """The word on the first clip: its early render stands when it is of `cut`, and is thrown away otherwise."""
+            nonlocal early, held
+            if early is None:
+                return
+            # Taken first: a job cancelled while the clip is told of must not count what it used twice.
+            ahead, kept, early, held = early, held, None, None
+            if cut == ahead:
+                if kept:
+                    rendered(1, *kept)
+            else:
+                if kept:
+                    self.unsaid += kept[1]
+                else:
+                    step, machine, since = going.pop(1)
+                    running.cancel(1)
+                    self.unsaid += self.usage_of(step, machine, {"seconds": min(time.monotonic() - since, SIZES[machine].timeout)})
+                del payloads[1]
+
         try:
             self.emit("step_started", "pick")
             start("pick", "pick", "pick", self.payload("pick"))
             while going:
                 key, clip, result = running.next()
                 if result is None:
-                    # Only the number and the caption are taken from what the step tells: it reads a stranger's sound.
+                    # Only the number, the caption and which cut it is are taken from what the step tells: it reads a
+                    # stranger's sound.
                     n = clip.get("n")
                     if type(n) is int and 1 <= n <= self.most_clips():
+                        if "likely" in clip:
+                            if n == 1 and not payloads and isinstance(clip["likely"], str) and self.renders_ahead():
+                                early = clip["likely"]
+                                render([n])
+                            continue
+                        if n == 1 and "cut" in clip:
+                            settle(clip["cut"])
                         if isinstance(clip.get("post"), str):
                             posts[n] = text(clip["post"], 4000)
                         if n not in payloads:
@@ -524,14 +590,14 @@ class Job:
                 step, machine, _ = going.pop(key)
                 usage = self.usage_of(step, machine, result)
                 if step == "render":
-                    per_clip[key] = (result.get("output") or {}).get("timings")
-                    if result["ok"]:
-                        ready(key, result, usage)
+                    if key == 1 and early is not None:
+                        held = (result, usage)
                     else:
-                        self.unsaid += usage
-                        later.append((key, result))
+                        rendered(key, result, usage)
                     continue
                 self.unsaid += usage
+                # A picking that has ended without a word on the first clip did not choose it as it was rendered.
+                settle(None)
                 picking_seconds += result["seconds"]
                 if not result["ok"] and picking_tries == 1:
                     machine = self.second(machine, "pick", result)
@@ -556,6 +622,8 @@ class Job:
             # they used is noted: by what they said when they got to say it, else their machines until now.
             ran = {key: min(time.monotonic() - since, SIZES[machine].timeout) for key, (_, machine, since) in going.items()}
             ended = running.close()
+            if held:
+                self.unsaid += held[1]
             for key, (step, machine, _) in going.items():
                 result = ended.get(key) or {"seconds": ran[key]}
                 self.unsaid += self.usage_of(step, machine, result)
@@ -985,8 +1053,10 @@ def check_auto_edit(body: dict) -> dict:
     if asked is None:
         return {"kind": "edit_full"}
     allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9")}
-    if not isinstance(asked, dict) or not all(name in allowed and value in allowed[name] for name, value in asked.items()):
-        raise ValueError("autoEdit is strength (light, normal or strong) and format (9:16 or 16:9)")
+    # Whether motion graphics are added, true or false; the API asks for them only where they are switched on.
+    good = lambda name, value: isinstance(value, bool) if name == "motion" else name in allowed and value in allowed[name]
+    if not isinstance(asked, dict) or not all(good(name, value) for name, value in asked.items()):
+        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9) and motion (true or false)")
     return {"kind": "edit_full", "autoEdit": dict(asked)}
 
 
@@ -1046,7 +1116,7 @@ def check_start(body, need_max: bool = True) -> tuple:
     # Kept with the job up to the runner, which takes it out before a step reads the job.
     if body.get("proxy") is not None:
         job["proxy"] = check_proxy(body["proxy"])
-    job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
+    job["source"] = {name: source[name] for name in ("type", "url", "key", "name") if name in source}
     job["options"] = options
     if faceless:
         job["source"] = {"type": "faceless"}

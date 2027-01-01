@@ -214,10 +214,12 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
                 String::new()
             }
         );
+        let (from, to) = ((span.start - origin - lead).max(0.0), span.end - origin + tail);
+        // A part whose sound stops early (or that lies past its end) is made up with silence to its full length, so that the sound is as long as the
+        // picture and what follows stays in step with it.
         graph.push(format!(
-            "{source}atrim=start={:.4}:end={:.4},asetpts=PTS-STARTPTS{fades}[k{index}]",
-            (span.start - origin - lead).max(0.0),
-            span.end - origin + tail
+            "{source}atrim=start={from:.4}:end={to:.4},asetpts=PTS-STARTPTS,apad=whole_dur={:.4}{fades}[k{index}]",
+            to - from
         ));
     }
     // Joined by short crossfades, which make no click where two parts meet (and are too short to hear a dip in).
@@ -229,11 +231,8 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
         joined = format!("[j{index}]");
     }
     let named = if lead.is_some() { "clip" } else { "voice" };
-    // A file's sound often stops a little before its picture does: a clip that reaches the end is made up with silence, or
-    // the video would fail its length check.
     graph.push(format!(
-        "{joined}aformat=channel_layouts=stereo,apad=whole_dur={:.3},{}{cleaned}{level},aresample={RATE}[{named}]",
-        clip.seconds(),
+        "{joined}aformat=channel_layouts=stereo,{}{cleaned}{level},aresample={RATE}[{named}]",
         silencer(covered)
     ));
     if let Some((at, seconds)) = lead {
@@ -789,6 +788,7 @@ mod tests {
     use super::*;
     use crate::clips::tests::made;
     use crate::clips::{CueSource, SoundCue, Span, SwearMode};
+    use crate::intake::media::probe;
     use crate::process::scratch;
 
     /// Twelve seconds of "speech" at an arbitrary level: a tone that comes and goes.
@@ -1016,6 +1016,33 @@ mod tests {
         let (loud, middle, last) = (level(&samples, 4.0, 5.0), level(&samples, 8.85, 8.9), level(&samples, 8.97, 9.0));
         assert!(middle < 0.8 * loud && middle > 0.3 * loud, "{middle} against {loud}");
         assert!(last < 0.12 * loud, "{last} against {loud}");
+    }
+
+    #[test]
+    fn a_sound_that_stops_early_is_made_up_with_silence_where_it_is_missing_however_much_that_is() {
+        let folder = scratch("sounds-short");
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let (mut clip, censor) = (clip(), Censor::none());
+        clip.sounds.cues.clear();
+        // The part that ends the source plays first: 7 to 12, then 1 to 5.
+        clip.kept.reverse();
+        for early in [0.7, 3.0] {
+            let source = folder.join(format!("{early}.wav"));
+            ffmpeg(&["-f", "lavfi", "-i", &format!("sine=frequency=330:duration={}", 12.0 - early), "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
+            let out = folder.join(format!("voice-{early}.wav"));
+            mix_voice(&clip, &source, &out, &censor, None).unwrap();
+            let samples = samples_of(&out);
+            let level = |from: f64, to: f64| {
+                let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
+                (part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / part.len() as f64).sqrt()
+            };
+            assert!((probe(&out).unwrap().duration - clip.video_seconds()).abs() < 0.05, "{early}");
+            // Silent where the sound ran out, and the next part starts on time.
+            assert!(level(5.0 - early + 0.05, 4.95) < 0.05 * level(1.0, 2.0), "{early}");
+            assert!(level(5.05, 5.25) > 0.5 * level(1.0, 2.0), "{early}");
+        }
     }
 
     #[test]

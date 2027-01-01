@@ -50,3 +50,45 @@ export const sourceTime = (page: Page) => page.locator("video.studio-source").ev
 
 /** Nothing sticks out of the window sideways. */
 export const fitsAcross = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+/** A cut is heard: the first of the list is played as it was said, and comes to its end by itself. */
+export async function hearsACut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Hear the original:/ }).first().click();
+  await expect(page.getByRole("button", { name: /^Stop:/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Stop:/ })).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByText("That could not be played.")).toHaveCount(0);
+}
+
+/** Signs in to the stand-in and arrives on Home. */
+export async function signInHome(page: Page): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?mock");
+  await page.getByLabel("Email").fill("me@example.com");
+  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Upload a video" })).toBeVisible({ timeout: 60_000 });
+  return errors;
+}
+
+/** The short way from Home to a finished video: a file, its price, one press, the progress, and the video to download or edit. */
+export async function uploadToResult(page: Page, shot: (name: string) => Promise<unknown>): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Paste a YouTube link" })).toBeVisible();
+  expect(await fitsAcross(page)).toBe(true);
+  await shot("home");
+  await page.getByLabel("Video file").setInputFiles({ name: "talk.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(3000, 7) });
+  await expect(page.locator(".price strong")).toHaveText(/credits$/);
+  await expect(page.getByRole("button", { name: "Edit video" })).toBeEnabled();
+  expect(await fitsAcross(page)).toBe(true);
+  await shot("home-priced");
+  await page.getByRole("button", { name: "Edit video" }).click();
+  await expect(page.getByRole("heading", { name: "Editing your video" })).toBeVisible({ timeout: 30_000 });
+  await shot("home-progress");
+  await expect(page.getByRole("link", { name: "Download" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Editing your video" })).toHaveCount(0, { timeout: 60_000 });
+  // What to do with it is in sight at once, also on a small phone.
+  await expect(page.getByRole("link", { name: "Download" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("link", { name: "Open in editor" })).toBeInViewport({ ratio: 1 });
+  expect(await fitsAcross(page)).toBe(true);
+  await shot("home-result");
+}

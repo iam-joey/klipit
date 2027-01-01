@@ -1,12 +1,18 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { MOCK_SCRIPT } from "../bridge/cloudMock";
+import { createMockCloud, MOCK_SCRIPT } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
 
 const open = (path = "/faceless", more: Parameters<typeof renderCloud>[1] = {}) => renderCloud(path, { signedIn: true, queueMs: 60, stepMs: 40, ...more });
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const line = (n: number) => screen.getByRole("textbox", { name: `Line ${n}` }) as HTMLTextAreaElement;
+
+/** A mock whose jobs move only when the test moves its clock, so that a busy machine cannot miss a state. */
+function stopped() {
+  let at = Date.now();
+  return { mock: createMockCloud({ queueMs: 60, stepMs: 40, now: () => at }), finish: () => void (at += 60_000) };
+}
 
 /** From the idea page to the script, ready to be changed. */
 async function write(idea = "a short story about Hanuman", seconds = "30 sec") {
@@ -24,19 +30,21 @@ describe("a video from an idea", () => {
   });
 
   it("writes a script, takes the person's changes, shows the price, makes the video and marks it as made with AI", async () => {
-    const { services } = await open("/");
+    const { mock, finish } = stopped();
+    const { services } = await open("/", { mock });
     const written = vi.spyOn(services.api, "writeScript");
     const made = vi.spyOn(services.api, "makeVideo");
     await userEvent.click(await screen.findByRole("link", { name: "Idea to video" }));
     await userEvent.click(await screen.findByRole("button", { name: "Hinglish" }));
     await userEvent.click(await screen.findByRole("button", { name: "30 sec" }));
     screen.getByText("Script: up to 9 credits");
-    screen.getByText(/then the video: up to 36 credits · you have 100 credits/);
+    screen.getByText(/then the video: up to 36 credits, usually less · you have 100 credits/);
     expect(button("Write the script").disabled).toBe(true);
     await write();
     expect(written).toHaveBeenCalledWith({ idea: "a short story about Hanuman", language: "hinglish", seconds: 30 });
     await screen.findByRole("heading", { name: "Writing your script" });
 
+    finish();
     await screen.findByRole("textbox", { name: "Line 1" });
     expect(line(1).value).toBe(MOCK_SCRIPT[0].text);
     screen.getByText(`The voice reads: ${MOCK_SCRIPT[0].say}`);
@@ -48,7 +56,7 @@ describe("a video from an idea", () => {
     await userEvent.click(button("Remove line 4"));
     screen.getByText("This video: up to 36 credits");
     // The script was charged what it cost.
-    await screen.findByText(/30 seconds · you have 95 credits/);
+    await screen.findByText(/30 seconds · usually less · you have 95 credits/);
     expect(made).not.toHaveBeenCalled();
     await userEvent.click(button("Make the video"));
     expect(made).toHaveBeenCalledWith(expect.any(String), [
@@ -57,6 +65,7 @@ describe("a video from an idea", () => {
       { text: MOCK_SCRIPT[2].text, picture: MOCK_SCRIPT[2].picture },
     ]);
 
+    finish();
     await screen.findByText("Made with AI");
     await screen.findByRole("heading", { name: "Your video" });
     await screen.findByRole("link", { name: "Download" });
@@ -69,11 +78,14 @@ describe("a video from an idea", () => {
   });
 
   it("shows the steps and the label while the video is being made", async () => {
-    await open("/faceless", { stepMs: 400 });
+    const { mock, finish } = stopped();
+    await open("/faceless", { mock });
     await write();
+    finish();
     await screen.findByRole("textbox", { name: "Line 1" });
     await userEvent.click(button("Make the video"));
-    await screen.findByRole("heading", { name: /Making your video|in line/ });
+    // The clock stands, so it is held in the line, where the steps are listed too, and cannot be over before "Cancel" is pressed.
+    await screen.findByRole("heading", { name: /in line/ });
     screen.getByText("Made with AI");
     screen.getByText("Record the voice");
     screen.getByText("Draw the pictures");

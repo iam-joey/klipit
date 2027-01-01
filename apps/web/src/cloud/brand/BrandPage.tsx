@@ -21,7 +21,7 @@ function Logo({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; onChange: 
   const remove = useSubmit(async () => onChange(await api.removeLogo()));
   return (
     <form className="stack" onSubmit={(event) => void upload.submit(event)}>
-      <h3>Logo</h3>
+      <h2 className="card-title">Logo</h2>
       {kit.logo ? (
         <div className="row">
           <img className="brand-logo" src={kit.logo.url} alt="Your logo" />
@@ -33,7 +33,7 @@ function Logo({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; onChange: 
       <label className="labelled">
         <span>{kit.logo ? "Replace it" : "Picture"}</span>
         <input type="file" accept={LOGO_TYPES.join(",")} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-        <small className="muted">PNG, JPEG or WebP, at most 2 MB.</small>
+        <small className="muted">PNG, JPEG or WebP, at most 2 MB. Put it on a video from its editor, under “Your logo”.</small>
       </label>
       <FormError problem={upload.problem ?? remove.problem} />
       <div className="row">
@@ -58,7 +58,7 @@ function ColoursAndFont({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; 
   });
   return (
     <form className="stack" onSubmit={(event) => void save.submit(event)}>
-      <h3>Colours and font</h3>
+      <h2 className="card-title">Colours and font</h2>
       <div className="row brand-colours">
         {colours.map((colour, i) => (
           <span className="row" key={i}>
@@ -81,6 +81,7 @@ function ColoursAndFont({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; 
           ))}
         </select>
       </label>
+      <p className="muted small">The font is not shown on videos yet. Your colours can be picked for a template's end card.</p>
       <FormError problem={save.problem} />
       <div className="row">
         <Button type="submit" busy={save.busy}>
@@ -107,7 +108,7 @@ function TemplateList({ api, saved, colours, onChange }: { api: BrandApi; saved:
   };
   return (
     <div className="stack">
-      <h3>Templates</h3>
+      <h2 className="card-title">Templates</h2>
       <p className="muted small">A template is a look you can put on any clip in the editor. The one set for new videos is put on their clips when you first open them there.</p>
       {saved.templates.length ? (
         <ul className="stack brand-templates" aria-label="Your templates">
@@ -212,7 +213,6 @@ function Brand({ api }: { api: BrandApi }) {
           <Card>
             <div className="stack">
               <h2>Brand kit</h2>
-              <p className="notice small">Your videos do not show the logo or the font yet. They are kept here for when they can. Your colours can be picked for a template's end card.</p>
               <Logo api={api} kit={kit} onChange={setKit} />
               <ColoursAndFont api={api} kit={kit} onChange={setKit} />
             </div>

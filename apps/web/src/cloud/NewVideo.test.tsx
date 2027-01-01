@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CloudError } from "../bridge/cloudApi";
+import { createMockCloud } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
 import { youtubeLink } from "./words";
 
@@ -31,15 +32,21 @@ describe("a new video on the Cloud website", () => {
   });
 
   it("prices a link, then shows the job to its end", async () => {
-    await renderCloud("/", quick);
+    // The job moves only when the clock is moved here: by the real one a busy machine could miss a state altogether.
+    let at = Date.now();
+    await renderCloud("/", { signedIn: true, mock: createMockCloud({ queueMs: 1000, stepMs: 1000, now: () => at }) });
     await userEvent.type(await link(), "https://youtu.be/abcdefghijk");
     expect(button().disabled).toBe(true);
-    await screen.findByText("12 credits", { exact: false });
+    // Clips are charged by what they cost to make: the price shown is the most.
+    await screen.findByText("Up to 12 credits");
+    screen.getByText(/^usually less · ready in/);
     await waitFor(() => expect(button().disabled).toBe(false));
     await userEvent.click(button());
     await screen.findByText("You are 2nd in line");
+    at += 1500;
     await screen.findByRole("heading", { name: "Making your clips" });
-    await screen.findByRole("heading", { name: "3 clips" }, { timeout: 5000 });
+    at += 60_000;
+    await screen.findByRole("heading", { name: "3 clips" });
     expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(3);
   });
 
@@ -56,7 +63,7 @@ describe("a new video on the Cloud website", () => {
   it("takes a dropped file, and says when it is not a video", async () => {
     await renderCloud("/", quick);
     await link();
-    fireEvent.drop(screen.getByText("Or drop a video file here"), { dataTransfer: { files: [video("notes.txt", "text/plain")], types: ["Files"] } });
+    fireEvent.drop(screen.getByText("Drop your video here"), { dataTransfer: { files: [video("notes.txt", "text/plain")], types: ["Files"] } });
     expect((await screen.findByRole("alert")).textContent).toContain("not a video");
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
     await link();
@@ -75,6 +82,25 @@ describe("a new video on the Cloud website", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("private");
   });
 
+  it("puts what else there is in a small row, each only while it is offered", async () => {
+    await renderCloud("/", quick);
+    await link();
+    const more = screen.getByRole("navigation", { name: "More" });
+    expect(Array.from(more.querySelectorAll("a"), (a) => a.textContent)).toEqual(["Make a video from an idea"]);
+  });
+
+  it("has no such row when nothing else is offered", async () => {
+    await renderCloud("/", { ...quick, faceless: false });
+    await link();
+    expect(screen.queryByRole("navigation", { name: "More" })).toBeNull();
+  });
+
+  it("says when the credits are used up, and where to get more while they are sold", async () => {
+    await renderCloud("/", { ...quick, credits: 0, selling: true });
+    await screen.findByText("You have no credits left, so nothing new can be started.", { exact: false });
+    expect(screen.getByRole("link", { name: "Get more credits" }).getAttribute("href")).toBe("/account");
+  });
+
   it("cancels a job after asking", async () => {
     const { services } = await renderCloud("/", { ...quick, queueMs: 60_000 });
     await userEvent.type(await link(), "https://youtu.be/abcdefghijk");
@@ -91,7 +117,7 @@ describe("a new video on the Cloud website", () => {
     await userEvent.type(await link(), "https://youtu.be/silent-vid1");
     await screen.findByText("12 credits", { exact: false });
     await userEvent.click(button());
-    await screen.findByText("No speech was found in this video.", {}, { timeout: 5000 });
+    await screen.findByText("No speech was found in this video.");
   });
 
   it("says when the video turned out longer than the credits pay for", async () => {
@@ -99,7 +125,7 @@ describe("a new video on the Cloud website", () => {
     await userEvent.type(await link(), "https://youtu.be/overrun-vid");
     await screen.findByText("12 credits", { exact: false });
     await userEvent.click(button());
-    await screen.findByText("This video is longer than your credits pay for.", {}, { timeout: 5000 });
+    await screen.findByText("This video is longer than your credits pay for.");
     expect(screen.getByText("Use a shorter video, or add credits.")).toBeTruthy();
   });
 

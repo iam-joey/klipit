@@ -3,7 +3,7 @@ import { deleteMe, forgot, getMe, reset, signin, signout, signup, verify } from 
 import { metrics } from "./admin";
 import { admit } from "./admission";
 import { getCredits } from "./credits";
-import { randomHex } from "./crypto";
+import { randomHex, sameSecret } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
 import {
   acceptBroll, addClip, completeClip, discardBroll, findBroll, getBroll, insertBroll, listClips, previewStock, removeClip, searchBroll, uploadClip,
@@ -130,6 +130,16 @@ function withCors(response: Response, request: Request, env: Env, url: URL): Res
 }
 
 /**
+ * The test server's website is only on a private network, and its front there passes `/api` on with a secret. Without it
+ * this public address answers nothing under `/api`. (`/internal` stays open: the engine is outside that network, and what
+ * it sends is signed.)
+ */
+async function fromElsewhere(request: Request, env: Env, url: URL): Promise<boolean> {
+  if (!env.FRONT_SECRET || !url.pathname.startsWith("/api/")) return false;
+  return !(await sameSecret(request.headers.get("x-clipkit-front") ?? "", env.FRONT_SECRET));
+}
+
+/**
  * A change asked by the browser must come from our own pages: the cookie is SameSite=Lax, and this is the second lock.
  * A body must be JSON, which another site's plain form cannot send. /internal is signed instead.
  */
@@ -165,6 +175,7 @@ export async function handle(request: Request, bindings: Env, ctx: ExecutionCont
       console.error("refusing to serve:", unsafe.join("; "));
       throw new Problem(503, "service_down", "Clipkit is not set up properly.", "Try again later.");
     }
+    if (await fromElsewhere(request, env, url)) throw notFound();
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,

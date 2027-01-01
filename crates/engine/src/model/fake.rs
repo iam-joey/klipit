@@ -54,6 +54,10 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::tighten::ASKS) {
             return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
         }
+        // Motion graphics: a keyword on the first words.
+        if prompt.starts_with(crate::tighten::MOTION_ASKS) {
+            return Ok(json!({"moments": [{"kind": "side_text", "from": 1, "to": 2, "mark": 9, "lines": ["Test words"]}]}));
+        }
         // A video from an idea: judged by a word, written to the asked length, each line read as written and drawn as a plain scene.
         if prompt.starts_with(crate::faceless::safety::ASKS) {
             let refused: Vec<usize> = prompt.lines().filter_map(|line| line.contains("refuse me").then(|| line.split('.').next().and_then(|number| number.parse().ok())).flatten()).collect();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyPatch, parseEditDoc, type EditDoc, type Patch, type SpeechCut } from "@editdoc/index.ts";
-import { bringBack, cutAgain, cutsTold, cutWords, isOut, setStrength } from "./cuts";
-import { parts } from "./model";
+import { bringBack, bringBackAll, cutAgain, cutsTold, cutSummary, cutWords, heardAround, isOut, MOST_PARTS, setStrength } from "./cuts";
+import { move, parts, sections, split } from "./model";
 import { sampleDoc } from "./sample";
 
 const sample = () => sampleDoc("e1");
@@ -66,6 +66,26 @@ describe("bringing a cut back", () => {
     const again = apply(back, cutAgain(back, made));
     expect(spans(again)).toEqual(spans(cut));
     expect(again.cuts![made]!.keep).toBeUndefined();
+  });
+
+  it("knows a word cut from the start of a part by that part, wherever the two sides went", () => {
+    const doc = sample();
+    // Two parts of one, then the first word of the second of them out, then that one moved to the front.
+    const halves = apply(doc, split(doc, parts(doc)[0]!.start + 4));
+    const [first, second] = parts(halves);
+    const head = sections(halves)[1]!.words[0]![0];
+    const cut = apply(halves, cutWords(halves, [head])!.patch);
+    const made = Object.keys(cut.cuts!).find((one) => cut.cuts![one]!.reason === "hand")!;
+    expect(cut.cuts![made]).toMatchObject({ in: second!.in, atStart: true });
+    const moved = apply(cut, move(cut, second!.id, 0));
+    const told = cutsTold(moved).find((one) => one.id === made)!;
+    expect(told.at).toBeCloseTo(0);
+    // Brought back, the word is at the start of that part again, not after the part that now ends the video.
+    const back = apply(moved, bringBack(moved, made));
+    expect(parts(back)[0]!.id).toBe(second!.id);
+    expect(parts(back)[0]!.in).toBeCloseTo(second!.in);
+    expect(back.video.segments[first!.id]).toEqual(halves.video.segments[first!.id]);
+    expect(cutsTold(back).find((one) => one.id === made)!.at).toBeCloseTo(0);
   });
 
   it("gives back the pause between two parts", () => {
@@ -175,5 +195,45 @@ describe("with the parts in another order than the source has them", () => {
     // And one from the end of the source goes back after its neighbour there, wherever that plays.
     const end = apply(doc, { video: { segments: { s2: { out: 25 }, s3: { asset: "main", in: 26, out: 28 } }, order: ["s3", "s2", "s1"] }, cuts: { c9: { in: 25, out: 26, reason: "hand" } } });
     expect(spans(apply(end, bringBack(end, "c9")))).toEqual([[26, 28], [20.2, 26], [10, 19.4]]);
+  });
+});
+
+describe("telling what was cut", () => {
+  it("counts each kind that is out, and the time they take out", () => {
+    // (The repeat is one only the strong setting takes.)
+    expect(cutSummary(sample())).toBe("Removed 1 long pause. Saved 0:01.");
+    const strong = apply(sample(), setStrength(sample(), "strong"));
+    expect(cutSummary(strong)).toBe("Removed 1 long pause, 1 retake. Saved 0:02.");
+    const more = apply(strong, cutWords(strong, ids(strong, "Most", "people"))!.patch);
+    expect(cutSummary(more)).toMatch(/^Removed 1 long pause, 1 retake, 1 cut by you\. Saved 0:0\d\.$/);
+    expect(cutSummary(withCuts({}))).toBe("Nothing is removed from the talk.");
+  });
+
+  it("brings back many in one change, as one by one would", () => {
+    const strong = apply(sample(), setStrength(sample(), "strong"));
+    const one = apply(strong, bringBack(strong, "c1"));
+    const each = apply(one, bringBack(one, "c2"));
+    const all = apply(strong, bringBackAll(strong, ["c1", "c2", "gone"]));
+    expect(spans(all)).toEqual(spans(each));
+    expect(all.cuts).toEqual(each.cuts);
+    expect(cutSummary(all)).toBe("Nothing is removed from the talk.");
+    expect(bringBackAll(strong, [])).toBeNull();
+  });
+
+  it("cuts more only as far as a document has room for parts", () => {
+    // A thousand cuts one part could be made into a thousand and one.
+    const doc = sample();
+    const cuts = Object.fromEntries(Array.from({ length: 1000 }, (_, n) => [`c${n}`, { in: 10 + n * 0.5 + 0.25, out: 10 + n * 0.5 + 0.3, reason: "filler" as const, level: "strong" as const }]));
+    const long: EditDoc = { ...doc, assets: { main: { ...doc.assets.main!, duration: 600 } }, video: { order: ["s1"], segments: { s1: { asset: "main", in: 10, out: 510 } } }, title: undefined, opening: undefined, captions: { ...doc.captions, keywords: [], words: {} }, cuts };
+    const strong = apply(long, setStrength(long, "strong"));
+    expect(strong.video.order).toHaveLength(MOST_PARTS);
+    expect(strong.cutStrength).toBe("strong");
+  });
+
+  it("says what to play to hear a place with the cut and as it was said", () => {
+    expect(heardAround(sample(), "c1")).toEqual({ cut: [[18.4, 19.4], [20.2, 21.2]], original: [[18.4, 21.2]] });
+    const back = apply(sample(), bringBack(sample(), "c1"));
+    expect(heardAround(back, "c1")!.cut).toEqual([[18.4, 21.2]]);
+    expect(heardAround(sample(), "none")).toBeNull();
   });
 });

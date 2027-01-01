@@ -26,6 +26,8 @@ that leaves something out). The document is made from the clip file and from wha
 - Credits of a render, held at once: priced as a job (`pricing.ts`) on the longer of that stretch (with 10 s either side)
   and the finished video, plus, for a link while `YOUTUBE_PROXY` is on, the stretch through the proxy. What is charged is
   the cost the engine reports × margin, when the clip is delivered, and at most what was held, as for any job.
+- An export is a job of kind `edit`: it is in `GET /api/jobs` with `exported: true`, and its steps are `render` and
+  `finish`.
 
 ## Switches
 
@@ -100,7 +102,9 @@ still only what the segments say, and every change here moves both in one patch 
 
 Whoever writes records (the clean step of "AI edit my video" does, see below): one for every candidate, also the ones only
 a stronger setting takes; `level` is the gentlest setting that takes it (absent: always); the times are the source's and
-must be the segment edges (within 20 ms). The words under a cut stay in `captions.words`, not hidden.
+must be the segment edges (within 20 ms). The words under a cut stay in `captions.words`, not hidden. A word cut from
+the start of a part is marked `atStart`: when the parts on its two sides have been moved apart, "What was cut" points at
+the one after it and "Bring back" puts it there.
 
 The strength switch only moves what the switch itself took: it never restores a hand trim or delete, and it leaves a cut
 alone when a part beside it was trimmed or deleted since. `keep: true` is the person's word that a stretch stays: the
@@ -115,10 +119,19 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 - The document's limits stay (20 moves back in source order, 8 readings of the source, 5 parts beginning in a second,
   10 minutes). The editor says them in plain words (`limitSaid` in `model.ts`).
 - A phone (up to 640 px wide, or a low touch screen) has the whole editor: the picture on top, one tool at a time in a
-  panel below it (Trim, Words, Cuts, Style, B-roll, Hooks, Ask AI). The bar zooms with two fingers or the buttons.
+  panel below it (Trim, Words, Motion, Cuts, Style, B-roll, Hooks, Ask AI). The bar zooms with two fingers or the buttons.
 - Browser tests: `npm run test:e2e:phone` (iPhone SE and 14 in WebKit, Pixel 7 in Chromium; the held-finger and pinch
   gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
 - Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
+
+## Colour looks and plain panels in the editor (built)
+
+- "Colour look": the seven lookup-table looks and "None", each tile the preview's current picture under the same SVG
+  filter the preview uses (close to the export's `.cube`, not equal to it), a strength slider, and "Whole video"
+  (`look`) or "Part of the video" (`effects` of kind `look`). The two are never both there: choosing one replaces the
+  other. A stretch that overlaps another replaces it. The preview now draws a stretch's look only over that stretch.
+- Each panel says in one line what it does, says so when there is nothing in it, and shows grey shapes while it loads.
+- A phone has the looks and the logo under "Style".
 
 ## Clean voice (built)
 
@@ -149,8 +162,12 @@ title), `quote`, `pop` (a sticker). They keep off the captions and title as draw
 reel that Instagram covers; one with no room to be read in is left out, and the editor says so under it (the scene names it in
 `crowded`).
 
+- Editor: each moment is marked above the bar (dashed when it is not drawn) and listed in "Motion graphics" (a phone's
+  "Motion" tab). Tapping either one opens it: kind, words or number, start and end half a second earlier or later, delete.
+  One is added by choosing words in the transcript and pressing "Add motion". "Remove all motion" takes every one off in
+  one change, so Undo brings them back. A switched-off video (`motionOff`) offers "Switch on".
 - API: with the switch off a change that adds or alters a moment is `not_yet` (taking one off, and unpinning one from a
-  part that is cut away, are allowed), and the edit says `motion: false`, so the editor has no box for it.
+  part that is cut away, are allowed), and the edit says `motion: false`, so the editor has none of this.
 - AI edit: with the switch on the job carries `ai.motion: true`, and only then are the motion edits on offer. Their words
   pass the same address filter as titles, within the same cost cap.
 
@@ -210,14 +227,19 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 `start_job` with the usual fields and:
 
 ```
-{ ..., source: { type: "upload", key }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9" } }
+{ ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean } }
 ```
 
-- `autoEdit` and each of its fields may be left out (`normal`, `9:16`). Uploads only; no `edit`, no `ai`.
+- `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
+- `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no
+  `ai`. The API sends `motion: true` only with `MOTION_ENABLED` (below), as it stands when the job starts.
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
+- A file often says it is longer than its picture or its sound. In `render` (any job from an upload), missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; where more is missing, the clip (and a whole recording's document) ends where the picture does. `cut_short` is only for a clip left with next to no picture. A whole
+  recording ended early says `recordingSeconds` (how far into it the video goes) on its clip, and is charged for that
+  length only.
 
 ### Steps and events
 
@@ -270,8 +292,23 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   (1.18). Both need a face on screen: in other layouts the zooms stay in the document and are not drawn.
 - `9:16` uses the existing layout planning and face framing; `16:9` keeps the whole picture, is `canvas` 1080 x 608 in the
   document (`recipe.size "16:9"` in the clip file) and exports at 1920 x 1080 only.
-- The step prints `{seconds, recording, cuts: {filler, pause, false_start, retake}, modelUsed, clips: 1}`. The API does not
-  receive this; the editor counts `doc.cuts` itself.
+- The step prints `{seconds, recording, cuts: {filler, pause, false_start, retake}, modelUsed, motion, clips: 1}`. The API
+  does not receive this; the editor counts `doc.cuts` itself.
+
+#### Motion graphics in the same job (`tighten/motion.rs`, `autoEdit.motion`)
+
+- After the cuts, a second question to the same model over the words that are left only: for each moment a kind (`count`,
+  `gauge`, `side_text`, `quote`; no stickers), the words it is over, its text or number, and a mark from 1 to 10. It is
+  asked only when what is left of the $0.065 covers its worst price (at most 1500 tokens of answer). No money, no usable
+  answer or a failing model: the edit is made with no motion graphics, which is also a good answer for a dull talk.
+- The engine checks each one and drops what it cannot show: a mark under 7; a text with an address (the filter of titles)
+  or too long; a quote of fewer than 4 words (its text is the words as said, never the model's); a number that is not the
+  one said (figures must match; a number said in words is taken as the model reads it).
+- Taste: the highest marks first, starts at least 9 s of the finished video apart, no two of one kind running, about one
+  for each 9 s in all, 12 at most. 1.2 to 8 s each.
+- They are written to the clip file (`motion`) and to `doc.json` (`motion.m1`, ... pinned to the source), so the render
+  draws them and the editor shows each to change or remove. The renderer keeps them off captions and Instagram's areas as
+  for any motion graphic, and leaves out one with no room.
 
 ### Outputs, under `u/<userId>/j/<jobId>/`
 
@@ -282,7 +319,8 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
 
 ### Cost
 
-Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about $0.04 and never over $0.065, so at most
+Estimated, not measured. A quarter of an hour: speech $0.01 (Groq), model about $0.04 (with the motion graphics question about
+$0.06) and never over $0.065, so at most
 $0.30 an hour of recording plus machines. With Deepgram in place of Groq, speech alone is $0.26 an hour ($0.35 for mixed
 Hindi) and the total passes $0.30.
 
@@ -292,21 +330,25 @@ Behind `EDITOR_ENABLED`. **Deploy the engine image and the Modal app before turn
 video" with it, and an older engine refuses the job.
 
 - `POST /api/jobs` and `/api/jobs/estimate` take `kind: "edit_full"`, `source: { type: "upload", key }`,
-  `options: { language? }` and `autoEdit`. A link, other choices and a recording over 15 minutes (as the probe measured
+  `options: { language? }` and `autoEdit`. `autoEdit.motion` is on unless sent `false`, and is dropped while
+  `MOTION_ENABLED` is off; the price is the same either way. `GET /api/me` says `motion`. A link, other choices and a recording over 15 minutes (as the probe measured
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
-  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives;
+  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives
+  (a recording ended where its picture stops: the price of that length, but never less than what the speech-to-text of
+  all of it cost us times the margin, and the rest is given back);
   a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
   those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
-  `kind` and its steps; the list of videos has it too).
+  `kind` and its steps; the list of videos has it too). A recording ended where its picture stops also has
+  `cutShort: {kept, of}` (seconds), which the job page puts in words (migration `0016_recording_cut.sql`).
 - On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be
   (missing, refused by `parseEditDoc`, no room), the job still succeeds; `POST /api/edits` tries again and says why.
   Starting over reads `doc.json` again.
 - Export and "Tell the AI" are those of any edit.
 - `apps/api/src/seed.ts` also records the cuts of an ordinary clip (`cuts`, with no `level`) from its clip file.
-- Website: Home has "Clips" and "Edit my video"; the job page shows the progress, then "Open in editor" and "Download".
+- Website: Home has "Clips" and "Edit my video" (with "Motion graphics: On / Off", on by default, where `me.motion`); the job page shows the progress, then "Open in editor" and "Download".
   The editor shows what was cut (`doc.cuts`) and changes how hard.
 
 ### The whole flow on one computer
@@ -368,7 +410,7 @@ Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`
   shows is deleted after 30 days, and all of it with the account. It is in the data export.
 - Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
 
-The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet):
+The brand logo (needs only `EDITOR_ENABLED`; the editor's "Your logo" panel puts it on, moves it and takes it off):
 
 | Request | Body | 200 |
 |---|---|---|

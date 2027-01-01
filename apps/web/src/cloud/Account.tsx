@@ -6,7 +6,7 @@ import { Button, Card, PageHeader, Setting } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { resetAnalytics } from "./analytics";
 import { BuyCredits } from "./BuyCredits";
-import { useCreditBalance } from "./credits";
+import { editMinutes, useCreditBalance } from "./credits";
 import { Field, FormError, formProblem, useSubmit } from "./form";
 import { paths } from "./paths";
 import { Connections } from "./posting/Connections";
@@ -54,8 +54,9 @@ export function Account() {
     <div className="page">
       <PageHeader title="Account">{user.email}</PageHeader>
       <Card>
-        <h3>Credits</h3>
+        <h2 className="card-title">Credits</h2>
         <p className="account-credits">{credits ? creditsText(credits.balance - credits.held) : "…"}</p>
+        {user.editor && credits && editMinutes(credits.balance - credits.held) ? <p className="muted small">Enough for {editMinutes(credits.balance - credits.held)}.</p> : null}
         {credits && credits.held > 0 ? <p className="muted small">{creditsText(credits.held)} set aside for videos being made.</p> : null}
         {credits ? <BuyCredits credits={credits} /> : null}
       </Card>

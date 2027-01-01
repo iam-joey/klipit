@@ -111,9 +111,9 @@ async function colour(job: Job, at: number): Promise<"blue" | "red"> {
 async function edit(strength: "Light" | "Normal" | "Strong", shape: "Tall (9:16)" | "Wide (16:9)"): Promise<Job> {
   const before = (await credits()).balance;
   await page.goto(`${WEB}/`);
-  await page.getByRole("group", { name: "What to make" }).getByRole("button", { name: "Edit my video" }).click();
   await page.getByLabel("Video file").setInputFiles(process.env.STACK_VIDEO!);
   await expect(page.getByText("Uploaded")).toBeVisible({ timeout: 120_000 });
+  await page.getByText("More choices").click();
   await page.getByRole("group", { name: "How tight" }).getByRole("button", { name: strength }).click();
   await page.getByRole("group", { name: "Shape" }).getByRole("button", { name: shape }).click();
   await expect(page.locator(".price strong")).toBeVisible();

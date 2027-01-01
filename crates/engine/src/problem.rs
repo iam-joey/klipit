@@ -58,6 +58,8 @@ pub enum Code {
     SpendLimit,
     /// A video or sound file that cannot be read.
     BadFile,
+    /// A file has next to no picture for the clip to be made of.
+    CutShort,
     /// A model or service answered with something that cannot be used.
     BadReply,
     NoSpeech,

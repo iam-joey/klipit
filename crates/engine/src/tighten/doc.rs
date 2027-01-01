@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::clips::ClipFile;
+use crate::clips::{ClipFile, Motion};
 use crate::intake::VideoInfo;
 
 use super::{Candidate, Strength};
@@ -55,15 +55,29 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
     (Value::Object(parts), json!(layouts))
 }
 
+/// A motion moment of the clip file as the document holds it: pinned to the words of the recording it is over.
+fn moment(motion: &Motion) -> Value {
+    let mut held = json!(motion);
+    if let Some(fields) = held.as_object_mut() {
+        fields.remove("start");
+        fields.remove("end");
+        fields.insert("from".into(), json!({"src": motion.start}));
+        fields.insert("to".into(), json!({"src": motion.end}));
+    }
+    held
+}
+
+/// What `clip` keeps, as the document's `video`: a segment for each kept part, in order.
+pub fn video(clip: &ClipFile) -> Value {
+    let segments = by_number("s", clip.kept.iter().map(|span| json!({"asset": "main", "in": span.start, "out": span.end})));
+    let mut order: Vec<&String> = segments.keys().collect();
+    order.sort_by_key(|id| id[1..].parse::<usize>().unwrap_or(0));
+    json!({"order": order, "segments": segments})
+}
+
 /// The document of `clip`, a tightened recording of the video `info`, with its `cuts` at the chosen `strength`.
 pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], strength: Strength) -> Value {
     let fps = if info.fps.is_finite() && info.fps > 0.0 { info.fps } else { 30.0 };
-    let segments = by_number("s", clip.kept.iter().map(|span| json!({"asset": "main", "in": span.start, "out": span.end})));
-    let order: Vec<&String> = {
-        let mut order: Vec<&String> = segments.keys().collect();
-        order.sort_by_key(|id| id[1..].parse::<usize>().unwrap_or(0));
-        order
-    };
     let words = by_number(
         "w",
         clip.words.iter().filter_map(|word| {
@@ -89,7 +103,7 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
         "rev": 0,
         "canvas": {"width": 1080, "height": clip.shape().height(), "fps": fps.clamp(1.0, 60.0)},
         "assets": {"main": {"kind": "video", "width": clip.video.width, "height": clip.video.height, "duration": clip.video.duration, "fps": fps.clamp(1.0, 240.0)}},
-        "video": {"order": order, "segments": segments},
+        "video": video(clip),
         "framing": framing,
         "layouts": layouts,
         "captions": {"style": clip.captions.style, "keywords": clip.captions.keywords, "words": words},
@@ -101,6 +115,12 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
     }
     if !zooms.is_empty() {
         doc["zooms"] = Value::Object(zooms);
+    }
+    if let Some(style) = clip.motion_style {
+        doc["motionStyle"] = json!(style);
+    }
+    if !clip.motion.is_empty() {
+        doc["motion"] = Value::Object(by_number("m", clip.motion.iter().map(moment)));
     }
     doc
 }

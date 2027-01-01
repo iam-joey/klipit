@@ -76,9 +76,12 @@ describe("posting clips", () => {
     const privacy = (await within(dialog).findByRole("combobox", { name: "Who can see it" })) as HTMLSelectElement;
     expect(privacy.value).toBe("");
     expect(button("Upload to YouTube").disabled).toBe(true);
+    within(dialog).getByText("To go on, choose “Who can see it” and “Is it made for kids?”.");
     await choose("Who can see it", "unlisted");
     expect(button("Upload to YouTube").disabled).toBe(true);
+    within(dialog).getByText("To go on, choose “Is it made for kids?”.");
     await choose("Is it made for kids?", "no");
+    expect(within(dialog).queryByText(/^To go on, choose/)).toBeNull();
     await userEvent.type(within(dialog).getByRole("textbox", { name: "Description" }), "Worth a watch.");
     await userEvent.type(within(dialog).getByRole("textbox", { name: "Hashtags" }), "#sleep health");
     await userEvent.click(button("Upload to YouTube"));
@@ -99,6 +102,7 @@ describe("posting clips", () => {
       expect((within(dialog).getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(false);
     }
     expect((within(dialog).getByRole("checkbox", { name: "Duet" }) as HTMLInputElement).disabled).toBe(true);
+    within(dialog).getByText("To go on, choose “Who can see it”.");
     await choose("Who can see it", "SELF_ONLY");
     expect(button("Post to TikTok").disabled).toBe(false);
     await userEvent.click(within(dialog).getByRole("checkbox", { name: "This post promotes a brand, product or service" }));

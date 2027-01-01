@@ -42,7 +42,7 @@ const MOST_BYTES: usize = 1_000_000;
 /// no longer than `limit` to encode. With time to spare it also writes the same stretch's sound as "Clean voice" leaves it,
 /// `preview/<n>.voice-light.m4a` and `preview/<n>.voice-strong.m4a`, both with its level evened.
 #[allow(clippy::too_many_arguments)]
-pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), limit: Duration) -> Result<()> {
+pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), picture_end: Option<f64>, limit: Duration) -> Result<()> {
     let manifest = intake::open(folder)?;
     let held = |section: &Section| section.end.min(clip.1) - section.start.max(clip.0);
     let section = manifest
@@ -51,9 +51,9 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
         .max_by(|a, b| held(a).total_cmp(&held(b)))
         .filter(|section| held(section) > 0.0)
         .ok_or_else(|| anyhow!("the clip's part of the video is not there"))?;
-    // The picture round the clip, as far as the part that was fetched goes.
+    // The picture round the clip, as far as the part that was fetched goes, and as the upload has one (`picture_end`).
     let from = (clip.0 - SECTION_PADDING).max(section.start).max(section.source_start).max(0.0);
-    let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration);
+    let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration).min(picture_end.unwrap_or(f64::MAX));
     let began = Instant::now();
     let small = work.scratch.join("preview.mp4");
     let made = media::preview(&folder.join(&section.file), (from - section.source_start, to - from), &small, limit)?;

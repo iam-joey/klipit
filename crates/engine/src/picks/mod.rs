@@ -741,6 +741,9 @@ pub enum Progress<'a> {
     Read(usize, usize),
     /// A step after the reading has begun (a gaming video's clips are looked at and cut again): a line for a person.
     Step(&'a str),
+    /// A clip that may be the first of those told (only from [`pick_streaming`], and only before any is): it is still being
+    /// checked, so it may be told with other ends, or not at all. Work begun on it is thrown away then.
+    Likely(&'a Pick),
     /// A clip that is finished while the picking goes on (only from [`pick_streaming`]). The first one told is first in
     /// [`Picks::best`], the second is second, and so on; its place, ends, title and scores do not change later.
     Clip(&'a Pick),

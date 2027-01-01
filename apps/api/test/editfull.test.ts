@@ -2,6 +2,7 @@
 // "wrote" the edit document below into the bucket, and its events are signed here.
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { admit } from "../src/admission";
 import { hmacHex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { account, call, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
@@ -126,7 +127,8 @@ describe("asking for an edit of a video", () => {
       jobId: job,
       kind: "edit_full",
       autoEdit: { strength: "normal", format: "9:16" },
-      source: { type: "upload", key },
+      // With the person's name for the file: the video is titled by it.
+      source: { type: "upload", key, name: "talk.mp4" },
       options: { contentType: "auto", language: "hi", maxClips: 1 },
     });
     // What the hold pays for, with the tenth to spare.
@@ -148,6 +150,70 @@ describe("asking for an edit of a video", () => {
     const paused = { MAX_RUNNING_PER_USER: "0" };
     for (let n = 0; n < 5; n++) expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(200);
     expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, paused))).status).toBe(429);
+  });
+});
+
+describe("motion graphics in an edit of a video", () => {
+  const MOTION_ON = { MOTION_ENABLED: "true" };
+  /** What the engine is told, for a person of their own (so that the job starts at once). */
+  const asked = async (autoEdit: object | undefined, more: Partial<Env>) => {
+    const who = await person();
+    outside.started.length = 0;
+    const key = await upload(who);
+    const response = await call("POST", "/api/jobs", request(key, autoEdit ? { autoEdit } : {}), as(who, more));
+    expect(response.status).toBe(200);
+    return (outside.started[0] as unknown as { body: Record<string, any> }).body.autoEdit;
+  };
+
+  it("are on unless turned off, only where they are switched on, and cost nothing more", async () => {
+    const who = await person(5000);
+    expect(await asked(undefined, MOTION_ON)).toEqual({ strength: "normal", format: "9:16", motion: true });
+    expect(await asked({ format: "16:9", motion: true }, MOTION_ON)).toEqual({ strength: "normal", format: "16:9", motion: true });
+    expect(await asked({ motion: false }, MOTION_ON)).toEqual({ strength: "normal", format: "9:16" });
+    // Switched off here, whatever is asked.
+    expect(await asked({ motion: true }, {})).toEqual({ strength: "normal", format: "9:16" });
+    for (const motion of ["on", 1, null]) {
+      expect((await call("POST", "/api/jobs", request(await upload(who), { autoEdit: { motion } }), as(who, MOTION_ON))).status, String(motion)).toBe(400);
+    }
+    const key = await upload(who);
+    for (const motion of [true, false]) {
+      expect(await read(await call("POST", "/api/jobs/estimate", request(key, { autoEdit: { motion } }), as(who, MOTION_ON)))).toMatchObject({ credits: 120 });
+    }
+    expect(await read(await call("GET", "/api/me", undefined, as(who, MOTION_ON)))).toMatchObject({ motion: true });
+    expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ motion: false });
+  });
+
+  it("are not asked for when they were switched off while the job waited in line", async () => {
+    for (const [after, motion] of [[{}, undefined], [MOTION_ON, true]] as const) {
+      const who = await person();
+      outside.started.length = 0;
+      expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, { ...MOTION_ON, MAX_RUNNING_PER_USER: "0" }))).status).toBe(200);
+      expect(outside.started).toHaveLength(0);
+      await admit({ ...env, ...ON, ...after });
+      const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+      expect(sent!.body.autoEdit).toEqual({ strength: "normal", format: "9:16", ...(motion && { motion }) });
+    }
+  });
+
+  it("open in the editor with each moment to change or take off", async () => {
+    const who = await person();
+    const job = await started(who);
+    const motion = {
+      m1: { kind: "side_text", from: { src: 1 }, to: { src: 3.5 }, text: "One habit" },
+      m2: { kind: "count", from: { src: 25 }, to: { src: 28 }, value: 40000, text: "people asked" },
+    };
+    await finished(who, job, { ...DOC, motion });
+    const edit = await read(await open(who, job));
+    expect(edit.doc.motion).toEqual(motion);
+
+    const patched = await call("PATCH", `/api/edits/${edit.id}`, { rev: edit.rev, patch: { motion: { m1: null, m2: { text: "asked" } } } }, as(who, MOTION_ON));
+    expect(patched.status).toBe(200);
+    outside.started.length = 0;
+    expect((await call("POST", `/api/edits/${edit.id}/render`, { rev: edit.rev + 1 }, as(who, MOTION_ON))).status).toBe(200);
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    const clip = await (await env.FILES.get(sent!.body.edit.clipKey))!.json<{ motion: unknown[] }>();
+    expect(clip.motion).toMatchObject([{ kind: "count", value: 40000, text: "asked" }]);
+    expect(clip.motion).toHaveLength(1);
   });
 });
 
@@ -256,5 +322,70 @@ describe("a finished edit of a video", () => {
     const who = await person();
     expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ editor: true });
     expect(await read(await call("GET", "/api/me", undefined, as(who, { EDITOR_ENABLED: "false" })))).toMatchObject({ editor: false });
+  });
+});
+
+describe("a recording cut where its picture stops (security review)", () => {
+  // The engine now ends a whole recording's video where its picture does, dropping whatever is said after that. The
+  // person must not pay for the part that was dropped. `recordingSeconds` (how much of the recording was worked on) is a
+  // suggested name: today nothing tells the API that the recording was cut.
+  it("is charged for the length that was kept, not for all of the recording", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    await event(job, { type: "step_started", step: "clean" });
+    await event(job, { type: "step_done", step: "clean", usage: ai(0.03) });
+    expect((await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 5 }, usage: ai(0.02) })).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    // 600 seconds were held (120 credits); 5 seconds of recording cost the least there is (10).
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("what is paid for a recording cut short", () => {
+  it("is never more than was held, and is taken once", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    const ready = { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 3600 }, usage: ai(0.02) };
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBe(120);
+  });
+});
+
+describe("a recording cut short, as the person sees and pays for it", () => {
+  const speech = (costUsd: number) => [{ kind: "speech", provider: "deepgram", units: 10, costUsd }];
+  /** A job of a 600 s recording (120 held) whose speech-to-text cost `usd`, rendered and done. */
+  async function run(usd: number, recordingSeconds?: number) {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    await event(job, { type: "step_done", step: "transcript", usage: speech(usd) });
+    await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, ...(recordingSeconds !== undefined && { recordingSeconds }) }, usage: ai(0.02) });
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    return { charged: before - (after.balance as number), shown: await read(await call("GET", `/api/jobs/${job}`, undefined, as(who))) };
+  }
+
+  it("is told how much of the recording was edited, and only when it was cut", async () => {
+    expect((await run(0.01, 5)).shown.cutShort).toEqual({ kept: 5, of: 600 });
+    expect((await run(0.01)).shown).not.toHaveProperty("cutShort");
+    expect((await run(0.01, 600)).shown).not.toHaveProperty("cutShort");
+  });
+
+  it("pays at least what the speech-to-text of all of it cost, times the margin, and never more than was held", async () => {
+    // 0.01 USD is 3 credits: under the least price. 0.2 USD is 60. 1 USD is 300, and 120 were held.
+    expect((await run(0.01, 1.1)).charged).toBe(10);
+    expect((await run(0.2, 1.1)).charged).toBe(60);
+    expect((await run(1, 1.1)).charged).toBe(120);
+    // A recording that was not cut pays its price, whatever the speech cost.
+    expect((await run(0.01)).charged).toBe(120);
   });
 });

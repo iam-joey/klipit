@@ -3,6 +3,7 @@
 // It is admitted while there is room, for the person and in all, and while neither daily cost cap is reached.
 import { onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
 import { callEngine, unknownToEngine } from "./engine";
+import { motionOn } from "./edits";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { engineFaceless, type FacelessJob } from "./faceless";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
@@ -55,6 +56,8 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     url?: string;
     videoId?: string;
     key?: string;
+    /** The upload's name, or the link's video's. */
+    title?: string;
     /** A render of an edited clip (edits.ts). */
     edit?: { from: string; clip: number; seconds: number; assets?: Record<string, string> };
     /** A change asked of the AI (aiedit.ts). */
@@ -68,6 +71,11 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     /** Hooks asked for (hooks.ts). */
     hooks?: { seconds: number };
   };
+  // A job can wait in line: motion graphics switched off meanwhile are not asked for.
+  if (!motionOn(env)) {
+    delete source.auto?.motion;
+    delete source.ai?.motion;
+  }
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
@@ -78,7 +86,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   const body = {
     jobId: job.id,
     userId: job.user_id,
-    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
+    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key, ...(whole && { name: source.title }) },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
     options,

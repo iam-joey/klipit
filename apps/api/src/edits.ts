@@ -80,7 +80,13 @@ export async function own(context: Context): Promise<{ userId: string; edit: Edi
   return { userId: user.id, edit };
 }
 
-async function view(env: Env, userId: string, edit: EditRow): Promise<Response> {
+/** The style of the clip as it was made: the export keeps what a document cannot say (clipkit-step `edit.rs`), and so does the preview. */
+async function madeAs(env: Env, userId: string, edit: EditRow): Promise<unknown> {
+  return (await stored(env, `u/${userId}/j/${edit.job_id}/clips/${edit.clip}.json`))?.recipe;
+}
+
+/** `opened`: the answer to opening an edit, which alone carries `recipe` (it does not change with the document). */
+async function view(env: Env, userId: string, edit: EditRow, opened = false): Promise<Response> {
   const can = await env.DB.prepare("SELECT COALESCE(SUM(undone = 0), 0) AS done, COALESCE(SUM(undone), 0) AS undone FROM edit_steps WHERE edit_id = ?1")
     .bind(edit.id)
     .first<{ done: number; undone: number }>();
@@ -102,6 +108,7 @@ async function view(env: Env, userId: string, edit: EditRow): Promise<Response> 
       hooks: hooksOn(env),
       motion: motionOn(env),
       files: Object.fromEntries(files),
+      ...(opened && { recipe: await madeAs(env, userId, edit) }),
     },
     200,
     { etag: `"${edit.rev}"` },
@@ -207,7 +214,7 @@ export async function createEdit(context: Context): Promise<Response> {
     .first<{ kind: string }>();
   if (!clip) throw notFound();
   const made = await find();
-  if (made) return view(env, user.id, made);
+  if (made) return view(env, user.id, made, true);
 
   await limit(env.DB, `edits:new:${user.id}`, 60, 60 * 60);
   const id = randomHex(16);
@@ -225,7 +232,7 @@ export async function createEdit(context: Context): Promise<Response> {
   // Two requests at once make one edit.
   await env.DB.batch(rows.statements);
   const edit = await find();
-  if (edit) return view(env, user.id, edit);
+  if (edit) return view(env, user.id, edit, true);
   const held = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM edits WHERE user_id = ?1) AS n, ${usedSql("?1")} AS used`)
     .bind(user.id)
     .first<{ n: number; used: number }>();
@@ -237,7 +244,7 @@ export async function createEdit(context: Context): Promise<Response> {
 /** `GET /api/edits/:id` */
 export async function getEdit(context: Context): Promise<Response> {
   const { userId, edit } = await own(context);
-  return view(context.env, userId, edit);
+  return view(context.env, userId, edit, true);
 }
 
 interface PreviewWords {
@@ -278,7 +285,7 @@ export async function editMedia(context: Context): Promise<Response> {
   // Without the words file there is no knowing where in the source the video starts.
   if (!found) return json({ videoUrl: null, start: 0, end: 0, words: [] });
   const voice = Object.fromEntries(
-    await Promise.all(cleaned.flatMap((name, at) => (sounds[at] ? [downloadUrl(env, `${prefix}.voice-${name}.m4a`).then((url) => [name, url] as const)] : []))),
+    await Promise.all(cleaned.flatMap((name, at) => (sounds[at]?.size ? [downloadUrl(env, `${prefix}.voice-${name}.m4a`).then((url) => [name, url] as const)] : []))),
   );
   return json({
     videoUrl: video ? await downloadUrl(env, `${prefix}.mp4`) : null,
@@ -358,9 +365,10 @@ export const motionOn = (env: Env): boolean => env.MOTION_ENABLED === "true";
 const unpins = (moment: object): boolean =>
   Object.entries(moment).every(([end, anchor]) => (end === "from" || end === "to") && typeof anchor === "object" && anchor !== null && Object.entries(anchor).every(([key, value]) => key === "seg" && value === null));
 
-/** Whether a change puts motion graphics on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
+/** Whether a change puts motion graphics or their design on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
 export function addsMotion(patch: unknown): boolean {
-  const motion = (patch as { motion?: unknown } | null)?.motion;
+  const { motion, motionStyle } = (patch ?? {}) as { motion?: unknown; motionStyle?: unknown };
+  if (motionStyle !== undefined && motionStyle !== null) return true;
   return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null && !(typeof moment === "object" && unpins(moment)));
 }
 

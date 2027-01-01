@@ -1,6 +1,8 @@
 // The edit document (docs/design/edit-recipe.md). Lists are maps keyed by stable ids, so that a JSON Merge Patch names exactly one thing and never a
 // position; `null` is never a value, so a `null` in a patch always means "take this away". `validate.ts` holds the limits of every field.
 
+import type { MotionStyle } from '../../captions/src/pairs.ts';
+
 /** A moment: of the finished video (`t`), before its end (`end`), or of a source video (`src`), which moves with the picture when the edit changes. */
 export type Anchor = { t: number } | { end: number } | { src: number; asset?: string; seg?: string };
 
@@ -195,6 +197,8 @@ export interface SpeechCut {
   level?: CutStrength;
   /** The person brought it back: it stays in, whatever the strength. */
   keep?: boolean;
+  /** It was taken from the start of a part: it belongs with what follows it in the video it is of, not with what came before (which may be elsewhere by now). */
+  atStart?: boolean;
 }
 
 export interface EditDoc {
@@ -217,6 +221,8 @@ export interface EditDoc {
   motion?: Record<string, MotionMoment>;
   /** The motion moments are kept but not drawn. */
   motionOff?: boolean;
+  /** One design for all of them: its accent and first font are the captions' and title's too, where `brand` has none. */
+  motionStyle?: MotionStyle;
   look?: { name: string; strength?: number };
   /** The person's font and colours (their brand kit) in place of the caption style's, on the captions and the title. */
   brand?: { font?: string; text?: string; accent?: string };

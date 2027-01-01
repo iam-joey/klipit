@@ -17,17 +17,21 @@ import { defaultTemplate } from "./templates";
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 /** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
 const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
-/** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. */
-const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
+/** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. An export of an edit only renders. */
+const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, edit: ["render", "finish"], faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
-/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, and the shape of the video made. */
+/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, and whether motion graphics are added to it. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
+  /** Only ever `true`: left out, there are none. */
+  motion?: true;
 }
 
 interface Source {
   type: "youtube" | "upload" | "faceless";
+  /** "Edit my video": the recording's length as measured, which its price is of. */
+  seconds?: number;
   url?: string;
   videoId?: string;
   key?: string;
@@ -54,14 +58,17 @@ export function youtubeUrl(input: string): string | null {
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
-/** `autoEdit` of the request, each choice in its words; what is left out is the engine's own default. */
-function autoEdit(value: unknown): AutoEdit {
+/**
+ * `autoEdit` of the request, each choice in its words; what is left out is the default. Motion graphics are on unless turned
+ * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked.
+ */
+function autoEdit(value: unknown, motionOpen: boolean): AutoEdit {
   const asked = value ?? {};
-  const bad = () => badInput("The cut is light, normal or strong, and the shape 9:16 or 16:9.");
-  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => key !== "strength" && key !== "format")) throw bad();
-  const { strength = "normal", format = "9:16" } = asked as Record<string, unknown>;
-  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string)) throw bad();
-  return { strength, format } as AutoEdit;
+  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, and motion graphics on or off.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion"].includes(key))) throw bad();
+  const { strength = "normal", format = "9:16", motion = true } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean") throw bad();
+  return { strength, format, ...(motion && motionOpen && { motion: true }) } as AutoEdit;
 }
 
 /**
@@ -74,7 +81,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const asked = (body.options ?? {}) as Record<string, unknown>;
   const kind = body.kind === undefined ? "clips" : body.kind;
   if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
-  const whole = kind === "edit_full" ? autoEdit(body.autoEdit) : null;
+  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true") : null;
   if (whole) {
     if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
     if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");
@@ -122,6 +129,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
     if (seconds > MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE) {
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
+    source.seconds = seconds;
     return { kind, source, options, quote: wholePrice(seconds) } as const;
   }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
@@ -403,6 +411,7 @@ async function summary(env: Env, job: JobRow) {
     // For the website, admitted and not yet answered is already running.
     status: job.status === "starting" ? "running" : job.status,
     title: source.title,
+    ...(job.kind === "edit" && { exported: true }),
     createdAt: job.created_at,
     queuePosition,
     etaSeconds,
@@ -442,7 +451,7 @@ function failure(job: JobRow) {
 /** `GET /api/jobs`: the newest 50. */
 export async function listJobs(context: Context): Promise<Response> {
   const user = await requireUser(context);
-  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full', 'faceless') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
+  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full', 'faceless', 'edit') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
     .bind(user.id)
     .all<JobRow>();
   return json({ jobs: await Promise.all(results.map((job) => summary(context.env, job))) });
@@ -457,11 +466,15 @@ export async function getJob(context: Context): Promise<Response> {
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
   // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
-  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
     .bind(job.id, user.id)
-    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string }>();
+    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null }>();
+  // "Edit my video" ended where the recording's picture stops: how much of it the video is of, and how much there was.
+  const kept = clips[0]?.recording_seconds;
+  const of = (JSON.parse(job.source_json) as Source).seconds;
   return json({
     ...(await summary(env, job)),
+    ...(typeof kept === "number" && of !== undefined && kept < of && { cutShort: { kept, of } }),
     // Whether the website offers to edit these clips (not those of a render, which are edits already).
     editable: env.EDITOR_ENABLED === "true" && (job.kind === "clips" || job.kind === "edit_full"),
     steps: stepStates(job, events),

@@ -216,9 +216,12 @@ describe("asking the AI for a change", () => {
 
     // Off: none is put on, and a suggestion of one is not a change the editor takes.
     expect((await view()).motion).toBe(false);
-    const refused = await send(0, put);
-    expect(refused.status).toBe(503);
-    expect(await read(refused)).toMatchObject({ code: "not_yet" });
+    const design = { motionStyle: { look: "stage", accent: "#fff", fonts: "bold" } };
+    for (const change of [put, design]) {
+      const refused = await send(0, change);
+      expect(refused.status).toBe(503);
+      expect(await read(refused)).toMatchObject({ code: "not_yet" });
+    }
     const off = await asked(who);
     expect((outside.started.at(-1) as unknown as { body: { ai: object } }).body.ai).toEqual({ instruction: "make a better title" });
     await event(off, spent);
@@ -243,6 +246,10 @@ describe("asking the AI for a change", () => {
     expect((await send(1, { motion: { m1: { from: { src: 101, seg: null } } } })).status).toBe(503);
     expect((await send(1, { motion: { m1: { from: { seg: null }, to: { seg: null } } } })).status).toBe(200);
     expect((await send(2, { motion: { m1: null } })).status).toBe(200);
+    // The design too: put on only where motion graphics are, taken off anywhere.
+    expect((await send(3, design, ON)).status).toBe(200);
+    expect((await send(4, { motionStyle: { accent: "#000000" } })).status).toBe(503);
+    expect((await send(4, { motionStyle: null })).status).toBe(200);
   });
 
   it("makes no clips, whatever its engine says", async () => {

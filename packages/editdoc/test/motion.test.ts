@@ -9,7 +9,7 @@ import { createScene, MOTION_KINDS as DRAWN, safeArea } from '../../captions/src
 import { stickerNames } from '../../captions/src/effects.ts';
 import { styles } from '../../captions/test/helpers.ts';
 import {
-  addMotionPatch, applyPatch, motionFrom, motionKindPatch, MOST_MOTION, MOTION_KINDS, numberIn, parseEditDoc, removeMotionPatch, STICKERS,
+  addMotionPatch, applyPatch, layout, motionFrom, motionKindPatch, motionNudgePatch, MOST_MOTION, MOTION_KINDS, numberIn, parseEditDoc, range, removeAllMotionPatch, removeMotionPatch, STICKERS, wordsMotionPatch,
   type EditDoc, type MotionMoment,
 } from '../src/index.ts';
 import { changed, example, lower } from './helpers.ts';
@@ -130,4 +130,64 @@ test('a moment added at the player says what is said there, and never covers ano
   }
   const gone = applyPatch(made, removeMotionPatch(made, 'm1')!);
   assert.ok(gone.ok && !gone.doc.motion!.m1);
+});
+
+const made = (from: EditDoc, patch: Record<string, unknown> | null): EditDoc => {
+  assert.ok(patch, 'there is a change');
+  const result = applyPatch(from, patch, { reorder: true });
+  assert.ok(result.ok, JSON.stringify(result.ok || result.errors));
+  return result.doc;
+};
+const on = (from: EditDoc, id: string) => {
+  const run = range(layout(from, { frames: false }), from.motion![id]!.from, from.motion![id]!.to)!;
+  return [Math.round(run.start * 100) / 100, Math.round(run.end * 100) / 100];
+};
+const idsSaying = (from: EditDoc, count: number) => Object.entries(from.captions.words).sort(([, a], [, b]) => a.s - b.s).slice(0, count).map(([id]) => id);
+
+test('a moment over chosen words says them, as a keyword, a quote or a number', () => {
+  const plain = doc();
+  const two = idsSaying(plain, 2);
+  const keyword = made(plain, wordsMotionPatch(plain, two));
+  assert.equal(keyword.motion!.m1!.kind, 'side_text');
+  assert.ok(keyword.motion!.m1!.text!.length > 0);
+  assert.equal(made(plain, wordsMotionPatch(plain, idsSaying(plain, 8))).motion!.m1!.kind, 'quote');
+  const counted = changed(plain, (copy) => void (copy.captions.words[two[1]!]!.show = '$5,000'));
+  assert.deepEqual([made(counted, wordsMotionPatch(counted, two)).motion!.m1!.kind, made(counted, wordsMotionPatch(counted, two)).motion!.m1!.value], ['count', 5000]);
+  // Not over one that is there, and not for words that are not in the video.
+  assert.equal(wordsMotionPatch(keyword, two), null);
+  assert.equal(wordsMotionPatch(plain, ['nothing']), null);
+});
+
+test('a moment starts and ends earlier or later, within its shot and clear of the others; all come off at once', () => {
+  const plain = doc();
+  let now = made(plain, addMotionPatch(plain, 2, 'side_text'));
+  assert.deepEqual(on(now, 'm1'), [2, 5]);
+  now = made(now, motionNudgePatch(now, 'm1', 'from', 0.5));
+  now = made(now, motionNudgePatch(now, 'm1', 'to', -0.5));
+  assert.deepEqual(on(now, 'm1'), [2.5, 4.5]);
+  now = made(now, motionNudgePatch(now, 'm1', 'from', -10));
+  assert.deepEqual(on(now, 'm1'), [0, 4.5]);
+  assert.equal(motionNudgePatch(now, 'm1', 'from', -0.5), null);
+  now = made(now, addMotionPatch(now, 6, 'pop'));
+  now = made(now, motionNudgePatch(now, 'm1', 'to', 10));
+  assert.deepEqual(on(now, 'm1'), [0, 6]);
+  assert.equal(motionNudgePatch(now, 'm1', 'to', 0.5), null);
+  // Never so short that it is gone.
+  assert.equal(on(made(now, motionNudgePatch(now, 'm1', 'to', -30)), 'm1')[1], 0.8);
+  const none = made({ ...now, motionOff: true }, removeAllMotionPatch({ ...now, motionOff: true }));
+  assert.deepEqual([none.motion ?? {}, none.motionOff], [{}, undefined]);
+  assert.equal(removeAllMotionPatch(plain), null);
+});
+
+test('one design for the video colours the captions with its accent and writes them in its font, unless the brand kit says', () => {
+  const styled = withMoments((copy) => (copy.motionStyle = { look: 'stage', accent: '#22cc88', fonts: 'editorial' }));
+  const made = lower(styled).clip;
+  assert.deepEqual(made.motion_style, { look: 'stage', accent: '#22cc88', fonts: 'editorial' });
+  assert.deepEqual(made.recipe?.brand, { font: 'Gelasio Bold', accent: '#22cc88' });
+  assert.deepEqual(lower(changed(styled, (copy) => (copy.brand = { accent: '#ff0000' }))).clip.recipe?.brand, { font: 'Gelasio Bold', accent: '#ff0000' });
+  assert.equal(lower(withMoments()).clip.motion_style, undefined);
+  for (const wrong of [{ accent: 'red' }, { fonts: 'comic' }, { look: 'loud' }]) {
+    assert.equal(parseEditDoc({ ...styled, motionStyle: { ...styled.motionStyle, ...wrong } }).ok, false);
+  }
+  assert.doesNotThrow(() => createScene(made, styles, { stickers: new Map(stickerNames(made).map((sticker) => [sticker, {}])) }));
 });

@@ -9,6 +9,7 @@ import { groupWords, type Group } from './group.ts';
 import { played as playedClip } from './played.ts';
 import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { motionDrawing } from './motion.ts';
+import { FONT_PAIRS } from './pairs.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
@@ -737,6 +738,16 @@ const round = (rects: Rect[]): Rect => {
   return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
 };
 
+/** The accent and fonts of the clip's motion design; the person's brand, where it has them, comes first. */
+function designOf(clip: ClipFile): { accent: string; display: string; text: string } | undefined {
+  const design = clip.motion_style;
+  if (!design) return undefined;
+  const [display, text] = FONT_PAIRS[design.fonts] ?? FONT_PAIRS.bold;
+  // In six digits, whichever way it was written: the meter adds an alpha to it.
+  const accent = (clip.recipe?.brand?.accent ?? design.accent).replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+  return { accent, display: clip.recipe?.brand?.font ?? display, text };
+}
+
 /**
  * The motion moments of the clip, each placed clear of what Instagram draws over a reel, of the captions and titles as they are drawn while it is on
  * (`written`), and of the faces in every part it runs over. One with no room to be read in is left out, and its place in the list noted in `crowded`.
@@ -766,6 +777,7 @@ function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Sna
         faces: covered.flatMap((one) => clip.parts[one]?.faces ?? []),
         spoken,
         art,
+        style: designOf(clip),
       },
       end - start,
     );

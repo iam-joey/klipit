@@ -199,6 +199,35 @@ fn clips_told_early_are_the_first_of_the_picks_and_nothing_repeats_them() {
 }
 
 #[test]
+fn the_likely_first_clip_is_named_before_any_clip_is_told_and_never_after() {
+    with_home("stream-likely-home", || {
+        let folder = ready("stream-likely");
+        let heard = |folder: &Path| {
+            let options = Options { count: Some(12), ..Options::default() };
+            let recipe = Recipe { tiers: Some(tiers()), answers: None, early: true };
+            let (mut likely, mut told) = (Vec::new(), Vec::new());
+            let provider = Timed { standouts: vec![130, 141], ..Timed::new(false) };
+            pick_by(folder, &long_info(), &long_talk(), &provider, &options, recipe, &Cancel::default(), &mut |progress| match progress {
+                Progress::Likely(pick) => {
+                    assert!(told.is_empty(), "named after a clip was told");
+                    likely.push((pick.first, pick.last));
+                }
+                Progress::Clip(pick) => told.push((pick.first, pick.last)),
+                _ => {}
+            })
+            .unwrap();
+            (likely, told)
+        };
+        let (likely, told) = heard(&folder);
+        // The check of the ends left it as it was: the clip named is the one told.
+        assert!(likely.contains(&told[0]), "{likely:?} {told:?}");
+        // Taken up again, the clips handed on are known: there is nothing to guess.
+        std::fs::remove_file(folder.join(PICKS_FILE)).unwrap();
+        assert_eq!(heard(&folder), (Vec::new(), told));
+    });
+}
+
+#[test]
 fn a_run_taken_up_again_tells_the_same_clips_and_asks_nothing() {
     with_home("stream-again-home", || {
         let folder = ready("stream-again");

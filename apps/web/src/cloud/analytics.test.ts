@@ -1,3 +1,4 @@
+import { waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanAddress } from "./scrub";
 
@@ -40,10 +41,10 @@ describe("analytics", () => {
 
     chooseAnalytics("yes");
     track("verified");
-    await vi.waitFor(() => expect(posthog.capture).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(posthog.capture).toHaveBeenCalledTimes(1));
     chooseAnalytics("no");
     track("signed_up");
-    await vi.waitFor(() => expect(posthog.reset).toHaveBeenCalled());
+    await waitFor(() => expect(posthog.reset).toHaveBeenCalled());
     await settled();
     expect(posthog.capture).toHaveBeenCalledTimes(1);
   });
@@ -66,7 +67,7 @@ describe("analytics", () => {
     track("job_started", { source: "youtube" });
     trackOnce("job1", "first_clip_seen");
     trackOnce("job1", "first_clip_seen");
-    await vi.waitFor(() => expect(posthog.capture).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(posthog.capture).toHaveBeenCalledTimes(2));
     const options = posthog.init.mock.calls[0][1];
     expect(options).toMatchObject({ api_host: "https://eu.i.posthog.com", autocapture: false, capture_pageview: false, disable_session_recording: true });
     const event = options.before_send({ properties: { $current_url: `${location.origin}/verify?token=secret`, $pathname: "/jobs/abc123" } });

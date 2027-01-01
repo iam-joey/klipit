@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorNotice, PageHeader, ProgressBar, Spinner, Tic
 import { Dialog } from "../ui/Dialog";
 import { trackOnce } from "./analytics";
 import { ClipCard } from "./ClipCard";
+import { CutSummary } from "./CutSummary";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
 import { paths } from "./paths";
@@ -13,21 +14,21 @@ import { ClipPosts, usePosting } from "./posting/ClipPosts";
 import { useServices } from "./services";
 import { useUser } from "./session";
 import { active, useJob } from "./useJob";
-import { timeLeft } from "./words";
+import { clipLength, timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut the talk", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
+const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
 
 function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
   const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
   const queued = job.status === "queued";
   const whole = job.kind === "edit_full";
-  const one = whole || job.kind === "faceless";
+  const one = whole || job.exported || job.kind === "faceless";
   return (
     <Card>
       <div className="stack">
         <div className="row spread">
-          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : whole ? "Editing your video" : one ? "Making your video" : "Making your clips"}</h2>
+          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : job.exported ? "Exporting your video" : whole ? "Editing your video" : one ? "Making your video" : "Making your clips"}</h2>
           <span className="muted">{timeLeft(job.etaSeconds)}</span>
         </div>
         <ProgressBar value={job.steps.length ? (share / job.steps.length) * 100 : 0} tone={queued ? "paused" : "accent"} label="Progress" />
@@ -51,6 +52,13 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
       </div>
     </Card>
   );
+}
+
+/** Why an edited video is shorter than its recording, and what was paid for. */
+function cutShortNote({ kept, of }: { kept: number; of: number }): string {
+  const seconds = Math.round(kept);
+  const [part, it] = seconds === 1 ? ["that 1 second", "it"] : seconds < 60 ? [`those ${seconds} seconds`, "them"] : ["that part", "it"];
+  return `Your recording had picture for only ${clipLength(kept)} of ${clipLength(of)}, so we edited ${part}. You paid for ${it}, plus at least what turning the whole recording into text cost.`;
 }
 
 function JobView({ jobId }: { jobId: string }) {
@@ -96,7 +104,7 @@ function JobView({ jobId }: { jobId: string }) {
   // "Edit my video" and a video from an idea: one video, not clips.
   const whole = job.kind === "edit_full";
   const faceless = job.kind === "faceless";
-  const one = whole || faceless;
+  const one = whole || faceless || job.exported === true;
   const another = faceless && user.faceless ? paths.faceless : paths.home;
   return (
     <div className="page wide">
@@ -111,8 +119,12 @@ function JobView({ jobId }: { jobId: string }) {
       {running ? <Progress job={job} reconnecting={reconnecting} onCancel={() => setAsking(true)} /> : null}
       {job.status === "failed" ? (
         <>
-          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
-          <Link to={another}>Try another video</Link>
+          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (job.exported ? "This video could not be exported." : whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
+          <div>
+            <Link className="btn primary large" to={another}>
+              Try another video
+            </Link>
+          </div>
         </>
       ) : null}
       {job.status === "canceled" ? (
@@ -123,12 +135,15 @@ function JobView({ jobId }: { jobId: string }) {
           <Link to={another}>Make another</Link>
         </>
       ) : null}
+      {whole && !job.exported && job.editable && job.status === "done" ? <CutSummary jobId={jobId} /> : null}
       {job.clips.length > 0 ? (
         <section className="stack">
           <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
-          <ul className="clip-grid">
+          {job.cutShort ? <p className="notice">{cutShortNote(job.cutShort)}</p> : null}
+          {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
+          <ul className={one ? "clip-grid one" : "clip-grid"}>
             {job.clips.map((clip) => (
-              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} onStale={refresh}>
+              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} only={one} onStale={refresh}>
                 {posting ? <ClipPosts jobId={jobId} clip={clip} aiMade={faceless} posting={posting} /> : null}
               </ClipCard>
             ))}
@@ -141,7 +156,7 @@ function JobView({ jobId }: { jobId: string }) {
       ) : null}
       {posting?.problem ? <ErrorNotice problem={posting.problem} /> : null}
       {asking && running ? (
-        <Dialog title={whole ? "Stop editing?" : faceless ? "Stop making this video?" : "Stop making clips?"} onClose={() => setAsking(false)}>
+        <Dialog title={job.exported ? "Stop exporting?" : whole ? "Stop editing?" : faceless ? "Stop making this video?" : "Stop making clips?"} onClose={() => setAsking(false)}>
           <p>The work on this video stops.</p>
           <FormError problem={cancel.problem} />
           <div className="dialog-actions">

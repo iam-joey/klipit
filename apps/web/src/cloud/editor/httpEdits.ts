@@ -87,6 +87,8 @@ export function createHttpEdits(
     });
   // The rev each edit was last answered with: what this page shows, and so what "start over" is said about.
   const seen = new Map<string, number>();
+  // Said when an edit is opened, and not with each change to it.
+  const recipes = new Map<string, Edit["recipe"]>();
   const one = (editId: string) => `/api/edits/${id(editId)}`;
   // With `keepalive`: a job is also stopped by a tab that is being closed.
   const discardJob = async (kind: "ai" | "broll" | "hooks", editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/${kind}/${id(jobId)}`, undefined, { keepalive: true }));
@@ -196,6 +198,7 @@ export function createHttpEdits(
     patch: (editId, rev, patch, label) => edit("PATCH", one(editId), { rev, patch, label }),
     undo: (editId, rev) => edit("POST", `${one(editId)}/undo`, { rev }),
     redo: (editId, rev) => edit("POST", `${one(editId)}/redo`, { rev }),
+    addLogo: (editId, rev, place) => edit("POST", `${one(editId)}/logo`, { rev, place }),
     reset: async (editId) => void (await call("DELETE", one(editId), { rev: seen.get(editId) })),
     async render(editId, rev) {
       const body = await call("POST", `${one(editId)}/render`, { rev });
@@ -209,6 +212,8 @@ export function createHttpEdits(
     const raw = await call(method, path, body);
     const answer = readEdit(raw);
     seen.set(answer.id, answer.rev);
+    if (isBody(raw.recipe)) recipes.set(answer.id, raw.recipe as unknown as Edit["recipe"]);
+    const recipe = recipes.get(answer.id);
     if (raw.ai === true) Object.assign(api, { aiEdit, discardAi });
     else {
       delete api.aiEdit;
@@ -218,7 +223,7 @@ export function createHttpEdits(
     else delete api.broll;
     if (raw.hooks === true) api.hooks = hooks;
     else delete api.hooks;
-    return answer;
+    return recipe ? { ...answer, recipe } : answer;
   }
   return api;
 }

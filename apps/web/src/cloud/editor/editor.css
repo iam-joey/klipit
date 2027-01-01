@@ -93,6 +93,111 @@
   -webkit-touch-callout: none;
 }
 
+/* The motion graphics, above the bar and where they show. (The room above is for them then: a dragged end's time is written over them.) */
+.timeline-view:has(.timeline-marks) {
+  padding-top: 6px;
+}
+
+.timeline-marks {
+  position: relative;
+  height: 28px;
+  margin-bottom: 6px;
+}
+
+.timeline-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 28px;
+  overflow: hidden;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  padding: 0 4px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.timeline-mark[data-off] {
+  border-style: dashed;
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.timeline-mark[aria-pressed="true"] {
+  border-width: 2px;
+  background: var(--accent);
+  color: var(--on-accent);
+  z-index: 1;
+}
+
+.timeline-mark:focus-visible,
+.motion-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.motion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.motion-list li {
+  gap: 8px;
+}
+
+.motion-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  padding: 6px 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.motion-row strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.motion-row[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.motion-warn {
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.motion-editor {
+  gap: 8px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent-soft);
+}
+
+.motion-nudge span {
+  flex: 1;
+}
+
 .timeline-view[data-zoomed],
 .timeline-view[data-zoomed] .timeline {
   touch-action: pan-x pan-y;
@@ -239,9 +344,22 @@
   min-height: 34px;
 }
 
+.skip-words:not(:focus-visible),
+.skip-end {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.skip-words {
+  align-self: flex-start;
+}
+
 .word[aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .strength {
@@ -262,11 +380,41 @@
   min-height: 32px;
 }
 
+.cut-summary {
+  font-weight: 600;
+}
+
+.cut-groups {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+/* A kind's heading opens and closes it. */
+.cut-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.cut-kind::before {
+  content: "▸" / "";
+  width: 1em;
+}
+
+.cut-kind[aria-expanded="true"]::before {
+  content: "▾" / "";
+}
+
 .cut-list {
-  max-height: 30vh;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -359,6 +507,10 @@
     height: 64px;
   }
 
+  .timeline-marks {
+    height: 40px;
+  }
+
   .timeline-handle {
     top: 4px;
     bottom: 4px;
@@ -436,6 +588,13 @@
 .editor-phone > .notice {
   flex: none;
   margin: 4px 8px;
+}
+
+/* The editor fills the screen: what is behind it is not there for the keyboard or a reader of the screen either. */
+.app:has(.editor-phone) > .sidebar,
+.main:has(> .editor-phone) > .legal-links {
+  /* (Not taken out of the layout: the page behind would jump, which a browser counts against the editor.) */
+  visibility: hidden;
 }
 
 /* The picture is as large as the room the panel leaves. */
@@ -532,8 +691,13 @@
   gap: 6px;
 }
 
+/* (The tab says it; a reader of the screen still hears the heading.) */
 .sheet-body.words h2 {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .sheet-body.words > .stack > .stack {
@@ -552,9 +716,13 @@
   gap: 6px;
 }
 
-.sheet-body .cut-list {
+.sheet-body .cut-groups {
   max-height: none;
   overflow: visible;
+}
+
+.sheet-body .cut-kind {
+  min-height: 44px;
 }
 
 .sheet-body .cut-what,
@@ -577,6 +745,15 @@
 .sheet-body .timeline-view {
   padding-top: 18px;
   padding-bottom: 4px;
+}
+
+/* (With marks above the bar they need no room over them, and every button below must stay in sight on a small phone.) */
+.sheet-body .timeline-view:has(.timeline-marks) {
+  padding-top: 0;
+}
+
+.sheet-body .timeline-marks {
+  margin-bottom: 2px;
 }
 
 .sheet-body .editor-tools {
@@ -605,15 +782,16 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* Up to eight of them: each as wide as its word needs, and the rest shared out. */
 .phone-tabs button {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 52px;
   border: 0;
   border-top: 3px solid transparent;
   background: none;
-  padding: 0 2px;
-  font-size: 0.9rem;
+  padding: 0 1px;
+  font-size: 0.8rem;
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
@@ -738,4 +916,145 @@
 
 .hooks-picture[data-shape="9:16"] {
   width: 55%;
+}
+
+/* Something that is on its way: a shade that breathes. */
+.skeleton {
+  background: var(--border);
+  border-radius: 8px;
+  animation: editor-skeleton 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes editor-skeleton {
+  from {
+    opacity: 0.9;
+  }
+
+  to {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.skeleton-line {
+  height: 20px;
+}
+
+.skeleton-card {
+  height: 120px;
+}
+
+.skeleton-picture {
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 9 / 16;
+}
+
+.broll-skeleton {
+  aspect-ratio: 9 / 16;
+}
+
+.editor-loading {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .editor-loading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .editor-loading .skeleton-picture {
+    max-width: 200px;
+    margin: 0 auto;
+  }
+}
+
+/* The colour looks: the clip's own picture in each. */
+.look-where .btn[aria-pressed="true"],
+.look-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.look-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.look-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  font-size: 0.82rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.look-frame {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  border-radius: 6px;
+}
+
+.look-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.look-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.editor input[type="range"] {
+  width: 100%;
+}
+
+.editor-phone input[type="range"] {
+  min-height: 44px;
+}
+
+.logo-thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+/* The sections of one panel of a phone, told apart by a line. */
+.sheet-sections > * + * {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.editor-phone .sheet-note {
+  flex: none;
+  margin: 0 12px 8px;
+}
+
+.editor-phone input[type="file"] {
+  min-height: 44px;
+}
+
+.editor-phone .sheet-body a {
+  display: inline-block;
+  padding: 8px 0;
 }

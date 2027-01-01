@@ -310,6 +310,7 @@ fn final_pick(job: &Job, basis: &Basis, excerpts: &[Excerpt], proposed: usize, s
 /// What the threads that ask tell the thread that picks.
 enum Event {
     Read(usize, usize),
+    Likely(Box<Pick>),
     Clip(Box<Pick>),
 }
 
@@ -323,6 +324,17 @@ fn refined(job: &Job, basis: &Basis, whole: &RangeInclusive<usize>, proposals: &
     dropped.invalid += unseen.len();
     let clips: Vec<Candidate> = clips.into_iter().cloned().collect();
     checks::refine_with(&clips, whole.clone(), &job.transcript.sentences, &job.transcript.words, talkers, &job.settled, basis.opening.as_ref(), job.chapters, dropped)
+}
+
+/// The clip that would be handed on first if the check of the ends left `drafts` as they are, while none has been.
+fn likely(job: &Job, basis: &Basis, mut drafts: Vec<Draft>, answers: &Mutex<Answers>) -> Option<Pick> {
+    let sentences = &job.transcript.sentences;
+    checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
+    let answers = answers.lock().unwrap();
+    if !answers.handed_on.is_empty() {
+        return None;
+    }
+    checks::rank(drafts, sentences, &basis.weights).into_iter().find(|pick| pick.total >= early::TOTAL_AT_LEAST && early::has_room(pick, &[], &job.settled, sentences))
 }
 
 /// The finds asked about ahead of the rest, and the requests that took.
@@ -445,6 +457,10 @@ fn hand_on(job: &Job, basis: &Basis, mut drafts: Vec<Draft>, answers: &Mutex<Ans
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // The same check of the ends as for every clip. One that cannot be asked waits for the check of them all.
     if let (Some(rules), false) = (basis.opening.as_ref(), drafts.is_empty()) {
+        // Before any clip is out, the one this check will most likely hand on is named, so that work on its video can begin.
+        if let Some(pick) = likely(job, basis, drafts.clone(), answers) {
+            let _ = events.send(Event::Likely(Box::new(pick)));
+        }
         let check = Check { sentences, talkers, rules, chapters: job.chapters, settled: &job.settled, language: &job.transcript.language };
         let asked: Vec<usize> = (0..drafts.len()).collect();
         let Some(verdicts) = ask_ends(job, &check, &drafts.iter().collect::<Vec<_>>(), "early ending") else { return };
@@ -534,6 +550,7 @@ pub(super) fn drafts(
         for event in told {
             match event {
                 Event::Read(done, total) => on_progress(Progress::Read(done, total)),
+                Event::Likely(pick) => on_progress(Progress::Likely(&pick)),
                 Event::Clip(pick) => on_progress(Progress::Clip(&pick)),
             }
         }
