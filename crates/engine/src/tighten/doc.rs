@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::clips::ClipFile;
+use crate::clips::{ClipFile, Motion};
 use crate::intake::VideoInfo;
 
 use super::{Candidate, Strength};
@@ -55,6 +55,18 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
     (Value::Object(parts), json!(layouts))
 }
 
+/// A motion moment of the clip file as the document holds it: pinned to the words of the recording it is over.
+fn moment(motion: &Motion) -> Value {
+    let mut held = json!(motion);
+    if let Some(fields) = held.as_object_mut() {
+        fields.remove("start");
+        fields.remove("end");
+        fields.insert("from".into(), json!({"src": motion.start}));
+        fields.insert("to".into(), json!({"src": motion.end}));
+    }
+    held
+}
+
 /// The document of `clip`, a tightened recording of the video `info`, with its `cuts` at the chosen `strength`.
 pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], strength: Strength) -> Value {
     let fps = if info.fps.is_finite() && info.fps > 0.0 { info.fps } else { 30.0 };
@@ -101,6 +113,9 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
     }
     if !zooms.is_empty() {
         doc["zooms"] = Value::Object(zooms);
+    }
+    if !clip.motion.is_empty() {
+        doc["motion"] = Value::Object(by_number("m", clip.motion.iter().map(moment)));
     }
     doc
 }

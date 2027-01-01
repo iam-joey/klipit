@@ -236,6 +236,33 @@ test("a colour look is chosen from pictures of the clip, over all of it or a par
   expect(errors).toEqual([]);
 });
 
+test("a motion graphic is added over words, drawn on the picture, marked on the bar, moved and all taken off", async ({ page, browserName }) => {
+  const errors = await openEditor(page, browserName);
+  const marks = page.getByRole("button", { name: /^Motion graphic at/ });
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "motivation", exact: true }).click();
+  await page.getByRole("button", { name: "Add motion" }).click();
+  await expect(marks).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Show as" })).toBeInViewport();
+  await expect.poll(() => drawn(page, "canvas.studio-captions")).toBeGreaterThan(1000);
+  await page.screenshot({ path: `test-results/editor-media/motion-${browserName}.png` });
+  const ends = page.getByText(/^Ends \d/);
+  const was = await ends.textContent();
+  await page.getByRole("button", { name: "End later" }).click();
+  await expect(ends).not.toHaveText(was!);
+  await page.getByRole("combobox", { name: "Show as" }).selectOption("quote");
+  await page.getByRole("textbox", { name: "Quote" }).fill("Start before you are ready");
+  await page.getByRole("textbox", { name: "Quote" }).blur();
+  await expect(page.getByRole("button", { name: /^Motion graphic at .*Start before/ })).toBeVisible();
+  await page.screenshot({ path: `test-results/editor-media/motion-quote-${browserName}.png` });
+  await page.getByRole("button", { name: "Remove all motion" }).click();
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(marks).toHaveCount(1);
+  expect(await fitsAcross(page)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 // Security review (SECURITY-REVIEW-reorder-phone.md, L1). States what must hold; it fails until fixed.
 // Android's on-screen keyboard makes the page itself lower (`interactive-widget=resizes-content`), which is what the change of height here stands for.
 test.describe("review: on a tablet held sideways, with a finger", () => {

@@ -331,12 +331,17 @@ class AutoEdits(unittest.TestCase):
         # The person's name for the file goes on to the steps: the video is titled by it.
         named = {**body, "source": {**body["source"], "name": "My talk.mp4"}}
         self.assertEqual(orchestrator.check_start(named)[0]["source"]["name"], "My talk.mp4")
+        for motion in (True, False):
+            asked = {**body["autoEdit"], "motion": motion}
+            self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
         for bad in (
             {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}},
             {"autoEdit": "strong"},
             {"autoEdit": {"strength": "hard"}},
             {"autoEdit": {"format": "1:1"}},
             {"autoEdit": {"captions": True}},
+            {"autoEdit": {"motion": "yes"}},
+            {"autoEdit": {"motion": 1}},
             {"edit": {"clip": 1}},
             {"ai": {"instruction": "x"}},
             {"kind": "clips"},

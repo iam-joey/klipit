@@ -1,10 +1,10 @@
-// The changes the editor makes to motion moments: one added at the player, one turned into another kind, one taken off. The words and numbers of a new
-// one are taken from what is said there, for the person to change.
+// The changes the editor makes to motion moments: one added at the player or over chosen words, one turned into another kind, started or ended earlier or
+// later, one or all taken off. The words and numbers of a new one are taken from what is said there, for the person to change.
 
 import type { Patch } from './patch.ts';
-import { layout, range, segmentAt } from './timeline.ts';
-import type { EditDoc, MotionMoment } from './types.ts';
-import { MOST_MOTION, MOTION_TEXT } from './validate.ts';
+import { layout, range, segmentAt, type Layout, type Placed } from './timeline.ts';
+import type { Anchor, EditDoc, MotionMoment } from './types.ts';
+import { MOST_MOTION, MOTION_SECONDS, MOTION_TEXT } from './validate.ts';
 
 export type MotionKind = MotionMoment['kind'];
 type Filled = Omit<MotionMoment, 'kind' | 'from' | 'to'>;
@@ -62,28 +62,92 @@ function said(doc: EditDoc, from: number, to: number, asset: string, main: strin
     .map((word) => word.show ?? word.text);
 }
 
+const ms = (n: number) => Math.floor(n * 1000 + 1e-6) / 1000;
+
+/** Where the moments are in the finished video; `but` is left out. */
+const runs = (doc: EditDoc, lay: Layout, but?: string) => Object.entries(doc.motion ?? {}).flatMap(([id, moment]) => (id === but ? [] : (range(lay, moment.from, moment.to) ?? [])));
+
+/** The second `src` of a part's source, tied to that part. */
+const inPart = (lay: Layout, part: Placed, src: number): Anchor => ({ src, ...(part.asset === lay.asset ? {} : { asset: part.asset }), seg: part.id });
+
+/**
+ * A new moment of `kind` from `t` of the finished video, for as long as that kind is usually on and at least until `until`, but not past the shot or into
+ * the next moment. `heard` says its words, from the stretch of source it turns out to be over. Null where there is no room, or the clip has its most.
+ */
+function placed(doc: EditDoc, lay: Layout, t: number, until: number, kind: MotionKind, heard: (from: number, to: number, asset: string) => string[]): Patch | null {
+  if (Object.keys(doc.motion ?? {}).length >= MOST_MOTION) return null;
+  const segment = t >= 0 && t < lay.duration ? segmentAt(lay, t) : undefined;
+  if (!segment) return null;
+  const others = runs(doc, lay);
+  if (others.some((run) => run.start <= t + 1e-6 && t < run.end - 1e-6)) return null;
+  const next = Math.min(...others.filter((run) => run.start > t).map((run) => run.start), Infinity);
+  const src = ms(segment.in + Math.max(0, t - segment.start));
+  const length = ms(Math.min(Math.max(SECONDS[kind], until - t), MOTION_SECONDS, segment.out - src, next - t));
+  if (length < LEAST) return null;
+  let n = 1;
+  while (doc.motion?.[`m${n}`]) n += 1;
+  const end = ms(src + length);
+  return { motion: { [`m${n}`]: { kind, from: inPart(lay, segment, src), to: inPart(lay, segment, end), ...motionFrom(kind, heard(src, end, segment.asset)) } } };
+}
+
 /**
  * Adds a moment of `kind` that starts at `t` of the finished video and stays with the words there. It ends with the video's shot, or where the next
  * moment starts, at the latest. Null when there is no room for it there, or the clip has its most already.
  */
 export function addMotionPatch(doc: EditDoc, t: number, kind: MotionKind): Patch | null {
-  if (Object.keys(doc.motion ?? {}).length >= MOST_MOTION) return null;
   const lay = layout(doc, { frames: false });
-  const segment = t >= 0 && t < lay.duration ? segmentAt(lay, t) : undefined;
-  if (!segment) return null;
-  const others = Object.values(doc.motion ?? {}).flatMap((moment) => range(lay, moment.from, moment.to) ?? []);
-  if (others.some((run) => run.start <= t + 1e-6 && t < run.end - 1e-6)) return null;
-  const next = Math.min(...others.filter((run) => run.start > t).map((run) => run.start), Infinity);
-  const ms = (n: number) => Math.floor(n * 1000 + 1e-6) / 1000;
-  const src = ms(segment.in + Math.max(0, t - segment.start));
-  const length = ms(Math.min(SECONDS[kind], segment.out - src, next - t));
-  if (length < LEAST) return null;
-  let n = 1;
-  while (doc.motion?.[`m${n}`]) n += 1;
-  const anchor = (at: number) => ({ src: at, ...(segment.asset === lay.asset ? {} : { asset: segment.asset }), seg: segment.id });
-  const end = ms(src + length);
-  return { motion: { [`m${n}`]: { kind, from: anchor(src), to: anchor(end), ...motionFrom(kind, said(doc, src, end, segment.asset, lay.asset)) } } };
+  return placed(doc, lay, t, t, kind, (from, to, asset) => said(doc, from, to, asset, lay.asset));
 }
+
+/**
+ * Adds a moment over the chosen words, saying them: a counting number where one of them is a number, a quote for a long run, else a keyword. It starts
+ * with the first of them that is in the video. Null when there is no room for it there, or the clip has its most already.
+ */
+export function wordsMotionPatch(doc: EditDoc, ids: string[]): Patch | null {
+  const lay = layout(doc, { frames: false });
+  const chosen = ids
+    .flatMap((id) => {
+      const word = doc.captions.words[id];
+      const part = word && lay.segments.find((one) => one.asset === (word.asset ?? lay.asset) && word.s >= one.in - 0.05 && word.s < one.out);
+      return word && part ? [{ text: word.show ?? word.text, start: part.start + Math.max(0, word.s - part.in), end: part.start + Math.min(word.e, part.out) - part.in }] : [];
+    })
+    .sort((a, b) => a.start - b.start);
+  if (!chosen.length) return null;
+  const heard = chosen.map((word) => word.text);
+  const kind: MotionKind = heard.some((word) => numberIn(word) !== null) ? 'count' : heard.length > 5 ? 'quote' : 'side_text';
+  return placed(doc, lay, ms(chosen[0]!.start), Math.max(...chosen.map((word) => word.end)), kind, () => heard);
+}
+
+/**
+ * Starts (`from`) or ends (`to`) the moment `id` `by` seconds later (earlier when negative). It stays at least a short while, at most as long as a moment
+ * is drawn, inside the shot that end of it is in, and clear of the other moments. Null when that end cannot move that way.
+ */
+export function motionNudgePatch(doc: EditDoc, id: string, edge: 'from' | 'to', by: number): Patch | null {
+  const moment = doc.motion?.[id];
+  const lay = layout(doc, { frames: false });
+  const run = moment && range(lay, moment.from, moment.to);
+  if (!run) return null;
+  // (Drawn no longer than this, so that is where its end is for the person.)
+  const end = Math.min(run.end, run.start + MOTION_SECONDS);
+  const others = runs(doc, lay, id);
+  const part = segmentAt(lay, edge === 'from' ? run.start + 1e-4 : end - 1e-4)!;
+  const low = edge === 'from' ? Math.max(part.start, end - MOTION_SECONDS, ...others.filter((one) => one.end <= run.start + 1e-6).map((one) => one.end)) : run.start + LEAST;
+  const high = edge === 'from' ? end - LEAST : Math.min(part.end, run.start + MOTION_SECONDS, ...others.filter((one) => one.start >= end - 1e-6).map((one) => one.start));
+  const was = edge === 'from' ? run.start : end;
+  const now = ms(Math.min(high, Math.max(low, was + by)));
+  // (Held at a limit: not moved the other way by it.)
+  if (Math.abs(now - was) < 0.002 || (now - was) * by < 0) return null;
+  const anchor = inPart(lay, part, ms(part.in + Math.max(0, now - part.start)));
+  const [from, to] = edge === 'from' ? [anchor, moment.to] : [moment.from, anchor];
+  const [start, stop] = edge === 'from' ? [now, end] : [run.start, now];
+  const on = range(lay, from, to);
+  // Where the words under it do not say the same stretch (moved parts), it is tied to the seconds of the video.
+  const fits = on && Math.abs(on.start - start) < 0.05 && Math.abs(on.end - stop) < 0.05;
+  return { motion: { [id]: fits ? { from: replaced(moment.from, from), to: replaced(moment.to, to) } : { from: replaced(moment.from, { t: start }), to: replaced(moment.to, { t: stop }) } } };
+}
+
+/** An anchor written over another by a merge patch: what the old one said and the new one does not is taken off. */
+const replaced = (old: Anchor, next: Anchor) => ({ ...Object.fromEntries(Object.keys(old).map((key) => [key, null])), ...next });
 
 /** The moment `id` as another kind: over the same words, with its words and number made from what it said, else from what is said there. */
 export function motionKindPatch(doc: EditDoc, id: string, kind: MotionKind): Patch | null {
@@ -100,3 +164,9 @@ export function motionKindPatch(doc: EditDoc, id: string, kind: MotionKind): Pat
 }
 
 export const removeMotionPatch = (doc: EditDoc, id: string): Patch | null => (doc.motion?.[id] ? { motion: { [id]: null } } : null);
+
+/** Takes every moment off, and the switch that hid them with them. */
+export const removeAllMotionPatch = (doc: EditDoc): Patch | null => {
+  const ids = Object.keys(doc.motion ?? {});
+  return ids.length ? { motion: Object.fromEntries(ids.map((id) => [id, null])), ...(doc.motionOff ? { motionOff: null } : {}) } : null;
+};

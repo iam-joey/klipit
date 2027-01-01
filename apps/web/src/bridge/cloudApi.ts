@@ -9,6 +9,8 @@ export interface Me {
   editor?: boolean;
   /** The API makes videos from an idea (`FACELESS_ENABLED`). */
   faceless?: boolean;
+  /** The API draws motion graphics (`MOTION_ENABLED`): "Edit my video" offers them. */
+  motion?: boolean;
   /** Where clips can be posted to (`*_POST_ENABLED`). */
   posting?: string[];
 }
@@ -29,10 +31,12 @@ export interface JobOptions {
  */
 export type JobKind = "clips" | "edit_full" | "faceless" | "faceless_script";
 
-/** The two choices of "Edit my video": how hard the talk is cut, and the shape of the video made. */
+/** The choices of "Edit my video": how hard the talk is cut, the shape of the video made, and whether motion graphics are added. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
+  /** Only sent where the API offers them. */
+  motion?: boolean;
 }
 
 export interface JobRequest {
@@ -361,7 +365,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;

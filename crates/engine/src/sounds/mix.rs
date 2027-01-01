@@ -228,7 +228,7 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
         ));
         joined = format!("[j{index}]");
     }
-    let named = if lead.is_some() { "clip" } else { "voice" };
+    let named = if lead.is_some() { "clip" } else { "spoken" };
     graph.push(format!(
         "{joined}aformat=channel_layouts=stereo,{}{cleaned}{level},aresample={RATE}[{named}]",
         silencer(covered)
@@ -244,8 +244,11 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
         ));
         let closing = closing_fade(clip).min(clip.seconds());
         graph.push(format!("[whole]afade=t=out:st={:.3}:d={closing:.3}[closed]", (clip.seconds() - closing).max(0.0)));
-        graph.push("[lead][closed]concat=n=2:v=0:a=1[voice]".to_string());
+        graph.push("[lead][closed]concat=n=2:v=0:a=1[spoken]".to_string());
     }
+    // The source's sound can end before the last kept moment does (a file often says it is a little longer than its sound
+    // is, and a video can go on after it): silence makes it up, so that the track is as long as the picture.
+    graph.push(format!("[spoken]apad=whole_dur={:.4}[voice]", clip.video_seconds()));
     graph.join(";")
 }
 

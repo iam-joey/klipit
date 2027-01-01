@@ -40,7 +40,17 @@ interface Carried {
 
 const within = (zoom: number) => Math.max(1, Math.min(MOST_ZOOM, zoom));
 
-export function Timeline({ parts, time, current, label, onSeek, onTrim, onMove }: { parts: Placed[]; time: number; current: string; /** What is said beside the zoom buttons. */ label?: ReactNode; onSeek: (t: number) => void; /** `to` is a moment of the source. */ onTrim: (id: string, edge: Edge, to: number) => void; /** `to` is the place among the parts, from 0. */ onMove: (id: string, to: number) => void }) {
+/** Something shown over the video from `start` to `end`, marked above the bar (a motion graphic). */
+export interface Mark {
+  id: string;
+  start: number;
+  end: number;
+  says: string;
+  /** It is not drawn: switched off, or no room for it. */
+  off?: boolean;
+}
+
+export function Timeline({ parts, time, current, label, marks = [], picked, onMark, onSeek, onTrim, onMove }: { parts: Placed[]; time: number; current: string; /** What is said beside the zoom buttons. */ label?: ReactNode; marks?: Mark[]; /** The mark being looked at. */ picked?: string | null; onMark?: (mark: Mark) => void; onSeek: (t: number) => void; /** `to` is a moment of the source. */ onTrim: (id: string, edge: Edge, to: number) => void; /** `to` is the place among the parts, from 0. */ onMove: (id: string, to: number) => void }) {
   const view = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const duration = parts[parts.length - 1]!.end;
@@ -207,6 +217,16 @@ export function Timeline({ parts, time, current, label, onSeek, onTrim, onMove }
   return (
     <div className="timeline-box">
       <div className="timeline-view" ref={view} data-zoomed={zoom > 1 || undefined}>
+        {marks.length ? (
+          // Above the bar and as long as it, so that it is zoomed and scrolled with it.
+          <div className="timeline-marks" role="group" aria-label="Motion graphics on the bar" style={{ width: `${zoom * 100}%` }}>
+            {marks.map((mark) => (
+              <button key={mark.id} type="button" className="timeline-mark" aria-pressed={picked === mark.id} data-off={mark.off || undefined} aria-label={`Motion graphic at ${clock(mark.start)}: ${mark.says}`} title={mark.says} style={{ left: share(mark.start), width: share(mark.end - mark.start) }} onClick={() => onMark?.(mark)}>
+                {mark.says}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="timeline" ref={bar} style={{ width: `${zoom * 100}%` }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={end} onContextMenu={(event) => event.preventDefault()}>
           {parts.map((part, index) => (
             <div key={part.id} data-part={part.id} className="timeline-part" data-current={part.id === current || undefined} data-carried={carried?.id === part.id || undefined} style={{ left: share(part.start), width: share(part.end - part.start), ...(carried?.id === part.id ? { transform: `translateX(${carried.by}px)` } : {}) }}>

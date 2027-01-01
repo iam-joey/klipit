@@ -511,18 +511,32 @@ describe("the editor", () => {
     ]);
   });
 
-  it("adds a motion graphic at the player, turns it into another kind, rewords it, switches them off and takes it off", async () => {
+  /** Chooses one word of the transcript and puts a graphic over it. */
+  const addMotionAt = async (user: ReturnType<typeof userEvent.setup>, word: string) => {
+    await user.click(button(word));
+    await user.click(button("Add motion"));
+  };
+
+  it("adds a motion graphic over chosen words, changes it, moves its start and end, and deletes it", async () => {
     const { stored } = await open();
     const user = userEvent.setup();
     const made = async () => (await stored()).doc.motion ?? {};
-    await user.click(button("Add at the player"));
-    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", from: { src: 10 } }));
-    // There is one there now.
-    await user.click(button("Add at the player"));
-    expect((await screen.findByRole("alert")).textContent).toContain("no room");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "count");
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+    await addMotionAt(user, "motivation");
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", text: "motivation" }));
+    // It is marked on the bar, and open with its fields.
+    expect((await screen.findByRole("button", { name: /^Motion graphic at .*motivation/ })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    // There is one at those words now.
+    await addMotionAt(user, "motivation");
+    expect((await screen.findByRole("alert")).textContent).toContain("already a graphic");
+    const first = (await made()).m1!;
+    await user.click(button("End later"));
+    await waitFor(async () => expect((await made()).m1!.to).not.toEqual(first.to));
+    await user.click(button("Start later"));
+    await waitFor(async () => expect((await made()).m1!.from).not.toEqual(first.from));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show as" }), "count");
     await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "count", value: 100 }));
-    expect((await made()).m1!.sub).toBeUndefined();
     const target = await screen.findByRole("textbox", { name: "Count up to" });
     await user.clear(target);
     await user.type(target, "99,000");
@@ -530,18 +544,48 @@ describe("the editor", () => {
     await waitFor(async () => expect((await made()).m1!.value).toBe(99000));
     await user.selectOptions(screen.getByRole("combobox", { name: "After" }), "+");
     await waitFor(async () => expect((await made()).m1!.suffix).toBe("+"));
-    await user.click(screen.getByRole("switch", { name: "Show motion graphics" }));
-    await waitFor(async () => expect((await stored()).doc.motionOff).toBe(true));
-    await user.click(screen.getByRole("button", { name: /^Remove the graphic/ }));
+    expect(screen.getByRole("button", { name: /^Motion graphic at .*99,000\+/ })).toBeTruthy();
+    // A tap on its row closes it, and one on its mark opens it again.
+    const row = within(screen.getByRole("list", { name: "Motion graphics in this video" })).getByRole("button", { name: /99,000/ });
+    await user.click(row);
+    expect(screen.queryByRole("combobox", { name: "Show as" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+    expect(screen.getByRole("combobox", { name: "Show as" })).toBeTruthy();
+    await user.click(button("Delete this graphic"));
     await waitFor(async () => expect(await made()).toEqual({}));
+    expect(screen.queryByRole("button", { name: /^Motion graphic at/ })).toBeNull();
+  });
+
+  it("takes every motion graphic off at once, which Undo brings back, and switches them on when they are off", async () => {
+    const { stored, other } = await open();
+    const user = userEvent.setup();
+    const made = async () => Object.keys((await stored()).doc.motion ?? {});
+    await addMotionAt(user, "motivation");
+    await screen.findByRole("button", { name: /^Motion graphic at/ });
+    await user.click(button("Remove all motion"));
+    await waitFor(async () => expect(await made()).toEqual([]));
+    expect(screen.queryByRole("button", { name: "Remove all motion" })).toBeNull();
+    await user.click(button("Undo"));
+    await waitFor(async () => expect(await made()).toEqual(["m1"]));
+
+    // Switched off by someone else (the upload's choice, or the AI).
+    const now = await other.open("job1", 1);
+    await other.patch(now.id, now.rev, { motionOff: true }, "Motion off");
+    await user.click(await screen.findByRole("button", { name: /^Motion graphic at/ }));
+    await user.click(button("Start later"));
+    await user.click(await screen.findByRole("button", { name: "Keep the newer version" }));
+    await user.click(await screen.findByRole("button", { name: "Switch on" }));
+    await waitFor(async () => expect((await stored()).doc.motionOff).toBeUndefined());
+    expect(screen.queryByRole("button", { name: "Switch on" })).toBeNull();
   });
 
   it("says why a motion graphic with no room is not shown", async () => {
     crowd.places = [0];
     const { stored } = await open();
     expect(screen.queryByText(/Not shown: there is no room/)).toBeNull();
-    await userEvent.click(button("Add at the player"));
+    await addMotionAt(userEvent.setup(), "motivation");
     await screen.findByText(/Not shown: there is no room for it/);
+    expect(screen.getByRole("button", { name: /^Motion graphic at/ }).hasAttribute("data-off")).toBe(true);
     await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
     crowd.places = null;
   });
@@ -561,7 +605,9 @@ describe("the editor", () => {
       const first = edits.open;
       edits.open = async (...sent) => ({ ...(await first(...sent)), motion: false });
     });
-    expect(screen.queryByRole("switch", { name: "Show motion graphics" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Motion graphics" })).toBeNull();
+    await userEvent.click(button("motivation"));
+    expect(screen.queryByRole("button", { name: "Add motion" })).toBeNull();
   });
 
   it("searches for footage, puts it in at the word the player is at, swaps it and takes it off", async () => {
@@ -775,7 +821,7 @@ describe("the editor", () => {
       vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
       await open();
       const user = userEvent.setup();
-      await user.click(screen.getByRole("tab", { name: "Style" }));
+      await user.click(screen.getByRole("tab", { name: "Motion" }));
       await user.click(button("Suggest from what is said"));
       await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
       expect(await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 5000 })).toBeTruthy();
@@ -786,11 +832,25 @@ describe("the editor", () => {
     const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
     const tab = (name: string) => screen.getByRole("tab", { name });
 
+    it("shows a motion graphic's tool when one is added from the words, or tapped on the bar", async () => {
+      onAPhone();
+      await open();
+      const user = userEvent.setup();
+      await user.click(tab("Words"));
+      await user.click(button("motivation"));
+      await user.click(button("Add motion"));
+      await waitFor(() => expect(tab("Motion").getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByRole("combobox", { name: "Show as" })).toBeTruthy();
+      await user.click(tab("Trim"));
+      await user.click(screen.getByRole("button", { name: /^Motion graphic at/ }));
+      expect(tab("Motion").getAttribute("aria-selected")).toBe("true");
+    });
+
     it("has every tool, one tab at a time", async () => {
       onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Motion", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
       for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
       // The keys of a keyboard plugged in do what they do elsewhere.

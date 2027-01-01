@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { removeOverlayPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
+import { applyPatch, MOST_MOTION, removeOverlayPatch, wordsMotionPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
@@ -20,7 +20,7 @@ import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { HooksBox } from "./HooksBox";
-import { MotionBox } from "./MotionBox";
+import { MotionBox, motionSays, motionShown } from "./MotionBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { LogoBox } from "./LogoBox";
@@ -42,14 +42,13 @@ function asProblem(error: unknown): Problem {
   return { code: error.code, message: limit ?? error.message, fix: limit ? null : error.fix, subject: null, detail: error.detail };
 }
 
-type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "hooks" | "ai";
+type Tab = "trim" | "words" | "motion" | "cuts" | "style" | "broll" | "hooks" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
-function PhonePanel({ tabs, still, asking }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean }) {
-  const [tab, setTab] = useState<Tab>("trim");
+function PhonePanel({ tabs, tab, setTab, still, asking }: { tabs: [Tab, string, ReactNode][]; tab: Tab; setTab: (tab: Tab) => void; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean }) {
   useEffect(() => {
     if (asking) setTab("ai");
-  }, [asking]);
+  }, [asking, setTab]);
   const [tall, setTall] = useState(false);
   /** Where a pull on the panel's handle started. */
   const from = useRef<number | null>(null);
@@ -139,6 +138,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const phone = usePhone();
   /** The words chosen in the transcript. */
   const [selected, setSelected] = useState<string[]>([]);
+  /** The tool a phone's panel shows. */
+  const [tab, setTab] = useState<Tab>("trim");
+  /** The motion graphic being looked at, if one is: a new object each time one is tapped, so that it is brought into sight again. */
+  const [picked, setPicked] = useState<{ id: string } | null>(null);
 
   // The newest document, for changes made before the screen has caught up, and the line they wait in so that each is made on the one before.
   const latest = useRef<Edit | null>(null);
@@ -356,6 +359,33 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, files],
   );
 
+  /** Where the player goes to show a graphic: a little into it, once it has come up. */
+  const middle = (moment: { start: number; end: number }) => moment.start + Math.min(1, (moment.end - moment.start) / 2);
+  function pickMotion(moment: { id: string; start: number; end: number } | null) {
+    setPicked(moment && { id: moment.id });
+    if (moment) seek(middle(moment));
+  }
+  /** Puts a graphic over the chosen words, and shows it. Says why not, when it cannot. */
+  function addMotion(ids: string[]): string | null {
+    const now = latest.current!.doc;
+    if (!wordsMotionPatch(now, ids)) {
+      return Object.keys(now.motion ?? {}).length >= MOST_MOTION ? `A video can have ${MOST_MOTION} motion graphics. Delete one first.` : "There is already a graphic at those words, or right after them. Change that one instead.";
+    }
+    change("Add a motion graphic", (doc) => {
+      const patch = wordsMotionPatch(doc, ids);
+      if (!patch) return null;
+      const [id] = Object.keys(patch.motion as object);
+      const applied = applyPatch(doc, patch, { reorder: true });
+      const made = applied.ok ? motionShown(applied.doc).find((one) => one.id === id) : undefined;
+      setPicked({ id: id! });
+      if (made) goTo.current = middle(made);
+      return patch;
+    });
+    setSelected([]);
+    setTab("motion");
+    return null;
+  }
+
   const still = useCallback((into: HTMLCanvasElement) => preview.current?.still(into) ?? false, []);
 
   /** Where the picture on screen is, in the clip's seconds. */
@@ -562,10 +592,14 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
         onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
         onCut={cutChosen}
+        onMotion={edit.motion ? addMotion : undefined}
         touch={phone}
       />
     </div>
   );
+  /** The graphics marked on the bar: one that is not drawn (switched off, or no room for it) is marked as such. */
+  const unseen = crowded.flatMap((place) => lowered?.motion[place] ?? []);
+  const marks = edit.motion ? motionShown(doc).map(({ id, moment, start, end }) => ({ id, start, end, says: motionSays(moment), off: !!doc.motionOff || unseen.includes(id) })) : [];
   const trimming = (
     <div className="stack">
       {/* (A phone's panel is low: the tab already says what this is, and the time goes beside the zoom buttons.) */}
@@ -580,6 +614,12 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         time={time}
         current={current.id}
         label={phone ? <span>{position}</span> : undefined}
+        marks={marks}
+        picked={picked?.id}
+        onMark={(mark) => {
+          pickMotion(mark);
+          setTab("motion");
+        }}
         onSeek={seek}
         onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to, media.words))}
         onMove={(id, to) => movePart(() => id, () => to)}
@@ -659,7 +699,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;
   const logo = brand ? <LogoBox api={brand} doc={edit.doc} inert={reviewing} onPut={(place) => inTurn({ label: "Logo", again: true, work: (now) => api.addLogo(now.id, now.rev, place) })} onRemove={() => change("Take the logo off", (now) => removeOverlayPatch(now, "brand_logo"))} /> : null;
   const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
-  const motion = edit.motion ? <MotionBox doc={doc} crowded={crowded.flatMap((place) => lowered?.motion[place] ?? [])} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
+  const motion = edit.motion ? <MotionBox doc={doc} crowded={unseen} picked={picked} onPick={pickMotion} onChange={change} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox
@@ -726,8 +766,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     const tabs: [Tab, string, ReactNode][] = [
       ["trim", "Trim", trimming],
       ["words", "Words", words],
+      ...(motion ? ([["motion", "Motion", motion]] as [Tab, string, ReactNode][]) : []),
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{voice}{motion}{logo}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{voice}{logo}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(hooks ? ([["hooks", "Hooks", hooks]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
@@ -745,7 +786,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="phone-watch" style={{ "--aspect": 1080 / doc.canvas.height } as CSSProperties}>
           {watch}
         </div>
-        <PhonePanel tabs={tabs} still={reviewing} asking={ai.state.at === "working"} />
+        <PhonePanel tabs={tabs} tab={tab} setTab={setTab} still={reviewing} asking={ai.state.at === "working"} />
         {dialogs}
       </div>
     );
@@ -766,11 +807,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="stack editor-work">
           <Card inert={reviewing}>{words}</Card>
           <Card inert={reviewing}>{trimming}</Card>
+          {motion}
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
           <Card inert={reviewing}>{colour}</Card>
           {voice}
-          {motion}
           {logo}
           {templates}
           {broll}
