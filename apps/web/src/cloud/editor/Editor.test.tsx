@@ -520,6 +520,25 @@ describe("the editor", () => {
       await saved();
     });
 
+    it("shows how hard it was asked to cut before the server has answered", async () => {
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      const { stored } = await open((edits) => {
+        const patch = edits.patch;
+        edits.patch = async (...sent) => {
+          await held;
+          return patch(...sent);
+        };
+      });
+      const radio = () => screen.getByRole("radio", { name: "Strong" }) as HTMLInputElement;
+      await userEvent.click(radio());
+      expect(radio().checked).toBe(true);
+      answer();
+      await waitFor(async () => expect((await stored()).doc.cutStrength).toBe("strong"));
+      await saved();
+      expect(radio().checked).toBe(true);
+    });
+
     it("holds the words and the cuts still while a suggestion of the AI is looked at", async () => {
       await open();
       const user = userEvent.setup();

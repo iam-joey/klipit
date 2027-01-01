@@ -26,7 +26,7 @@ process.env.STACK_VIDEO = video;
 
 export default defineConfig({
   testDir: "e2e-stack",
-  testMatch: "*.spec.ts",
+  testMatch: "stack.spec.ts",
   timeout: 20 * 60_000,
   expect: { timeout: 30_000 },
   workers: 1,

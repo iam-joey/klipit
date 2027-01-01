@@ -384,7 +384,8 @@ async function summary(env: Env, job: JobRow) {
   const source = JSON.parse(job.source_json) as Source;
   return {
     jobId: job.id,
-    kind: job.kind === "edit_full" ? "edit_full" : "clips",
+    // An export of a whole recording's edit is that video again, and is told of as one.
+    kind: job.kind === "edit_full" || (job.kind === "edit" && source.auto) ? "edit_full" : "clips",
     // For the website, admitted and not yet answered is already running.
     status: job.status === "starting" ? "running" : job.status,
     title: source.title,
