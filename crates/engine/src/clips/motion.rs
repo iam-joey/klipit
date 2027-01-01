@@ -92,7 +92,7 @@ impl FontPair {
     }
 }
 
-/// A colour written "#rrggbb".
+/// A colour written "#rrggbb", or "#rgb" as the edit document also takes it (written back in six digits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Accent(u32);
@@ -102,10 +102,11 @@ impl TryFrom<String> for Accent {
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.strip_prefix('#')
-            .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .filter(|hex| matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(|hex| if hex.len() == 3 { hex.chars().flat_map(|digit| [digit, digit]).collect() } else { hex.to_string() })
+            .and_then(|hex| u32::from_str_radix(&hex, 16).ok())
             .map(Self)
-            .ok_or("a colour is written #rrggbb")
+            .ok_or("a colour is written #rgb or #rrggbb")
     }
 }
 
@@ -232,7 +233,8 @@ mod tests {
     fn a_style_is_read_from_its_words_and_its_fonts_are_the_captions_ones() {
         let style: MotionStyle = serde_json::from_value(serde_json::json!({"look": "stage", "accent": "#FFE23D", "fonts": "editorial"})).unwrap();
         assert_eq!(serde_json::to_value(style).unwrap(), serde_json::json!({"look": "stage", "accent": "#ffe23d", "fonts": "editorial"}));
-        for bad in ["ffe23d", "#fff", "#ffe23g", "#+fe23d", "red"] {
+        assert_eq!(String::from(Accent::try_from("#0Fa".to_string()).unwrap()), "#00ffaa");
+        for bad in ["ffe23d", "#ffff", "#ffe23g", "#+fe23d", "#+ff", "red"] {
             assert!(Accent::try_from(bad.to_string()).is_err(), "{bad}");
         }
         let pairs = include_str!("../../../../packages/captions/src/pairs.ts");

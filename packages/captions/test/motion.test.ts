@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createScene, MOTION_KINDS, safeArea, type Motion, type Rect } from '../src/index.ts';
+import { CANVAS, createScene, MOTION_KINDS, safeArea, type Motion, type Rect } from '../src/index.ts';
 import { counted, written } from '../src/motion.ts';
 import { loadStickers } from '../src/node.ts';
 import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
@@ -79,4 +79,17 @@ test('a moment with no room is named, by its place in the list', () => {
   }), styles, { stickers: art });
   assert.deepEqual(scene.crowded, [1]);
   assert.equal(scene.shown.filter((item) => item.kind === 'motion').length, 1);
+});
+
+test('an accent written in three digits is drawn as the same one in six, on the meter too', () => {
+  const drawn = (accent: string) => {
+    const scene = createScene(changed(clip, (copy) => {
+      copy.motion = [MOMENTS[2]!];
+      copy.motion_style = { look: 'stage', accent, fonts: 'bold' };
+    }), styles);
+    const { ctx } = canvas();
+    scene.draw(ctx, scene.shown.find((item) => item.kind === 'motion')!.start + 2);
+    return ctx.getImageData(0, 0, CANVAS.width, CANVAS.height).data;
+  };
+  assert.ok(Buffer.from(drawn('#0a8')).equals(Buffer.from(drawn('#00aa88'))));
 });

@@ -365,9 +365,10 @@ export const motionOn = (env: Env): boolean => env.MOTION_ENABLED === "true";
 const unpins = (moment: object): boolean =>
   Object.entries(moment).every(([end, anchor]) => (end === "from" || end === "to") && typeof anchor === "object" && anchor !== null && Object.entries(anchor).every(([key, value]) => key === "seg" && value === null));
 
-/** Whether a change puts motion graphics on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
+/** Whether a change puts motion graphics or their design on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
 export function addsMotion(patch: unknown): boolean {
-  const motion = (patch as { motion?: unknown } | null)?.motion;
+  const { motion, motionStyle } = (patch ?? {}) as { motion?: unknown; motionStyle?: unknown };
+  if (motionStyle !== undefined && motionStyle !== null) return true;
   return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null && !(typeof moment === "object" && unpins(moment)));
 }
 

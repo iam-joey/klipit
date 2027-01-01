@@ -743,7 +743,9 @@ function designOf(clip: ClipFile): { accent: string; display: string; text: stri
   const design = clip.motion_style;
   if (!design) return undefined;
   const [display, text] = FONT_PAIRS[design.fonts] ?? FONT_PAIRS.bold;
-  return { accent: clip.recipe?.brand?.accent ?? design.accent, display: clip.recipe?.brand?.font ?? display, text };
+  // In six digits, whichever way it was written: the meter adds an alpha to it.
+  const accent = (clip.recipe?.brand?.accent ?? design.accent).replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+  return { accent, display: clip.recipe?.brand?.font ?? display, text };
 }
 
 /**
