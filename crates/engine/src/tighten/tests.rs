@@ -511,20 +511,80 @@ fn motion_graphics_are_only_asked_for_when_wanted_and_the_edit_is_made_without_t
     }
 }
 
+/// The test model of the clean look: nothing to cut, and these opening words.
+struct Opens {
+    words: &'static str,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl ModelProvider for Opens {
+    fn id(&self) -> &str {
+        "openrouter"
+    }
+    fn label(&self) -> &str {
+        "The test model"
+    }
+    fn status(&self) -> ProviderStatus {
+        ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+    }
+    fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> anyhow::Result<Value> {
+        self.asked.lock().unwrap().push(prompt.to_string());
+        Ok(if prompt.starts_with(HOOK_ASKS) { json!({"words": self.words}) } else { json!({"cuts": [], "key_lines": []}) })
+    }
+}
+
+fn clean() -> Settings {
+    Settings { motion: true, style: Some(Style::Clean), ..Settings::default() }
+}
+
 #[test]
-fn a_video_with_a_design_carries_it_to_the_clip_and_the_document_and_a_clean_one_has_no_graphics() {
-    let style = |look| Some(crate::clips::MotionStyle { look, accent: "#22cc88".to_string().try_into().unwrap(), fonts: crate::clips::FontPair::Editorial });
-    let model = Graphics::new(picks);
-    let clean = made(&ADVICE, Settings { motion: true, style: style(crate::clips::Look::Clean), ..Settings::default() }, Some(&model));
-    assert!(model.asked.lock().unwrap().is_none() && clean.clip.motion.is_empty() && clean.doc.get("motion").is_none());
-    assert_eq!(clean.doc["motionStyle"], json!({"look": "clean", "accent": "#22cc88", "fonts": "editorial"}));
-    let brand = clean.clip.recipe.as_ref().and_then(|recipe| recipe.brand.as_ref()).unwrap();
-    assert_eq!((brand.font.as_deref(), brand.accent.as_deref()), (Some("Gelasio Bold"), Some("#22cc88")));
-    // Chapters has labels only, and asks for nothing else.
+fn a_clean_video_opens_with_a_few_words_is_punched_in_and_has_no_graphics() {
+    let model = Opens { words: "Build your morning first.", asked: Default::default() };
+    let made_clean = made(&ADVICE, clean(), Some(&model));
+    let clip = &made_clean.clip;
+    assert!(clip.clean() && clip.motion.is_empty() && made_clean.doc.get("motion").is_none());
+    assert_eq!(made_clean.doc["motionStyle"], json!({"look": "clean", "accent": "#ffe23d", "fonts": "bold"}));
+    let brand = clip.recipe.as_ref().and_then(|recipe| recipe.brand.as_ref()).unwrap();
+    assert_eq!((brand.font.as_deref(), brand.accent.as_deref()), (Some("League Gothic"), Some("#ffe23d")));
+    assert_eq!(clip.captions.style, "bold");
+    assert_eq!(clip.hook_words.as_ref().map(|hook| (hook.text.as_str(), hook.seconds)), Some(("Build your morning first", 3.0)));
+    assert_eq!(made_clean.doc["texts"]["hook"], json!({"kind": "text", "text": "Build your morning first", "from": {"t": 0}, "to": {"t": 3.0}, "x": 0.5, "y": 0.2}));
+    // Punches, on words, in and out; the document holds the ones that are in.
+    assert!(!clip.zooms.is_empty() && clip.zooms.iter().enumerate().all(|(n, step)| step.zoom == if n % 2 == 0 { PUNCH } else { 1.0 }), "{:?}", clip.zooms);
+    assert!(clip.zooms.iter().all(|step| clip.words.iter().any(|word| (word.start - step.at).abs() < 1e-9)));
+    assert_eq!(made_clean.doc["zooms"].as_object().unwrap().len(), clip.zooms.len().div_ceil(2));
+    // One question for the cuts, one for the opening words: none about graphics.
+    assert_eq!(model.asked.lock().unwrap().len(), 2);
+    crate::clips::save(&scratch("tighten-clean").join("1.json"), clip).unwrap();
+
+    // Words that may not be shown are left off, and so is the video without a model.
+    let model = Opens { words: "see www.example.com now", asked: Default::default() };
+    assert!(made(&ADVICE, clean(), Some(&model)).clip.hook_words.is_none());
+    let alone = made(&ADVICE, clean(), None);
+    assert!(alone.clip.hook_words.is_none() && alone.doc.get("texts").is_none() && alone.clip.clean());
+    // Without the setting nothing of it is there.
+    let model = Opens { words: "Not asked", asked: Default::default() };
+    let plain = made(&ADVICE, Settings::default(), Some(&model));
+    assert!(!plain.clip.clean() && plain.clip.hook_words.is_none() && plain.doc.get("motionStyle").is_none() && plain.doc.get("texts").is_none());
+    assert_eq!(model.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_design_that_has_labels_only_asks_for_nothing_else() {
+    let (transcript, _) = talk(&ADVICE);
+    let words = &transcript.words;
+    let kept = [crate::clips::Span { start: 0.0, end: words[words.len() - 1].end }];
     let labels = Graphics::new(|number| json!({"moments": [{"kind": "side_text", "from": number("You"), "to": number("first."), "mark": 9, "lines": ["Morning anchor"]}]}));
-    let chapters = made(&ADVICE, Settings { motion: true, style: style(crate::clips::Look::Chapters), ..Settings::default() }, Some(&labels));
-    assert!(!chapters.clip.motion.is_empty() && chapters.clip.motion.iter().all(|one| one.kind == crate::clips::MotionKind::SideText), "{:?}", chapters.clip.motion);
-    assert!(made(&ADVICE, Settings::default(), None).doc.get("motionStyle").is_none());
+    let found = motion::pick(&scratch("tighten-chapters"), words, &transcript.sentences, &kept, Some(crate::clips::Look::Chapters), &labels);
+    assert!(!found.is_empty() && found.iter().all(|one| one.kind == crate::clips::MotionKind::SideText), "{found:?}");
+}
+
+#[test]
+fn the_setting_is_asked_for_by_name() {
+    let settings: Settings = serde_json::from_value(json!({"strength": "normal", "style": "clean"})).unwrap();
+    assert_eq!(settings.style, Some(Style::Clean));
+    assert!(serde_json::from_value::<Settings>(json!({"style": "loud"})).is_err());
+    assert_eq!(serde_json::to_value(Settings::default()).unwrap().get("style"), None);
 }
 
 #[test]

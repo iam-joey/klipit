@@ -55,6 +55,18 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
     (Value::Object(parts), json!(layouts))
 }
 
+/// The clip file's steps of zoom as the document holds them: each close-up from where it starts to the next step.
+pub fn punched_zooms(clip: &ClipFile) -> Value {
+    let end = clip.kept.iter().map(|span| span.end).fold(0.0, f64::max);
+    Value::Object(by_number(
+        "z",
+        clip.zooms.iter().enumerate().filter_map(|(index, step)| {
+            let to = clip.zooms.get(index + 1).map_or(end, |next| next.at);
+            (step.zoom > 1.0 && to > step.at).then(|| json!({"from": {"src": step.at}, "to": {"src": to}, "keys": [{"at": 0, "scale": step.zoom}]}))
+        }),
+    ))
+}
+
 /// A motion moment of the clip file as the document holds it: pinned to the words of the recording it is over.
 fn moment(motion: &Motion) -> Value {
     let mut held = json!(motion);
@@ -87,14 +99,7 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
         }),
     );
     let records = by_number("c", cuts.iter().map(|cut| json!({"in": cut.from, "out": cut.to, "reason": cut.reason, "level": cut.level})));
-    let end = clip.kept.iter().map(|span| span.end).fold(0.0, f64::max);
-    let zooms = by_number(
-        "z",
-        clip.zooms.iter().enumerate().filter_map(|(index, step)| {
-            let to = clip.zooms.get(index + 1).map_or(end, |next| next.at);
-            (step.zoom > 1.0 && to > step.at).then(|| json!({"from": {"src": step.at}, "to": {"src": to}, "keys": [{"at": 0, "scale": step.zoom}]}))
-        }),
-    );
+    let zooms = punched_zooms(clip);
     let (framing, layouts) = framing(clip);
     let mut doc = json!({
         "format": "clipkit.edit",
@@ -113,8 +118,11 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
     if let Some(voice) = clip.voice {
         doc["audio"] = json!({ "voice": voice });
     }
-    if !zooms.is_empty() {
-        doc["zooms"] = Value::Object(zooms);
+    if zooms.as_object().is_some_and(|zooms| !zooms.is_empty()) {
+        doc["zooms"] = zooms;
+    }
+    if let Some(hook) = &clip.hook_words {
+        doc["texts"] = json!({"hook": {"kind": "text", "text": hook.text, "from": {"t": 0}, "to": {"t": hook.seconds}, "x": 0.5, "y": 0.2}});
     }
     if let Some(style) = clip.motion_style {
         doc["motionStyle"] = json!(style);

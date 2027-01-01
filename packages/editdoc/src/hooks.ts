@@ -7,6 +7,12 @@ import { HOOK_SECONDS, HOOK_TEXT, MOST_HOOK_CHARS, MOST_HOOK_WORDS } from './val
 /** How long the hook's words are on unless it is said. */
 export const HOOK_ON = 2;
 
+/** How long the hook's words are on: as long as they are now, else three seconds in the clean look and two otherwise. */
+export function hookSeconds(doc: EditDoc): number {
+  const to = doc.texts?.[HOOK_TEXT]?.to;
+  return to && 't' in to ? to.t : doc.motionStyle?.look === 'clean' ? 3 : HOOK_ON;
+}
+
 /** `text` held to what the hook's words may be: its first words that fit. */
 export function hookText(text: string): string {
   const words = text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').split(/\s+/).filter(Boolean).slice(0, MOST_HOOK_WORDS);
@@ -15,7 +21,7 @@ export function hookText(text: string): string {
 }
 
 /** The words the video opens with; '' takes them off. */
-export function hookPatch(doc: EditDoc, text: string, seconds = HOOK_ON): Patch {
+export function hookPatch(doc: EditDoc, text: string, seconds = hookSeconds(doc)): Patch {
   const words = hookText(text);
   if (!words) return doc.texts?.[HOOK_TEXT] ? { texts: { [HOOK_TEXT]: null } } : {};
   const t = Math.min(HOOK_SECONDS.most, Math.max(HOOK_SECONDS.least, seconds));

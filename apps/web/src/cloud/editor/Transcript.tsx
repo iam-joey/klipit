@@ -5,7 +5,7 @@ import type { EditDoc, Placed, Word } from "@editdoc/index.ts";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../ui";
 import { cutWords } from "./cuts";
-import { sections as sectionsOf } from "./model";
+import { highlighted, sections as sectionsOf } from "./model";
 
 export function Transcript({
   doc,
@@ -16,6 +16,7 @@ export function Transcript({
   onSeek,
   onFix,
   onHide,
+  onHighlight,
   onCut,
   onMotion,
   touch,
@@ -29,6 +30,8 @@ export function Transcript({
   /** A word's right spelling. */
   onFix: (id: string, text: string) => void;
   onHide: (ids: string[], hidden: boolean) => void;
+  /** Highlights words in the captions, or stops doing that. */
+  onHighlight: (ids: string[], on: boolean) => void;
   onCut: (ids: string[]) => void;
   /** Puts a motion graphic over these words, and says why not if it cannot. Left out where the server has no motion graphics. */
   onMotion?: (ids: string[]) => string | null;
@@ -180,6 +183,9 @@ export function Transcript({
             </Button>
             {onMotion ? <Button onClick={() => setNoMotion(onMotion(selected) ?? "")}>Add motion</Button> : null}
             {one ? <Button onClick={() => fix(one)}>Fix word</Button> : null}
+            <Button aria-pressed={highlighted(doc, selected)} onClick={() => onHighlight(selected, !highlighted(doc, selected))}>
+              Highlight
+            </Button>
             <Button onClick={() => onHide(selected, !allHidden)}>{allHidden ? "Show in captions" : "Hide from captions"}</Button>
             <Button aria-pressed={several} onClick={() => setSeveral(!several)}>
               Select several

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groupWords } from '../src/group.ts';
+import { groupWords, pointOf } from '../src/group.ts';
 import type { CaptionWord } from '../src/timeline.ts';
 
 const style = { words: 3, chars: 18, pause: 0.5 };
@@ -81,4 +81,31 @@ test('a word that is said very quickly after the last still gets no overlap', ()
   const quick = [0, 0.1, 0.15, 0.4].map((start, index) => ({ text: `q${index}`, start, end: start + 0.05, speaker: null, part: 0, span: 0 }));
   const groups = groupWords(quick, { words: 1, chars: 20, pause: 0.5, mode: 'word' }, bounds, snap);
   for (const [index, one] of groups.entries()) if (groups[index + 1]) assert.ok(one.end <= groups[index + 1]!.start + 1e-9);
+});
+
+test('in pairs no word is left by itself where its sentence can keep it company', () => {
+  const paired = (words: CaptionWord[]) => texts(groupWords(words, { ...style, pairs: true }, bounds, snap));
+  const said = (line: string, extra: Partial<CaptionWord> = {}) => line.split(' ').map((text) => word(text, extra));
+  clock = 0;
+  // Four words in threes would leave one: a full group gives it company.
+  assert.deepEqual(paired(said('we start it now')), ['we start', 'it now']);
+  // A short group takes it; a sentence's end is never crossed.
+  clock = 0;
+  assert.deepEqual(paired(said('Well, that was. Then we left.')), ['Well, that was.', 'Then we left.']);
+  clock = 0;
+  assert.deepEqual(paired(said('Stop. Now go.')), ['Stop.', 'Now go.']);
+  // Over a jump cut the joined group stays until its last word's part is over.
+  clock = 0;
+  const jump = [word('so'), word('here', { span: 1 })];
+  const [joined, ...rest] = groupWords(jump, { ...style, pairs: true }, { ...bounds, spans: [{ start: 0, end: 0.55 }, { start: 0.55, end: 20 }] }, snap);
+  assert.equal(rest.length, 0);
+  assert.ok(joined!.end >= jump[1]!.end);
+});
+
+test('the word a line is about is a number, else its longest word that says something', () => {
+  assert.equal(pointOf(['I', 'studied', '9', 'years']), 2);
+  assert.equal(pointOf(['three', 'big', 'exams']), 0);
+  assert.equal(pointOf(['your', 'comfort', 'zone']), 1);
+  assert.equal(pointOf(['aap', 'apne', 'career']), 2);
+  assert.equal(pointOf(['and', 'you', "don't"]), -1);
 });

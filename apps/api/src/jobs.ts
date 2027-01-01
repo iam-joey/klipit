@@ -26,6 +26,8 @@ export interface AutoEdit {
   format: "9:16" | "16:9";
   /** Only ever `true`: left out, there are none. */
   motion?: true;
+  /** The clean look: opening words, captions with one word highlighted, punch-ins. Left out, the video is only cut tight. */
+  style?: "clean";
 }
 
 interface Source {
@@ -64,11 +66,11 @@ export function youtubeUrl(input: string): string | null {
  */
 function autoEdit(value: unknown, motionOpen: boolean): AutoEdit {
   const asked = value ?? {};
-  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, and motion graphics on or off.");
-  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion"].includes(key))) throw bad();
-  const { strength = "normal", format = "9:16", motion = true } = asked as Record<string, unknown>;
-  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean") throw bad();
-  return { strength, format, ...(motion && motionOpen && { motion: true }) } as AutoEdit;
+  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, motion graphics on or off, and the style clean or left out.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion", "style"].includes(key))) throw bad();
+  const { strength = "normal", format = "9:16", motion = true, style } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean" || (style !== undefined && style !== "clean")) throw bad();
+  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(style && { style }) } as AutoEdit;
 }
 
 /**

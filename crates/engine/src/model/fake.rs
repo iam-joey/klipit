@@ -54,6 +54,9 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::tighten::ASKS) {
             return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
         }
+        if prompt.starts_with(crate::tighten::HOOK_ASKS) {
+            return Ok(json!({"words": "Test opening words"}));
+        }
         // Motion graphics: a keyword on the first words.
         if prompt.starts_with(crate::tighten::MOTION_ASKS) {
             return Ok(json!({"moments": [{"kind": "side_text", "from": 1, "to": 2, "mark": 9, "lines": ["Test words"]}]}));
