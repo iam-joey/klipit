@@ -329,6 +329,14 @@ class AutoEdits(unittest.TestCase):
         self.assertIn(("spent", None), backend.asked)
         self.assertNotIn(("render_big", 1), backend.calls)
 
+    def test_start_job_takes_the_clean_style_the_api_sends(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **auto_job()}
+        asked = {**body["autoEdit"], "style": "clean"}
+        self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
+        for bad in ("loud", True, {"look": "clean"}):
+            with self.assertRaises(ValueError, msg=bad):
+                orchestrator.check_start({**body, "autoEdit": {**body["autoEdit"], "style": bad}})
+
     def test_start_job_takes_an_upload_and_its_settings_only(self):
         body = {**common.job(), "callbackUrl": "https://api.example/x", **auto_job()}
         job, _ = orchestrator.check_start(body)
