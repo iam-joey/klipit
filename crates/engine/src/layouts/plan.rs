@@ -1401,6 +1401,10 @@ fn join_faces(into: &mut Vec<Rect>, more: Vec<Rect>) {
 
 /// The zoom that hides each jump cut: in a little on the first, back out on the next. It is only used where the
 /// layout can take it, and a camera cut hides a jump on its own, so the zoom is let go there.
+///
+/// A whole recording made tight goes by which kept part is playing instead: in on every other one, whatever the camera
+/// does. It may be rendered in pieces (`export::split`) that each see only their own stretch of it, and this way a piece
+/// starts as the one before it ended.
 fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
     let stretch_at = |time: f64| {
         stretches
@@ -1418,10 +1422,7 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         zooms: Vec::new(),
     };
     let mut shot = stretches.first().map(|stretch| stretch.shot);
-    // A piece of a long video goes on as close as the piece before it ended.
-    if let Some(first) = stretches.first().filter(|first| clip.zoomed_in && first.fit.zoom >= LEAST_ZOOM) {
-        zoom.to(first.start, first.fit.zoom);
-    }
+    let whole = clip.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit");
     for (at, cut) in events {
         let Some(here) = stretch_at(at) else { continue };
         let room = if here.fit.zoom >= LEAST_ZOOM {
@@ -1429,6 +1430,11 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         } else {
             1.0
         };
+        if whole {
+            let part = clip.kept.iter().rposition(|span| span.start <= at + 1e-6).unwrap_or(0) + usize::from(clip.zoomed_in);
+            zoom.to(at, if part % 2 == 1 { room } else { 1.0 });
+            continue;
+        }
         match cut {
             None => {
                 // A new stretch: a camera cut lets the zoom go; a change of crop keeps it as far as the crop can take it.
@@ -1908,12 +1914,28 @@ mod tests {
             1,
             "both shots have the face where it was, so the crop is the same"
         );
-        // A piece of a long video that begins zoomed in goes on from there: the first jump cut lets go.
-        let mut later = clip();
-        later.zoomed_in = true;
-        let went = super::plan(&later, &inputs(&scan, &settings, "podcast")).zooms;
-        let went: Vec<(f64, bool)> = went.iter().take(2).map(|zoom| (zoom.at, zoom.zoom > 1.0)).collect();
-        assert_eq!(went, [(later.kept[0].start, true), (10.88, false)]);
+    }
+
+    #[test]
+    fn a_piece_of_a_whole_recording_zooms_as_the_whole_does_after_a_camera_cut() {
+        let settings = settings();
+        // The camera cut at 11.5 is before the last piece starts, which that piece does not see.
+        let scan = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
+        let mut whole = clip();
+        whole.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
+        // How close the picture is as each kept part of `clip` starts.
+        let closer = |clip: &ClipFile| {
+            let zooms = plan(clip, &inputs(&scan, &settings, "podcast")).zooms;
+            clip.kept.iter().map(|span| zooms.iter().rfind(|zoom| zoom.at <= span.start + 1e-6).is_some_and(|zoom| zoom.zoom > 1.0)).collect::<Vec<_>>()
+        };
+        assert_eq!(closer(&whole), [false, true, false]);
+        for first in 1..3 {
+            let mut piece = whole.clone();
+            piece.kept.drain(..first);
+            piece.cuts.drain(..first);
+            piece.zoomed_in = first % 2 == 1;
+            assert_eq!(closer(&piece), closer(&whole)[first..], "from part {first}");
+        }
     }
 
     #[test]
