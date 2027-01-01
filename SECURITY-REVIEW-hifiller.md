@@ -29,3 +29,14 @@ Failing test: `two_words_written_alike_in_roman_letters_are_both_kept` in `crate
 
 ## Tests
 Engine and step: all pass but the new failing test (engine lib 1658 passed, 1 failed, 8 ignored).
+
+## Re-check at 7c76fdd: PASS
+- Medium fixed: `ki`, `main`, `ke`, `mein` and `agar` are out of the list; the failing test passes unchanged.
+- "ka ka" / "ko ko": no common pair of two words. Each comes from one word (का, को). English "car" is written "car",
+  and कार is "kar". Rare exceptions, accepted: a crow's "ka ka", Bhojpuri "का का" (what all) and "को को" (who all).
+- Lows fixed where there is a comma ("Kya baat, kya baat!") and for "the", "to", "is", "so", "in", "he". A phrase said
+  twice with no comma is still cut, as on main.
+- The new rules only keep more than main did, apart from the Hindi list above.
+- Engine and step: all pass (engine lib 1659, 8 ignored).
+- main is now d579641: the branch merges without conflicts and touches none of the same files, but is no longer a
+  fast-forward. The merged tree was not tested.
