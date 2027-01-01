@@ -36,7 +36,7 @@ async function cover(args: string[]): Promise<void> {
   if (!values.picture || !values.hook || !values.out) throw new Problem('bad_input', 'Usage: cli.ts cover --picture <file> --hook <text> [--accent <word>]... --out <file.jpg>');
   registerFonts();
   drawing = 'drawing a cover';
-  const size: Shape = values.size === '1:1' || values.size === '4:5' ? values.size : '9:16';
+  const size: Shape = values.size === '1:1' || values.size === '4:5' || values.size === '16:9' ? values.size : '9:16';
   const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, size, out: values.out });
   console.log(JSON.stringify({ cover: values.out, size: set.size, lines: set.lines.length }));
 }

@@ -3,7 +3,7 @@
 // in the clip file, which the render step reads beside the lowered one (docs/phase2-editing.md).
 //
 // The file is the engine's, but nothing of it is trusted: what comes out is only used once `parseEditDoc` has passed it.
-import { ANIMATIONS, parseEditDoc, PLACES, SHORTEST_SEGMENT, type EditDoc } from "../../../packages/editdoc/src/index.ts";
+import { ANIMATIONS, MOST_CUTS, parseEditDoc, PLACES, SHORTEST_CUT, SHORTEST_SEGMENT, type EditDoc } from "../../../packages/editdoc/src/index.ts";
 
 /** What was measured of the source video (`video.json`, written by the engine's fetch step). */
 export interface Measured {
@@ -29,17 +29,30 @@ const byNumber = <T>(prefix: string, items: T[]): Record<string, T> => Object.fr
 export function fromClipFile(value: unknown, id: string, video: Measured): EditDoc | null {
   const clip = bag(value);
   const recipe = bag(clip.recipe);
-  const height = recipe.size === "1:1" ? 1080 : recipe.size === "4:5" ? 1350 : 1920;
+  const height = recipe.size === "1:1" ? 1080 : recipe.size === "4:5" ? 1350 : recipe.size === "16:9" ? 608 : 1920;
   const move = ["dissolve", "slide", "dip", "leak"].includes(recipe.cuts as string) ? (recipe.cuts as string) : undefined;
 
-  const kept = list(clip.kept).flatMap((part) => {
+  // (`at`: which of the file's parts, by which its cuts are counted.)
+  const parts = list(clip.kept).flatMap((part, at) => {
     const from = num(part.start);
     const to = num(part.end);
     if (from === undefined || to === undefined) return [];
     const out = Math.min(to, video.duration);
-    return out - from >= SHORTEST_SEGMENT ? [{ asset: "main", in: from, out }] : [];
+    return out - from >= SHORTEST_SEGMENT ? [{ at, segment: { asset: "main", in: from, out } }] : [];
   });
+  const kept = parts.map((part) => part.segment);
   if (!kept.length) return null;
+  // What the clip's making took out between one part and the next, so that the editor can bring any of it back. Only a
+  // record (the video is what the segments say), and one taken at every strength. Where the next part lies earlier in the
+  // video, or another plays from in between, nothing was cut.
+  const why = list(clip.cuts);
+  const cuts = parts.slice(1).flatMap((next, index) => {
+    const { at, segment } = parts[index]!;
+    const [from, to] = [segment.out, next.segment.in];
+    if (to - from < SHORTEST_CUT || kept.some((other) => other.in < to && other.out > from)) return [];
+    const reason = why[at]?.reason;
+    return [{ in: from, out: to, reason: reason === "filler" || reason === "pause" ? reason : "hand" }];
+  });
   const segments = byNumber("s", kept.map((part, index) => (index && move ? { ...part, transition: { kind: move } } : part)));
   const first = Math.min(...kept.map((part) => part.in));
   const last = Math.max(...kept.map((part) => part.out));
@@ -115,6 +128,7 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
     ...(lines.length && bag(recipe.title).mode !== "off" ? { title: { lines, highlight, ...(short ? { short } : {}) } } : {}),
     ...(Object.keys(kindest).length ? { ending: kindest } : {}),
     ...(opening ? { opening } : {}),
+    ...(cuts.length ? { cuts: byNumber("c", cuts.slice(0, MOST_CUTS)) } : {}),
   };
 
   // Close-ups are steps on the source's clock: each holds until the next.

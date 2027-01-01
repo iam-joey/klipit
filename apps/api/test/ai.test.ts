@@ -286,4 +286,16 @@ describe("cutting fillers and pauses without a model", () => {
     expect(made.summary).toContain("1 filler word");
     expect(tidy(doc, "xx", { fillers: true, pauses: false }).patch).toBeNull();
   });
+
+  it("cuts nothing that the person brought back", () => {
+    const doc = (parseEditDoc(structuredClone(podcast), { reorder: true }) as { ok: true; doc: EditDoc }).doc;
+    for (const word of Object.values(doc.captions.words)) if (word.s === 7.16) word.text = "Um,";
+    const pauses = tidy(doc, "en", { fillers: false, pauses: true }).patch;
+    doc.cuts = { c1: { in: 7.1, out: 7.5, reason: "filler", keep: true } };
+    expect(tidy(doc, "en", { fillers: true, pauses: false }).patch).toBeNull();
+    doc.cuts = { c1: { in: 0, out: doc.assets.main!.duration!, reason: "pause" } };
+    expect(tidy(doc, "en", { fillers: false, pauses: true }).patch).toEqual(pauses);
+    doc.cuts.c1!.keep = true;
+    expect(tidy(doc, "en", { fillers: true, pauses: true }).patch).toBeNull();
+  });
 });

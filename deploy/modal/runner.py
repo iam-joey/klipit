@@ -30,7 +30,7 @@ BASE = frozenset(
     "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER CLIPKIT_MAX_UPLOAD_BYTES".split()
 )
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
-AI_STEPS = ("transcript", "pick", "aiedit", "broll", "hooks")
+AI_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks")
 #: The stock video services' keys, which only `broll` is handed.
 STOCK = ("CLIPKIT_PEXELS_KEY", "CLIPKIT_PIXABAY_KEY")
 #: The only services whose keys a step is handed, under the names the engine reads them by. Another key of the operator's

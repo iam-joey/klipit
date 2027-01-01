@@ -27,6 +27,8 @@ SIZES = {
     # As many as the global cap leaves (set below).
     "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=0),
     "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
+    # A whole recording made tight ("AI edit my video"): words only, and up to two questions to the model.
+    "clean": Size(cpu=0.25, memory=512, limit=1024, timeout=600, containers=10),
     # One change of an edit document by the model: it waits for the answer and opens no media.
     "aiedit": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
     # Stock footage for an edit: the model's choice of moments, and up to eight downloads of 80 MB.
@@ -65,6 +67,7 @@ SECRETS = {
     "pick": ("clipkit-ai",),
     "render": (),
     "finish": (),
+    "clean": ("clipkit-ai",),
     "aiedit": ("clipkit-ai",),
     # `clipkit-stock` holds the stock video services' keys, which no other step is handed.
     "broll": ("clipkit-ai", "clipkit-stock"),
@@ -81,7 +84,7 @@ SECRETS = {
 }
 #: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
 #: next: every one that reads something of theirs.
-SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe", "aiedit", "broll", "hooks")
+SINGLE_USE = ("fetch", "transcript", "pick", "clean", "render", "probe", "aiedit", "broll", "hooks")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131

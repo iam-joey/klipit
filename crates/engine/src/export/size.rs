@@ -28,6 +28,8 @@ pub enum Size {
     P1080,
     /// 2160 x 3840.
     P2160,
+    /// 1920 x 1080, for a 16:9 clip and no other; it is not one of [`ALL`].
+    Wide,
 }
 
 pub const ALL: [Size; 3] = [Size::P720, Size::P1080, Size::P2160];
@@ -40,6 +42,16 @@ impl Size {
             Size::P720 => 720,
             Size::P1080 => 1080,
             Size::P2160 => 2160,
+            Size::Wide => 1920,
+        }
+    }
+
+    /// The height of the video's picture that is worth downloading for this size.
+    pub fn source_height(self) -> u32 {
+        if self == Size::Wide {
+            1080
+        } else {
+            self.width()
         }
     }
 
@@ -60,6 +72,7 @@ impl Size {
             Size::P720 => "720p",
             Size::P1080 => "1080p",
             Size::P2160 => "4K",
+            Size::Wide => "1080p",
         }
     }
 
@@ -207,6 +220,7 @@ pub fn list(sizes: &[Size]) -> String {
 pub fn choose(info: &VideoInfo, wanted: Option<Size>) -> Result<Size> {
     let offered = available(info);
     match wanted {
+        Some(Size::Wide) => Ok(Size::Wide),
         Some(size) if offered.contains(&size) => Ok(size),
         Some(size) => Err(Problem::new(
             Code::BadInput,

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use clipkit_engine::clips;
 use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::tighten;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -49,11 +50,14 @@ pub struct Job {
     /// The longest video the person can pay for.
     #[serde(default)]
     pub max_seconds: Option<f64>,
-    /// "edit": render an edited clip of an earlier job (`edit` says which). Not given: make clips from a video.
+    /// "edit": render an edited clip of an earlier job (`edit` says which). "edit_full": make a whole recording tight
+    /// (`autoEdit` says how). Not given: make clips from a video.
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
     pub edit: Option<Edit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_edit: Option<tighten::Settings>,
 }
 
 /// The edited clip a job of kind "edit" renders (`docs/phase2-editing.md`). What the earlier job made is only read.
@@ -172,8 +176,12 @@ impl Job {
     }
 
     fn check_edit(&self) -> anyhow::Result<()> {
+        if self.auto_edit.is_some() && !self.whole() {
+            return Err(bad("The kind of job is not one."));
+        }
         let edit = match (self.kind.as_deref(), &self.edit) {
             (None, None) => return Ok(()),
+            (Some("edit_full"), None) if matches!(self.source, Source::Upload { .. }) => return Ok(()),
             (Some("edit"), Some(edit)) => edit,
             _ => return Err(bad("The kind of job is not one.")),
         };
@@ -190,6 +198,11 @@ impl Job {
             return Err(bad("How long the edit may be was not said."));
         }
         Ok(())
+    }
+
+    /// Whether the job makes a whole recording tight.
+    pub fn whole(&self) -> bool {
+        self.kind.as_deref() == Some("edit_full")
     }
 
     /// Whether `key` is where this user's file for `asset` may be. A key, never an address.
@@ -273,7 +286,7 @@ mod tests {
     use super::*;
 
     fn job(source: Source) -> Job {
-        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None }
+        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None, auto_edit: None }
     }
 
     #[test]

@@ -1,0 +1,236 @@
+use serde_json::{json, Value};
+
+use super::*;
+use crate::intake::Kind;
+use crate::model::{AskOptions, ProviderStatus};
+use crate::process::scratch;
+use crate::speech::Sentence;
+
+struct Model(Value);
+
+impl ModelProvider for Model {
+    fn id(&self) -> &str {
+        "openrouter"
+    }
+    fn label(&self) -> &str {
+        "The test model"
+    }
+    fn status(&self) -> ProviderStatus {
+        ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+    }
+    fn ask_json(&self, _prompt: &str, _schema: &Value, _options: &AskOptions) -> anyhow::Result<Value> {
+        Ok(self.0.clone())
+    }
+}
+
+fn info(duration: f64) -> VideoInfo {
+    VideoInfo {
+        key: "upload-test".into(),
+        kind: Kind::File,
+        origin: "/tmp/talk.mp4".into(),
+        title: "My talk".into(),
+        channel: None,
+        duration,
+        width: 1920,
+        height: 1080,
+        fps: 30.0,
+        chapters: Vec::new(),
+        has_captions: false,
+        description: None,
+        language: Some("en".into()),
+    }
+}
+
+/// Sentences of words 0.3 s long, 0.1 s apart; `gaps` is the silence before each sentence.
+fn talk(sentences: &[(f64, &str)]) -> (Transcript, VideoInfo) {
+    let (mut words, mut made) = (Vec::new(), Vec::new());
+    let mut clock = 0.0;
+    for (gap, text) in sentences {
+        clock += gap;
+        let first_word = words.len();
+        for word in text.split_whitespace() {
+            words.push(Word { text: word.into(), start: ms(clock), end: ms(clock + 0.3), confidence: 0.9 });
+            clock += 0.4;
+        }
+        made.push(Sentence { text: (*text).into(), start: words[first_word].start, end: words[words.len() - 1].end, first_word, word_count: words.len() - first_word });
+    }
+    (Transcript { language: "en".into(), model: "test".into(), words, sentences: made }, info(clock + 0.2))
+}
+
+fn made(sentences: &[(f64, &str)], settings: Settings, provider: Option<&dyn ModelProvider>) -> Made {
+    let (transcript, info) = talk(sentences);
+    let folder = scratch("tighten");
+    run(&folder, &folder, &info, &transcript, settings, provider).unwrap()
+}
+
+/// The words a video of these parts says.
+fn said(made: &Made) -> String {
+    let words = &made.clip.words;
+    made.clip.kept.iter().flat_map(|span| words.iter().filter(|word| (word.start + word.end) / 2.0 >= span.start && (word.start + word.end) / 2.0 < span.end)).map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+fn at(strength: Strength) -> Settings {
+    Settings { strength, format: Format::Tall }
+}
+
+/// No record that is in force at the chosen strength shows in any part that is kept.
+fn consistent(made: &Made) {
+    let strength: Strength = serde_json::from_value(made.doc["cutStrength"].clone()).unwrap();
+    for cut in made.doc["cuts"].as_object().unwrap().values() {
+        let level: Strength = serde_json::from_value(cut["level"].clone()).unwrap();
+        let (from, to) = (cut["in"].as_f64().unwrap(), cut["out"].as_f64().unwrap());
+        assert!(to - from >= 0.01);
+        if level <= strength {
+            assert!(made.clip.kept.iter().all(|span| span.end <= from + 1e-6 || span.start >= to - 1e-6), "{cut} is still in {:?}", made.clip.kept);
+        }
+    }
+}
+
+const SPOKEN: [(f64, &str); 4] = [(0.1, "So um today we test this."), (1.0, "It is, like, very very good."), (2.0, "That was the whole plan."), (0.1, "Thank you all for watching.")];
+
+#[test]
+fn each_strength_takes_its_own_and_the_stronger_finds_are_recorded_too() {
+    let light = made(&SPOKEN, at(Strength::Light), None);
+    let normal = made(&SPOKEN, at(Strength::Normal), None);
+    let strong = made(&SPOKEN, at(Strength::Strong), None);
+    assert_eq!(said(&light), "So today we test this. It is, like, very very good. That was the whole plan. Thank you all for watching.");
+    assert_eq!(said(&strong), "So today we test this. It is, very very good. That was the whole plan. Thank you all for watching.");
+    // The pause of 2 s goes at light, the one of 1 s only from normal.
+    assert_eq!(light.summary.cuts.get(&Reason::Pause), Some(&1));
+    assert_eq!(normal.summary.cuts.get(&Reason::Pause), Some(&2));
+    assert!(normal.summary.seconds < light.summary.seconds);
+    // Every candidate is recorded at every strength.
+    assert_eq!(light.doc["cuts"], strong.doc["cuts"]);
+    let records = light.doc["cuts"].as_object().unwrap();
+    assert!(records.values().any(|cut| cut["level"] == "strong" && cut["reason"] == "filler"));
+    for one in [&light, &normal, &strong] {
+        consistent(one);
+    }
+    // The words of what was cut stay, so that a cut brought back has its captions.
+    assert_eq!(strong.doc["captions"]["words"].as_object().unwrap().len(), 22);
+    assert_eq!(strong.clip.cuts.len() + 1, strong.clip.kept.len());
+}
+
+#[test]
+fn stumbles_takes_given_up_and_sentences_said_again_go_and_the_best_take_stays() {
+    let spoken = [
+        (0.1, "I think I think we should go."),
+        (0.2, "What we did was"),
+        (0.2, "What we did was build a new thing."),
+        (0.2, "The price is nine dollars a month."),
+        (0.2, "Sorry, let me start over."),
+        (0.2, "The price is nine dollars a month now."),
+        (0.2, "No, no, that is very very true."),
+    ];
+    let made = made(&spoken, at(Strength::Normal), None);
+    assert_eq!(said(&made), "I think we should go. What we did was build a new thing. The price is nine dollars a month now. No, no, that is very very true.");
+    assert_eq!(made.summary.cuts.get(&Reason::FalseStart), Some(&2));
+    assert_eq!(made.summary.cuts.get(&Reason::Retake), Some(&2));
+    consistent(&made);
+}
+
+#[test]
+fn the_models_retakes_and_asides_are_cut_at_their_strengths_and_its_key_lines_are_brought_close() {
+    let spoken = [(0.1, "Our app saves you hours."), (0.2, "Hang on the dog is barking."), (0.2, "It books your meetings for you.")];
+    let reply = json!({"cuts": [{"why": "aside", "from": 6, "to": 11}], "key_lines": [{"from": 12, "to": 17}]});
+    let model = Model(reply);
+    let normal = made(&spoken, at(Strength::Normal), Some(&model));
+    assert!(normal.summary.model_used);
+    assert!(said(&normal).contains("dog"));
+    let strong = made(&spoken, at(Strength::Strong), Some(&model));
+    assert_eq!(said(&strong), "Our app saves you hours. It books your meetings for you.");
+    assert!(strong.clip.zooms.iter().any(|zoom| zoom.zoom == KEY_ZOOM));
+    assert!(strong.doc["zooms"].as_object().is_some_and(|zooms| zooms.values().any(|zoom| zoom["keys"][0]["scale"] == KEY_ZOOM)));
+    consistent(&strong);
+}
+
+#[test]
+fn a_reply_that_cannot_be_used_leaves_the_rules_own_cuts() {
+    let model = Model(json!({"cuts": [{"why": "retake", "from": 1, "to": 900}], "key_lines": []}));
+    let made = made(&SPOKEN, at(Strength::Normal), Some(&model));
+    assert!(!made.summary.model_used);
+    assert_eq!(made.summary.cuts.get(&Reason::Filler), Some(&1));
+}
+
+#[test]
+fn a_wide_video_is_framed_whole_and_needs_no_planning() {
+    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide }, None);
+    assert_eq!(made.clip.shape(), crate::clips::Shape::Wide);
+    assert_eq!(made.clip.parts[0].layout, "speaker_focus");
+    assert_eq!(made.clip.parts[0].crop["picture"], Rect { x: 0, y: 0, width: 1920, height: 1080 });
+    assert!(crate::layouts::plan::planned_for_style(&made.clip, made.clip.recipe.as_ref()));
+    assert_eq!(made.doc["canvas"], json!({"width": 1080, "height": 608, "fps": 30.0}));
+    let size = crate::export::size::Size::Wide;
+    assert_eq!((size.width(), size.frame_height(made.clip.shape())), (1920, 1080));
+    let tall = super::tests::made(&SPOKEN, at(Strength::Normal), None);
+    assert_eq!(tall.clip.parts[0].layout, "auto");
+    assert_eq!(tall.doc["canvas"]["height"], 1920);
+}
+
+#[test]
+fn a_very_choppy_recording_stays_within_what_a_document_holds() {
+    let sentences: Vec<(f64, &str)> = (0..600).map(|_| (0.55, "word")).collect();
+    let made = made(&sentences, at(Strength::Strong), None);
+    assert!(made.clip.kept.len() <= MOST_KEPT, "{}", made.clip.kept.len());
+    consistent(&made);
+}
+
+#[test]
+fn a_recording_too_long_or_with_nothing_said_is_refused() {
+    let folder = scratch("tighten-refused");
+    let (transcript, _) = talk(&SPOKEN);
+    let long = run(&folder, &folder, &info(1000.0), &transcript, Settings::default(), None).unwrap_err();
+    assert_eq!(Problem::of(&long).code, Code::TooLong);
+    let silent = Transcript { words: Vec::new(), sentences: Vec::new(), ..transcript };
+    let silent = run(&folder, &folder, &info(30.0), &silent, Settings::default(), None).unwrap_err();
+    assert_eq!(Problem::of(&silent).code, Code::NoSpeech);
+}
+
+/// Security review (passes on Linux ffmpeg 7.1 with 6 filter threads; on a Mac with ffmpeg 9 and 8 cores it FAILS from about 260 parts:
+/// one scale filter per part, each with its own threads, passes the 2048 threads a process may have and frames are lost).
+/// The most cut recording an `edit_full` job can make (about 450 kept parts over 10 minutes) really renders with the
+/// ffmpeg of this machine (sound and picture graphs, the export's own checks). Heavy: run with `-- --ignored`.
+#[test]
+#[ignore]
+fn review_hundreds_of_cuts_render() {
+    use std::process::Command;
+    let folder = scratch("tighten-stress");
+    let ffmpeg = crate::intake::media::tool("ffmpeg").unwrap();
+    let (video, audio, voice, out) = (folder.join("v.mp4"), folder.join("a.wav"), folder.join("voice.wav"), folder.join("out.mp4"));
+    let said: Vec<String> = (0..std::env::var("REVIEW_PARTS").ok().and_then(|n| n.parse().ok()).unwrap_or(470u16)).map(|n| format!("{}{}point.", (b'a' + (n % 26) as u8) as char, (b'a' + (n / 26) as u8) as char)).collect();
+    let sentences: Vec<(f64, &str)> = said.iter().map(|word| (0.98, word.as_str())).collect();
+    let (transcript, mut facts) = talk(&sentences);
+    facts.duration = facts.duration.ceil();
+    let length = facts.duration.to_string();
+    let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
+    run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
+    run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
+    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide }, None).unwrap();
+    eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
+    let clock = std::time::Instant::now();
+    let picture = crate::export::source::probe(&video, 0.0).unwrap();
+    crate::sounds::mix_voice(&made.clip, &audio, &voice, &crate::clips::Censor::none(), None).unwrap();
+    eprintln!("sound in {:?}", clock.elapsed());
+    let rendered = crate::export::render(
+        &folder.join("home"),
+        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: &voice, out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
+        &crate::export::Cancel::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    eprintln!("picture in {:?}: {} frames, {:.2} s", rendered.took, rendered.report.frames, rendered.report.seconds);
+    assert!(rendered.report.passed(), "{:?}", rendered.report.problems);
+}
+
+/// Security review M1: speech services can time the last words past the end of the video (Whisper often does). That word is to be
+/// dropped, not the whole job refused after the speech was paid for. FAILS at cd3df49.
+#[test]
+fn review_a_word_timed_past_the_end_of_the_video_does_not_fail_the_edit() {
+    let folder = scratch("tighten-past-end");
+    let (mut transcript, facts) = talk(&SPOKEN);
+    let mut last = transcript.words[transcript.words.len() - 1].clone();
+    (last.start, last.end) = (facts.duration + 0.05, facts.duration + 0.3);
+    transcript.words.push(last);
+    let made = run(&folder, &folder, &facts, &transcript, Settings::default(), None);
+    assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}

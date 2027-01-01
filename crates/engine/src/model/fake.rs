@@ -50,6 +50,10 @@ impl ModelProvider for FakePicker {
                 "thumbnails": ["test words", "more words", "last words"],
             }));
         }
+        // A recording made tight: the model names nothing to cut, and its first words as a key line.
+        if prompt.starts_with(crate::tighten::ASKS) {
+            return Ok(json!({"cuts": [], "key_lines": [{"from": 1, "to": 3}]}));
+        }
         if prompt.starts_with("What kind of video") {
             return Ok(json!({"content_type": "podcast"}));
         }

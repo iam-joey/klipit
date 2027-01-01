@@ -409,7 +409,7 @@ fn judge_opening(job: &Job, basis: &Basis, window: &Window, answers: &Mutex<Answ
     };
     let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &asked, job.chapters) + OPENING;
     let ask = || -> Result<Vec<Candidate>> {
-        let options = tiers.strong.options(job.stoppable(&basis.model.prompt));
+        let options = tiers.opening().options(job.stoppable(&basis.model.prompt));
         let reply = model::ask_json(&job.meter.step(job.provider, "early picks of the opening"), &prompt, &prompts::window_schema(&job.settled), &options)?;
         Ok(reply_clips(job.provider, &reply)?)
     };

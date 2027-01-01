@@ -151,6 +151,28 @@ export interface Opening {
   first?: boolean;
 }
 
+/** How hard the talk is cut: a cut of the chosen strength or a gentler one is taken. */
+export type CutStrength = 'light' | 'normal' | 'strong';
+
+/**
+ * A stretch of a source video that cutting the talk takes out (or would, at a stronger setting), or that the person took out by its words. A record of what
+ * was cut and why: the video is what `video.segments` says, so a cut is in force when no segment shows its stretch, and whoever changes the record changes
+ * the segments in the same patch. The words said in it stay in `captions.words` (not hidden), so that bringing it back brings its captions.
+ */
+export interface SpeechCut {
+  /** The video it is of; the one the segments are cut from when left out. */
+  asset?: string;
+  /** Seconds of the asset. */
+  in: number;
+  out: number;
+  /** `hand`: the person took it out. */
+  reason: 'filler' | 'pause' | 'false_start' | 'retake' | 'hand';
+  /** The gentlest strength that takes it. Left out: it is taken at every strength (what the person cut themselves). */
+  level?: CutStrength;
+  /** The person brought it back: it stays in, whatever the strength. */
+  keep?: boolean;
+}
+
 export interface EditDoc {
   format: 'clipkit.edit';
   version: 1;
@@ -173,4 +195,8 @@ export interface EditDoc {
   brand?: { font?: string; text?: string; accent?: string };
   audio?: { voice?: { gain?: number }; music?: Music; sfx?: Record<string, SoundEffect> };
   ending?: Ending;
+  /** By id. Also the cuts that the chosen strength does not take, so that changing it needs no new listening. */
+  cuts?: Record<string, SpeechCut>;
+  /** 'normal' when left out. */
+  cutStrength?: CutStrength;
 }

@@ -409,7 +409,7 @@ pub struct Video {
 }
 
 impl Video {
-    fn new(info: &VideoInfo, transcript: &Transcript) -> Self {
+    pub(crate) fn new(info: &VideoInfo, transcript: &Transcript) -> Self {
         Self {
             key: info.key.clone(),
             origin: info.origin.clone(),

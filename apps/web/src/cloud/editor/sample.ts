@@ -39,5 +39,10 @@ export function sampleDoc(id: string): EditDoc {
     captions: { style: "bold", keywords: ["motivation", "started"], words: words() },
     title: { lines: ["Start before you are ready"], highlight: [1] },
     opening: { start: 20.4, end: 24.8 },
+    // What cutting the talk found: the pause that is out, and a repeat that only the strong setting takes.
+    cuts: {
+      c1: { in: 19.4, out: 20.2, reason: "pause", level: "light" },
+      c2: { in: 23.78, out: 24.8, reason: "retake", level: "strong" },
+    },
   };
 }

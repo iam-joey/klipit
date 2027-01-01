@@ -73,6 +73,7 @@ what is transcribed is cut at what the job paid for (`maxSeconds`, at most 4 hou
 | `fetch`, `render` | the proxy, when named | the person's file or the YouTube video |
 | `transcript`, `pick` | `clipkit-ai` | the sound, decoded and encoded again by `fetch` |
 | `aiedit` | `clipkit-ai` | a clip's edit document and the person's instruction: text only |
+| `clean` | `clipkit-ai` | a whole recording's transcript: text only |
 | `broll` | `clipkit-ai`, `clipkit-stock` | a clip's edit document and the gallery's list; it downloads stock video |
 | `hooks` | `clipkit-ai` | a clip's edit document: text only |
 | `finish` | none | nothing of theirs |
@@ -143,8 +144,11 @@ clip, 480 high) and `preview/<n>.json` (the words round it); one that cannot be 
 `kind: "edit"` and `edit: { sourcePrefix, clip, clipKey }` runs one `render` of the edited clip file and then `finish`, with
 the same events. `maxSeconds` is then the longest the finished video may be (the end card and opening moment a clip's style
 adds are not counted). Its machine goes by what the trusted step `weigh` finds in the edit (`edit_machine`), and a second
-try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`; `kind: "broll"` is one step, `broll`; `kind: "hooks"` is
-one step, `hooks`; any other `kind` is refused. An edit's `assets` are passed to its render only when each is that person's own key.
+try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`; `kind: "broll"` is one step, `broll`;
+`kind: "hooks"` is one step, `hooks`.
+`kind: "edit_full"` with `autoEdit: { strength, format }` ("AI edit my video", uploads only) is `fetch`, `transcript`,
+`clean`, one `render` on `render_big`, `finish`. Any other `kind` is refused. An edit's `assets` are passed to its render
+only when each is that person's own key.
 
 ## Events
 

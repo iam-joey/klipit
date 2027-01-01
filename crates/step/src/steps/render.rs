@@ -8,14 +8,15 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, OverlayKind};
-use clipkit_engine::export::{overlays, Cancel, Mode};
+use clipkit_engine::clips::{self, ClipFile, OverlayKind, Shape};
+use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
-use clipkit_engine::{cover, make, picks, speech};
+use clipkit_engine::{cover, make, picks, speech, tighten};
 use serde_json::{json, Value};
 
 use crate::job::{Edit, Input, Job, Source};
+use crate::steps::clean;
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{checked, edit, media, preview};
@@ -79,6 +80,8 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         only: &only,
         content_type: content_type.as_deref(),
         mode: Mode::Final,
+        // A 16:9 video has one size of its own.
+        size: (clip.shape() == Shape::Wide).then_some(Size::Wide),
         out: Some(&out),
         ..Default::default()
     };
@@ -140,6 +143,9 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
             }
         }
     }
+    if job.whole() {
+        work.time("upload", || framed(job, store, work, &file))?;
+    }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
     // A clip rendered while the picking goes on may have been given its caption since it was read.
@@ -176,6 +182,14 @@ fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, cl
         store.put_json(&job.key(&format!("thumbs/{n}.json")), &json!({ "version": 1, "frames": faces }), &work.scratch)?;
     }
     Ok(())
+}
+
+/// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without).
+fn framed(job: &Job, store: &Store, work: &Work, file: &Path) -> Result<()> {
+    let key = job.key(clean::DOC_FILE);
+    let mut doc: Value = store.get_json(&key, &work.scratch)?;
+    (doc["framing"], doc["layouts"]) = tighten::framing(&clips::load(file)?);
+    store.put_json(&key, &doc, &work.scratch)
 }
 
 /// Puts the caption of the clip file now in the store into `file`, when that has none. A file that cannot be had is done

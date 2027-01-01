@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, broll, hooks};
+use crate::steps::{aiedit, broll, clean, hooks};
 use crate::store::Store;
 use crate::Step;
 
@@ -19,6 +19,12 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     let own = |name: &str| job.key(name);
     // What was made of the video: the earlier job's for an edit, which is read and never written.
     let made = |name: &str| job.source_key(name);
+    if matches!(step, Step::Clean) && !job.whole() {
+        return Err(anyhow!("this job has no such step"));
+    }
+    if job.whole() && matches!(step, Step::Pick | Step::AiEdit) {
+        return Err(anyhow!("this job has no such step"));
+    }
     if job.edit.is_some() && !matches!(step, Step::Render | Step::Finish) {
         return Err(anyhow!("an edit has no such step"));
     }
@@ -43,6 +49,10 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             writes.extend([own(picks::PICKS_FILE), own(picks::ANSWERS_FILE)]);
             writes.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
         }
+        Step::Clean => {
+            reads.extend([own("video.json"), own(speech::TRANSCRIPT_FILE)]);
+            writes.extend([own("clips/1.json"), own(clean::DOC_FILE)]);
+        }
         Step::Render => {
             let n = input.clip.filter(|n| (1..=MOST_CLIPS).contains(n)).ok_or_else(|| anyhow!("which clip was not said"))?;
             reads.extend([made("video.json"), made("audio"), made(speech::speakers::SPEAKERS_FILE), made(picks::PICKS_FILE)]);
@@ -66,6 +76,11 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
                     writes.extend(["json", "mp4"].map(|kind| own(&format!("preview/{n}.{kind}"))));
                     writes.push(own(&format!("thumbs/{n}.json")));
                     writes.extend((1..=cover::THUMBNAIL_FRAMES).map(|k| own(&format!("thumbs/{n}/{k}.jpg"))));
+                    // A whole recording's document is given the framing its render plans.
+                    if job.whole() {
+                        reads.push(own(clean::DOC_FILE));
+                        writes.push(own(clean::DOC_FILE));
+                    }
                 }
             }
         }
@@ -90,7 +105,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick | Step::AiEdit | Step::Broll | Step::Hooks) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll | Step::Hooks) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
