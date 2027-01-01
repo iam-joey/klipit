@@ -30,7 +30,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let provider = model::default_provider().ok();
     // Saved in here: a step whose files are lost has told nothing, so what the model cost is told later.
     let summary = carry::around(job, store, work, &folder, || {
-        let made = work.time("model", || tighten::run(&work.home, &folder, &video.info, &transcript, Some(&sound), settings, provider.as_deref()))?;
+        let made = work.time("model", || tighten::run(&work.home, &folder, &video.info, &transcript, sound.as_ref(), settings, provider.as_deref()))?;
         let file = work.scratch.join("clip.json");
         clips::save(&file, &made.clip)?;
         store.put(&job.key("clips/1.json"), &file)?;

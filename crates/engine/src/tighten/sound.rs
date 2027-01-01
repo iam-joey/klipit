@@ -22,6 +22,8 @@ const ONE_SOUND: f64 = 0.25;
 const CLICK: f64 = 0.03;
 /// The longest a word is taken to sound on after the end it was given.
 const TAIL: f64 = 0.4;
+/// The least the loud has to stand over the quiet, in dB, for the two to be told apart.
+const SPREAD: f32 = 10.0;
 /// What a word keeps, however quiet most of it is.
 const LEAST_WORD: f64 = 0.05;
 
@@ -33,8 +35,8 @@ pub struct Sound {
 }
 
 impl Sound {
-    /// The first sound of `file`, as far as `seconds`.
-    pub fn read(file: &Path, seconds: f64) -> Result<Sound> {
+    /// The first sound of `file`, as far as `seconds`; `None` when quiet cannot be told from talk in it.
+    pub fn read(file: &Path, seconds: f64) -> Result<Option<Sound>> {
         let mut command = std::process::Command::new(tool("ffmpeg")?);
         command
             .args(crate::intake::media::OPEN_ONLY)
@@ -50,7 +52,7 @@ impl Sound {
     }
 
     /// Of mono samples at 16 kHz.
-    pub(super) fn of(samples: &[f32]) -> Sound {
+    pub(super) fn of(samples: &[f32]) -> Option<Sound> {
         let level: Vec<f32> = samples
             .chunks(SAMPLES)
             .map(|chunk| {
@@ -61,11 +63,16 @@ impl Sound {
         let mut sorted = level.clone();
         sorted.sort_by(f32::total_cmp);
         let at = |share: usize| sorted.get(sorted.len() * share / 100).copied().unwrap_or(0.0);
+        // A level that hardly moves (a hum over everything, a tone) says nothing: the words' times are all there is.
+        let (room, loudest) = (at(10), at(95));
+        if loudest - room < SPREAD {
+            return None;
+        }
         // Loud is well over the room's own noise, and not far under the talk: a studio is silent between words, a street
-        // or a music bed is not.
-        let (room, talk) = (at(10), at(75));
+        // or a music bed is not. Where three quarters are silence, the talk is in what is left.
+        let talk = if at(75) - room < SPREAD { loudest } else { at(75) };
         let threshold = (room + 12.0).max(talk - 25.0).min(talk - 8.0);
-        Sound { loud: level.iter().map(|level| *level > threshold).collect(), level }
+        Some(Sound { loud: level.iter().map(|level| *level > threshold).collect(), level })
     }
 
     /// Puts the words' times where they are heard: a word stamped to start in silence starts when its sound does, and one
@@ -139,7 +146,7 @@ mod tests {
                 *sample = if index % 2 == 0 { 0.2 } else { -0.2 };
             }
         }
-        Sound::of(&samples)
+        Sound::of(&samples).unwrap()
     }
 
     fn word(start: f64, end: f64) -> Word {
@@ -159,6 +166,14 @@ mod tests {
         let mut words = vec![word(3.0, 3.3)];
         sound.retime(&mut words);
         assert_eq!((words[0].start, words[0].end), (3.0, 3.3));
+    }
+
+    #[test]
+    fn a_level_that_never_moves_says_nothing() {
+        let tone: Vec<f32> = (0..RATE * 2).map(|index| if index % 2 == 0 { 0.2 } else { -0.2 }).collect();
+        assert!(Sound::of(&tone).is_none());
+        // Mostly silence is still told apart.
+        assert_eq!(sound(&[(100, 150)]).sounds(0.0, 4.0), [(1.0, 1.5)]);
     }
 
     #[test]

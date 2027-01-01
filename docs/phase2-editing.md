@@ -236,7 +236,8 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
 - The sound decides where a cut lands (`tighten/sound.rs`). Speech to text puts words a few tenths off and now and then
   leaves talk out, so: each word's times are moved to where it is heard; a pause is only what is quiet, and a sound of
   over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet. 0.3 s
-  of quiet is left after a sentence, 0.24 s within one.
+  of quiet is left after a sentence, 0.24 s within one. A sound whose level hardly moves (under 10 dB) says nothing, and
+  the words' times are gone by.
 - A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
   lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words

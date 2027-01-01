@@ -253,7 +253,7 @@ fn sound(seconds: f64, heard: &[(f64, f64)]) -> Sound {
             if loud && index % 2 == 0 { 0.2 } else if loud { -0.2 } else { 0.0 }
         })
         .collect();
-    Sound::of(&samples)
+    Sound::of(&samples).unwrap()
 }
 
 #[test]
