@@ -16,7 +16,23 @@ const DAY = 24 * 60 * 60;
 const MOST_AHEAD = 29 * DAY;
 const KEPT_DAYS = 30;
 /** What one account may be given in a day: TikTok and Facebook set theirs; YouTube's 100 are for all users together. */
-const A_DAY: Record<PlatformName, number> = { youtube: 10, tiktok: 15, facebook: 30 };
+export const A_DAY: Record<PlatformName, number> = { youtube: 10, tiktok: 15, facebook: 30 };
+
+/**
+ * The person's uploads begun within a day of `at` to one account (however often it was connected), or for YouTube, whose
+ * quota all users share, to any of their channels. The arguments are SQL.
+ */
+export const uploadsSql = (platform: string, externalId: string, userId: string, at: string) =>
+  `(SELECT COUNT(*) FROM social_uploads u WHERE u.user_id = ${userId} AND u.platform = ${platform} AND (${platform} = 'youtube' OR u.external_id = ${externalId})
+     AND u.at > ${at} - ${DAY} AND u.at < ${at} + ${DAY})`;
+
+/** The same, and the posts due within that day whose upload has not begun. */
+const takenSql = (platform: string, externalId: string, userId: string, at: string) =>
+  `(${uploadsSql(platform, externalId, userId, at)} + (SELECT COUNT(*) FROM social_posts p JOIN social_accounts a ON a.id = p.account_id
+     WHERE p.user_id = ${userId} AND p.platform = ${platform} AND (${platform} = 'youtube' OR a.external_id = ${externalId})
+     AND p.state IN ('waiting', 'sending') AND p.progress IS NULL AND p.post_at > ${at} - ${DAY} AND p.post_at < ${at} + ${DAY}))`;
+
+const dayFull = (platform: PlatformName) => new Problem(429, "busy", `That account has its ${A_DAY[platform]} posts for the day.`, "Choose a later day.");
 const MOST_TITLE = 100;
 const MOST_TEXT: Record<PlatformName, number> = { youtube: 5000, tiktok: 2200, facebook: 2200 };
 const MOST_HASHTAGS = 30;
@@ -92,8 +108,8 @@ function words(platform: PlatformName, body: Record<string, unknown>): { title: 
     if (/[<>]/.test(title + whole)) throw badInput("YouTube does not take < or > in a title or description.");
     if (tags.join(",").length > 450) throw badInput("Use fewer or shorter hashtags.");
   }
-  // Counted as the platforms count: UTF-16 units, never more lenient than characters.
-  if (whole.length > MOST_TEXT[platform]) throw badInput(`Use at most ${MOST_TEXT[platform]} characters, hashtags included.`);
+  // YouTube counts a description in bytes; the others in UTF-16 units, never more lenient than characters.
+  if ((platform === "youtube" ? new TextEncoder().encode(whole).length : whole.length) > MOST_TEXT[platform]) throw badInput(`Use at most ${MOST_TEXT[platform]} characters, hashtags included.`);
   return { title, text: caption, tags };
 }
 
@@ -191,15 +207,15 @@ export async function createPost(context: Context): Promise<Response> {
   const added = await env.DB.prepare(
     `INSERT INTO social_posts (id, user_id, account_id, platform, job_id, clip, title, text, options_json, state, post_at, next_at, created_at, updated_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'waiting', ?10, ?10, ?11, ?11
-     WHERE (SELECT COUNT(*) FROM social_posts WHERE account_id = ?3 AND state <> 'failed' AND post_at > ?10 - ${DAY} AND post_at < ?10 + ${DAY}) < ?12
+     WHERE ${takenSql("?4", "?13", "?2", "?10")} < ?12
      ON CONFLICT DO NOTHING`,
   )
-    .bind(id, user.id, account.id, platform, jobId, n, title, caption, JSON.stringify(options), at, now(), A_DAY[platform])
+    .bind(id, user.id, account.id, platform, jobId, n, title, caption, JSON.stringify(options), at, now(), A_DAY[platform], account.external_id)
     .run();
   if (!added.meta.changes) {
     const there = await env.DB.prepare("SELECT 1 FROM social_posts WHERE account_id = ?1 AND job_id = ?2 AND clip = ?3 AND state <> 'failed'").bind(account.id, jobId, n).first();
     if (there) throw new Problem(409, "bad_input", "This clip is already posted, or waiting to be, on that account.");
-    throw new Problem(429, "busy", `That account has its ${A_DAY[platform]} posts for the day.`, "Choose a later day.");
+    throw dayFull(platform);
   }
   ctx.waitUntil(audit(env, "post_create", user.id));
   return json(shown(await one(env, user.id, id)), 201);
@@ -217,13 +233,19 @@ export async function deletePost(context: Context): Promise<Response> {
   return json({ ok: true });
 }
 
-async function again(env: Env, userId: string, id: string, from: "failed" | "unsure"): Promise<void> {
+async function again(env: Env, userId: string, post: PostRow, from: "failed" | "unsure"): Promise<void> {
+  const account = await ownAccount(env, userId, post.account_id);
+  const full = await env.DB.prepare(`SELECT ${takenSql("?1", "?2", "?3", "?4")} >= ?5 AS yes`)
+    .bind(post.platform, account.external_id, userId, now(), A_DAY[post.platform])
+    .first<{ yes: number }>();
+  // Each upload is counted again where it begins (worker.ts), so requests at once cannot pass the limit either.
+  if (full!.yes) throw dayFull(post.platform);
   try {
     const changed = await env.DB.prepare(
       `UPDATE social_posts SET state = 'waiting', post_at = ?3, next_at = ?3, attempts = 0, progress = NULL, note = NULL, finished_at = NULL, updated_at = ?3
        WHERE id = ?1 AND user_id = ?2 AND state = ?4`,
     )
-      .bind(id, userId, now(), from)
+      .bind(post.id, userId, now(), from)
       .run();
     if (!changed.meta.changes) throw new Problem(409, "bad_input", "That post has changed meanwhile.");
   } catch (error) {
@@ -240,7 +262,7 @@ export async function retryPost(context: Context): Promise<Response> {
   connector(env, post.platform);
   await clipOf(env, user.id, post.job_id, post.clip);
   await limit(env.DB, `posts:write:${user.id}`, 60, 60 * 60);
-  await again(env, user.id, post.id, "failed");
+  await again(env, user.id, post, "failed");
   return json(shown(await one(env, user.id, post.id)));
 }
 
@@ -260,7 +282,7 @@ export async function answerPost(context: Context): Promise<Response> {
     connector(env, post.platform);
     await clipOf(env, user.id, post.job_id, post.clip);
     await limit(env.DB, `posts:write:${user.id}`, 60, 60 * 60);
-    await again(env, user.id, post.id, "unsure");
+    await again(env, user.id, post, "unsure");
   }
   return json(shown(await one(env, user.id, post.id)));
 }

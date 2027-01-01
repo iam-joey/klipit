@@ -35,6 +35,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       "DELETE FROM probe_failures WHERE user_id = ?1",
       "DELETE FROM templates WHERE user_id = ?1",
       "DELETE FROM social_posts WHERE user_id = ?1",
+      "DELETE FROM social_uploads WHERE user_id = ?1",
       "DELETE FROM social_accounts WHERE user_id = ?1",
       "DELETE FROM social_states WHERE user_id = ?1",
       "DELETE FROM brand_kits WHERE user_id = ?1",

@@ -28,6 +28,7 @@ const ERASED: Record<string, string> = {
   social_accounts: "user_id",
   social_posts: "user_id",
   social_states: "user_id",
+  social_uploads: "user_id",
   test_outbox: "email",
 };
 /**
@@ -83,6 +84,7 @@ async function lived(): Promise<Account & { job: string; files: string[] }> {
     sql("INSERT INTO social_accounts (id, user_id, platform, external_id, name, sealed, created_at, checked_at) VALUES (?1, ?2, 'youtube', 'UC1', ?3, 'v1.x.y', 1000, 1000)", `social-${who.id}`, who.id, `Channel of ${who.id}`),
     sql("INSERT INTO social_posts (id, user_id, account_id, platform, job_id, clip, title, text, options_json, state, post_at, next_at, created_at, updated_at) VALUES (?1, ?2, ?3, 'youtube', ?4, 1, ?5, '', '{}', 'posted', 1000, 1000, 1000, 1000)", `post-${who.id}`, who.id, `social-${who.id}`, job, `Post of ${who.id}`),
     sql("INSERT INTO social_states (hash, user_id, platform, verifier, expires_at) VALUES (?1, ?2, 'youtube', 'x', 9999999999)", `state-${who.id}`, who.id),
+    sql("INSERT INTO social_uploads (platform, external_id, user_id, at) VALUES ('youtube', 'UC1', ?1, 1000)", who.id),
     sql("INSERT INTO test_outbox (email, kind, token) VALUES (?1, 'reset', 'x')", who.email),
     sql("INSERT INTO email_tokens (token_hash, user_id, kind, created_at, expires_at) VALUES (?1, ?2, 'reset', 1000, 2000)", `token-hash-${who.id}`, who.id),
   ]);

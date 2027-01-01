@@ -164,6 +164,7 @@ export async function maintain(env: Env): Promise<void> {
       env.DB.prepare("DELETE FROM probe_failures WHERE at <= ?1").bind(at - PROBE_FAILURE_SECONDS),
       env.DB.prepare("DELETE FROM audit WHERE action = 'signin_failed' AND at <= ?1").bind(at - FAILED_SIGNIN_DAYS * DAY),
       env.DB.prepare("DELETE FROM social_states WHERE expires_at <= ?1").bind(at),
+      env.DB.prepare("DELETE FROM social_uploads WHERE at <= ?1").bind(at - DAY),
       env.DB.prepare("DELETE FROM social_posts WHERE finished_at <= ?1").bind(at - POST_DAYS * DAY),
       env.DB.prepare("DELETE FROM social_posts WHERE account_id IN (SELECT id FROM social_accounts WHERE broken = 1 AND checked_at <= ?1)").bind(
         at - BROKEN_ACCOUNT_DAYS * DAY,

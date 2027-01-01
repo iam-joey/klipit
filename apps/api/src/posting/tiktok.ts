@@ -120,7 +120,10 @@ async function upload(run: Run): Promise<void> {
   const count = Math.floor(size / chunk);
   // The address stopped working before everything was there, so nothing can have been published: begin again.
   if (progress.publishId && run.now - (progress.started ?? 0) >= UPLOAD_SECONDS) progress.publishId = undefined;
-  if (!progress.publishId) await init(run, size, chunk, count);
+  if (!progress.publishId) {
+    await run.begin();
+    await init(run, size, chunk, count);
+  }
   for (let at = progress.chunk ?? 0; at < count; at++) {
     const offset = at * chunk;
     const length = at === count - 1 ? size - offset : chunk;
@@ -171,7 +174,9 @@ export const tiktok: Platform = {
   },
 
   async revoke(env, held) {
-    await send(NAME, `${API}/oauth/revoke/`, form({ ...keys(env), token: held.access }));
+    // An access token that has ended revokes nothing: a new one is fetched first.
+    const live = held.expires > Date.now() / 1000 ? held : tokens(await token(env, { grant_type: "refresh_token", refresh_token: held.refresh ?? "" }), held.refresh);
+    await send(NAME, `${API}/oauth/revoke/`, form({ ...keys(env), token: live.access }));
   },
 
   async step(run): Promise<Step> {

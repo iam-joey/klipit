@@ -22,7 +22,8 @@ const RESULTS: Record<string, string> = {
   failed: "The account could not be connected. Try again.",
 };
 
-export function Connections() {
+/** `open`: posting is switched on somewhere. Off, it still shows what is connected, so that it can be disconnected. */
+export function Connections({ open }: { open: boolean }) {
   const { posting } = useServices();
   const [query] = useSearchParams();
   const result = RESULTS[query.get("social") ?? ""];
@@ -56,7 +57,7 @@ export function Connections() {
     setLeaving(null);
   };
 
-  if (!posting) return null;
+  if (!posting || (!open && !social?.accounts.length)) return null;
   return (
     <Card>
       <h3>Posting</h3>

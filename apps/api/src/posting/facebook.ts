@@ -51,6 +51,7 @@ async function upload(run: Run): Promise<void> {
   const size = await run.video.size();
   let offset = 0;
   if (!progress.videoId) {
+    await run.begin();
     const made = await post(env, `/${run.externalId}/video_reels`, { upload_phase: "start" }, run.token);
     if (!digits(made.video_id)) throw new Later(`${NAME} answered something we cannot read.`);
     progress.uploadUrl = theirs(NAME, made.upload_url, "facebook.com");

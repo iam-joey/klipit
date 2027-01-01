@@ -168,7 +168,8 @@ export function Privacy() {
         </li>
         <li>
           <strong>What we keep:</strong> that name and id; the tokens that let us post, encrypted (we never see your password there); and for each post its title, text, settings,
-          time, status and link. How long is in the table below.
+          time, status and link. How long is in the table below. A note that an upload began (platform, channel or account id, your account and the time) is kept for a day, to hold
+          the daily limit; disconnecting does not remove it.
         </li>
         <li>
           <strong>What we send:</strong> the video, and the title, description or caption, hashtags, cover picture and settings you chose, to the platform you post to.

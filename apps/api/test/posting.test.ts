@@ -522,6 +522,71 @@ describe("when it goes wrong", () => {
   });
 });
 
+describe("after the security review", () => {
+  it("counts a day's uploads for retries too, and for all of a person's YouTube channels", async () => {
+    const who = await account();
+    const id = await connected(who, "youtube");
+    platforms.youtube.upload = "rejected";
+    const first = await made(who, id, forYouTube);
+    await run();
+    await due();
+    await run();
+    expect((await stateOf(who, first.id)).state).toBe("failed");
+    const more = Array.from({ length: 9 }, () => env.DB.prepare("INSERT INTO social_uploads (platform, external_id, user_id, at) VALUES ('youtube', 'UCother', ?1, unixepoch())").bind(who.id));
+    await env.DB.batch(more);
+    expect((await ask(who, "POST", `/api/posts/${first.id}/retry`)).status).toBe(429);
+    expect((await post(who, id, await clip(who), forYouTube)).status).toBe(429);
+  });
+
+  it("lets a post that is waiting to try again be cancelled", async () => {
+    const who = await account();
+    const { id } = await made(who, await connected(who, "youtube"), forYouTube);
+    platforms.next("POST www.googleapis.com/upload", () => new Response("", { status: 503 }));
+    await run();
+    expect(await stateOf(who, id)).toMatchObject({ state: "waiting", note: expect.stringContaining("Trying again") });
+    expect((await ask(who, "DELETE", `/api/posts/${id}`)).status).toBe(200);
+  });
+
+  it("does not post one that is days overdue", async () => {
+    const who = await account();
+    const { id } = await made(who, await connected(who, "youtube"), forYouTube);
+    await env.DB.prepare("UPDATE social_posts SET post_at = unixepoch() - 3 * 86400 WHERE id = ?1").bind(id).run();
+    await run();
+    expect(await stateOf(who, id)).toMatchObject({ state: "failed", note: "It could not be posted in time." });
+    expect(platforms.calls("upload")).toEqual([]);
+  });
+
+  it("is unsure, not failed, when YouTube shows no video after the upload", async () => {
+    const who = await account();
+    const { id } = await made(who, await connected(who, "youtube"), forYouTube);
+    await run();
+    platforms.next("GET www.googleapis.com/youtube/v3/videos", () => Response.json({ items: [] }));
+    await due();
+    await run();
+    expect((await stateOf(who, id)).state).toBe("unsure");
+  });
+
+  it("counts a YouTube description in bytes", async () => {
+    const who = await account();
+    const id = await connected(who, "youtube");
+    const long = await post(who, id, await clip(who), { ...forYouTube, text: "न".repeat(1700) });
+    expect(long.status).toBe(400);
+  });
+
+  it("renews an ended TikTok token before taking it back", async () => {
+    const who = await account();
+    const id = await connected(who, "tiktok");
+    vi.setSystemTime(Date.now() + 2 * 86400_000);
+    try {
+      expect((await ask(who, "DELETE", `/api/social/accounts/${id}`)).status).toBeLessThan(500);
+      await vi.waitFor(() => expect(platforms.calls("/oauth/revoke/")).toHaveLength(1));
+      expect(platforms.tiktok.refreshed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("what is kept", () => {
   it("is in the export without tokens, and goes with the account", async () => {
     const who = await account();

@@ -42,7 +42,7 @@ Before submitting any of them:
 | `POSTING_TOKEN_KEY` | secret | Encrypts tokens and upload progress (AES-256-GCM, bound to the row). Changing it means connecting again |
 
 Off: `GET /api/me` answers `posting: []`, the routes answer `503 not_yet`, the cron does nothing. Disconnecting and
-the list of posts still work.
+the list of posts still work, and the Account page still shows what is connected.
 
 ## What the person does
 
@@ -59,9 +59,12 @@ not sure (**It is there** / **post again**). One account per post. Posting costs
 | Privacy | person chooses | person chooses from the account's own list | public |
 | Cover | the clip's cover picture | a second of the video | the clip's, only with `FACEBOOK_COVER_ENABLED` |
 | Also | made for kids (chosen) | comment/duet/stitch, brand disclosure, consent line | 3 to 90 s, vertical |
-| Most a day per account | 10 | 15 | 30 |
+| Most a day | 10 a person, all channels | 15 a person and account | 30 a person and Page |
 
 A video made from an idea is always marked as AI on all three.
+
+The day's limit counts uploads begun (`social_uploads`, kept a day), failed ones too, plus posts due that day: removing
+a post or disconnecting does not free it.
 
 ## API (all under the signed-in session; `apps/api/src/posting/`)
 
@@ -71,7 +74,7 @@ A video made from an idea is always marked as AI on all three.
 | `POST /api/social/:platform/connect` | `{url}` of the platform's login |
 | `GET /api/social/:platform/callback` | Takes `code` and a single-use `state` (10 minutes, bound to the person), then `302` to `/account?social=connected|refused|permission|full|signin|failed` |
 | `GET /api/social/accounts/:id/options` | `{privacy, cover}`, for TikTok also `{nickname, commentOff, duetOff, stitchOff, maxSeconds}` |
-| `DELETE /api/social/accounts/:id` | Revokes, deletes the tokens and its posts |
+| `DELETE /api/social/accounts/:id` | Revokes (YouTube, TikTok), deletes the tokens and its posts. Facebook is not told: the person removes the app in Facebook's settings |
 | `GET /api/posts?jobId=` | `{posts: [{id, accountId, account, platform, jobId, clip, title, state, postAt, note, url}]}` |
 | `POST /api/posts` | `{jobId, clip, accountId, title, text, hashtags, privacy, at?, cover?, coverSecond?, ai?, madeForKids?, comment?, duet?, stitch?, yourBrand?, branded?}` → `201` |
 | `DELETE /api/posts/:id` | Takes back a waiting post, or removes a finished one; `409` while it is going up |
@@ -90,7 +93,9 @@ Others' ids answer 404. A time is at most 29 days ahead and before the clip's fi
 - A clip is on an account's way at most once (a unique index over every state but `failed`). `failed` means the
   platform surely does not have it; when that is not sure it is `unsure`, never `failed`.
 - A passing trouble: 1, 5, 15 minutes, 1 hour, 2 hours, then given up. A spent daily quota waits 6 hours. A dead login
-  marks the account "connect again".
+  marks the account "connect again". With nothing out that could publish, the post goes back to `waiting` and can be
+  cancelled. A post that has not begun 2 days after its time is not posted.
+- A run takes each account's oldest post before anybody's second, and leaves out accounts another run holds.
 - Accounts are looked at every 14 days; one the platform dropped is deleted 14 days after that (YouTube's 30-day rule).
 - Needs the Workers paid plan (many calls in one run).
 
@@ -99,8 +104,8 @@ works the same everywhere.
 
 ## Data
 
-Tables `social_accounts`, `social_states`, `social_posts` (migration `0015_posting.sql`). Tokens exist only sealed in
-`social_accounts` and are never logged, exported or sent to the website. Account deletion revokes and deletes; the
+Tables `social_accounts`, `social_states`, `social_posts`, `social_uploads` (migration `0015_posting.sql`). Tokens exist only sealed in
+`social_accounts` and are never logged, exported or sent to the website. Account deletion revokes (not Facebook) and deletes; the
 data export lists accounts and posts. Finished posts go after 30 days.
 
 ## Open questions for the founder

@@ -51,9 +51,11 @@ async function openTokens(env: Env, account: Pick<AccountRow, "id" | "sealed">):
   return JSON.parse(opened) as Tokens;
 }
 
-export const markBroken = (env: Env, id: string) => env.DB.prepare("UPDATE social_accounts SET broken = 1, checked_at = ?2 WHERE id = ?1").bind(id, now()).run();
+/** Only while the login is still the one that failed: another request may just have renewed it. */
+export const markBroken = (env: Env, account: Pick<AccountRow, "id" | "sealed">) =>
+  env.DB.prepare("UPDATE social_accounts SET broken = 1, checked_at = ?2 WHERE id = ?1 AND sealed = ?3").bind(account.id, now(), account.sealed).run();
 
-/** An access token that works for a while yet, renewed when it is about to end. */
+/** An access token that works for a while yet, renewed when it is about to end. `account.sealed` is kept up to date. */
 export async function accessToken(env: Env, account: AccountRow): Promise<string> {
   const platform = CONNECTORS[account.platform];
   const tokens = await openTokens(env, account);
@@ -61,13 +63,16 @@ export async function accessToken(env: Env, account: AccountRow): Promise<string
   try {
     const fresh = await platform.refresh(env, tokens);
     // Only over what was read: another request may have renewed it first.
-    await env.DB.prepare("UPDATE social_accounts SET sealed = ?3 WHERE id = ?1 AND sealed = ?2").bind(account.id, account.sealed, await sealTokens(env, account.id, fresh)).run();
+    const sealed = await sealTokens(env, account.id, fresh);
+    await env.DB.prepare("UPDATE social_accounts SET sealed = ?3, broken = 0 WHERE id = ?1 AND sealed = ?2").bind(account.id, account.sealed, sealed).run();
+    account.sealed = sealed;
     return fresh.access;
   } catch (error) {
     // A refresh token that works once may just have been used by another request, which saved the next one.
     if (!(error instanceof Reconnect)) throw error;
     const again = await env.DB.prepare("SELECT id, sealed FROM social_accounts WHERE id = ?1").bind(account.id).first<AccountRow>();
     if (!again || again.sealed === account.sealed) throw error;
+    account.sealed = again.sealed;
     return (await openTokens(env, again)).access;
   }
 }
@@ -208,7 +213,7 @@ export async function reach<T>(env: Env, account: AccountRow, work: () => Promis
     return await work();
   } catch (error) {
     if (error instanceof Reconnect) {
-      await markBroken(env, account.id);
+      await markBroken(env, account);
       throw new Problem(409, "reconnect", `${CONNECTORS[account.platform].label} no longer takes this login.`, "Connect the account again on your Account page.");
     }
     if (error instanceof Rejected) throw new Problem(409, "refused", error.message);

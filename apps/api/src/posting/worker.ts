@@ -8,10 +8,12 @@ import { now, type Env } from "../env";
 import { errorInfo, scrub } from "../scrub";
 import { accessToken, CONNECTORS, enabledPlatforms, markBroken, type AccountRow } from "./accounts";
 import { Later, Reconnect, Rejected, Unsure, type Options, type Progress, type Video } from "./platform";
-import type { PostRow } from "./posts";
+import { A_DAY, uploadsSql, type PostRow } from "./posts";
 
 /** Longer than a worker can run, so that two are never on one post. */
 const LEASE_SECONDS = 20 * 60;
+/** A post that has not begun this long after its time (posting was off, say) is not posted late. */
+const LATE_SECONDS = 2 * 24 * 60 * 60;
 /** No further post is begun after this long. */
 const RUN_MS = 8 * 60_000;
 const MOST_A_RUN = 10;
@@ -79,6 +81,18 @@ async function advance(env: Env, post: Row): Promise<void> {
   if (post.progress && !saved) return set(env, post, finished("unsure", "What was already sent cannot be read."));
   const progress = (saved ? JSON.parse(saved) : {}) as Progress;
   const save = async () => set(env, post, { progress: await seal(env.POSTING_TOKEN_KEY!, bound, JSON.stringify(progress)) });
+  const begin = async () => {
+    const counted = await env.DB.prepare(
+      `INSERT INTO social_uploads (platform, external_id, user_id, at)
+       SELECT ?1, ?2, ?3, ?4 WHERE ${uploadsSql("?1", "?2", "?3", "?4")} < ?5`,
+    )
+      .bind(post.platform, account.external_id, post.user_id, now(), A_DAY[post.platform])
+      .run();
+    if (!counted.meta.changes) throw new Later("The day's uploads for this account are used up.", 6 * 60 * 60);
+  };
+  if (post.state === "waiting" && !post.progress && now() - post.post_at > LATE_SECONDS) {
+    return set(env, post, finished("failed", "It could not be posted in time."));
+  }
   try {
     if (account.broken) throw new Reconnect("The account has to be connected again.");
     if (post.state === "waiting") await set(env, post, { state: "sending" });
@@ -93,6 +107,7 @@ async function advance(env: Env, post: Row): Promise<void> {
       video: videoOf(env, post),
       now: now(),
       save,
+      begin,
     });
     if (step.done) await set(env, post, { ...finished("posted", step.note ?? null, step.url), progress: null });
     else await set(env, post, { state: "processing", next_at: now() + step.wait, attempts: 0, note: null, lease_until: 0 });
@@ -106,14 +121,15 @@ async function advance(env: Env, post: Row): Promise<void> {
     if (error instanceof Rejected) return set(env, post, finished("failed", error.message));
     if (error instanceof Unsure) return set(env, post, finished("unsure", `${error.message} Look on ${platform.label} whether it is there.`));
     if (error instanceof Reconnect) {
-      await markBroken(env, account.id);
+      await markBroken(env, account);
       return giveUp(`${platform.label} no longer takes this login. Connect the account again.`);
     }
     const words = error instanceof Later ? error.message : "Something went wrong on our side.";
     const attempts = post.attempts + 1;
     if (attempts > WAITS.length) return giveUp(words);
     const wait = Math.max(WAITS[attempts - 1]!, error instanceof Later ? error.seconds : 0);
-    await set(env, post, { attempts, next_at: now() + wait, note: `${words} Trying again.`, lease_until: 0 });
+    // With nothing out that could publish it, it waits again, and so can be cancelled.
+    await set(env, post, { ...(maybeOut ? {} : { state: "waiting" }), attempts, next_at: now() + wait, note: `${words} Trying again.`, lease_until: 0 });
     if (!(error instanceof Later)) throw error;
   }
 }
@@ -144,7 +160,7 @@ async function checkAccounts(env: Env, platforms: string): Promise<void> {
       const name = await CONNECTORS[account.platform].check(env, await accessToken(env, account), account.external_id);
       await env.DB.prepare("UPDATE social_accounts SET name = ?2, checked_at = ?3 WHERE id = ?1").bind(account.id, name, now()).run();
     } catch (error) {
-      if (error instanceof Reconnect) await markBroken(env, account.id);
+      if (error instanceof Reconnect) await markBroken(env, account);
       // Tried again tomorrow.
       else await env.DB.prepare("UPDATE social_accounts SET checked_at = ?2 WHERE id = ?1").bind(account.id, now() - CHECK_SECONDS + 24 * 60 * 60).run();
     }
@@ -156,11 +172,13 @@ export async function postDue(env: Env): Promise<void> {
   if (!platforms.length) return;
   const began = Date.now();
   const wanted = JSON.stringify(platforms);
+  // Each account's first before anybody's second, and none of an account that is busy: one backlog holds up no one else.
   const { results: due } = await env.DB.prepare(
     `SELECT p.id FROM social_posts p JOIN users u ON u.id = p.user_id
      WHERE p.state IN ('waiting', 'sending', 'processing') AND p.next_at <= ?1 AND p.lease_until <= ?1 AND u.disabled = 0
        AND p.platform IN (SELECT value FROM json_each(?2))
-     ORDER BY p.next_at, p.rowid LIMIT ${MOST_A_RUN}`,
+       AND NOT EXISTS (SELECT 1 FROM social_posts other WHERE other.account_id = p.account_id AND other.lease_until > ?1)
+     ORDER BY ROW_NUMBER() OVER (PARTITION BY p.account_id ORDER BY p.next_at, p.rowid), p.next_at, p.rowid LIMIT ${MOST_A_RUN}`,
   )
     .bind(now(), wanted)
     .all<{ id: string }>();

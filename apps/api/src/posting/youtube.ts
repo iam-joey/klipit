@@ -71,7 +71,10 @@ async function upload(run: Run): Promise<string> {
   const size = await run.video.size();
   let offset = 0;
   if (progress.uploadUrl) {
-    const at = await ask(run, progress.uploadUrl, size);
+    // Once everything was sent, a refusal to say where the upload stands is not a refusal of the video.
+    const at = await ask(run, progress.uploadUrl, size).catch((error: unknown) => {
+      throw progress.sent && error instanceof Rejected ? new Unsure(error.message) : error;
+    });
     if (at && "videoId" in at) return at.videoId;
     if (at) offset = at.offset;
     else {
@@ -81,6 +84,7 @@ async function upload(run: Run): Promise<string> {
     }
   }
   if (!progress.uploadUrl) {
+    await run.begin();
     const snippet = {
       title: run.title,
       description: withHashtags(run.text, options.hashtags),
@@ -200,7 +204,8 @@ export const youtube: Platform = {
       return { done: true, url: watch(run, id), note: "YouTube has it; we could not check on it." };
     }
     const video = (await jsonOf(response)).items?.[0];
-    if (!video) throw new Rejected(`${NAME} no longer has the video. It may have been removed there.`);
+    // Not "failed": an empty answer does not prove it is gone, and trying again would send it twice.
+    if (!video) throw new Unsure(`${NAME} does not show the video.`);
     const uploaded = video.status?.uploadStatus;
     if (uploaded === "rejected" || uploaded === "failed" || uploaded === "deleted") throw new Rejected(`${NAME} rejected the video.`);
     if (uploaded === "processed" || video.processingDetails?.processingStatus === "succeeded") {

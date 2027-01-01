@@ -59,7 +59,7 @@ export function Account() {
         {credits && credits.held > 0 ? <p className="muted small">{creditsText(credits.held)} set aside for videos being made.</p> : null}
         {credits ? <BuyCredits credits={credits} /> : null}
       </Card>
-      {user.posting?.length ? <Connections /> : null}
+      {user.posting ? <Connections open={user.posting.length > 0} /> : null}
       <Card>
         <Setting title="Password" help="We email you a link to choose a new one.">
           <Link className="btn" to={paths.forgot}>

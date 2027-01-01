@@ -55,6 +55,8 @@ export function usePosting(jobId: string): Posting | null {
 function words(post: SocialPost): string {
   switch (post.state) {
     case "waiting":
+      // With a note, it was tried already: the note says what happened.
+      if (post.note) return "Waiting to try again";
       return Date.parse(post.postAt) > Date.now() ? `Scheduled for ${new Date(post.postAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "Starts within a minute";
     case "sending":
       return "Uploading";

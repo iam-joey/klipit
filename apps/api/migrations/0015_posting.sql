@@ -51,5 +51,15 @@ CREATE TABLE social_posts (
 );
 CREATE INDEX social_posts_user ON social_posts(user_id, created_at);
 CREATE INDEX social_posts_due ON social_posts(state, next_at);
+CREATE INDEX social_posts_lease ON social_posts(account_id, lease_until);
 -- A clip is on an account's way at most once: only a post that surely failed may be followed by another.
 CREATE UNIQUE INDEX social_posts_once ON social_posts(account_id, job_id, clip) WHERE state <> 'failed';
+
+-- Every upload begun, for the day's limit: removing a post or disconnecting an account does not empty it. Kept one day.
+CREATE TABLE social_uploads (
+  platform TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  at INTEGER NOT NULL
+);
+CREATE INDEX social_uploads_user ON social_uploads(user_id, platform, at);
