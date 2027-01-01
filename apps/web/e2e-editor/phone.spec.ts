@@ -19,7 +19,7 @@ const order = (page: Page) => page.getByRole("button", { name: /^Part \d/ }).eva
 /** What can be touched in the editor now and is too small for a finger. */
 const small = (page: Page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('.editor-phone button, .editor-phone a.btn, .editor-phone select, .editor-phone textarea, .editor-phone input[type="range"], .strength-one, .timeline-handle')]
+    [...document.querySelectorAll<HTMLElement>('.editor-phone button, .editor-phone a.btn, .editor-phone select, .editor-phone textarea, .editor-phone input[type="range"], .editor-phone input[type="file"], .strength-one, .timeline-handle')]
       .filter((one) => one.checkVisibility() && !one.classList.contains("sheet-handle") && !one.classList.contains("timeline-label"))
       .map((one) => ({ what: one.getAttribute("aria-label") ?? one.textContent, ...one.getBoundingClientRect().toJSON() }))
       // The handles are narrow and tall: a finger finds them by their height.
@@ -133,6 +133,70 @@ test("every tool, by touch", async ({ page, browserName }, info) => {
   await page.getByRole("textbox", { name: "Title" }).blur();
   await saved(page);
   await expect(button(page, "Start over")).toBeVisible();
+
+  // The colour look: each tile is the clip's own picture; one is tapped, made softer, and put on a part only.
+  const tiles = page.getByRole("group", { name: "Colour looks" });
+  await tiles.scrollIntoViewIfNeeded();
+  await expect(tiles.getByRole("button")).toHaveCount(8);
+  await expect(tiles.locator("canvas.skeleton")).toHaveCount(0);
+  await tiles.getByRole("button", { name: "Black and white" }).tap();
+  await expect(tiles.getByRole("button", { name: "Black and white" })).toHaveAttribute("aria-pressed", "true");
+  await saved(page);
+  const picture = page.locator("canvas.studio-picture");
+  await expect.poll(() => picture.evaluate((one: HTMLElement) => one.style.filter)).toContain("studio-look-mono");
+  await wellLaidOut(page);
+  await shot("colour");
+  await page.getByRole("slider", { name: "Strength of the colour look" }).press("ArrowLeft");
+  await saved(page);
+  await expect.poll(() => picture.evaluate((one: HTMLElement) => one.style.filter)).toContain("studio-look-mono-95");
+  await button(page, "Part of the video").tap();
+  await tiles.getByRole("button", { name: "Vintage" }).tap();
+  await expect(page.getByRole("list", { name: "Looks on parts of the video" })).toContainText("Vintage");
+  await saved(page);
+  expect(await fitsAcross(page)).toBe(true);
+
+  // The logo: there is none yet, so it is added first, then put on the video and taken off.
+  await page.getByRole("link", { name: "Add your logo" }).tap();
+  // (Not until the page is there: the editor has a file field of its own, for b-roll.)
+  await expect(page.getByRole("heading", { name: "Brand kit" })).toBeVisible();
+  await page.getByLabel(/^Picture/).setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64") });
+  await page.getByRole("button", { name: "Upload logo" }).tap();
+  await expect(page.getByRole("button", { name: "Remove logo" })).toBeVisible();
+  await page.goBack();
+  await tab(page, "Style").tap();
+  await button(page, "Put logo on video").tap();
+  await expect(page.locator("img.studio-insert")).toBeVisible();
+  await wellLaidOut(page);
+  await shot("logo");
+  await page.getByRole("combobox", { name: "Where the logo goes" }).selectOption("bottom_left");
+  await saved(page);
+  await button(page, "Take logo off").tap();
+  await expect(page.locator("img.studio-insert")).toHaveCount(0);
+
+  // B-roll: searched for, added where the player is, and taken off.
+  await tab(page, "B-roll").tap();
+  await wellLaidOut(page);
+  await page.getByRole("searchbox", { name: "Search footage" }).fill("city at night");
+  await button(page, "Search").tap();
+  const results = page.getByRole("group", { name: "Search results" });
+  await results.getByRole("button", { name: "Add to video" }).first().tap();
+  const inserts = page.getByRole("list", { name: "B-roll in this clip" });
+  await expect(inserts.getByRole("listitem")).toHaveCount(1);
+  await saved(page);
+  await wellLaidOut(page);
+  await shot("broll");
+  await inserts.getByRole("button", { name: "Remove" }).tap();
+  await expect(inserts).toHaveCount(0);
+  await saved(page);
+
+  // Hooks and the thumbnail: asked for, and laid out for a finger.
+  await tab(page, "Hooks").tap();
+  await wellLaidOut(page);
+  await button(page, "Suggest hooks and titles").tap();
+  await expect(page.getByRole("list", { name: "Opening lines" })).toBeVisible();
+  await button(page, "Make a thumbnail").tap();
+  await wellLaidOut(page);
+  await shot("hooks");
 
   // The AI: asked, looked at, applied.
   await tab(page, "Ask AI").tap();

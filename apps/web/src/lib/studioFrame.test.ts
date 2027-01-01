@@ -6,7 +6,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
 import guard from "./studioGuard.json";
-import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookFilterOf, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookFilterOf, lookOf, motionAt, partLookFilters, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -283,5 +283,15 @@ describe("a lookup table look in the preview", () => {
     expect(part.table!.balance![0][20]).toBeCloseTo(LOOKS.cinema!.balance![0][20]! / 2);
     expect(part.table!.saturate).toBeCloseTo(1 + (LOOKS.cinema!.saturate - 1) / 2);
     expect(lookFilterOf({ effects: [{ kind: "look", start: 0, end: 1, strength: 0.5, params: { name: "warm" } }] } as unknown as PreviewClip)).toEqual({ id: "warm" });
+  });
+});
+
+describe("a look on a stretch of the clip", () => {
+  const clip = { effects: [{ kind: "look", start: 2, end: 5, strength: 1, params: { name: "mono" } }, { kind: "look", start: 8, end: 10, strength: 0.4, params: { name: "cinema" } }] } as unknown as PreviewClip;
+
+  it("is on the picture only where it is, each with its own strength", () => {
+    expect([0, 3, 6, 9, 11].map((source) => lookOf(clip, source))).toEqual([null, "mono", null, "cinema", null]);
+    expect(lookFilterOf(clip, 9)!.id).toBe("cinema-40");
+    expect(partLookFilters(clip).map(([id]) => id)).toEqual(["cinema-40"]);
   });
 });

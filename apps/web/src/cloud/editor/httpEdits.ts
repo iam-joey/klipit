@@ -196,6 +196,7 @@ export function createHttpEdits(
     patch: (editId, rev, patch, label) => edit("PATCH", one(editId), { rev, patch, label }),
     undo: (editId, rev) => edit("POST", `${one(editId)}/undo`, { rev }),
     redo: (editId, rev) => edit("POST", `${one(editId)}/redo`, { rev }),
+    addLogo: (editId, rev, place) => edit("POST", `${one(editId)}/logo`, { rev, place }),
     reset: async (editId) => void (await call("DELETE", one(editId), { rev: seen.get(editId) })),
     async render(editId, rev) {
       const body = await call("POST", `${one(editId)}/render`, { rev });

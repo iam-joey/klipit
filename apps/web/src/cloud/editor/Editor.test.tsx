@@ -28,9 +28,9 @@ const storage = () => {
 };
 
 /** The editor of a clip, over a stand-in whose documents the test can reach too. */
-async function open(change?: (edits: EditsApi) => void) {
+async function open(change?: (edits: EditsApi) => void, brand?: NonNullable<Parameters<typeof renderCloud>[1]>["brand"]) {
   const kept = storage();
-  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
+  const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}), ...(brand ? { brand } : {}) });
   // (The first test pays for loading the editor, which on a busy machine takes more than the usual second.)
   await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 10_000 });
   const other = createMockEdits(view.services.api, { storage: kept });
@@ -537,7 +537,7 @@ describe("the editor", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search footage" }), "city at night");
     await user.click(button("Search"));
     const results = await screen.findByRole("group", { name: "Search results" });
-    await user.click(within(results).getAllByRole("button", { name: "Add" })[0]!);
+    await user.click(within(results).getAllByRole("button", { name: "Add to video" })[0]!);
     await waitFor(async () => expect(Object.keys((await stored()).doc.overlays ?? {})).toEqual(["ins1"]));
     expect((await stored()).doc.overlays!.ins1).toMatchObject({ asset: "broll_pixabay_1", volume: 0, fit: "cover" });
     // Nothing before its word; at its start the preview shows it.
@@ -549,8 +549,8 @@ describe("the editor", () => {
       return found!;
     });
     expect(video.muted).toBe(true);
-    await user.click(within(list).getByRole("button", { name: "Swap" }));
-    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use here" })[1]!);
+    await user.click(within(list).getByRole("button", { name: "Change footage" }));
+    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use this one" })[1]!);
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_2"));
     await user.click(await within(list).findByRole("button", { name: "Remove" }));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
@@ -567,6 +567,52 @@ describe("the editor", () => {
     await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_9"));
     await user.click(button("Undo"));
     await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
+  });
+
+  it("puts a colour look over the whole video or a stretch of it, with its strength", async () => {
+    const { stored, container } = await open();
+    const user = userEvent.setup();
+    const tile = (name: string) => within(screen.getByRole("group", { name: "Colour looks" })).getByRole("button", { name });
+    expect(tile("None").getAttribute("aria-pressed")).toBe("true");
+    await user.click(tile("Vintage"));
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage" }));
+    await waitFor(() => expect(tile("Vintage").getAttribute("aria-pressed")).toBe("true"));
+    const slider = screen.getByRole("slider", { name: "Strength of the colour look" });
+    fireEvent.change(slider, { target: { value: "60" } });
+    expect((await stored()).doc.look).toEqual({ name: "vintage" });
+    fireEvent.pointerUp(slider);
+    await waitFor(async () => expect((await stored()).doc.look).toEqual({ name: "vintage", strength: 0.6 }));
+    // The preview has the filter for that strength.
+    expect(container.querySelector("#studio-look-vintage-60")).not.toBeNull();
+
+    await user.click(button("Part of the video"));
+    await user.click(tile("Black and white"));
+    await waitFor(async () => expect(Object.values((await stored()).doc.effects ?? {})).toMatchObject([{ kind: "look", strength: 0.6, params: { name: "mono" } }]));
+    expect((await stored()).doc.look).toBeUndefined();
+    const list = await screen.findByRole("list", { name: "Looks on parts of the video" });
+    expect(list.textContent).toContain("0:00.0 to 0:05.0: Black and white");
+    await user.click(within(list).getByRole("button", { name: /^Remove/ }));
+    await waitFor(async () => expect((await stored()).doc.effects ?? {}).toEqual({}));
+  });
+
+  it("puts the person's logo on the video, moves it and takes it off", async () => {
+    const { stored, container } = await open(undefined, (brand) => brand.setLogo(new File(["x"], "logo.png", { type: "image/png" })));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Put logo on video" }));
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo).toMatchObject({ asset: "brand_logo" }));
+    expect(container.querySelector("img.studio-insert")).not.toBeNull();
+    const corner = (await stored()).doc.overlays!.brand_logo!.rect!;
+    await user.selectOptions(screen.getByRole("combobox", { name: "Where the logo goes" }), "bottom_left");
+    await waitFor(async () => expect((await stored()).doc.overlays!.brand_logo!.rect!.y).toBeGreaterThan(corner.y));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Where the logo goes" }) as HTMLSelectElement).value).toBe("bottom_left"));
+    await user.click(button("Take logo off"));
+    await waitFor(async () => expect((await stored()).doc.overlays?.brand_logo).toBeUndefined());
+  });
+
+  it("says how to add a logo when there is none", async () => {
+    await open();
+    expect(await screen.findByRole("link", { name: "Add your logo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Put logo on video" })).toBeNull();
   });
 
   it("has no b-roll box where the server does not do it", async () => {
@@ -687,6 +733,16 @@ describe("the editor", () => {
   });
 
   describe("on a phone", () => {
+    it("goes to the AI's tool when it is asked from another", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: "Style" }));
+      await user.click(button("Suggest from what is said"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 5000 })).toBeTruthy();
+    });
+
     afterEach(() => vi.unstubAllGlobals());
 
     const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));

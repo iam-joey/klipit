@@ -135,6 +135,7 @@ export function MotionBox({ doc, crowded = [], at, onChange, onSeek, onSuggest, 
           <h2>Motion graphics</h2>
           <Switch label="Show motion graphics" checked={!doc.motionOff} onChange={(on) => onChange("Motion graphics on or off", (now) => (!now.motionOff === on ? null : { motionOff: on ? null : true }))} />
         </div>
+        <p className="muted small">Words, numbers and emoji that pop up while the person talks.</p>
         {moments.length ? (
           <ul className="stack">
             {moments.map(({ id, moment, start }) => (
