@@ -92,5 +92,5 @@ export default defineConfig(({ mode }) => ({
     proxy: { "/api": { target: mode === "cloud" ? (process.env.CLIPKIT_API ?? "http://127.0.0.1:8787") : (process.env.CLIPKIT_SERVER ?? "http://127.0.0.1:47820"), changeOrigin: false } },
   },
   build: { target: "safari15", outDir: mode === "cloud" ? "dist-cloud" : "dist-web", emptyOutDir: true },
-  test: { testTimeout: 20000, env: { VITE_CLIPKIT_MUSIC: "1" }, environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
+  test: { /* Room for several long waits (src/test-setup.ts). */ testTimeout: 60_000, env: { VITE_CLIPKIT_MUSIC: "1" }, environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
 }));

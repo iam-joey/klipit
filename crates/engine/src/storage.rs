@@ -395,6 +395,7 @@ mod tests {
             audio: Some("audio.m4a".into()),
             speech: "speech.wav".into(),
             sections: vec![section],
+            voice_in_parts: false,
         };
         std::fs::write(
             folder.join("video.json"),

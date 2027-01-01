@@ -382,6 +382,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
             .collect(),
         overlays: Vec::new(),
         motion: Vec::new(),
+        motion_style: None,
         effects: Vec::new(),
         recipe: None,
         sounds: match &clip.sfx {

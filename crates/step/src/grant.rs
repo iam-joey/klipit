@@ -78,7 +78,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             writes.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
         }
         Step::Clean => {
-            reads.extend([own("video.json"), own(speech::TRANSCRIPT_FILE)]);
+            reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
             writes.extend([own("clips/1.json"), own(clean::DOC_FILE)]);
         }
         // A whole recording rendered in pieces: each run is given what its piece reads and writes, and no more.

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearUpload, uploadFile } from "./upload";
 import { resetToken, setToken } from "./token";
@@ -83,7 +83,7 @@ describe("upload: choosing and dropping", () => {
     expect(event.defaultPrevented).toBe(true);
     xhr.responseText = JSON.stringify({ path: "/data/up/x.mp4" });
     xhr.onload?.();
-    await vi.waitFor(() => expect(listener).toHaveBeenCalledWith("/data/up/x.mp4"));
+    await waitFor(() => expect(listener).toHaveBeenCalledWith("/data/up/x.mp4"));
     stop();
     vi.unstubAllGlobals();
   });

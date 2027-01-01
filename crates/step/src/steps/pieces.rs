@@ -124,7 +124,7 @@ fn sound(clip: &ClipFile, job: &Job, store: &Store, work: &Work, video: &Video, 
     let fps = media::part_fps(video.info.fps);
     let out = work.scratch.join("sound.m4a");
     let settings = Settings::load(&work.home)?;
-    work.time("mix", || split::sound(&work.home, clip, ((fps * 1000.0).round() as u32, 1000), &audio, &out, settings.finished.audio_kbps))?;
+    work.time("mix", || split::sound(&work.home, clip, ((fps * 1000.0).round() as u32, 1000), (&audio, 0.0), &out, settings.finished.audio_kbps))?;
     work.time("upload", || store.put(&job.key(SOUND_FILE), &out))?;
     Ok(json!({ "bytes": std::fs::metadata(&out)?.len() }))
 }
@@ -171,7 +171,7 @@ fn join(of: usize, clip: ClipFile, job: &Job, store: &Store, work: &Work, video:
     })?;
     let merged = work.scratch.join("merged.json");
     clips::save(&merged, &put_together(clip, planned))?;
-    render::framed(job, store, work, &merged)?;
+    render::framed(job, store, work, &merged, false)?;
     store.put(&job.key("clips/1.json"), &merged)?;
     // The pieces have served: what they held is not kept with the job.
     let none = work.scratch.join("none");

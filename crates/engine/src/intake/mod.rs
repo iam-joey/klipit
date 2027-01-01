@@ -302,6 +302,10 @@ pub struct Manifest {
     pub speech: String,
     #[serde(default)]
     pub sections: Vec<Section>,
+    /// `audio` is not fit to be heard (Clipkit Cloud keeps a small mono copy, for speech to text): an export takes the
+    /// voice from the part of the video its picture comes from, which holds the sound as the video has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_in_parts: bool,
 }
 
 impl Manifest {
@@ -533,6 +537,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
         } else {
             Vec::new()
         },
+        voice_in_parts: false,
     };
     save(&folder, &manifest)?;
     Ok((folder, manifest))
@@ -576,6 +581,7 @@ fn fetch_link(url: &str, most_seconds: Option<f64>, on_progress: &mut dyn FnMut(
             .map(|name| name.to_string_lossy().into_owned()),
         speech: SPEECH_FILE.into(),
         sections: Vec::new(),
+        voice_in_parts: false,
     };
     save(&folder, &manifest)?;
     Ok((folder, manifest))
@@ -1233,6 +1239,7 @@ mod tests {
                 section(720, "sections/a.mp4"),
                 section(1080, "sections/gone.mp4"),
             ],
+            voice_in_parts: false,
         };
         // The 1080 part is not on disk (yet) and the 720 one is too small.
         assert!(!manifest.covers(&folder, (20.0, 50.0), 1080));
@@ -1278,6 +1285,7 @@ mod tests {
                 source_start: 0.0,
                 match_score: 1.0,
             }],
+            voice_in_parts: false,
         };
         // The part from before the floor is 1920 x 804: not enough rows for a 1080 frame.
         assert!(!manifest.covers(&folder, (10.0, 20.0), 1080));
@@ -1336,6 +1344,7 @@ mod tests {
             audio: None,
             speech: "speech.wav".into(),
             sections,
+            voice_in_parts: false,
         };
         // The clips are 100 to 130 and 180 to 210; padded they are 90 to 140 and 170 to 220, which do not touch, but with a
         // clip between them (140 to 170) they would join into one stretch that no single part holds.
@@ -1591,6 +1600,7 @@ mod tests {
                 source_start: -0.12,
                 match_score: 0.97,
             }],
+            voice_in_parts: false,
         };
         save(&folder, &manifest).unwrap();
         assert_eq!(load(&folder), Some(manifest.clone()));

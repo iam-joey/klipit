@@ -12,6 +12,8 @@ const SLIVER = 0.25;
 const LEFTOVER = 0.6;
 /** Two moments of the source this close are one. */
 const HAIR = 0.02;
+/** The most parts a document may hold (packages/editdoc/src/validate.ts, `video.order`). */
+export const MOST_PARTS = 500;
 const RANK: Record<CutStrength, number> = { light: 0, normal: 1, strong: 2 };
 
 interface Stretch {
@@ -215,13 +217,18 @@ export function setStrength(doc: EditDoc, strength: CutStrength): Patch | null {
   // All at once, and checked once. Only when the document's limits refuse that (too many cuts in one second) is it halved, so that the rest can be made.
   const take = (batch: typeof taken) => {
     const tried = copy(video);
-    for (const { asset, words, pieces } of batch) for (const piece of pieces) takeOut(tried, doc.video.segments, asset, piece, words, moved);
-    const next = videoPatch(doc, tried);
-    if (!next) return;
-    if (fits(doc, next)) {
+    // With more parts than a document may hold it is refused whatever else is in it: no more is made of it, and the document is not checked, which is what
+    // takes the time at thousands of cuts.
+    const tooMany = () => tried.order.length > MOST_PARTS;
+    for (const { asset, words, pieces } of batch) {
+      for (const piece of pieces) takeOut(tried, doc.video.segments, asset, piece, words, moved);
+      if (tooMany()) break;
+    }
+    const next = tooMany() ? null : videoPatch(doc, tried);
+    if (next && fits(doc, next)) {
       video = tried;
       patch = next;
-    } else if (batch.length > 1) {
+    } else if ((next || tooMany()) && batch.length > 1) {
       take(batch.slice(0, batch.length >> 1));
       take(batch.slice(batch.length >> 1));
     }
@@ -230,21 +237,33 @@ export function setStrength(doc: EditDoc, strength: CutStrength): Patch | null {
   return { ...patch, cutStrength: strength };
 }
 
-/** Puts one record's stretch back, with the quiet leftovers beside it, and remembers that it is to stay. */
-export function bringBack(doc: EditDoc, id: string, heard: Heard[] = []): Patch | null {
-  const cut = doc.cuts?.[id];
-  if (!cut) return null;
-  const asset = cut.asset ?? mainAsset(doc);
-  const words = wordsIn(doc, asset);
-  const shown = shownOf(doc.video, asset);
-  const end = doc.assets[asset]!.duration!;
-  const from = [0, ...shown.map((segment) => segment.out)].find((edge) => edge < cut.in - HAIR && quiet(words, edge, cut.in)) ?? cut.in;
-  const to = [...shown.map((segment) => segment.in), end].find((edge) => edge > cut.out + HAIR && quiet(words, cut.out, edge)) ?? cut.out;
+/** Puts these records' stretches back, each with the quiet leftovers beside it, and remembers that they are to stay. One change, however many. */
+export function bringBackAll(doc: EditDoc, ids: string[], heard: Heard[] = []): Patch | null {
   const video = copy(doc.video);
-  putBack(video, doc.video.segments, asset, { in: from, out: to }, true, cut.atStart);
-  const added = newWords(doc, asset, cut.in, cut.out, heard);
-  return { ...videoPatch(doc, video), cuts: { [id]: { keep: true } }, ...(Object.keys(added).length ? { captions: { words: added } } : {}) };
+  const records: Record<string, { keep: true }> = {};
+  const added: Record<string, Word> = {};
+  // (Sorted once for each video: a kind may have hundreds of cuts, and a recording thousands of words.)
+  const sorted = new Map<string, Word[]>();
+  for (const id of ids) {
+    const cut = doc.cuts?.[id];
+    if (!cut) continue;
+    const asset = cut.asset ?? mainAsset(doc);
+    const words = sorted.get(asset) ?? wordsIn(doc, asset);
+    sorted.set(asset, words);
+    const shown = shownOf(video, asset);
+    const end = doc.assets[asset]!.duration!;
+    const from = [0, ...shown.map((segment) => segment.out)].find((edge) => edge < cut.in - HAIR && quiet(words, edge, cut.in)) ?? cut.in;
+    const to = [...shown.map((segment) => segment.in), end].find((edge) => edge > cut.out + HAIR && quiet(words, cut.out, edge)) ?? cut.out;
+    putBack(video, doc.video.segments, asset, { in: from, out: to }, true, cut.atStart);
+    // (The words found for the ones before are there too by now.)
+    Object.assign(added, newWords({ ...doc, captions: { ...doc.captions, words: { ...doc.captions.words, ...added } } }, asset, cut.in, cut.out, heard));
+    records[id] = { keep: true };
+  }
+  if (!Object.keys(records).length) return null;
+  return { ...videoPatch(doc, video), cuts: records, ...(Object.keys(added).length ? { captions: { words: added } } : {}) };
 }
+
+export const bringBack = (doc: EditDoc, id: string, heard: Heard[] = []): Patch | null => bringBackAll(doc, [id], heard);
 
 /** Takes out again what was brought back. */
 export function cutAgain(doc: EditDoc, id: string): Patch | null {
@@ -325,4 +344,80 @@ export function cutsTold(doc: EditDoc): Told[] {
       const said = saidIn(words, cut).map((word) => word.show ?? word.text);
       return [{ id, cut, out, words: said.join(" "), at }];
     });
+}
+
+/** The kinds of cut, in the order they are told: the heading of each, and what one and several of them are called. */
+export const CUT_KINDS: { reason: SpeechCut["reason"]; heading: string; one: string; many: string }[] = [
+  { reason: "filler", heading: "Filler words", one: "filler", many: "fillers" },
+  { reason: "pause", heading: "Long pauses", one: "long pause", many: "long pauses" },
+  { reason: "retake", heading: "Repeated takes", one: "retake", many: "retakes" },
+  { reason: "false_start", heading: "False starts", one: "false start", many: "false starts" },
+  { reason: "hand", heading: "Cut by you", one: "cut by you", many: "cuts by you" },
+];
+
+/** How many seconds of the source the cuts that are out now take out of the video, each moment counted once. */
+function savedSeconds(doc: EditDoc, out: SpeechCut[]): number {
+  const main = mainAsset(doc);
+  let total = 0;
+  for (const asset of new Set(out.map((cut) => cut.asset ?? main))) {
+    const shown = shownOf(doc.video, asset);
+    let reached = 0;
+    for (const cut of out.filter((one) => (one.asset ?? main) === asset).sort((a, b) => a.in - b.in)) {
+      for (const piece of minus({ in: Math.max(cut.in, reached), out: cut.out }, shown)) total += Math.max(0, piece.out - piece.in);
+      reached = Math.max(reached, cut.out);
+    }
+  }
+  return total;
+}
+
+/** What was taken out, in one line: "Removed 23 fillers, 14 long pauses, 2 retakes. Saved 1:12." */
+export function cutSummary(doc: EditDoc): string {
+  const out = cutsTold(doc).filter((told) => told.out).map((told) => told.cut);
+  if (!out.length) return "Nothing is removed from the talk.";
+  const counted = CUT_KINDS.flatMap(({ reason, one, many }) => {
+    const n = out.filter((cut) => cut.reason === reason).length;
+    return n ? [`${n} ${n === 1 ? one : many}`] : [];
+  });
+  const saved = Math.round(savedSeconds(doc, out));
+  return `Removed ${counted.join(", ")}. Saved ${Math.floor(saved / 60)}:${String(saved % 60).padStart(2, "0")}.`;
+}
+
+/** How much of the talk is played on each side of a cut to judge it by. */
+const AROUND = 1;
+
+/**
+ * What to play to judge one cut, in seconds of the source: `cut`, the video as it is now around that place (the second before and the second after that
+ * it shows), and `original`, the recording as it was said, straight through.
+ */
+export function heardAround(doc: EditDoc, id: string): { cut: [number, number][]; original: [number, number][] } | null {
+  const record = doc.cuts?.[id];
+  if (!record) return null;
+  const asset = record.asset ?? mainAsset(doc);
+  const shown = shownOf(doc.video, asset);
+  /** The last (or first) `AROUND` seconds shown of the stretch, in the order of the source. */
+  const beside = (stretch: Stretch, last: boolean) => {
+    const pieces = shown.map((one) => ({ in: Math.max(one.in, stretch.in), out: Math.min(one.out, stretch.out) })).filter((one) => one.out - one.in > 0.01);
+    const found: [number, number][] = [];
+    let left = AROUND;
+    for (const piece of last ? pieces.reverse() : pieces) {
+      if (left <= 0.01) break;
+      const length = Math.min(left, piece.out - piece.in);
+      found.push(last ? [piece.out - length, piece.out] : [piece.in, piece.in + length]);
+      left -= length;
+    }
+    return last ? found.reverse() : found;
+  };
+  // A cut that was brought back plays as part of the video it is in.
+  const out = leftOut(record, shown);
+  const around = out
+    ? [...beside({ in: 0, out: record.in }, true), ...beside({ in: record.out, out: Infinity }, false)]
+    : [...beside({ in: 0, out: record.in }, true), [record.in, record.out] as [number, number], ...beside({ in: record.out, out: Infinity }, false)];
+  // (Stretches that run on into each other are one: no jump is made between them.)
+  const joined: [number, number][] = [];
+  for (const [from, to] of around) {
+    const last = joined.at(-1);
+    if (last && from - last[1] <= 0.01) last[1] = to;
+    else joined.push([from, to]);
+  }
+  return { cut: joined, original: [[Math.max(0, record.in - AROUND), Math.min(doc.assets[asset]!.duration!, record.out + AROUND)]] };
 }

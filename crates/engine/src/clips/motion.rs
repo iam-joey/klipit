@@ -40,6 +40,82 @@ impl MotionKind {
     }
 }
 
+/// How a video's graphics are designed: one look, one accent colour and one pair of fonts for all of it (`motionStyle` of the edit
+/// document). The accent also colours the captions' key words, and the pair's first font is theirs too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionStyle {
+    pub look: Look,
+    pub accent: Accent,
+    pub fonts: FontPair,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// Captions only: no graphics.
+    Clean,
+    /// A small label for each point of the talk.
+    Chapters,
+    /// Labels, numbers and meters in the room beside the speaker.
+    Stage,
+}
+
+impl Look {
+    /// The kinds of moment the planner may pick for a video of this look.
+    pub fn kinds(self) -> &'static [MotionKind] {
+        match self {
+            Self::Clean => &[],
+            Self::Chapters => &[MotionKind::SideText],
+            Self::Stage => &[MotionKind::SideText, MotionKind::Count, MotionKind::Gauge],
+        }
+    }
+}
+
+/// A pair of the fonts that come with the captions (`FONT_PAIRS` in `packages/captions/src/pairs.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontPair {
+    Bold,
+    Editorial,
+    Rounded,
+}
+
+impl FontPair {
+    /// The font of the big words, which the captions and the title are written in too.
+    pub fn display(self) -> &'static str {
+        match self {
+            Self::Bold => "League Gothic",
+            Self::Editorial => "Gelasio Bold",
+            Self::Rounded => "Nunito Sans ExtraBold",
+        }
+    }
+}
+
+/// A colour written "#rrggbb", or "#rgb" as the edit document also takes it (written back in six digits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Accent(u32);
+
+impl TryFrom<String> for Accent {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.strip_prefix('#')
+            .filter(|hex| matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(|hex| if hex.len() == 3 { hex.chars().flat_map(|digit| [digit, digit]).collect() } else { hex.to_string() })
+            .and_then(|hex| u32::from_str_radix(&hex, 16).ok())
+            .map(Self)
+            .ok_or("a colour is written #rgb or #rrggbb")
+    }
+}
+
+impl From<Accent> for String {
+    fn from(accent: Accent) -> Self {
+        format!("#{:06x}", accent.0)
+    }
+}
+
 /// The most characters of the small line under a side text.
 pub const MOTION_SUB: usize = 60;
 
@@ -150,6 +226,20 @@ mod tests {
             Motion { end: 1.0, ..moment(Pop, 1.0) },
         ] {
             assert!(fault_of(vec![bad.clone()]).is_some(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_style_is_read_from_its_words_and_its_fonts_are_the_captions_ones() {
+        let style: MotionStyle = serde_json::from_value(serde_json::json!({"look": "stage", "accent": "#FFE23D", "fonts": "editorial"})).unwrap();
+        assert_eq!(serde_json::to_value(style).unwrap(), serde_json::json!({"look": "stage", "accent": "#ffe23d", "fonts": "editorial"}));
+        assert_eq!(String::from(Accent::try_from("#0Fa".to_string()).unwrap()), "#00ffaa");
+        for bad in ["ffe23d", "#ffff", "#ffe23g", "#+fe23d", "#+ff", "red"] {
+            assert!(Accent::try_from(bad.to_string()).is_err(), "{bad}");
+        }
+        let pairs = include_str!("../../../../packages/captions/src/pairs.ts");
+        for (name, pair) in [("bold", FontPair::Bold), ("editorial", FontPair::Editorial), ("rounded", FontPair::Rounded)] {
+            assert!(pairs.contains(&format!("{name}: ['{}'", pair.display())), "{name}");
         }
     }
 

@@ -17,6 +17,18 @@ Sources:
   Japanese, Italian, Dutch and more. Nova-3 is still the current general model for recordings (Flux is for live voice agents).
 - `punctuate`, `diarize`, `keyterm` as before.
 
+## Filler words ("um", "uh")
+
+Read on 2027-01-01: https://developers.deepgram.com/docs/filler-words
+
+- Without `filler_words=true` Deepgram strips "uh" and "um" from the transcript.
+- Documented for the Nova, Nova-2 and Nova-3 general models, **in English only**. It writes uh, um, mhmm, mm-mm, uh-uh,
+  uh-huh and nuh-uh (only uh and um are among the fillers we cut). The page does not mention `multi` or Hindi.
+- Sent for `language=en` and with `detect_language`. Not sent with `multi` (Hindi, Hinglish): not documented.
+- A request left to detect the language that is refused (HTTP 400) is tried once more without it.
+
+**To check with a real key:** the words and times for an English recording, and whether `multi` keeps any fillers.
+
 ## Limits
 
 2 GB a file; a request that runs over 10 minutes fails with 504; 100 concurrent requests per project.

@@ -324,3 +324,68 @@ describe("a finished edit of a video", () => {
     expect(await read(await call("GET", "/api/me", undefined, as(who, { EDITOR_ENABLED: "false" })))).toMatchObject({ editor: false });
   });
 });
+
+describe("a recording cut where its picture stops (security review)", () => {
+  // The engine now ends a whole recording's video where its picture does, dropping whatever is said after that. The
+  // person must not pay for the part that was dropped. `recordingSeconds` (how much of the recording was worked on) is a
+  // suggested name: today nothing tells the API that the recording was cut.
+  it("is charged for the length that was kept, not for all of the recording", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    await event(job, { type: "step_started", step: "clean" });
+    await event(job, { type: "step_done", step: "clean", usage: ai(0.03) });
+    expect((await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 5 }, usage: ai(0.02) })).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    // 600 seconds were held (120 credits); 5 seconds of recording cost the least there is (10).
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("what is paid for a recording cut short", () => {
+  it("is never more than was held, and is taken once", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    const ready = { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 3600 }, usage: ai(0.02) };
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBe(120);
+  });
+});
+
+describe("a recording cut short, as the person sees and pays for it", () => {
+  const speech = (costUsd: number) => [{ kind: "speech", provider: "deepgram", units: 10, costUsd }];
+  /** A job of a 600 s recording (120 held) whose speech-to-text cost `usd`, rendered and done. */
+  async function run(usd: number, recordingSeconds?: number) {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    await event(job, { type: "step_done", step: "transcript", usage: speech(usd) });
+    await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, ...(recordingSeconds !== undefined && { recordingSeconds }) }, usage: ai(0.02) });
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    return { charged: before - (after.balance as number), shown: await read(await call("GET", `/api/jobs/${job}`, undefined, as(who))) };
+  }
+
+  it("is told how much of the recording was edited, and only when it was cut", async () => {
+    expect((await run(0.01, 5)).shown.cutShort).toEqual({ kept: 5, of: 600 });
+    expect((await run(0.01)).shown).not.toHaveProperty("cutShort");
+    expect((await run(0.01, 600)).shown).not.toHaveProperty("cutShort");
+  });
+
+  it("pays at least what the speech-to-text of all of it cost, times the margin, and never more than was held", async () => {
+    // 0.01 USD is 3 credits: under the least price. 0.2 USD is 60. 1 USD is 300, and 120 were held.
+    expect((await run(0.01, 1.1)).charged).toBe(10);
+    expect((await run(0.2, 1.1)).charged).toBe(60);
+    expect((await run(1, 1.1)).charged).toBe(120);
+    // A recording that was not cut pays its price, whatever the speech cost.
+    expect((await run(0.01)).charged).toBe(120);
+  });
+});

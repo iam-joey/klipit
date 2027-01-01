@@ -318,6 +318,13 @@ class AutoEdits(unittest.TestCase):
         numbers = [e["seq"] for e in events]
         self.assertEqual(numbers, sorted(set(numbers)))
 
+    def test_a_recording_ended_early_tells_the_api_how_much_of_it_the_video_is_of(self):
+        for said, told_of in ((7.04, 7.04), (None, None), ("7", None), (-1, None)):
+            output = {"n": 1, "title": "t", "seconds": 5.0, "key": "1.mp4", "usage": [], **({} if said is None else {"recordingSeconds": said})}
+            _, events = run(Backend({("render_big", 1): ok(output)}), **auto_job())
+            clip = next(e["clip"] for e in events if e["type"] == "clip_ready")
+            self.assertEqual(clip.get("recordingSeconds"), told_of, said)
+
     def test_a_clean_that_fails_still_says_what_the_model_cost(self):
         backend = Backend({("clean", "clean"): no("too_long")})
         outcome, events = run(backend, **auto_job())

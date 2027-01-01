@@ -10,7 +10,7 @@ import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, type Context } from "./http";
 import { ACTIVE, chargeStatements, finishStatements, GOING, noteShortfall } from "./lifecycle";
-import { MAX_JOB_USD } from "./pricing";
+import { MAX_JOB_USD, wholePrice } from "./pricing";
 
 /** What an event may be. A `heartbeat` only says the job is still at work: it is not kept, and has no number of its own. */
 const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done", "heartbeat"] as const;
@@ -20,7 +20,8 @@ interface Event {
   seq: number;
   type: (typeof TYPES)[number];
   step: string | null;
-  clip: { n: number; title: string; seconds: number } | null;
+  /** `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). */
+  clip: { n: number; title: string; seconds: number; recordingSeconds?: number } | null;
   clipNumber: number | null;
   usage: unknown[];
   costMicroUsd: number;
@@ -45,7 +46,9 @@ function readEvent(body: Record<string, unknown>): Event {
   if (body.type === "clip_ready") {
     if (!isObject(given) || !count(given.n, 100) || given.n < 1) throw bad("clip");
     if (typeof given.title !== "string" || given.title.length > 500 || !amount(given.seconds, 3600)) throw bad("clip");
-    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds };
+    const recording = given.recordingSeconds ?? undefined;
+    if (recording !== undefined && !amount(recording, 3600)) throw bad("clip");
+    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording };
     clipNumber = given.n;
   } else if (given !== null) {
     const n = isObject(given) ? given.n : given;
@@ -127,12 +130,14 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (event.clip) {
     // The keys are ours, made from the job and the number; nothing in the event names a file.
     const folder = `u/${job.user_id}/j/${job.id}/clips/${event.clip.n}`;
+    // Said only of a whole recording that was ended early.
+    const recording = job.kind === "edit_full" ? event.clip.recordingSeconds : undefined;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
+        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
          ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds`,
-      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`),
+      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null),
       // A clip is paid for as it is delivered, with everything the job has cost up to it.
       ...chargeStatements(
         env,
@@ -140,6 +145,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
         `clip:${event.clip.n}`,
         `j.status IN ${ACTIVE} AND EXISTS (SELECT 1 FROM clips c WHERE c.job_id = j.id AND c.n = ?5)`,
         event.clip.n,
+        // A recording cut short is priced as one that long. The hold is still the most that is paid.
+        recording === undefined ? undefined : wholePrice(recording).credits,
       ),
     );
   }

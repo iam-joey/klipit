@@ -119,6 +119,8 @@ export interface Job {
   title: string | null;
   /** The video of an edit that was exported. */
   exported?: boolean;
+  /** "Edit my video" ended where the recording's picture stops: the seconds of it that were edited, and the seconds it has. */
+  cutShort?: { kept: number; of: number };
 }
 
 export interface JobSummary {
@@ -260,7 +262,10 @@ function step(value: unknown): JobStep {
 
 export function readJob(value: unknown): Job {
   const raw = isBody(value) ? value : {};
+  const cut = isBody(raw.cutShort) ? raw.cutShort : {};
+  const [kept, of] = [num(cut.kept), num(cut.of)];
   return {
+    ...(kept !== null && of !== null && { cutShort: { kept, of } }),
     kind: jobKind(raw.kind),
     status: status(raw.status),
     editable: raw.editable === true,

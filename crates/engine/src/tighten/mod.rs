@@ -10,6 +10,7 @@ mod doc;
 mod model;
 mod motion;
 mod rules;
+mod sound;
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +27,8 @@ use crate::model::ModelProvider;
 use crate::problem::{Code, Problem};
 use crate::speech::{ms, Transcript, Word};
 
-pub use doc::framing;
+pub use doc::{framing, video};
+pub use sound::Sound;
 pub(crate) use model::ASKS;
 pub(crate) use motion::ASKS as MOTION_ASKS;
 pub use model::MOST_USD;
@@ -41,6 +43,8 @@ const KEPT_A_SECOND: usize = 5;
 /// A kept part shorter than this with no word in it is not worth keeping.
 const SLIVER: f64 = 0.6;
 const SHORTEST_SEGMENT: f64 = 0.1;
+/// How much of the quiet round a hesitation goes with it.
+const BREATHING: f64 = 0.03;
 /// Cuts that jump over more than this change the zoom, and no sooner than this after the last change.
 const JUMP: f64 = 0.4;
 const ZOOM_APART: f64 = 3.0;
@@ -77,6 +81,9 @@ pub struct Settings {
     pub format: Format,
     /// Whether motion graphics are added (the API asks for them only when it has them on).
     pub motion: bool,
+    /// One design for the whole video. Nothing asks for one yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<clips::MotionStyle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -270,7 +277,8 @@ pub fn wide(clip: &mut ClipFile) {
 }
 
 /// The clip file of the whole recording with `kept` of it.
-fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>, moments: Vec<clips::Motion>) -> Result<ClipFile> {
+#[allow(clippy::too_many_arguments)]
+fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Vec<Span>, found: &[Candidate], settings: Settings, zooms: Vec<clips::Zoom>, moments: Vec<clips::Motion>) -> Result<ClipFile> {
     let cuts = kept
         .windows(2)
         .map(|pair| {
@@ -288,6 +296,9 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
     }
+    if let Some(style) = settings.style {
+        recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent});
+    }
     let start = kept.first().map_or(0.0, |span| span.start);
     let mut clip = ClipFile {
         version: clips::VERSION,
@@ -296,7 +307,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         parts: vec![Part { start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None, picked: false, faces: Vec::new(), backdrop: None, burned: Vec::new() }],
         kept,
         cuts,
-        words: transcript.words.iter().map(|word| ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence.clamp(0.0, 1.0), fix: None }).collect(),
+        words: words.iter().map(|word| ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence.clamp(0.0, 1.0), fix: None }).collect(),
         hook_words: None,
         hook: clips::Hook { lines: vec![if title.is_empty() { "My video".into() } else { title }], highlight: Vec::new(), short: None },
         patches: Vec::new(),
@@ -308,6 +319,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         effects: Vec::new(),
         overlays: Vec::new(),
         motion: moments,
+        motion_style: settings.style,
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
         voice: Some(clips::Voice::AI_EDIT),
@@ -328,20 +340,24 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
 }
 
 /// Makes the recording tight. `home` holds the filler lists; what the model uses is counted in `folder`, as for every job.
-/// Without a `provider` only the rules cut.
-pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
-    let duration = info.duration;
-    if duration > MOST_RECORDING + 1.0 {
+/// Without a `provider` only the rules cut. With the recording's `sound`, cuts land where it is quiet, and talk that the
+/// words do not have is not taken for a pause.
+pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, sound: Option<&Sound>, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
+    if info.duration > MOST_RECORDING + 1.0 {
         return Err(too_long("The recording is over 15 minutes long, which is more than can be edited for now."));
     }
+    // One frame short of the end: a file often holds less than its length says, and parts are rounded to whole frames, so
+    // a video cut to the very end came out a frame short and failed its check.
+    let fps = if info.fps.is_finite() && info.fps > 0.0 { info.fps } else { 30.0 };
+    let duration = ((info.duration * fps + 1e-6).floor() - 1.0).max(1.0) / fps;
     // Words in the order they are said, inside the video.
     // Speech services can time the last words a little past the end, or give a word an end before its start: such times
     // are pulled inside the video (the word's place in the list is kept, as sentences point at it by number).
-    if !duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
+    if !info.duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
         return Err(Problem::new(Code::BadFile, "The words of this recording have broken times.").into());
     }
     let last = (duration - 0.01).max(0.0);
-    let words: Vec<Word> = transcript
+    let mut words: Vec<Word> = transcript
         .words
         .iter()
         .map(|word| {
@@ -357,8 +373,23 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     if words.windows(2).any(|pair| pair[1].start < pair[0].start) {
         return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").into());
     }
+    // The "um"s that speech to text left out are found by ear.
+    let mut hesitations = Vec::new();
+    if let Some(sound) = sound {
+        sound.retime(&mut words);
+        hesitations = sound.hesitations(&mut words);
+    }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
-    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules);
+    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
+    // It is quiet on both sides, where the cut's edges go; never into a word's time.
+    found.extend(hesitations.into_iter().map(|(from, to)| {
+        let middle = (from + to) / 2.0;
+        let (before, after): (Vec<&Word>, Vec<&Word>) = words.iter().partition(|word| word.start + word.end < 2.0 * middle);
+        let from = before.iter().map(|word| word.end).fold((from - BREATHING).max(0.0), f64::max);
+        let to = after.iter().map(|word| word.start).fold((to + BREATHING).min(duration), f64::min);
+        // One with nothing left of it is dropped with the other short cuts.
+        Candidate { from, to, reason: Reason::Filler, level: Strength::Normal, words: None }
+    }));
     let reply = match provider.filter(|provider| !crate::model::heuristic::is_offline(*provider)) {
         Some(provider) => model::ask(folder, &words, &transcript.sentences, provider)?,
         None => None,
@@ -383,6 +414,9 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         }
     }
     for cut in &mut found {
+        if let Some(sound) = sound {
+            rules::snap(cut, &words, sound);
+        }
         (cut.from, cut.to) = (ms(cut.from.max(0.0)), ms(cut.to).min(duration));
     }
     found.retain(|cut| cut.to - cut.from >= 0.05);
@@ -417,10 +451,10 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     }
     let zooms = zooms(&kept, &words, &lines);
     let moments = match provider.filter(|provider| settings.motion && !crate::model::heuristic::is_offline(*provider)) {
-        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, provider),
+        Some(provider) => motion::pick(folder, &words, &transcript.sentences, &kept, settings.style.map(|style| style.look), provider),
         None => Vec::new(),
     };
-    let clip = clip_file(info, transcript, kept, &found, settings, zooms, moments)?;
+    let clip = clip_file(info, transcript, &words, kept, &found, settings, zooms, moments)?;
     let doc = doc::document(&clip, info, &found, settings.strength);
     let mut counts = BTreeMap::new();
     for cut in found.iter().filter(|cut| cut.level <= settings.strength) {

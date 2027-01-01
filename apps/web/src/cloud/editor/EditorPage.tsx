@@ -3,7 +3,7 @@
 // A phone has all of it too: the picture on top, and one tool at a time in a panel below it, chosen by the tabs at the bottom.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { applyPatch, MOST_MOTION, removeOverlayPatch, wordsMotionPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
@@ -21,7 +21,7 @@ import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { HooksBox } from "./HooksBox";
 import { MotionBox, motionSays, motionShown } from "./MotionBox";
-import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
+import { bringBackAll, cutAgain, cutWords, MOST_PARTS, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { LogoBox } from "./LogoBox";
 import { LookBox } from "./LookBox";
@@ -45,11 +45,11 @@ function asProblem(error: unknown): Problem {
 type Tab = "trim" | "words" | "motion" | "cuts" | "style" | "broll" | "hooks" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
-function PhonePanel({ tabs, tab, setTab, still, asking }: { tabs: [Tab, string, ReactNode][]; tab: Tab; setTab: (tab: Tab) => void; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean }) {
+function PhonePanel({ tabs, tab, setTab, still, asking, startTall }: { tabs: [Tab, string, ReactNode][]; tab: Tab; setTab: (tab: Tab) => void; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean; /** Open with the panel at its bigger size. */ startTall?: boolean }) {
   useEffect(() => {
     if (asking) setTab("ai");
   }, [asking, setTab]);
-  const [tall, setTall] = useState(false);
+  const [tall, setTall] = useState(!!startTall);
   /** Where a pull on the panel's handle started. */
   const from = useRef<number | null>(null);
   return (
@@ -152,7 +152,9 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   /** The words chosen in the transcript. */
   const [selected, setSelected] = useState<string[]>([]);
   /** The tool a phone's panel shows. */
-  const [tab, setTab] = useState<Tab>("trim");
+  // Opened to check the cuts (the link on the video's page): they are what is shown first.
+  const checking = useSearchParams()[0].get("view") === "cuts";
+  const [tab, setTab] = useState<Tab>(checking ? "cuts" : "trim");
   /** The motion graphic being looked at, if one is: a new object each time one is tapped, so that it is brought into sight again. */
   const [picked, setPicked] = useState<{ id: string } | null>(null);
 
@@ -275,6 +277,14 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       },
     });
   }
+  /** Brings cuts back, or says why not when that would make more parts than a video may have. */
+  const bringBackCuts = (label: string, ids: string[]) =>
+    change(label, (now) => {
+      const patch = bringBackAll(now, ids, media?.words);
+      const parts = (patch?.video as { order?: string[] } | undefined)?.order?.length ?? 0;
+      if (parts > MOST_PARTS) throw new CloudError(400, "bad_edit", `Nothing was brought back: the video would be in more than ${MOST_PARTS} pieces, the most it can have.`, "Bring back another kind of cut first.");
+      return patch;
+    });
   const undo = () => inTurn({ label: "Undo", again: false, work: async (now) => (now.canUndo ? api.undo(now.id, now.rev) : null) });
   /** Takes back the change that made version `rev`: nothing when something else has been done since. */
   const undoAt = (rev: number) => inTurn({ label: "Undo", again: false, work: async (now) => (now.rev === rev && now.canUndo ? api.undo(now.id, now.rev) : null) });
@@ -668,13 +678,18 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const cutList = Object.keys(doc.cuts ?? {}).length ? (
     <div className="stack">
       <h2>What was cut</h2>
-      <p className="muted small">Pauses and filler words taken out of the talk. Bring any of them back.</p>
       <CutList
         doc={doc}
+        media={media}
         busy={saving > 0}
         onSeek={seek}
+        onListen={(t) => {
+          preview.current?.pause();
+          seek(t);
+        }}
         onStrength={(strength) => change("How much to cut", (now) => setStrength(now, strength))}
-        onBack={(id) => change("Bring back a cut", (now) => bringBack(now, id, media.words))}
+        onBack={(id) => bringBackCuts("Bring back a cut", [id])}
+        onBackAll={(ids) => bringBackCuts("Bring back cuts", ids)}
         onAgain={(id) => change("Cut again", (now) => cutAgain(now, id))}
       />
     </div>
@@ -800,7 +815,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="phone-watch" style={{ "--aspect": 1080 / doc.canvas.height } as CSSProperties}>
           {watch}
         </div>
-        <PhonePanel tabs={tabs} tab={tab} setTab={setTab} still={reviewing} asking={ai.state.at === "working"} />
+        <PhonePanel tabs={tabs} tab={tab} setTab={setTab} still={reviewing} asking={ai.state.at === "working"} startTall={checking} />
         {dialogs}
       </div>
     );
@@ -819,10 +834,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       <div className="editor-columns">
         <div className="editor-watch">{watch}</div>
         <div className="stack editor-work">
+          {checking && cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{words}</Card>
           <Card inert={reviewing}>{trimming}</Card>
           {motion}
-          {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
+          {!checking && cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
           <Card inert={reviewing}>{colour}</Card>
           {voice}

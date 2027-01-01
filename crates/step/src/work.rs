@@ -138,7 +138,8 @@ impl Work {
     pub fn folder(&self, video: &Video, sections: Vec<Section>) -> Result<PathBuf> {
         let folder = clipkit_engine::paths::videos_dir().join(&video.info.key);
         std::fs::create_dir_all(&folder)?;
-        let manifest = Manifest { info: video.info.clone(), audio: Some(video.audio.clone()), speech: clipkit_engine::intake::SPEECH_FILE.into(), sections };
+        // `video.audio` is the small mono copy for speech to text: what is heard in a video comes from its part (`render`).
+        let manifest = Manifest { info: video.info.clone(), audio: Some(video.audio.clone()), speech: clipkit_engine::intake::SPEECH_FILE.into(), sections, voice_in_parts: true };
         std::fs::write(folder.join("video.json"), serde_json::to_string_pretty(&manifest)?)?;
         Ok(folder)
     }

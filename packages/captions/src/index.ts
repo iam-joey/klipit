@@ -9,6 +9,8 @@ export type { ThumbnailOptions, ThumbnailShape } from './thumbnail.ts';
 export { CANVAS, canvasOf, heightOf, readClipFile } from './clipfile.ts';
 export type { BestMoment, ClipFile, ClipWord, EndCard, Effect, FollowBadge, Part, Recipe, RecipeCaptions, RecipeTemplate, RecipeTitle, Rect, Motion, Shape, Watermark, Zones } from './clipfile.ts';
 export { INSTAGRAM, MOTION_KINDS, safeArea } from './motion.ts';
+export { FONT_PAIRS, MOTION_LOOKS } from './pairs.ts';
+export type { MotionStyle } from './pairs.ts';
 export { FOLLOW_SECONDS, FOLLOW_TEXT } from './moves.ts';
 export type { Frame } from './moves.ts';
 export { leadOf, played } from './played.ts';

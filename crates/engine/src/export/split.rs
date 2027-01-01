@@ -176,8 +176,8 @@ pub fn pieces(clip: &ClipFile, fps: f64) -> Vec<ClipFile> {
 }
 
 /// The clip's finished sound, mixed and levelled over the whole of it, written to `out` as AAC at `kbps`. `audio` is the
-/// source's sound.
-pub fn sound(home: &Path, clip: &ClipFile, fps: (u32, u32), audio: &Path, out: &Path, kbps: u32) -> Result<()> {
+/// source's sound, from `audio_from` seconds into it.
+pub fn sound(home: &Path, clip: &ClipFile, fps: (u32, u32), (audio, audio_from): (&Path, f64), out: &Path, kbps: u32) -> Result<()> {
     // The grid the pictures of the pieces are on: a picture that starts where the source does.
     let grid = Picture { file: Default::default(), source_start: 0.0, width: 2, height: 2, fps, first_frame_at: 0.0, colour: Colour::standard() };
     let whole = aligned(&on_frames(clip, grid.fps_value()), &grid);
@@ -185,7 +185,7 @@ pub fn sound(home: &Path, clip: &ClipFile, fps: (u32, u32), audio: &Path, out: &
     let censor = Censor::for_clip(home, &whole)?;
     paths::in_scratch_dir("piece-sound", |scratch| {
         let mixed = scratch.join("sound.wav");
-        mix_long(&whole, &library, audio, &mixed, &censor)?;
+        mix_long(&whole, &library, (audio, audio_from), &mixed, &censor)?;
         let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
         args.push(mixed.display().to_string());
         let mut args = guard_inputs(&args);

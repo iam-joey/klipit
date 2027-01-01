@@ -59,9 +59,10 @@ fn measure(file: &Path) -> Result<f64> {
     out.stdout.trim().parse().ok().filter(|seconds: &f64| *seconds > 0.0).ok_or_else(|| unreadable("no sound came out"))
 }
 
-/// The sound of `file`, at most `most` seconds of it (and a little), encoded again as small mono AAC: all that speech needs,
-/// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
-/// file. Returns how long it really is.
+/// The sound of `file`, at most `most` seconds of it (and a little), encoded again as small mono AAC: all that speech needs
+/// (and too little to be heard in a video, which takes its voice from the part fetched for it), and what the steps that
+/// hold the speech and AI keys read is then written by our own encoder, not by whoever made the file. Returns how long it
+/// really is.
 pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
     // The encoder's fast search: an hour takes half as long, and at this rate speech is heard no worse.
     if !decode(file, demuxer, most, &["-c:a", "aac", "-aac_coder", "fast", "-b:a", "64k", "-f", "mp4"], dest)? {
@@ -221,13 +222,14 @@ pub fn part_fps(fps: f64) -> f64 {
 }
 
 /// The most seconds the last frame of a part is held for, where its picture ends early.
-const HELD: f64 = 0.5;
+const HELD: f64 = 2.0;
 
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
 /// (quickly, at near-lossless quality), since a copy could only start on a keyframe. The clip needs the picture for the
-/// first `needed` seconds of it: one that stops more than [`HELD`] before that is refused.
-pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
+/// first `needed` seconds of it: where it stops more than [`HELD`] before that, the seconds of the part it does run
+/// for are returned, and the clip has to end there. A part with no picture at all is refused.
+pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<Option<f64>> {
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = part_fps(fps);
     let (wide, high) = part_size(width, height);
@@ -238,7 +240,9 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
     // missing, never past the end of what was asked for.
     let filter = format!("scale={wide}:{high},tpad=stop_mode=clone:stop_duration={HELD}");
     command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &filter, "-r", &format!("{fps:.3}"), "-t", &format!("{length:.3}")]);
-    command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+    // The export takes its voice from here, at the sound's own rate and channels. Sound that starts late or stops for a moment is
+    // filled with silence, so that it stays with the picture.
+    command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k"]);
     command.arg(dest);
     let out = run(&mut command, None, LIMIT)?;
     if !out.success {
@@ -250,14 +254,20 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
         });
     }
     // Two frames either way are the rounding of the cut.
-    let short = needed - picture_seconds(dest)?;
-    if short > (2.0 / fps).max(0.1) {
-        return Err(Problem::new(Code::CutShort, "The picture of this video stops well before its sound does.")
-            .fix("Export the video again as an MP4, or trim off the end.")
-            .detail(format!("{short:.2} s short, after the last frame was held {HELD} s"))
-            .into());
+    let reached = picture_seconds(dest)?;
+    if needed - reached <= (2.0 / fps).max(0.1) {
+        return Ok(None);
     }
-    Ok(())
+    // It fell short with the last frame held all it may be, so the picture itself ran that much less.
+    match reached - HELD {
+        seconds if seconds > 0.0 => Ok(Some(seconds)),
+        _ => Err(no_picture()),
+    }
+}
+
+/// There is no picture to make the clip of.
+pub fn no_picture() -> anyhow::Error {
+    Problem::new(Code::CutShort, "This video has no picture for the clip.").fix("Export the video again as an MP4.").into()
 }
 
 /// How long the picture of a part we wrote runs: nothing when there is none.

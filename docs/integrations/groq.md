@@ -11,7 +11,8 @@ Sources:
 ## API
 
 - `POST https://api.groq.com/openai/v1/audio/transcriptions` (OpenAI-compatible, multipart form), `Authorization: Bearer <key>`.
-- Fields: `file` (or `url`), `model`, `language` (ISO-639-1, optional), `prompt` (up to 224 tokens, spelling and style only),
+- Fields: `file` (or `url`), `model`, `language` (ISO-639-1, optional), `prompt` (up to 224 tokens, spelling and style only;
+  see Filler words),
   `response_format` (`verbose_json` for times), `temperature`, `timestamp_granularities[]` (`word`, `segment`).
 - Formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm. Audio is downsampled to 16 kHz mono.
 
@@ -32,6 +33,28 @@ Each request is billed at least 10 seconds.
   **10 requests a minute, 100 a day, 1,800 audio seconds an hour, 7,200 a day**. A 2-hour podcast is 7,200 audio seconds.
   **Higher limits have to be asked of Groq (or checked at console.groq.com/settings/limits) before launch.**
 - 429 carries `retry-after` (seconds). Other errors: 400, 401, 403, 413, 422, 498 (flex tier full), 5xx (not billed).
+
+## Filler words ("um", "uh")
+
+Read on 2027-01-01. Whisper leaves most of them out, and what is not written cannot be cut. There is no switch for it; the
+only lever is `prompt`, which Whisper writes in the style of.
+
+- Groq's speech page: the prompt guides "style and context", holds 224 tokens and should be in the audio's language. It says
+  nothing about fillers.
+- OpenAI's guide for the same model names preserving filler words as a use of the prompt
+  (https://developers.openai.com/api/docs/guides/speech-to-text). The sentence often quoted as its example ("Umm, let me
+  think like, hmm...") kept none in our test and lost some the plain prompt had, so it is not used.
+- What is sent (`ENGLISH_STYLE` in `speech/whisper_cpp.rs`, after the video's names): "Hello. Um, this is a conversation,
+  uh, written with, um, full punctuation and, uh, capital letters."
+- Measured with the local `whisper-large-v3-turbo` (the same model, **not Groq's servers**) on 82 minutes of English talk:
+  25 fillers written with the old prompt, 74 with this one. Punctuation stayed. It does not catch every one.
+- Sent for English and when the language is left to Whisper. A piece it then finds is not English (or Urdu, which is
+  listened to again as Hindi anyway) is asked again without it, and both requests are billed. Nothing is sent for other
+  languages.
+- The prompt said back is taken out only at the very start of a piece's reply, word for word, and in less than 0.1 s a
+  word. Anything else is kept.
+
+**To check with a real key:** that Groq keeps fillers the same way, and how far into a 15-minute piece the prompt carries.
 
 ## What it means for us
 
