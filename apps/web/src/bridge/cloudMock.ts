@@ -19,6 +19,8 @@ export interface MockOptions {
   owed?: number;
   /** Offer editing of finished clips, as the API does with EDITOR_ENABLED. On unless said otherwise. */
   editable?: boolean;
+  /** Make videos from an idea, as the API does with FACELESS_ENABLED. On unless said otherwise. */
+  faceless?: boolean;
 }
 
 export interface MockRequest {
@@ -68,6 +70,8 @@ interface MockJob {
   clips: number;
   /** An "Edit my video" job. */
   whole: boolean;
+  /** A video from an idea, or (`script`) the job that writes its script. */
+  faceless?: { seconds: number; script?: { title: string; lines: { text: string; say?: string; picture?: string }[] } };
   credits: number;
   canceled: boolean;
   fails: Failure;
@@ -91,7 +95,23 @@ type Failure = keyof typeof FAILURES | null;
 const FAILURES = {
   no_speech: ["No speech was found in this video.", "Try a video where people talk."],
   too_long_for_credits: ["This video is longer than your credits pay for.", "Use a shorter video, or add credits."],
+  not_allowed: ["We cannot make a video from that.", "Leave out real people, brands, adult content and violence, and try again."],
 };
+
+// A video from an idea (docs/phase3-faceless.md), with the API's numbers.
+const MOCK_SCRIPT_CREDITS = 9;
+const MOCK_SCRIPT_CHARGE = 5;
+export const MOCK_LENGTHS = [
+  { seconds: 30, credits: 36, maxLines: 8, maxWords: 85, maxChars: 600 },
+  { seconds: 45, credits: 45, maxLines: 12, maxWords: 125, maxChars: 900 },
+  { seconds: 60, credits: 51, maxLines: 15, maxWords: 170, maxChars: 1200 },
+];
+export const MOCK_SCRIPT = [
+  { text: "Ek din chhote Hanuman ko bhookh lagi.", say: "एक दिन छोटे हनुमान को भूख लगी।", picture: "a small monkey child looking up at the sky" },
+  { text: "Unhone sooraj ko aam samajh liya.", say: "उन्होंने सूरज को आम समझ लिया।", picture: "a glowing sun shaped like a mango" },
+  { text: "Aur chhalaang laga di!", say: "और छलांग लगा दी!", picture: "a monkey child leaping into the clouds" },
+  { text: "Poora aasmaan dekhta reh gaya.", picture: "clouds and birds watching in surprise" },
+];
 
 const fail = (status: number, code: string, message: string, fix: string): MockResponse => ({ status, body: { code, message, fix } });
 const ok = (body: unknown = {}, session?: string): MockResponse => ({ status: 200, body, session });
@@ -127,12 +147,55 @@ export function createMockCloud(options: MockOptions = {}) {
     return email ? users.get(email) : undefined;
   };
 
+  const kindOf = (job: MockJob) => (job.faceless ? (job.faceless.script ? "faceless_script" : "faceless") : job.whole ? "edit_full" : "clips");
+
+  /** The routes of a video from an idea; null for any other. */
+  function faceless(route: string, data: Record<string, unknown>, user: User): MockResponse | null {
+    if (!route.includes(" /api/faceless")) return null;
+    if (options.faceless === false) return fail(503, "not_yet", "Videos from an idea are not open yet.", "");
+    if (route === "GET /api/faceless") return ok({ languages: ["en", "hi", "hinglish"], scriptCredits: MOCK_SCRIPT_CREDITS, lengths: MOCK_LENGTHS });
+    const add = (title: string, credits: number, clips: number, made: NonNullable<MockJob["faceless"]>, fails: Failure) => {
+      const id = nextId("job");
+      jobs.set(id, { id, userId: user.id, title, createdAt: now(), clips, whole: false, faceless: made, credits, canceled: false, fails, settled: false });
+      user.balance -= credits;
+      return ok({ jobId: id, credits });
+    };
+    const out = (credits: number) => fail(402, "out_of_credits", "Out of credits.", `This video needs about ${credits} credits; you have ${user.balance}.`);
+    if (route === "POST /api/faceless/scripts") {
+      const idea = String(data.idea ?? "").trim();
+      if (idea.length < 3) return fail(400, "bad_input", "Say what the video is about in 3 to 300 characters.", "");
+      if (user.balance < MOCK_SCRIPT_CREDITS) return out(MOCK_SCRIPT_CREDITS);
+      // An idea with "forbidden" in it is one the filter refuses.
+      const script = { title: idea.length > 60 ? `${idea.slice(0, 57)}…` : idea, lines: MOCK_SCRIPT };
+      return add("Video script", MOCK_SCRIPT_CREDITS, 0, { seconds: Number(data.seconds ?? 60), script }, idea.includes("forbidden") ? "not_allowed" : null);
+    }
+    const read = /^GET \/api\/faceless\/scripts\/([^/]+)$/.exec(route);
+    if (read) {
+      const job = jobs.get(decodeURIComponent(read[1]));
+      if (!job || job.userId !== user.id || !job.faceless?.script) return fail(404, "not_found", "There is nothing here.", "");
+      const state = view(job);
+      const status = state.status === "done" ? "ready" : state.status === "failed" || state.status === "canceled" ? "failed" : "working";
+      return ok({ jobId: job.id, status, seconds: job.faceless.seconds, ...(status === "ready" ? job.faceless.script : {}), ...(state.error ? { error: state.error } : {}) });
+    }
+    if (route === "POST /api/faceless/videos") {
+      const job = jobs.get(String(data.scriptJobId));
+      if (!job || job.userId !== user.id || !job.faceless?.script) return fail(404, "not_found", "There is nothing here.", "");
+      if (view(job).status !== "done") return fail(409, "script_not_ready", "That script is not ready.", "Wait for it, or write a new one.");
+      const length = MOCK_LENGTHS.find((one) => one.seconds === job.faceless!.seconds)!;
+      const lines = (data.lines ?? []) as { text?: string }[];
+      if (lines.length < 3 || lines.length > length.maxLines || lines.some((line) => !line.text)) return fail(400, "bad_input", "That script does not fit the length.", "");
+      if (user.balance < length.credits) return out(length.credits);
+      return add(job.faceless.script.title, length.credits, 1, { seconds: length.seconds }, null);
+    }
+    return fail(404, "not_found", "There is nothing here.", "");
+  }
+
   /** Where a job stands right now, from the clock: in line, then the steps one by one, clips appearing during `render`. */
   function view(job: MockJob) {
     const { queueMs, stepMs } = settings;
     const elapsed = now() - job.createdAt;
     // The render step lasts one stepMs for each clip.
-    const names = job.whole ? WHOLE_STEPS : STEPS;
+    const names = job.faceless ? (job.faceless.script ? ["script"] : ["voice", "pictures", "render"]) : job.whole ? WHOLE_STEPS : STEPS;
     const lengths = names.map((name) => (name === "render" ? stepMs * job.clips : stepMs));
     const total = queueMs + lengths.reduce((a, b) => a + b, 0);
     let start = queueMs;
@@ -141,11 +204,11 @@ export function createMockCloud(options: MockOptions = {}) {
       const from = start;
       start += lengths[i];
       // The engine finds a video too long as soon as it has it; the rest goes wrong later.
-      if (job.fails && i === (job.fails === "too_long_for_credits" ? 0 : 2) && elapsed >= from) failedAt = i;
+      if (job.fails && i === (job.fails === "no_speech" ? 2 : 0) && elapsed >= from) failedAt = i;
       const state = failedAt === i ? "failed" : failedAt >= 0 ? "waiting" : elapsed >= start ? "done" : elapsed >= from ? "running" : "waiting";
       return { name, state };
     });
-    const renderStart = queueMs + lengths[0] + lengths[1] + lengths[2];
+    const renderStart = queueMs + lengths.slice(0, names.indexOf("render")).reduce((a, b) => a + b, 0);
     const ready = job.fails ? 0 : Math.max(0, Math.min(job.clips, Math.floor((elapsed - renderStart) / stepMs)));
     const status = job.canceled ? "canceled" : failedAt >= 0 ? "failed" : elapsed >= total ? "done" : elapsed >= queueMs ? "running" : "queued";
     if (!job.settled && status === "failed") {
@@ -153,17 +216,23 @@ export function createMockCloud(options: MockOptions = {}) {
       const user = [...users.values()].find((u) => u.id === job.userId);
       if (user) user.balance += job.credits;
     }
+    // A script is charged what it cost, which is less than was held.
+    if (!job.settled && status === "done" && job.faceless?.script) {
+      job.settled = true;
+      const user = [...users.values()].find((u) => u.id === job.userId);
+      if (user) user.balance += job.credits - MOCK_SCRIPT_CHARGE;
+    }
     return {
-      kind: job.whole ? "edit_full" : "clips",
+      kind: kindOf(job),
       status,
-      editable: options.editable ?? true,
+      editable: job.faceless ? false : (options.editable ?? true),
       title: job.title,
       queuePosition: status === "queued" ? (elapsed < queueMs / 2 ? 2 : 1) : null,
       etaSeconds: status === "queued" || status === "running" ? Math.ceil((total - elapsed) / 1000) : null,
       steps,
       clips: Array.from({ length: job.canceled ? 0 : ready }, (_, i) => ({
         n: i + 1,
-        title: job.whole ? job.title : CLIP_TITLES[i % CLIP_TITLES.length],
+        title: job.whole || job.faceless ? job.title : CLIP_TITLES[i % CLIP_TITLES.length],
         seconds: 32 + ((i * 7) % 26),
         // Presigned links change with every answer, as these do.
         previewUrl: `${settings.filesUrl}/clips/${job.id}/${i + 1}.mp4?sig=${now()}`,
@@ -267,7 +336,9 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true });
+    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true });
+    const idea = faceless(route, data, user);
+    if (idea) return idea;
     if (route === "POST /api/me/export") {
       const mine = [...jobs.values()].filter((j) => j.userId === user.id).map((j) => ({ id: j.id, status: view(j).status, title: j.title }));
       const files = [...uploads.values()].filter((u) => u.userId === user.id && u.completed).map((u) => ({ path: u.key, bytes: u.size }));
@@ -338,8 +409,9 @@ export function createMockCloud(options: MockOptions = {}) {
       return ok({ jobId: id });
     }
     if (route === "GET /api/jobs") {
-      const mine = [...jobs.values()].filter((j) => j.userId === user.id).reverse();
-      return ok({ jobs: mine.map((j) => ({ jobId: j.id, kind: j.whole ? "edit_full" : "clips", status: view(j).status, title: j.title, createdAt: Math.floor(j.createdAt / 1000) })) });
+      // Scripts are not among a person's videos.
+      const mine = [...jobs.values()].filter((j) => j.userId === user.id && !j.faceless?.script).reverse();
+      return ok({ jobs: mine.map((j) => ({ jobId: j.id, kind: kindOf(j), status: view(j).status, title: j.title, createdAt: Math.floor(j.createdAt / 1000) })) });
     }
     const jobRoute = /^\/api\/jobs\/([^/]+)$/.exec(path);
     if (jobRoute) {

@@ -280,3 +280,42 @@ a.btn {
 .brand-templates .row {
   flex-wrap: wrap;
 }
+
+/* ---- A video from an idea ---- */
+
+.cloud-app textarea.field {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  /* 16px keeps a phone from zooming into the field. */
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.script-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.script-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .cloud-app .segmented {
+    display: flex;
+  }
+
+  .cloud-app .segmented button {
+    flex: 1;
+    min-height: 36px;
+  }
+}

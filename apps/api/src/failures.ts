@@ -29,6 +29,7 @@ const FAILURES: Record<string, [Blame, string, string]> = {
   too_long: ["video", "That video is longer than Clipkit takes.", "Use a shorter video, or a part of it."],
   // A faceless video (docs/phase3-faceless.md, "Safety").
   not_allowed: ["video", "We cannot make a video from that.", "Leave out real people, brands, adult content and violence, and try again."],
+  draft_dropped: ["either", "We could not use the script that was written. You were not charged.", "Try again, or word the idea differently."],
   no_speech: ["video", "No speech was found in this video.", "Try a video where people talk."],
   no_facecam: ["video", "No streamer camera could be found in this video.", "Try another video."],
   no_transcript: ["either", "The speech could not be written down.", "Try again, or try another video."],

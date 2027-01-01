@@ -23,7 +23,7 @@ const KINDS: [JobKind, string][] = [["clips", "Clips"], ["edit_full", "Edit my v
 const STRENGTHS: [AutoEdit["strength"], string][] = [["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]];
 const FORMATS: [AutoEdit["format"], string][] = [["9:16", "Tall (9:16)"], ["16:9", "Wide (16:9)"]];
 
-function Segmented<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+export function Segmented<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
   return (
     <div className="labelled">
       <span>{label}</span>

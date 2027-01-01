@@ -5,6 +5,9 @@ export const paths = {
   edit: (jobId: string, clip: number) => `/edit/${encodeURIComponent(jobId)}/${clip}`,
   account: "/account",
   templates: "/templates",
+  /** A video from an idea: the idea, then (by its script job) the script. */
+  faceless: "/faceless",
+  script: (id: string) => `/faceless/${encodeURIComponent(id)}`,
   signin: "/signin",
   signup: "/signup",
   checkEmail: "/check-email",
