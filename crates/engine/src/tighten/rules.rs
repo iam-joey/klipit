@@ -21,9 +21,12 @@ const TOUCHING: f64 = 0.08;
 const MOST_REPEATED: usize = 4;
 /// A single word said twice is only a stumble when it is one of these: "very very" and "no no" are said on purpose.
 const STUMBLES: [&str; 22] = ["i", "the", "a", "an", "we", "it", "and", "to", "of", "is", "but", "in", "that", "this", "he", "she", "they", "you", "so", "my", "was", "if"];
-/// The same in Hindi, in the Roman spelling. A word said twice on purpose is not among them: "haan haan", "na na",
-/// "dheere dheere", "kya kya", "ek ek", "jo jo".
-const HINDI_STUMBLES: [&str; 11] = ["toh", "matlab", "ki", "ke", "ka", "ko", "main", "mein", "lekin", "agar", "kyunki"];
+/// The same in Hindi, in the Roman spelling: only words that are never meant twice. Not "haan haan" or "ek ek", and not
+/// two words written alike: "ki ki" (की कि), "main main" (मैं main), "mein mein" (में मैं), "ke ke" (a name, K K) or
+/// "agar agar" (the jelly).
+const HINDI_STUMBLES: [&str; 6] = ["toh", "matlab", "ka", "ko", "lekin", "kyunki"];
+/// English stumble words that are also Hindi ones (थे, "in in" for इन इन, "so so"), and so are left in Hindi talk.
+const ALSO_HINDI: [&str; 6] = ["the", "to", "is", "so", "in", "he"];
 /// A hum: right after a question it is the answer, not a filler.
 const HUMS: [&str; 5] = ["hm", "hmm", "hmmm", "mm", "mmm"];
 /// Of those, the ones that can also end a clause: "but with it, it teleported me" is one "it" and then another, unless
@@ -185,7 +188,10 @@ fn pauses(words: &[Word], filler: &[bool], duration: f64, sound: Option<&Sound>,
 
 /// "I think I think we should": the first of two runs of the same words.
 fn repeats(words: &[Word], filler: &[bool], duration: f64, hindi: bool, found: &mut Vec<Candidate>) {
-    let stumble = |word: &str| STUMBLES.contains(&word) || (hindi && HINDI_STUMBLES.contains(&word));
+    let stumble = |word: &str| match hindi {
+        true => HINDI_STUMBLES.contains(&word) || (STUMBLES.contains(&word) && !ALSO_HINDI.contains(&word)),
+        false => STUMBLES.contains(&word),
+    };
     let spoken: Vec<usize> = (0..words.len()).filter(|&index| !filler[index]).collect();
     let said: Vec<String> = spoken.iter().map(|&index| plain(&words[index].text)).collect();
     let mut at = 0;
@@ -196,6 +202,8 @@ fn repeats(words: &[Word], filler: &[bool], duration: f64, hindi: bool, found: &
                 && said[at..at + run].iter().all(|word| !word.is_empty())
                 // One word over and over is a stumble only when it is one of those: "haan haan haan haan" is meant.
                 && (stumble(&said[at]) || (run > 1 && said[at..at + run].iter().any(|word| *word != said[at])))
+                // "Kya baat, kya baat!" and "ek do, ek do" are said twice for effect.
+                && !(hindi && run > 1 && words[spoken[at + run - 1]].text.ends_with(','))
                 // "connected to retinas, the retinas, the telescope" names them again; nothing was stumbled over.
                 && !(run > 1 && words[spoken[at]].text.ends_with(',') && ["the", "a", "an"].contains(&said[at + run - 1].as_str()))
                 // Said twice with a full stop between, or long after, is said on purpose.

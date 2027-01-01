@@ -277,8 +277,8 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   left with 0.15 s. Most fillers run into the words beside them and cannot be told apart this way. Normal and strong cut what
   it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`: hesitation sounds only, never a word ("toh",
   "matlab", "haan", "na" and "mhm" for "yes" stay). A hum right after a question is the answer and stays. In Hindi
-  "toh toh", "matlab matlab", "ki ki", "main main" and the like count as stumbles; "haan haan", "na na", "dheere dheere",
-  "ek ek" are meant. Measured on 32 minutes of Hinglish with local Whisper and three prompts: 2 hesitation sounds
+  "toh toh", "matlab matlab", "lekin lekin" and the like count as stumbles; "haan haan", "ek ek" are meant, two words
+  written alike ("ki ki", "main main", "the the") are both kept, and so is a phrase said again after a comma. Measured on 32 minutes of Hinglish with local Whisper and three prompts: 2 hesitation sounds
   written each time, so no Hinglish prompt is sent.
 - A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
   lines that are alike on purpose stay.

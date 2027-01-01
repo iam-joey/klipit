@@ -93,6 +93,12 @@ fn hindi_words_that_are_meant_are_all_kept() {
         "Jo jo chahiye, ek ek karke lo.",
         "Woh ghar aa gaya, mhm.",
         "Yeh ee commerce hai na.",
+        "Kya baat, kya baat!",
+        "Jai Shri Ram, jai Shri Ram.",
+        "Ek do, ek do.",
+        "Jo the the, so so rupaye.",
+        "Agar agar daalo, mein mein nahi.",
+        "K ke ke Menon aaye.",
     ] {
         assert_eq!(hinglish(&[(0.0, meant)]), meant);
     }
@@ -103,8 +109,8 @@ fn hindi_words_that_are_meant_are_all_kept() {
 #[test]
 fn hindi_hesitations_and_stumbles_go() {
     assert_eq!(hinglish(&[(0.0, "Umm, toh toh hum hmm shuru karte hain.")]), "toh hum shuru karte hain.");
-    assert_eq!(hinglish(&[(0.0, "Matlab matlab ki ki aaa yeh ehh sahi hai.")]), "matlab ki yeh sahi hai.");
-    assert_eq!(hinglish(&[(0.0, "Main main main wahan tha.")]), "main wahan tha.");
+    assert_eq!(hinglish(&[(0.0, "Matlab matlab lekin lekin aaa yeh ehh sahi hai.")]), "matlab lekin yeh sahi hai.");
+    assert_eq!(hinglish(&[(0.0, "I I think ko ko wahan tha.")]), "I think ko wahan tha.");
 }
 
 #[test]
