@@ -54,9 +54,10 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT edit_id, seq, by, label, undone, created_at FROM edit_steps WHERE user_id = ?1 ORDER BY edit_id, seq",
       "SELECT colours_json, font, logo_type, logo_width, logo_height, logo_bytes, updated_at FROM brand_kits WHERE user_id = ?1",
       "SELECT name, style_json, is_default, created_at, updated_at FROM templates WHERE user_id = ?1 ORDER BY created_at, rowid",
+      "SELECT asset, status, source, page, author, bytes, duration, created_at FROM broll_clips WHERE user_id = ?1 ORDER BY created_at, rowid",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
-  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps, brand, templates] = results.map((result) => result.results);
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps, brand, templates, broll] = results.map((result) => result.results);
   const { free, held } = await balances(env, user.id);
   const prefix = `u/${user.id}/`;
   const body = {
@@ -111,6 +112,17 @@ export async function exportMe(context: Context): Promise<Response> {
       isDefault: Boolean(row.is_default),
       createdAt: date(row.created_at),
       updatedAt: date(row.updated_at),
+    })),
+    // The videos themselves are among the files.
+    broll: broll!.map((row) => ({
+      asset: row.asset,
+      status: row.status,
+      source: row.source,
+      page: row.page,
+      author: row.author,
+      bytes: row.bytes,
+      durationSeconds: row.duration,
+      createdAt: date(row.created_at),
     })),
     uploads: uploads!.map((row) => ({
       id: row.id,

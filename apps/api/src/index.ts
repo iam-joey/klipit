@@ -5,7 +5,10 @@ import { admit } from "./admission";
 import { getCredits } from "./credits";
 import { randomHex } from "./crypto";
 import { localOnlySettings, type AdmitMessage, type Env } from "./env";
-import { completeLogo, getBrand, removeLogo, setBrand, uploadLogo } from "./brand";
+import {
+  acceptBroll, addClip, completeClip, discardBroll, findBroll, getBroll, insertBroll, listClips, previewStock, removeClip, searchBroll, uploadClip,
+} from "./broll";
+import { addLogo, completeLogo, getBrand, removeLogo, setBrand, uploadLogo } from "./brand";
 import { createEdit, deleteEdit, editMedia, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
@@ -54,6 +57,19 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/undo", undoEdit)
   .on("POST", "/api/edits/:id/redo", redoEdit)
   .on("POST", "/api/edits/:id/render", renderEdit)
+  .on("POST", "/api/edits/:id/logo", addLogo)
+  .on("POST", "/api/edits/:id/inserts", insertBroll)
+  .on("POST", "/api/edits/:id/broll", findBroll)
+  .on("GET", "/api/edits/:id/broll/:jobId", getBroll)
+  .on("DELETE", "/api/edits/:id/broll/:jobId", discardBroll)
+  .on("POST", "/api/edits/:id/broll/:jobId/accept", acceptBroll)
+  .on("GET", "/api/broll/search", searchBroll)
+  .on("GET", "/api/broll/preview/:source/:id", previewStock)
+  .on("GET", "/api/broll/clips", listClips)
+  .on("POST", "/api/broll/clips", addClip)
+  .on("DELETE", "/api/broll/clips/:asset", removeClip)
+  .on("POST", "/api/broll/upload", uploadClip)
+  .on("POST", "/api/broll/upload/:asset/complete", completeClip)
   .on("GET", "/api/brand", getBrand)
   .on("PATCH", "/api/brand", setBrand)
   .on("POST", "/api/brand/logo", uploadLogo)

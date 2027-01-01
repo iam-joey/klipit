@@ -36,7 +36,10 @@ export const outside = {
   engineSeen: [] as { method: string; authorization: string | null }[],
   engineStatus: 405,
   resendStatus: 200,
+  /** The stock video services and their file hosts; null: a test that reaches them fails. */
+  stock: null as null | ((request: Request) => Response),
   reset() {
+    this.stock = null;
     this.mails.length = 0;
     this.started.length = 0;
     this.modalStatus = 200;
@@ -72,6 +75,7 @@ export function fakeOutside(): void {
       outside.sentry.push({ url: request.url, auth: request.headers.get("x-sentry-auth"), body: new TextDecoder().decode(await request.arrayBuffer()) });
       return new Response("{}", { status: outside.sentryStatus });
     }
+    if (outside.stock && ["pixabay.com", "api.pexels.com", "cdn.pixabay.com", "videos.pexels.com"].includes(url.host)) return outside.stock(request);
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
     if (url.host === "resend.test" && outside.resendStatus !== 200) return new Response("{}", { status: outside.resendStatus });
     if (url.host === "resend.test") {

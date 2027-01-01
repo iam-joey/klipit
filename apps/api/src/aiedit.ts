@@ -18,7 +18,7 @@ import { quick, tidy } from "./tidy";
 
 /** The longest instruction, in characters: the engine takes no more. */
 const MOST_INSTRUCTION = 500;
-const MOST_SUMMARY = 300;
+export const MOST_SUMMARY = 300;
 
 /** What an ai_edit job's `source_json.ai` says. */
 interface Asking {
@@ -32,17 +32,19 @@ interface Asking {
   seconds: number;
 }
 
-interface Suggestion {
+export interface Suggestion {
   jobId: string;
   rev: number;
   patch: Patch;
   summary: string;
+  /** The b-roll it brings (broll.ts). */
+  clips?: { asset: string; source: string; id: number; page: string; author: string; hash: string }[];
 }
 
 /** The suggestion an edit keeps (`edits.suggestion_json`, written here only). */
 export const suggestionOf = (edit: EditRow): Suggestion | null => (edit.suggestion_json ? (JSON.parse(edit.suggestion_json) as Suggestion) : null);
 
-const oneLine = (value: string) => value.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
+export const oneLine = (value: string) => value.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
 
 function aiOn(env: Env): void {
   if (env.AI_EDIT_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing by instruction is not open yet.");
@@ -160,7 +162,11 @@ async function acceptable(env: Env, userId: string, edit: EditRow, patch: Record
   if (forbidden(patch) || bytes(JSON.stringify(patch)) > MOST_PATCH_BYTES) return false;
   const doc = JSON.parse(edit.doc_json) as EditDoc;
   const applied = applyPatch(doc, patch, OPTIONS);
-  if (!applied.ok) return false;
+  return applied.ok && drawsAll(env, userId, edit, doc, applied.doc);
+}
+
+/** Whether the export draws all of `next` but what it already left out of `doc`. `file`: the assets whose files we hold. */
+export async function drawsAll(env: Env, userId: string, edit: EditRow, doc: EditDoc, next: EditDoc, file?: (asset: string) => boolean): Promise<boolean> {
   try {
     const { clip, measured } = await sources(env, userId, edit.job_id, edit.clip);
     const about = (clip.video ?? {}) as Record<string, unknown>;
@@ -173,9 +179,10 @@ async function acceptable(env: Env, userId: string, edit: EditRow, patch: Record
       width: measured.width,
       height: measured.height,
       duration: measured.duration,
+      file,
     };
     const before = new Set(toClipFile(doc, video).unsupported);
-    return toClipFile(applied.doc, video).unsupported.every((what) => before.has(what));
+    return toClipFile(next, video).unsupported.every((what) => before.has(what));
   } catch (error) {
     console.warn("an AI suggestion could not be checked", (error as Error).name);
     return false;
@@ -202,11 +209,21 @@ export async function keepSuggestion(env: Env, job: { id: string; user_id: strin
   // An empty patch is the model saying it has nothing to change.
   if (Object.keys(patch).length && !(await acceptable(env, job.user_id, edit, patch))) return null;
   const summary = [...oneLine(made.summary)].slice(0, MOST_SUMMARY).join("");
-  const suggestion = JSON.stringify({ jobId: job.id, rev: ai.rev, patch, summary } satisfies Suggestion);
+  return suggestionStatements(env, job, ai.id, { jobId: job.id, rev: ai.rev, patch, summary });
+}
+
+/** Keeps `suggestion` with its edit, in the batch that ends its job; one a person at a time. */
+export function suggestionStatements(env: Env, job: { id: string; user_id: string }, editId: string, suggestion: Suggestion): D1PreparedStatement[] {
   const going = `EXISTS (SELECT 1 FROM jobs WHERE id = ?3 AND status IN ${ACTIVE})`;
   return [
     // One suggestion a person at a time, so that they add nothing that matters to what an account keeps.
-    env.DB.prepare(`UPDATE edits SET suggestion_json = NULL WHERE user_id = ?1 AND id <> ?2 AND suggestion_json IS NOT NULL AND ${going}`).bind(job.user_id, ai.id, job.id),
-    env.DB.prepare(`UPDATE edits SET suggestion_json = ?1, updated_at = ?4 WHERE id = ?2 AND rev = ?5 AND ${going}`).bind(suggestion, ai.id, job.id, now(), ai.rev),
+    env.DB.prepare(`UPDATE edits SET suggestion_json = NULL WHERE user_id = ?1 AND id <> ?2 AND suggestion_json IS NOT NULL AND ${going}`).bind(job.user_id, editId, job.id),
+    env.DB.prepare(`UPDATE edits SET suggestion_json = ?1, updated_at = ?4 WHERE id = ?2 AND rev = ?5 AND ${going}`).bind(
+      JSON.stringify(suggestion),
+      editId,
+      job.id,
+      now(),
+      suggestion.rev,
+    ),
   ];
 }

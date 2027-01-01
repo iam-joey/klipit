@@ -70,6 +70,8 @@ export interface Env {
   EDITOR_ENABLED?: string;
   /** "true": the editor offers changes by instruction. Only once the engine does docs/phase2-editing.md, "AI edit". */
   AI_EDIT_ENABLED?: string;
+  /** "true": the editor offers b-roll. Only once the engine does docs/phase2-editing.md, "B-roll". */
+  BROLL_ENABLED?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */
@@ -95,6 +97,9 @@ export interface Env {
   SIGNUP_HASH_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
+  /** The stock video services' keys, for searches by hand (the engine has its own). Without them only our gallery is searched. */
+  PEXELS_KEY?: string;
+  PIXABAY_KEY?: string;
   DODO_API_KEY?: string;
   /** `whsec_...`, of the webhook endpoint in Dodo's dashboard. */
   DODO_WEBHOOK_SECRET?: string;

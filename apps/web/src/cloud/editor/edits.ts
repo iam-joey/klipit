@@ -11,6 +11,8 @@ export interface Edit {
   doc: EditDoc;
   canUndo: boolean;
   canRedo: boolean;
+  /** Links to the b-roll and logo the overlays show, by asset, for the preview. */
+  files?: Record<string, string>;
 }
 
 /** What the preview shows behind the words (`GET /api/edits/:id/media`): the engine's small video of the clip's stretch of the source, when it made one. */
@@ -30,6 +32,63 @@ export interface AiSuggestion {
   rev: number;
   /** The job that made it, to discard it by; null when none was needed. */
   jobId: string | null;
+}
+
+/** A piece of footage as it is listed: where it came from, who made it, and a link to look at it. */
+export interface BrollFootage {
+  /** "pexels", "pixabay", or "upload" for the person's own. */
+  source: string;
+  author: string;
+  /** Its page on the service, or "". */
+  page: string;
+  previewUrl: string;
+}
+
+/** One of the person's own videos. */
+export interface BrollClip extends BrollFootage {
+  asset: string;
+  duration: number;
+}
+
+/** A search's result: from our gallery (`hash`) or from a service. */
+export interface BrollResult extends BrollFootage {
+  id: number;
+  hash?: string;
+  words: string;
+  duration: number;
+}
+
+/** What the server found for the clip: applied only by `accept`, on the version `rev`. */
+export interface BrollSuggestion {
+  jobId: string;
+  rev: number;
+  summary: string;
+  clips: (BrollFootage & { asset: string })[];
+}
+
+/** Where footage goes: at a second of the video, or (`overlay`) in place of an insert's. `corner`: small, over the speaker. */
+export interface BrollPlace {
+  asset: string;
+  at?: number;
+  overlay?: string;
+  corner?: boolean;
+}
+
+export interface BrollApi {
+  /** `GET /api/broll/search?q=`: our gallery first, then the stock services. */
+  search(query: string): Promise<BrollResult[]>;
+  /** `GET /api/broll/clips` */
+  clips(): Promise<BrollClip[]>;
+  /** `POST /api/broll/clips`: a result becomes one of the person's own. */
+  add(result: BrollResult, query: string): Promise<BrollClip>;
+  /** `POST /api/broll/upload`, the file to where it says, then `.../complete`. */
+  upload(file: File): Promise<BrollClip>;
+  /** `POST /api/edits/:id/inserts {rev, ...}` */
+  insert(editId: string, rev: number, where: BrollPlace): Promise<Edit>;
+  /** `POST /api/edits/:id/broll`, then `GET .../broll/:jobId` until it has answered. `stop` gives up and stops the job. */
+  find(editId: string, stop?: AbortSignal): Promise<BrollSuggestion>;
+  accept(editId: string, jobId: string, rev: number): Promise<Edit>;
+  discard(editId: string, jobId: string): Promise<void>;
 }
 
 export interface EditsApi {
@@ -55,4 +114,6 @@ export interface EditsApi {
   aiEdit?(docId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion>;
   /** `DELETE /api/edits/:id/ai/:jobId`: the suggestion is not wanted. */
   discardAi?(docId: string, jobId: string): Promise<void>;
+  /** There only where the server does it (`BROLL_ENABLED`). */
+  broll?: BrollApi;
 }
