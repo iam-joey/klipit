@@ -13,17 +13,18 @@ import { useServices } from "./services";
 import { active, useJob } from "./useJob";
 import { timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", render: "Make the clips", finish: "Finish up" };
+const STEPS: Record<string, string> = { fetch: "Get the video", transcript: "Write the transcript", pick: "Pick the best moments", clean: "Cut the talk", render: "Make the clips", finish: "Finish up" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
 
 function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boolean; onCancel: () => void }) {
   const share = job.steps.reduce((sum, step) => sum + (step.state === "done" ? 1 : step.state === "running" ? 0.5 : 0), 0);
   const queued = job.status === "queued";
+  const whole = job.kind === "edit_full";
   return (
     <Card>
       <div className="stack">
         <div className="row spread">
-          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : "Making your clips"}</h2>
+          <h2 aria-live="polite">{queued ? (job.queuePosition ? `You are ${ordinal(job.queuePosition)} in line` : "Waiting in line") : whole ? "Editing your video" : "Making your clips"}</h2>
           <span className="muted">{timeLeft(job.etaSeconds)}</span>
         </div>
         <ProgressBar value={job.steps.length ? (share / job.steps.length) * 100 : 0} tone={queued ? "paused" : "accent"} label="Progress" />
@@ -31,7 +32,7 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
           {job.steps.map((step) => (
             <li key={step.name} data-state={step.state}>
               <Tick state={TICKS[step.state]} />
-              <span className={step.state === "waiting" ? "muted" : undefined}>{STEPS[step.name] ?? step.name}</span>
+              <span className={step.state === "waiting" ? "muted" : undefined}>{whole && step.name === "render" ? "Make the video" : (STEPS[step.name] ?? step.name)}</span>
             </li>
           ))}
         </ol>
@@ -85,6 +86,8 @@ function JobView({ jobId }: { jobId: string }) {
   }
 
   const running = active(job.status);
+  // "Edit my video": one video, not clips.
+  const whole = job.kind === "edit_full";
   return (
     <div className="page wide">
       <PageHeader title={job.title ?? "Your video"} />
@@ -92,7 +95,7 @@ function JobView({ jobId }: { jobId: string }) {
       {running ? <Progress job={job} reconnecting={reconnecting} onCancel={() => setAsking(true)} /> : null}
       {job.status === "failed" ? (
         <>
-          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? "This video could not be made into clips.", fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
+          <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (whole ? "This video could not be edited." : "This video could not be made into clips."), fix: job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
           <Link to={paths.home}>Try another video</Link>
         </>
       ) : null}
@@ -106,23 +109,20 @@ function JobView({ jobId }: { jobId: string }) {
       ) : null}
       {job.clips.length > 0 ? (
         <section className="stack">
-          <h2>
-            {job.clips.length} {job.clips.length === 1 ? "clip" : "clips"}
-            {running ? " so far" : ""}
-          </h2>
+          <h2>{whole ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
           <ul className="clip-grid">
             {job.clips.map((clip) => (
-              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} onStale={refresh} />
+              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} onStale={refresh} />
             ))}
           </ul>
         </section>
       ) : job.status === "done" ? (
         <p>
-          No clips were found in this video. <Link to={paths.home}>Try another one</Link>.
+          {whole ? "No video was made." : "No clips were found in this video."} <Link to={paths.home}>Try another one</Link>.
         </p>
       ) : null}
       {asking && running ? (
-        <Dialog title="Stop making clips?" onClose={() => setAsking(false)}>
+        <Dialog title={whole ? "Stop editing?" : "Stop making clips?"} onClose={() => setAsking(false)}>
           <p>The work on this video stops.</p>
           <FormError problem={cancel.problem} />
           <div className="dialog-actions">

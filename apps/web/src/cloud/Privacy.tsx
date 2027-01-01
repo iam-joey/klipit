@@ -90,7 +90,7 @@ export function Privacy() {
         <li>
           <strong>OpenRouter, and the AI model providers it passes requests to</strong> (for example Anthropic models run by Amazon or Google): choose the moments and write titles;
           receive the transcript, some still pictures and, for a YouTube link, the video's title, channel name and chapter titles. The name of a file you upload is not sent to
-          them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. We ask for providers that keep nothing (zero data
+          them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. With "Edit my video" they receive the words of the whole recording. We ask for providers that keep nothing (zero data
           retention) and do not collect data for training.{" "}
           <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
         </li>
