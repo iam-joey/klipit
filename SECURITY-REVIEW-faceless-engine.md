@@ -68,3 +68,19 @@ held back from it.
   addresses must be under the base address. Size, magic bytes and dimensions are checked.
 - **`ffmpeg`.** Filter graphs hold numbers only; words are drawn by the captions renderer.
 - **AI label.** Drawn on top for the whole video; nothing in the request changes it, and the editor refuses these jobs.
+
+## Re-check of the fixes, `d4c73bc`: FAIL (the patterns are weaker in places)
+
+Engine faceless 10 passed, step faceless 5 passed, Modal 125 OK (9 skipped). No real model was called.
+
+- **L1: the listed bypasses are closed, but plain forms refused at `aa2878a` now pass.** `House No45`, `flat no7`,
+  `plot no12` and `door number5` (`unleet` turns `No45` into `Noas`), and `350 Second Avenue` (`second` added to
+  `MEASURES`). Fix: read a figure as a letter only when a letter follows it in the word, and use the new `MEASURES` words
+  for the `St`/`Drive` pattern only. Test: `crates/engine/tests/security_faceless_patterns.rs` (fails until fixed).
+  Contrived, no test: `98765 432,100` now passes too (taken as a large sum). Severity low, as L1: the judge still reads them.
+- **L2: open.** No code changed; the real judge is still unmeasured. Measure it before the switch is turned on.
+- **L3: fixed.** The judge is told to refuse photographs and the style is said again after the description.
+- **L4: fixed.** The render gets what the money left pays for, never under 240 s (about the $0.008 held back). The GPU
+  machine's boot and 20 s idle stay outside `maxUsd`: acceptable, as the model load is counted, user input cannot grow the
+  rest, and there are at most two voice runs a job. It is a cent or two, to keep in the price margin.
+- The new `icu_normalizer` dependency and what it brings match their crates.io checksums.
