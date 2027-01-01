@@ -318,3 +318,57 @@ fn things_said_alike_on_purpose_are_all_kept() {
     );
     assert_eq!(said(&made), "I want you to be happy. I want you to be healthy. These connect to retinas, the retinas, the telescope. Take two eggs. But with it, it took me there.");
 }
+
+/// Security review (cutquality) M1: with no quiet between words, the edges of a cut of "um" move into the words that stay.
+/// FAILS at 80e0819.
+#[test]
+fn review_an_edge_of_a_cut_does_not_go_into_a_word_that_stays() {
+    // Talk with no quiet between the words: "We saw um ten boats."
+    let mut words = Vec::new();
+    for (n, text) in ["We", "saw", "um", "ten", "boats."].iter().enumerate() {
+        words.push(Word { text: (*text).into(), start: ms(n as f64 * 0.4), end: ms(n as f64 * 0.4 + 0.4), confidence: 0.9 });
+    }
+    let sentences = vec![Sentence { text: "We saw um ten boats.".into(), start: 0.0, end: 2.0, first_word: 0, word_count: 5 }];
+    let transcript = Transcript { language: "en".into(), model: "t".into(), words, sentences };
+    // The level is the same all through the talk, but for 2.5 dB less in the middle of "ten".
+    let samples: Vec<f32> = (0..16_000 * 4).map(|index| {
+        let at = index as f64 / 16_000.0;
+        let level = if at >= 2.0 { 0.0 } else if (1.33..1.35).contains(&at) { 0.15 } else { 0.2 };
+        if index % 2 == 0 { level } else { -level }
+    }).collect();
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-review-edge");
+    let made = run(&folder, &folder, &info(4.0), &transcript, Some(&sound), at(Strength::Normal), None).unwrap();
+    let cut = made.doc["cuts"].as_object().unwrap().values().find(|cut| cut["reason"] == "filler").unwrap();
+    let (from, to) = (cut["in"].as_f64().unwrap(), cut["out"].as_f64().unwrap());
+    // "saw" ends at 0.8 and "ten" starts at 1.2.
+    assert!(from >= 0.8 - 0.05 && to <= 1.2 + 0.05, "the cut of \"um\" (0.8 to 1.2) is {from} to {to}");
+}
+
+/// Security review (cutquality) M2: a word whose time was stretched back over an "um" is moved past a word said under it,
+/// the words are then out of order, and the whole edit fails. FAILS at 80e0819.
+#[test]
+fn review_a_word_moved_off_an_um_stays_before_the_next_one() {
+    let words = vec![
+        Word { text: "right".into(), start: 1.0, end: 3.0, confidence: 0.9 },
+        // Another voice, too soft to be heard over the room.
+        Word { text: "yes.".into(), start: 1.1, end: 1.5, confidence: 0.9 },
+    ];
+    let sentences = vec![Sentence { text: "right yes.".into(), start: 1.0, end: 3.0, first_word: 0, word_count: 2 }];
+    let transcript = Transcript { language: "en".into(), model: "t".into(), words, sentences };
+    let mut samples = vec![0.0f32; 16_000 * 4];
+    let mut voice = |from: f64, to: f64, (low, high): (f64, f64)| {
+        let mut phase = 0.0;
+        let (first, last) = ((from * 16_000.0) as usize, (to * 16_000.0) as usize);
+        for index in first..last {
+            phase += std::f64::consts::TAU * (low + (high - low) * (index - first) as f64 / (last - first) as f64) / 16_000.0;
+            samples[index] = (0.2 * phase.sin() + 0.1 * (2.0 * phase).sin()) as f32;
+        }
+    };
+    voice(1.6, 1.95, (120.0, 119.0));
+    voice(2.2, 3.0, (110.0, 210.0));
+    let sound = Sound::of(&samples).unwrap();
+    let folder = scratch("tighten-review-order");
+    let made = run(&folder, &folder, &info(4.0), &transcript, Some(&sound), at(Strength::Normal), None);
+    assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}

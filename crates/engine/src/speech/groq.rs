@@ -711,6 +711,23 @@ mod tests {
         });
     }
 
+    /// Security review (cutquality) M2: the echo filter takes out real talk that begins as the style sentence does.
+    /// FAILS at 80e0819.
+    #[test]
+    fn review_a_video_that_opens_like_the_style_sentence_keeps_its_words() {
+        with_keys("groq-review-echo", || {
+            let audio = sound("groq-review-echo-sound", 20.0, &[]);
+            let server = serve(vec![answer(reply(
+                "english",
+                "Hello, this is a show about money.",
+                &[("Hello", 0.4, 0.8), ("this", 0.9, 1.1), ("is", 1.1, 1.2), ("a", 1.2, 1.3), ("show", 1.4, 1.8), ("about", 1.9, 2.1), ("money", 2.2, 2.7)],
+            ))]);
+            let heard = groq(&server, None).hear(&audio, Some("en"), &mut |_| {}).unwrap();
+            let said: Vec<&str> = heard.words.iter().map(|word| word.text.as_str()).collect();
+            assert_eq!(said, ["Hello,", "this", "is", "a", "show", "about", "money."]);
+        });
+    }
+
     #[test]
     fn english_is_asked_for_with_its_fillers_and_they_come_back_with_their_times() {
         with_keys("groq-fillers", || {
