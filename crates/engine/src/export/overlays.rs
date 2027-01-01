@@ -277,4 +277,96 @@ mod tests {
 
         assert!(layers(&clip, None, &stage(0.0, 10.0, 0.0)).is_err());
     }
+
+    // Security review (SECURITY-REVIEW-overlays.md). These two fail until fixed.
+
+    #[cfg(unix)]
+    extern "C" {
+        /// `who` -1 is `RUSAGE_CHILDREN`; the fifth number of a 64-bit `rusage` is the most memory one of them had.
+        fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
+    }
+
+    #[cfg(unix)]
+    /// Runs `work` in a process of its own (this test again) and gives the most memory, in MB, of a program it ran.
+    fn peak_of(test: &str, work: impl FnOnce()) -> Option<i64> {
+        if std::env::var("CLIPKIT_PEAK").is_ok_and(|name| name == test) {
+            work();
+            let mut usage = [0i64; 18];
+            assert_eq!(unsafe { getrusage(-1, &mut usage) }, 0);
+            println!("PEAK {}", usage[4] / if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 10 });
+            return None;
+        }
+        let path = format!("export::overlays::tests::{test}");
+        let out = Command::new(std::env::current_exe().unwrap()).args([path.as_str(), "--exact", "--nocapture"]).env("CLIPKIT_PEAK", test).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{said}");
+        said.split("PEAK ").nth(1).and_then(|rest| rest.split_whitespace().next()).and_then(|number| number.parse().ok())
+    }
+
+    #[cfg(unix)]
+    /// A 46-byte WebP that says 100 x 100 (which the API's look takes) and holds a frame of 12000 x 12000.
+    fn lying_webp() -> Vec<u8> {
+        let (mut bits, mut length) = (0u64, 0);
+        let mut put = |value: u64, count: u32| {
+            bits |= value << length;
+            length += count;
+        };
+        // Width, height, alpha, version; no transform, cache or second code; five codes of one symbol, so a pixel takes no bits.
+        for (value, count) in [(11_999, 14), (11_999, 14), (0, 1), (0, 3), (0, 1), (0, 1), (0, 1)] {
+            put(value, count);
+        }
+        for _ in 0..5 {
+            put(1, 1);
+            put(0, 3);
+        }
+        let chunk = |name: &[u8], data: &[u8]| {
+            let mut chunk = [name, &(data.len() as u32).to_le_bytes(), data].concat();
+            chunk.resize(chunk.len() + data.len() % 2, 0);
+            chunk
+        };
+        let canvas = [0, 0, 0, 0, 99, 0, 0, 99, 0, 0];
+        let frame = [&[0x2f], &bits.to_le_bytes()[..(length as usize).div_ceil(8)]].concat();
+        let chunks = [&b"WEBP"[..], &chunk(b"VP8X", &canvas), &chunk(b"VP8L", &frame)].concat();
+        [&b"RIFF"[..], &(chunks.len() as u32).to_le_bytes(), &chunks].concat()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_that_would_unpack_huge_is_refused_before_it_is_decoded() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let peak = peak_of("a_picture_that_would_unpack_huge_is_refused_before_it_is_decoded", || {
+            let folder = scratch("export-bomb");
+            std::fs::write(folder.join("a.webp"), lying_webp()).unwrap();
+            assert!(picture("a", &folder.join("a.webp"), &folder.join("a.png")).is_err());
+        });
+        if let Some(megabytes) = peak {
+            assert!(megabytes < 150, "refusing it took {megabytes} MB");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_thin_picture_over_the_whole_frame_is_not_first_made_huge() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let peak = peak_of("a_thin_picture_over_the_whole_frame_is_not_first_made_huge", || {
+            // A logo of 1080 x 16 is taken, and a change of the document may set its fit to `cover`.
+            let folder = scratch("export-thin");
+            assert!(make("color=c=red:s=1080x16,format=rgba", &folder.join("thin.png")));
+            let clock = Clock::new(&[FrameSpan { first: 0, count: 250, from: 20.0 }], 25.0);
+            let stage = Stage { width: 1080, height: 1920, fps: 25.0, fps_text: "25", matrix: "bt709", clock: &clock, lead: 0.0, from: 0.0, seconds: 10.0 };
+            let mut clip = crate::clips::tests::made();
+            clip.overlays = vec![over("thin", OverlayKind::Image, 20.0, 30.0)];
+            let layer = layers(&clip, Some(&folder), &stage).unwrap().remove(0);
+            let mut draw = Command::new(media::tool("ffmpeg").unwrap());
+            draw.args(["-v", "error", "-loop", "1", "-i"]).arg(folder.join("thin.png")).args(["-vf", &layer.chain, "-frames:v", "1", "-f", "null", "-"]);
+            assert!(draw.status().unwrap().success());
+        });
+        if let Some(megabytes) = peak {
+            assert!(megabytes < 200, "one frame took {megabytes} MB");
+        }
+    }
 }
