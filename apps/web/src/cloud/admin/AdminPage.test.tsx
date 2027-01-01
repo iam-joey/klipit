@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { createMockCloud } from "../../bridge/cloudMock";
+import { createMockCloud, MOCK_USER } from "../../bridge/cloudMock";
 import { mockTransport } from "../../bridge/cloudMockTransport";
 import { createServices } from "../services";
 import { renderCloud } from "../testing";
@@ -34,18 +34,22 @@ const someone = (balance: number): Person => ({
   payments: [],
 });
 
-/** The admin page over an API that answers this account as an admin. */
-async function admin() {
+/** The admin page over an API that answers this account as an admin. `stale`: its session is too old for changes. */
+async function admin(options: { stale?: boolean } = {}) {
   const mock = createMockCloud();
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   let balance = 100;
+  let stale = false;
   const answering: typeof fetch = async (input, init) => {
     const path = new URL(String(input), "http://app.test").pathname;
+    // Signing in again makes the session new.
+    if (path === "/api/auth/signin") stale = false;
     if (!path.startsWith("/api/admin/")) return mock.fetch(input, init);
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     sent.push({ path, body });
     const answer = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
     if (path === "/api/admin/overview") return answer(overview);
+    if (stale) return answer({ code: "password_needed", message: "Confirm it is you first.", fix: "Type your password, then try again." }, 403);
     if (path === "/api/admin/lookup") return body.user === "nobody@example.com" ? answer({ code: "not_found", message: "There is no such account." }, 404) : answer(someone(balance));
     if (path === "/api/admin/grant") balance += Number(body.credits);
     return answer({ balance, already: false });
@@ -54,6 +58,8 @@ async function admin() {
   await renderCloud("/admin", { mock, services, signedIn: true });
   await screen.findByRole("heading", { name: "Admin", level: 1 });
   await screen.findByRole("heading", { name: "Look someone up" });
+  // Set now: the sign-in above is not the one that makes it new.
+  stale = options.stale ?? false;
   return { sent, user: userEvent.setup() };
 }
 
@@ -109,6 +115,18 @@ describe("the admin page", () => {
     expect(grants()).toEqual([{ path: "/api/admin/grant", body: { user: "user-1", credits: 500, reason: "Their video was spoiled", ref: expect.stringMatching(/^web-[\w-]{36}$/) } }]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>("Credits").value).toBe("");
+  });
+
+  it("asks for the password again when the session is too old, then does what was asked", async () => {
+    const { user, sent } = await admin({ stale: true });
+    await lookUp(user, "priya@example.com");
+    const box = await screen.findByRole("dialog", { name: "Confirm it is you" });
+    await user.type(within(box).getByLabelText("Your password"), MOCK_USER.password);
+    await user.click(within(box).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Look up" }));
+    expect(await screen.findByRole("heading", { name: "priya@example.com" })).toBeTruthy();
+    expect(sent.filter((request) => request.path === "/api/admin/lookup")).toHaveLength(2);
   });
 
   it("resets the unpaid limit with a reason", async () => {

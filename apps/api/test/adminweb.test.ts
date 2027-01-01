@@ -3,9 +3,11 @@
 import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { WEB_GRANTS_A_DAY } from "../src/adminActions";
+import { adminListSince } from "../src/adminWeb";
 import type { Env } from "../src/env";
 import worker from "../src/index";
-import { account, call, fakeOutside, outside, read, type Account, type Options } from "./helpers";
+import { account, call, cookieOf, fakeOutside, outside, PASSWORD, read, type Account, type Options } from "./helpers";
 
 beforeAll(fakeOutside);
 beforeEach(async () => {
@@ -13,10 +15,17 @@ beforeEach(async () => {
   await env.DB.prepare("DELETE FROM rate_events").run();
 });
 
+/**
+ * As if signed in just now, after ADMIN_EMAILS was last changed: these tests change it from one request to the next, and
+ * a session begun before a change is not the admin page's (further down: that it is so).
+ */
+const signedInNow = (who: Account) => env.DB.prepare("UPDATE sessions SET created_at = unixepoch() + 600 WHERE user_id = ?1").bind(who.id).run();
+
 let boss: Account;
 let other: Account;
 beforeAll(async () => {
   [boss, other] = [await account(), await account()];
+  await signedInNow(boss);
 });
 
 /** The settings of a server whose admin is `boss` (written as a person would write it). */
@@ -56,6 +65,7 @@ describe("who the admin page is for", () => {
   it("ends with the session and with the account being shut", async () => {
     const gone = await account();
     const theirs = { cookie: gone.cookie, env: { ADMIN_EMAILS: gone.email } };
+    await signedInNow(gone);
     expect((await call("GET", "/api/admin/overview", undefined, theirs)).status).toBe(200);
     await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?1").bind(gone.id).run();
     expect((await call("GET", "/api/admin/overview", undefined, theirs)).status).toBe(404);
@@ -204,5 +214,112 @@ describe("changing money asks for a recent sign-in", () => {
     const reset = await call("POST", "/api/admin/unpaid", { user: who.id, reason: "r", ref: "stale-2" }, theirs);
     expect([grant.status, reset.status]).not.toContain(200);
     expect(await balance(who.id)).toBe(before);
+  });
+});
+
+describe("a session is not enough by itself", () => {
+  /** An admin whose list was noted an hour ago. */
+  async function settled() {
+    const admin = await account();
+    const theirs: Options = { cookie: admin.cookie, env: { ADMIN_EMAILS: admin.email } };
+    await adminListSince({ ...env, ADMIN_EMAILS: admin.email });
+    await env.DB.prepare("UPDATE admin_list SET since = unixepoch() - 3600").run();
+    const aged = (seconds: number) => env.DB.prepare("UPDATE sessions SET created_at = unixepoch() - ?2 WHERE user_id = ?1").bind(admin.id, seconds).run();
+    return { admin, theirs, aged };
+  }
+
+  it("asks for the password again after 15 minutes before anyone is looked up or anything changed", async () => {
+    const { theirs, aged } = await settled();
+    const who = await account();
+    const tries = () =>
+      Promise.all([
+        call("POST", "/api/admin/lookup", { user: who.id }, theirs),
+        call("POST", "/api/admin/grant", { user: who.id, credits: 5, reason: "r", ref: "age-1" }, theirs),
+        call("POST", "/api/admin/unpaid", { user: who.id, reason: "r", ref: "age-2" }, theirs),
+      ]);
+    const before = await balance(who.id);
+    await aged(16 * 60);
+    for (const response of await tries()) {
+      expect(response.status).toBe(403);
+      expect(await read(response)).toMatchObject({ code: "password_needed" });
+    }
+    expect(await balance(who.id)).toBe(before);
+    // The numbers, with their masked addresses, are still shown.
+    expect((await call("GET", "/api/admin/overview", undefined, theirs)).status).toBe(200);
+    await aged(14 * 60);
+    expect((await tries()).map((response) => response.status)).toEqual([200, 200, 200]);
+    expect(await balance(who.id)).toBe(before + 5);
+  });
+
+  it("takes no session begun before ADMIN_EMAILS last changed, until they sign in again", async () => {
+    const { admin, theirs, aged } = await settled();
+    await aged(60);
+    const overview = (cookie: string, list: string) => call("GET", "/api/admin/overview", undefined, { cookie, env: { ADMIN_EMAILS: list } });
+    expect((await overview(admin.cookie, admin.email)).status).toBe(200);
+    // Written differently is not a change.
+    expect((await overview(admin.cookie, ` ${admin.email.toUpperCase()},, ${admin.email}`)).status).toBe(200);
+    const wider = `${admin.email},new@example.com`;
+    expect((await overview(admin.cookie, wider)).status).toBe(403);
+    const again = cookieOf(await call("POST", "/api/auth/signin", { email: admin.email, password: PASSWORD }, { ip: admin.ip }));
+    expect((await overview(again, wider)).status).toBe(200);
+
+    // Taken out and put back, with nothing asked in between: the minute's cron has noted it.
+    await env.DB.prepare("UPDATE sessions SET created_at = unixepoch() - 60 WHERE user_id = ?1").bind(admin.id).run();
+    await env.DB.prepare("UPDATE admin_list SET since = unixepoch() - 3600").run();
+    expect((await overview(again, wider)).status).toBe(200);
+    await adminListSince({ ...env, ADMIN_EMAILS: "" });
+    expect((await overview(again, wider)).status).toBe(403);
+    expect((await call("POST", "/api/admin/grant", { user: other.id, credits: 5, reason: "r", ref: "age-3" }, theirs)).status).not.toBe(200);
+  });
+});
+
+describe("limits and the record", () => {
+  beforeAll(() => signedInNow(boss));
+
+  it("does one thing once when it is sent several times at the same moment", async () => {
+    const who = await account();
+    const before = await balance(who.id);
+    const four = (path: string, body: object) => Promise.all([0, 1, 2, 3].map(() => call("POST", path, body, as(boss))));
+    for (const response of await four("/api/admin/grant", { user: who.id, credits: 50, reason: "r", ref: "twice-1" })) expect(response.status).toBe(200);
+    for (const response of await four("/api/admin/unpaid", { user: who.id, reason: "r", ref: "twice-2" })) expect(response.status).toBe(200);
+    expect(await balance(who.id)).toBe(before + 50);
+    expect(await count("SELECT COUNT(*) AS n FROM audit WHERE action LIKE 'admin_%' AND user_id = ?1", who.id)).toBe(2);
+  });
+
+  it("emails the founder about added credits, and stops at the day's total", async () => {
+    await signedInNow(boss);
+    const who = await account();
+    const owner = { ALERT_EMAIL: "founder@example.com" };
+    const give = (credits: number, ref: string) => call("POST", "/api/admin/grant", { user: who.id, credits, reason: "a note with priya@example.com", ref }, { cookie: boss.cookie, env: settings(owner) });
+    const mails = () => outside.mails.filter((mail) => mail.to === owner.ALERT_EMAIL);
+    const given = await count("SELECT COALESCE(SUM(delta), 0) AS n FROM credit_ledger WHERE key LIKE 'admin:grant:%' AND delta > 0 AND json_extract(detail_json, '$.account') IS NOT NULL");
+    expect((await give(WEB_GRANTS_A_DAY - given, "day-1")).status).toBe(200);
+    expect((await give(WEB_GRANTS_A_DAY - given, "day-1")).status).toBe(200);
+    expect(mails()).toHaveLength(1);
+    expect(mails()[0]!.text).toContain(who.id);
+    expect(mails()[0]!.text).not.toMatch(/example\.com/);
+    const over = await give(1, "day-2");
+    expect(over.status).toBe(409);
+    expect(await read(over)).toMatchObject({ message: expect.stringContaining("24 hours") });
+    // Taking back is not held, and does not make room.
+    expect((await give(-10, "day-3")).status).toBe(200);
+    expect((await give(1, "day-4")).status).toBe(409);
+    // The tool on the founder's computer has no such limit.
+    const tool = await call("POST", "/internal/admin/grant", { user: who.id, credits: 100, reason: "r", ref: "tool-1" }, { headers: { authorization: "Bearer test-admin-secret-0123456789abcdef" }, env: { ADMIN_SECRET: "test-admin-secret-0123456789abcdef" } });
+    expect(tool.status).toBe(200);
+  });
+
+  it("writes down which admin looked, and the record of admins cannot be rewritten or removed", async () => {
+    await signedInNow(boss);
+    const who = await account();
+    await call("POST", "/api/admin/lookup", { user: who.id }, as(boss));
+    const row = await env.DB.prepare("SELECT id, by_account FROM audit WHERE action = 'admin_lookup' AND user_id = ?1").bind(who.id).first<{ id: number; by_account: string }>();
+    expect(row!.by_account).toBe(boss.id);
+    await expect(env.DB.prepare("UPDATE audit SET by_account = NULL WHERE id = ?1").bind(row!.id).run()).rejects.toThrow("append_only");
+    await expect(env.DB.prepare("DELETE FROM audit WHERE id = ?1").bind(row!.id).run()).rejects.toThrow("append_only");
+    await expect(env.DB.prepare("INSERT OR REPLACE INTO audit (id, at, action) VALUES (?1, 0, 'x')").bind(row!.id).run()).rejects.toThrow("append_only");
+    // Failed sign-ins are still cleared out after their time.
+    await env.DB.prepare("INSERT INTO audit (at, action) VALUES (1, 'signin_failed')").run();
+    expect((await env.DB.prepare("DELETE FROM audit WHERE action = 'signin_failed' AND at = 1").run()).meta.changes).toBeGreaterThan(0);
   });
 });

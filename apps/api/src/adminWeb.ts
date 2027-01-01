@@ -2,23 +2,60 @@
 // most (granting credits, resetting the limit on cancelled jobs). Only for a signed-in account whose address is in
 // ADMIN_EMAILS; to everybody else there is nothing here. Like all of /api it is also behind FRONT_SECRET where that is
 // set (index.ts). Nothing it answers holds a secret, a key or a file's link.
+//
+// A session alone is not enough: it must have begun since ADMIN_EMAILS last changed, and for one person's details or a
+// change, within the last 15 minutes (a cookie lives for 30 days, and this page makes credits).
 import { grant, unpaid, user } from "./adminActions";
+import { raise } from "./alerts";
 import { probesToday, spentToday } from "./costcap";
+import { sha256Hex } from "./crypto";
 import { mailsToday } from "./email";
+import { alertEmail } from "./emails";
 import { limits, now, type Env } from "./env";
 import { blameWords, failureWords } from "./failures";
-import { json, notFound, readJson, text, type Context } from "./http";
-import { currentUser, type User } from "./session";
+import { json, notFound, Problem, readJson, text, type Context } from "./http";
+import { currentUser, sessionAge, type User } from "./session";
 
 const DAY = 24 * 60 * 60;
 /** How many of the newest sign-ups and failures are listed. */
 const LISTED = 10;
 
-/** The admin's account, or the answer any unknown address gets. Only a confirmed address has a session. */
-async function requireAdminAccount({ env, request }: Context): Promise<User> {
-  const admins = (env.ADMIN_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+/** How young a session must be to see one person or change anything. */
+const FRESH_SECONDS = 15 * 60;
+
+const admins = (env: Env) => (env.ADMIN_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+
+/**
+ * Since when ADMIN_EMAILS has been what it is, as this server has seen it: noted on the first look after a change, by a
+ * request here or by the minute's cron (maintenance.ts), which also notes an address taken out and put back.
+ */
+export async function adminListSince(env: Env): Promise<number> {
+  const hash = await sha256Hex([...new Set(admins(env))].sort().join(","));
+  const seen = () => env.DB.prepare("SELECT hash, since FROM admin_list WHERE id = 1").first<{ hash: string; since: number }>();
+  let row = await seen();
+  if (row?.hash !== hash) {
+    await env.DB.prepare(
+      "INSERT INTO admin_list (id, hash, since) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET hash = excluded.hash, since = excluded.since WHERE admin_list.hash <> excluded.hash",
+    )
+      .bind(hash, now())
+      .run();
+    row = await seen();
+  }
+  return row!.since;
+}
+
+const signInAgain = () => new Problem(403, "password_needed", "Confirm it is you first.", "Type your password, then try again.");
+
+/**
+ * The admin's account, or the answer any unknown address gets. Only a confirmed address has a session. An admin whose
+ * session is too old (`fresh`: older than 15 minutes) is asked to sign in again.
+ */
+async function requireAdminAccount({ env, request }: Context, fresh = false): Promise<User> {
   const found = await currentUser(env, request);
-  if (!found || found.verified_at === null || !admins.includes(found.email)) throw notFound();
+  if (!found || found.verified_at === null || !admins(env).includes(found.email)) throw notFound();
+  const since = await adminListSince(env);
+  const age = await sessionAge(env, request);
+  if (age > now() - since || (fresh && age > FRESH_SECONDS)) throw signInAgain();
   return found;
 }
 
@@ -118,9 +155,9 @@ export async function adminOverview(context: Context): Promise<Response> {
 
 /** `POST /api/admin/lookup {user}` (an email address, or the id a list gave): everything about one person. Leaves an audit row. */
 export async function adminLookup(context: Context): Promise<Response> {
-  await requireAdminAccount(context);
+  const admin = await requireAdminAccount(context, true);
   const { env, request } = context;
-  const found = await user(env, { user: text((await readJson(request)).user) });
+  const found = await user(env, { user: text((await readJson(request)).user) }, admin.id);
   const reason = (detail: string) => {
     const said = (JSON.parse(detail) as { reason?: unknown }).reason;
     return typeof said === "string" ? said : null;
@@ -144,14 +181,29 @@ export async function adminLookup(context: Context): Promise<Response> {
   });
 }
 
-/** `POST /api/admin/grant {user, credits, reason, ref}`: as `admin.mjs credits grant`. */
+/**
+ * `POST /api/admin/grant {user, credits, reason, ref}`: as `admin.mjs credits grant`, with a limit for the day
+ * (adminActions.ts). Credits added are told to the founder by email.
+ */
 export async function adminGrant(context: Context): Promise<Response> {
-  const admin = await requireAdminAccount(context);
-  return json(await grant(context.env, await readJson(context.request), admin.id));
+  const admin = await requireAdminAccount(context, true);
+  const { env, request, ctx } = context;
+  const body = await readJson(request);
+  const done = await grant(env, body, admin.id);
+  if (!done.already && done.credits > 0) {
+    // Ids and amounts only: no address and no note leaves by mail.
+    const line = `${done.credits} credits (1 credit = 1 US cent) were added to account ${done.userId} by admin account ${admin.id}.`;
+    ctx.waitUntil(
+      raise(env, `admin_grant:${text(body.ref)}`, DAY, { credits: done.credits, userId: done.userId, by: admin.id }, () =>
+        alertEmail(env.APP_URL, "credits added from the admin page", [line, "If this was not you or a co-founder, change that account's password and take its address out of ADMIN_EMAILS."]),
+      ),
+    );
+  }
+  return json(done);
 }
 
 /** `POST /api/admin/unpaid {user, reason, ref}`: as `admin.mjs unpaid reset`. */
 export async function adminUnpaid(context: Context): Promise<Response> {
-  const admin = await requireAdminAccount(context);
+  const admin = await requireAdminAccount(context, true);
   return json(await unpaid(context.env, await readJson(context.request), admin.id));
 }

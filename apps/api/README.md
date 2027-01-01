@@ -123,8 +123,16 @@ refused secret is in the `audit` table. A grant is capped per call, not per day.
 `GET /api/admin/overview` and `POST /api/admin/{lookup,grant,unpaid}` (`src/adminWeb.ts`): today's and the week's numbers,
 one account looked up by address, and the same `grant` and `unpaid reset` as the tool, each with a reason. It is for a
 signed-in, confirmed account whose address is in `ADMIN_EMAILS`; everyone else, and everyone while that is empty, gets a
-404. No secret opens it and `ADMIN_ALLOWED_IPS` does not apply to it: a stolen session of such an account can grant
-credits, so give it a password used nowhere else. Lookups and changes are in `audit`, changes with the admin's account id.
+404. No secret opens it and `ADMIN_ALLOWED_IPS` does not apply to it, so a session is not enough by itself:
+
+- the session must have begun since `ADMIN_EMAILS` last changed (a change is noted by the next request or the minute's
+  cron, so sign in again after one);
+- one account's details and any change need a session of the last 15 minutes; the page asks for the password again;
+- it adds at most 20,000 credits in 24 hours, all admins together (`WEB_GRANTS_A_DAY`; the tool has no such limit), and
+  every addition is emailed to `ALERT_EMAIL`.
+
+Lookups and changes are in `audit` with the admin's account id (`by_account`); rows of admins cannot be changed or
+deleted.
 
 ## Settings
 

@@ -1,7 +1,8 @@
 // The founder's page (/admin): how the service is doing, and looking one person up to give them credits or let them make
-// videos again. It is in no menu; to anyone who is not an admin it is a page that is not there.
+// videos again. It is in no menu; to anyone who is not an admin it is a page that is not there. The API takes a session of
+// the last 15 minutes for one person's details and for changes, so the page asks for the password again.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem } from "../../bridge/types";
 import { creditsText } from "../../lib/credits";
@@ -11,7 +12,8 @@ import { Dialog } from "../../ui/Dialog";
 import { Field, FormError, formProblem, useSubmit } from "../form";
 import { NotFound } from "../NotFound";
 import { useServices } from "../services";
-import type { Numbers, Overview, Person } from "./api";
+import { useSession } from "../session";
+import type { AdminApi, Numbers, Overview, Person } from "./api";
 
 const KINDS: Record<string, string> = {
   clips: "Clips from a video",
@@ -31,6 +33,7 @@ const usd = (amount: number) => `${amount < 0 ? "-" : ""}$${Math.abs(amount).toF
 const money = (cents: number, currency: string) => `${(cents / 100).toFixed(2)} ${currency}`;
 const day = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const newRef = () => `web-${crypto.randomUUID()}`;
+const passwordNeeded = (thrown: unknown) => thrown instanceof CloudError && thrown.code === "password_needed";
 
 /** A list of things counted over the last day and the last week, side by side. */
 function Table({ label, rows, none }: { label: string; rows: [key: string, name: ReactNode, today: ReactNode, week: ReactNode][]; none?: string }) {
@@ -181,9 +184,36 @@ function Figures({ seen, open }: { seen: Overview; open: (userId: string) => voi
   );
 }
 
+/** Signing in again with the password: a session that is new. */
+function PasswordDialog({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const { api } = useServices();
+  const { state } = useSession();
+  const [password, setPassword] = useState("");
+  const send = useSubmit(async () => {
+    if (state.kind !== "in") return;
+    if (!password) throw formProblem("Type your password.");
+    await api.signin(state.user.email, password);
+    onDone();
+  });
+  return (
+    <Dialog title="Confirm it is you" onClose={onClose}>
+      <form className="stack" onSubmit={send.submit} noValidate>
+        <p>Type your password again. It then holds for 15 minutes.</p>
+        <Field label="Your password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        <FormError problem={send.problem} />
+        <div className="dialog-actions">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={send.busy}>
+            Continue
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /** Adding credits, asked once more before it is done. */
-function GrantForm({ person, done }: { person: Person; done: (said: string) => void }) {
-  const { admin } = useServices();
+function GrantForm({ admin, person, done }: { admin: AdminApi; person: Person; done: (said: string) => void }) {
   const [credits, setCredits] = useState("");
   const [reason, setReason] = useState("");
   const [asking, setAsking] = useState(false);
@@ -191,7 +221,11 @@ function GrantForm({ person, done }: { person: Person; done: (said: string) => v
   const ref = useRef(newRef());
   const amount = Number(credits);
   const send = useSubmit(async () => {
-    const answer = await admin.grant({ user: person.user.id, credits: amount, reason: reason.trim(), ref: ref.current });
+    const answer = await admin.grant({ user: person.user.id, credits: amount, reason: reason.trim(), ref: ref.current }).catch((thrown) => {
+      // The password is asked for in a box of its own; the same reference is sent on the next try.
+      if (passwordNeeded(thrown)) setAsking(false);
+      throw thrown;
+    });
     ref.current = newRef();
     setAsking(false);
     setCredits("");
@@ -239,8 +273,7 @@ function GrantForm({ person, done }: { person: Person; done: (said: string) => v
   );
 }
 
-function ResetForm({ person, done }: { person: Person; done: (said: string) => void }) {
-  const { admin } = useServices();
+function ResetForm({ admin, person, done }: { admin: AdminApi; person: Person; done: (said: string) => void }) {
   const [reason, setReason] = useState("");
   const ref = useRef(newRef());
   const send = useSubmit(async () => {
@@ -263,7 +296,7 @@ function ResetForm({ person, done }: { person: Person; done: (said: string) => v
   );
 }
 
-function PersonView({ person, said, done }: { person: Person; said: string | null; done: (said: string) => void }) {
+function PersonView({ admin, person, said, done }: { admin: AdminApi; person: Person; said: string | null; done: (said: string) => void }) {
   const { user, credits, jobs, history, payments } = person;
   const line = (row: Person["history"][number]) =>
     row.kind === "signup" ? "Welcome credits" : row.kind === "charge" ? "Used on a video" : row.credits === 0 ? "Limit reset" : row.credits > 0 ? "Added" : "Taken back";
@@ -283,8 +316,8 @@ function PersonView({ person, said, done }: { person: Person; said: string | nul
           {said}
         </p>
       ) : null}
-      <GrantForm person={person} done={done} />
-      <ResetForm person={person} done={done} />
+      <GrantForm admin={admin} person={person} done={done} />
+      <ResetForm admin={admin} person={person} done={done} />
       <h3 className="admin-heading">Their videos</h3>
       {jobs.length ? (
         <ul className="admin-list">
@@ -342,7 +375,23 @@ function PersonView({ person, said, done }: { person: Person; said: string | nul
 }
 
 export function AdminPage() {
-  const { admin } = useServices();
+  const services = useServices();
+  const [asking, setAsking] = useState(false);
+  // Every question that is answered "confirm it is you" opens the box for the password.
+  const admin = useMemo<AdminApi>(() => {
+    const guarded = <T,>(answer: Promise<T>) =>
+      answer.catch((thrown: unknown) => {
+        if (passwordNeeded(thrown)) setAsking(true);
+        throw thrown;
+      });
+    const api = services.admin;
+    return {
+      overview: () => guarded(api.overview()),
+      lookup: (user) => guarded(api.lookup(user)),
+      grant: (change) => guarded(api.grant(change)),
+      resetUnpaid: (change) => guarded(api.resetUnpaid(change)),
+    };
+  }, [services]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [missing, setMissing] = useState(false);
@@ -389,6 +438,17 @@ export function AdminPage() {
     void load();
   };
 
+  const password = asking ? (
+    <PasswordDialog
+      onClose={() => setAsking(false)}
+      onDone={() => {
+        setAsking(false);
+        search.setProblem(null);
+        void load();
+      }}
+    />
+  ) : null;
+
   if (missing) return <NotFound />;
   if (!overview) {
     return (
@@ -402,6 +462,7 @@ export function AdminPage() {
         ) : (
           <Spinner />
         )}
+        {password}
       </div>
     );
   }
@@ -418,10 +479,11 @@ export function AdminPage() {
             </Button>
           </form>
           <FormError problem={search.problem} />
-          {person ? <PersonView key={person.user.id} person={person} said={said} done={(message) => void done(person.user.id, message)} /> : null}
+          {person ? <PersonView key={person.user.id} admin={admin} person={person} said={said} done={(message) => void done(person.user.id, message)} /> : null}
         </Section>
       </div>
       <Figures seen={overview} open={open} />
+      {password}
     </div>
   );
 }

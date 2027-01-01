@@ -445,8 +445,11 @@ export async function golive(argv) {
     if (!value && needed) missing.push(key.name);
     say(`  ${value ? 'found  ' : needed ? 'MISSING' : 'none   '} ${key.name}${value ? ` (${from})` : ''}`);
   }
+  // ADMIN_EMAILS given as empty means nobody, not "as before": it is remembered so, and the secret deleted.
+  const given = (name) => (name === 'ADMIN_EMAILS' ? process.env[name] : process.env[name] || undefined);
+  const chosen = (name) => given(name) ?? state[name];
   for (const name of REMEMBERED) {
-    const value = process.env[name] || state[name];
+    const value = chosen(name);
     if (value) values[name] = value;
   }
   for (const flag of FLAGS_ON) values[flag] = 'true';
@@ -458,7 +461,7 @@ export async function golive(argv) {
     throw new Stop(`nothing was changed.\n${lines.map((line) => `  - ${line}`).join('\n')}`);
   }
   if (net.problem) say(`  to fix first: ${net.problem}`);
-  for (const name of REMEMBERED) if (process.env[name]) remember(name, process.env[name]);
+  for (const name of REMEMBERED) if (given(name) !== undefined) remember(name, given(name));
   if (values.MODAL_TOKEN_ID) Object.assign(process.env, { MODAL_TOKEN_ID: values.MODAL_TOKEN_ID, MODAL_TOKEN_SECRET: values.MODAL_TOKEN_SECRET });
 
   const n = names(ENVIRONMENT);
@@ -543,6 +546,8 @@ export async function golive(argv) {
   withSecretFile(apply, secrets, (secretFile) =>
     tools.wrangler(['deploy', '-c', file, '--secrets-file', secretFile], { cwd: folder, show: `wrangler deploy -c ${file} --secrets-file (${Object.keys(secrets).join(', ')})` }),
   );
+  // A deploy keeps the secrets it is not given.
+  if (chosen('ADMIN_EMAILS') === '' && have.includes('ADMIN_EMAILS')) tools.wrangler(['secret', 'delete', 'ADMIN_EMAILS', '--name', n.API_WORKER], { cwd: folder });
 
   step(`8. Website on this Mac, shared with the tailnet only: ${site}`);
   serveSite(tools, { dist, name: net.name, api });
