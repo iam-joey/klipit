@@ -27,6 +27,14 @@ const small = (page: Page) =>
       .map((box) => `${box.what} ${Math.round(box.width)}x${Math.round(box.height)}`),
   );
 
+/** Buttons of the editor squeezed narrower than their own words, which are then written over each other. */
+const squeezed = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".editor-phone button.btn")]
+      .filter((one) => one.checkVisibility() && one.scrollWidth > one.clientWidth + 1)
+      .map((one) => one.textContent),
+  );
+
 /** The screen is all there: nothing sticks out, the picture is in sight, the tabs are at the bottom. */
 async function wellLaidOut(page: Page): Promise<void> {
   expect(await fitsAcross(page)).toBe(true);
@@ -42,6 +50,7 @@ async function wellLaidOut(page: Page): Promise<void> {
     expect(box.x + box.width, name).toBeLessThanOrEqual(width);
   }
   expect(await small(page)).toEqual([]);
+  expect(await squeezed(page)).toEqual([]);
 }
 
 test("every tool, by touch", async ({ page, browserName }, info) => {

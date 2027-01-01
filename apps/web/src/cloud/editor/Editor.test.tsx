@@ -139,6 +139,28 @@ describe("the editor", () => {
     await saved();
   });
 
+  it("keeps to the clip's own seconds when the video opens with the best moment", async () => {
+    // A clip long enough to be opened with six seconds of its second part: the player's own seconds start with those.
+    const { stored } = await open((edits) => {
+      const load = edits.open;
+      edits.open = async (...asked) => {
+        const made = await load(...asked);
+        return edits.patch(made.id, made.rev, { video: { segments: { s2: { out: 40 } } }, opening: { start: 24, end: 30, first: true } }, "Open with the best moment");
+      };
+    });
+    const user = userEvent.setup();
+    // The second part's start, by the keyboard on the bar, then two seconds on.
+    partButtons()[1]!.focus();
+    await user.keyboard("{Enter}{ArrowRight}");
+    expect(document.body.textContent).toContain("0:11.4 of 0:29.2");
+    // The picture is at that moment: after the six seconds of the best moment, in a video of 35.2.
+    const picture = screen.getByRole("slider", { name: "Position in the clip" }) as HTMLInputElement;
+    await waitFor(() => expect(Math.round(Number(picture.value))).toBe(Math.round(((6 + 11.4) / 35.2) * 1000)));
+    await user.keyboard("s");
+    await waitFor(() => expect(partButtons()).toHaveLength(3));
+    expect((await stored()).doc.video.segments.s2).toMatchObject({ in: 20.2, out: 22.2 });
+  });
+
   const style = () => (screen.getByRole("combobox", { name: "Caption style" }) as HTMLSelectElement).value;
   /** Changed in another window, and then cut here, on what was on the screen. */
   async function conflict() {

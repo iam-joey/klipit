@@ -102,7 +102,10 @@ export default {
     const url = new URL(request.url);
     // The login of a platform: allowed at once.
     if (url.pathname === "/api/__fake/consent") {
+      // The way back is the API's own address, which here is another origin than the site: the session cookie is the
+      // site's, so the site's address is taken (it passes /api on). A deployed Clipkit has one domain for both.
       const back = new URL(url.searchParams.get("redirect_uri")!);
+      back.host = new URL(env.APP_URL).host;
       back.searchParams.set("code", "local-code");
       back.searchParams.set("state", url.searchParams.get("state")!);
       return redirect(back.href);

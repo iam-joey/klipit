@@ -8,6 +8,7 @@ import { removeOverlayPatch, type EditDoc, type Patch, type Placed } from "@edit
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
+import { leadOfClip, leadSeconds } from "../../lib/studio";
 import { captionStyleNames } from "../../screens/studio/captionsKit";
 import { StudioPreview, type PreviewHandle, type PreviewInsert } from "../../screens/studio/Preview";
 import { Button, Card, ErrorNotice, PageHeader, Spinner, Switch } from "../../ui";
@@ -305,7 +306,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // A changed clip is drawn again where the player was, or where the change says to look.
   useEffect(() => {
     if (rev === undefined) return;
-    preview.current?.seek(goTo.current ?? preview.current.time());
+    preview.current?.seek(goTo.current === null ? preview.current.time() : goTo.current + lead.current);
     goTo.current = null;
   }, [rev, reviewing]);
 
@@ -314,6 +315,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   shown.current = doc;
   const lowered = useMemo(() => (doc ? lowerForPreview(doc, edit?.recipe) : null), [doc, edit?.recipe]);
   const drawn = lowered?.clip ?? null;
+  // The player's seconds count the best moment it shows first, when the clip opens with it. Everything on this screen but the picture (the timeline, the
+  // words, where a cut or an addition goes) is in the clip's own seconds: this is the difference.
+  const lead = useRef(0);
+  lead.current = useMemo(() => (drawn ? leadSeconds(leadOfClip(drawn)) : 0), [drawn]);
   /** The places in the clip's motion list that the preview found no room for. */
   const [crowded, setCrowded] = useState<number[]>([]);
   const look = useMemo<StudioLook | null>(
@@ -337,12 +342,20 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, files],
   );
 
+  /** Where the player is, in the clip's seconds: its start while the best moment is shown before it. */
+  const playerAt = () => (preview.current ? Math.max(0, preview.current.time() - lead.current) : time);
   const seek = (t: number) => {
-    preview.current?.seek(t);
-    setTime(preview.current?.time() ?? t);
+    preview.current?.seek(t + lead.current);
+    setTime(preview.current ? playerAt() : t);
+  };
+  /** The video from its very start, the best moment first: where the words of the first seconds are seen. */
+  const seekStart = () => {
+    preview.current?.seek(0);
+    setTime(0);
   };
   // While it plays the screen follows ten times a second, not at every frame, but never lags into another part than the player's.
-  const told = useCallback((t: number) => {
+  const told = useCallback((player: number) => {
+    const t = Math.max(0, player - lead.current);
     const now = shown.current;
     setTime((was) => (now && Math.abs(t - was) < 0.1 && partAt(now, t).id === partAt(now, was).id ? was : t));
   }, []);
@@ -352,7 +365,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   function atPlayer(label: string, make: (now: EditDoc, part: Placed, moment: number, t: number) => Patch | null, then: (part: Placed, t: number) => number) {
     const shown = latest.current?.doc;
     if (!shown) return;
-    const moment = momentAt(shown, preview.current?.time() ?? time);
+    const moment = momentAt(shown, playerAt());
     inTurn({
       label,
       again: true,
@@ -390,7 +403,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   function moveCurrent(by: -1 | 1) {
     const now = latest.current?.doc;
     if (!now) return;
-    const moment = momentAt(now, preview.current?.time() ?? time);
+    const moment = momentAt(now, playerAt());
     movePart((doc) => partOf(doc, moment)?.part.id, (index) => index + by);
   }
 
@@ -398,7 +411,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     play: () => preview.current?.togglePlay(),
     step: (seconds) => {
       preview.current?.step(seconds);
-      setTime(preview.current?.time() ?? 0);
+      setTime(playerAt());
     },
     sound: () => preview.current?.toggleSound(),
     split: reviewing ? undefined : cut,
@@ -631,7 +644,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       onSeek={seek}
     />
   ) : null;
-  const hooks = api.hooks ? <HooksBox key={edit.id} api={api.hooks} edit={edit} inert={reviewing} settled={settled} onChange={change} onSeek={seek} /> : null;
+  const hooks = api.hooks ? <HooksBox key={edit.id} api={api.hooks} edit={edit} inert={reviewing} settled={settled} onChange={change} onSeek={seekStart} /> : null;
   const asking = api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null;
   const startAgain = (
     <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>

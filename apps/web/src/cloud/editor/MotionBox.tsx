@@ -161,7 +161,8 @@ export function MotionBox({ doc, crowded = [], at, onChange, onSeek, onSuggest, 
         ) : (
           <p className="muted small">None yet. Add one where the player is, on a number, a list or a line worth quoting.</p>
         )}
-        <div className="row">
+        {/* (The choice and its two buttons are wider than the column: they go on to a second line, not into one another.) */}
+        <div className="row motion-add">
           <Choice label="Add" value={adding} options={MOTION_KINDS.map((kind) => [kind, KINDS[kind]])} onChange={(kind) => setAdding(kind as MotionKind)} />
           <Button
             onClick={() => {

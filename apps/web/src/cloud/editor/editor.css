@@ -43,8 +43,13 @@
   font-size: 15px;
 }
 
-.editor-tools {
+.editor-tools,
+.motion-add {
   flex-wrap: wrap;
+}
+
+.motion-add {
+  align-items: flex-end;
 }
 
 @media (max-width: 800px) {

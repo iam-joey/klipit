@@ -31,7 +31,7 @@ pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value>
             Ok(json!({ "durationSeconds": seconds, "title": info["title"], "width": info["width"], "height": info["height"] }))
         }
         Source::Faceless => Err(Problem::new(Code::BadInput, "There is no video to look at.").into()),
-        Source::Upload { key } => {
+        Source::Upload { key, .. } => {
             let store = store.ok_or_else(|| Problem::new(Code::BadInput, "No object store is set."))?;
             if !store.exists(key)? {
                 return Err(Problem::new(Code::NotFound, "That upload is not there.").fix("Upload the file again.").into());

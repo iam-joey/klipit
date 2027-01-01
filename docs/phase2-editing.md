@@ -212,9 +212,11 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 `start_job` with the usual fields and:
 
 ```
-{ ..., source: { type: "upload", key }, maxSeconds, kind: "edit_full",
+{ ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
   autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9" } }
 ```
+
+- `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`). Uploads only; no `edit`, no `ai`.
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
