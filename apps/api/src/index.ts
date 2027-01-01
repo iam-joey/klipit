@@ -19,6 +19,9 @@ import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
 import { maintain } from "./maintenance";
 import { createCheckout, dodoWebhook } from "./payments";
+import { accountOptions, callback, connect, disconnect, listAccounts } from "./posting/accounts";
+import { answerPost, createPost, deletePost, listPosts, retryPost } from "./posting/posts";
+import { postDue } from "./posting/worker";
 import { adminAction } from "./adminActions";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
@@ -94,6 +97,16 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/ai", askAi)
   .on("GET", "/api/edits/:id/ai/:jobId", getAi)
   .on("DELETE", "/api/edits/:id/ai/:jobId", discardAi)
+  .on("GET", "/api/social", listAccounts)
+  .on("POST", "/api/social/:platform/connect", connect)
+  .on("GET", "/api/social/:platform/callback", callback)
+  .on("GET", "/api/social/accounts/:id/options", accountOptions)
+  .on("DELETE", "/api/social/accounts/:id", disconnect)
+  .on("GET", "/api/posts", listPosts)
+  .on("POST", "/api/posts", createPost)
+  .on("DELETE", "/api/posts/:id", deletePost)
+  .on("POST", "/api/posts/:id/retry", retryPost)
+  .on("POST", "/api/posts/:id/answer", answerPost)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/api/admin/metrics", metrics)
   .on("GET", "/__test/outbox", outbox)
@@ -209,11 +222,17 @@ export default {
     batch.ackAll();
   },
   async scheduled(_controller, env) {
+    // A clip going up takes minutes: it holds up neither the tidying nor the watchdog.
+    const posting = watched(env, "cron", () => postDue(env));
     // The watchdog looks even when the tidying failed: that may be what it has to tell.
     try {
       await watched(env, "cron", () => maintain(env));
     } finally {
-      await watched(env, "cron", () => watch(env));
+      try {
+        await watched(env, "cron", () => watch(env));
+      } finally {
+        await posting;
+      }
     }
   },
 } satisfies ExportedHandler<Env, AdmitMessage>;

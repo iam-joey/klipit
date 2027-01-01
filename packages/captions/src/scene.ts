@@ -8,6 +8,7 @@ import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale,
 import { groupWords, type Group } from './group.ts';
 import { played as playedClip } from './played.ts';
 import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
+import { motionDrawing } from './motion.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
@@ -31,7 +32,7 @@ export interface SceneOptions {
 
 /** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
 export interface Shown {
-  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo' | 'leak';
+  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo' | 'leak' | 'motion';
   start: number;
   end: number;
   /** The words as they are written on screen. */
@@ -728,6 +729,56 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
+/** The smallest rectangle round all of `rects`. */
+const round = (rects: Rect[]): Rect => {
+  const [x, y] = [Math.min(...rects.map((rect) => rect.x)), Math.min(...rects.map((rect) => rect.y))];
+  return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
+};
+
+/**
+ * The motion moments of the clip, each placed clear of what Instagram draws over a reel, of the captions and titles as they are drawn while it is on
+ * (`written`), and of the faces in every part it runs over. One with no room to be read in is left out.
+ */
+function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap, stickers: Stickers | undefined, written: Item[]): Item[] {
+  return (clip.motion ?? []).flatMap((motion, index): Item[] => {
+    const kept = time.keptSpan(motion.start, motion.end);
+    if (!kept) return [];
+    const start = snap(kept.start);
+    const end = snap(kept.end);
+    if (end - start <= EPS) return [];
+    const art = motion.kind === 'pop' ? stickers?.get(motion.emoji ?? '') : undefined;
+    if (motion.kind === 'pop' && art === undefined) throw missingSticker(motion.emoji ?? '', stickers?.keys() ?? []);
+    const over = parts.filter((run) => run.start < end - EPS && run.end > start + EPS).map((run) => run.part);
+    const part = over[0] ?? partAt(clip, time.run(motion.start, motion.end)!.from);
+    const covered = over.length ? over : [part];
+    const frame = canvasOf(clip);
+    const spoken = captionWords(clip)
+      .filter((word) => word.start >= start - 0.05 && word.start < end - 0.2)
+      .map((word) => Math.max(0, snap(word.start) - start));
+    const drawing = motionDrawing(
+      motion,
+      {
+        frame,
+        picture: round(covered.map((one) => pictureOf(clip, one) ?? { x: 0, y: 0, ...frame })),
+        taken: written.filter((item) => item.shown.start < end - EPS && item.shown.end > start + EPS).map((item) => item.shown.zone),
+        faces: covered.flatMap((one) => clip.parts[one]?.faces ?? []),
+        spoken,
+        art,
+      },
+      end - start,
+    );
+    if (!drawing) return [];
+    const text = [motion.text, motion.sub].filter(Boolean).join(' ');
+    return [
+      {
+        shown: { kind: 'motion', start, end, text, words: text.split(/\s+/).filter(Boolean), zone: drawing.box, part, box: drawing.box },
+        state: (t) => ({ key: `m${index}|${drawing.key(t - start)}`, view: { scale: 1, steps: [], at: t - start } }),
+        paint: (ctx, view) => drawing.paint(ctx, view.at ?? 0),
+      },
+    ];
+  });
+}
+
 /** The light leaks over the cuts of the clip, when its style says so: drawn under the captions, a flare from one side and then the other. */
 function leakItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap): Item[] {
   if (clip.recipe?.cuts !== 'leak') return [];
@@ -923,13 +974,16 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     const sticker = under(item.shown);
     if (sticker) item.shown.end = Math.min(item.shown.end, Math.max(item.shown.start, sticker.shown.start));
   }
+  const words = captions.filter((item) => item.shown.end - item.shown.start > EPS);
+  const titles = [...hookItems(clip, style.title, parts, time.duration, snap), ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers))];
   const made = [
     ...card.items,
     ...stickers,
     ...leakItems(clip, time, parts, snap),
-    ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
-    ...hookItems(clip, style.title, parts, time.duration, snap),
-    ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
+    // Under the captions and the title, so that a moment's dimming never darkens them.
+    ...motionItems(clip, time, parts, snap, options.stickers, [...words, ...titles]),
+    ...words,
+    ...titles,
   ];
   const items = [...made, ...moveItems(clip, style, parts, time.duration, snap, where, frame, options.logo, made, flat !== null)];
   const of = (layer: Layer) => (item: Item) => layer === 'all' || (layer === 'behind') === (item.shown.behind === true);

@@ -36,6 +36,8 @@ These are go-live steps ([cloudflare-deploy.md](cloudflare-deploy.md)).
 - While `zdr` is on and `CLIPKIT_OPENROUTER_ALLOW_RETAINING` is not, the engine also sends `"ignore": ["google-vertex",
   "google-ai-studio", "openai", "azure"]` for every model that is not Claude: the only providers with Safety Retention
   endpoints. A model served by no one else is refused by OpenRouter, and nothing is kept.
+- Prompt caching: only the engine's own picking instructions are marked (see [openrouter.md](openrouter.md)), held in the
+  provider's memory for 5 minutes; no transcript or title is. The zero-retention docs say in-memory caching is not retaining.
 - A model with no endpoint that fits gets an error; there is no retry without the rules. In the public list
   (https://openrouter.ai/api/v1/endpoints/zdr, 2027-01-01):
   - `anthropic/claude-sonnet-5.5` and `claude-haiku-5.5` (the defaults): Amazon Bedrock and Google Vertex, neither with Safety

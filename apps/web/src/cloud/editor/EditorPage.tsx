@@ -19,6 +19,7 @@ import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
 import { HooksBox } from "./HooksBox";
+import { MotionBox } from "./MotionBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { LogoBox } from "./LogoBox";
@@ -43,8 +44,11 @@ function asProblem(error: unknown): Problem {
 type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "hooks" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
-function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean }) {
+function PhonePanel({ tabs, still, asking }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean }) {
   const [tab, setTab] = useState<Tab>("trim");
+  useEffect(() => {
+    if (asking) setTab("ai");
+  }, [asking]);
   const [tall, setTall] = useState(false);
   /** Where a pull on the panel's handle started. */
   const from = useRef<number | null>(null);
@@ -106,6 +110,9 @@ const code = (error: unknown) => (error instanceof CloudError ? error.code : nul
 /** A preview's link works for at least this long, and a little: it is asked for afresh. */
 const MEDIA_MS = 25 * 60_000;
 const NO_MEDIA: EditMedia = { videoUrl: null, start: 0 };
+
+/** What "Suggest from what is said" asks the AI: shown as a suggestion like any other, to apply or not. */
+const SUGGEST_MOTION = "Add motion graphics where a number, a list or a line worth quoting is said.";
 
 /** A style's name as a person reads it: "giant_caps" is "Giant caps". */
 const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
@@ -628,6 +635,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;
   const logo = brand ? <LogoBox api={brand} doc={edit.doc} inert={reviewing} onPut={(place) => inTurn({ label: "Logo", again: true, work: (now) => api.addLogo(now.id, now.rev, place) })} onRemove={() => change("Take the logo off", (now) => removeOverlayPatch(now, "brand_logo"))} /> : null;
   const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
+  const motion = edit.motion ? <MotionBox doc={doc} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox
@@ -695,7 +703,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["trim", "Trim", trimming],
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{voice}{logo}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{voice}{motion}{logo}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(hooks ? ([["hooks", "Hooks", hooks]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
@@ -713,7 +721,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="phone-watch" style={{ "--aspect": 1080 / doc.canvas.height } as CSSProperties}>
           {watch}
         </div>
-        <PhonePanel tabs={tabs} still={reviewing} />
+        <PhonePanel tabs={tabs} still={reviewing} asking={ai.state.at === "working"} />
         {dialogs}
       </div>
     );
@@ -738,6 +746,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Card inert={reviewing}>{looks}</Card>
           <Card inert={reviewing}>{colour}</Card>
           {voice}
+          {motion}
           {logo}
           {templates}
           {broll}

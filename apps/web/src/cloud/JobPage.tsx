@@ -9,6 +9,7 @@ import { ClipCard } from "./ClipCard";
 import { creditsChanged } from "./credits";
 import { FormError, useSubmit } from "./form";
 import { paths } from "./paths";
+import { ClipPosts, usePosting } from "./posting/ClipPosts";
 import { useServices } from "./services";
 import { useUser } from "./session";
 import { active, useJob } from "./useJob";
@@ -57,6 +58,7 @@ function JobView({ jobId }: { jobId: string }) {
   const user = useUser();
   const { job, problem, reconnecting, refresh } = useJob(jobId);
   const [asking, setAsking] = useState(false);
+  const posting = usePosting(jobId);
   const cancel = useSubmit(async () => {
     await api.cancelJob(jobId);
     setAsking(false);
@@ -126,7 +128,9 @@ function JobView({ jobId }: { jobId: string }) {
           <h2>{one ? "Your video" : `${job.clips.length} ${job.clips.length === 1 ? "clip" : "clips"}${running ? " so far" : ""}`}</h2>
           <ul className="clip-grid">
             {job.clips.map((clip) => (
-              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} onStale={refresh} />
+              <ClipCard key={clip.n} jobId={jobId} clip={clip} editable={job.editable} editLabel={whole ? "Open in editor" : undefined} onStale={refresh}>
+                {posting ? <ClipPosts jobId={jobId} clip={clip} aiMade={faceless} posting={posting} /> : null}
+              </ClipCard>
             ))}
           </ul>
         </section>
@@ -135,6 +139,7 @@ function JobView({ jobId }: { jobId: string }) {
           {one ? "No video was made." : "No clips were found in this video."} <Link to={another}>Try another one</Link>.
         </p>
       ) : null}
+      {posting?.problem ? <ErrorNotice problem={posting.problem} /> : null}
       {asking && running ? (
         <Dialog title={whole ? "Stop editing?" : faceless ? "Stop making this video?" : "Stop making clips?"} onClose={() => setAsking(false)}>
           <p>The work on this video stops.</p>

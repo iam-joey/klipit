@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::clips::Rules;
+use crate::clips::{MotionKind, Rules, MOST_MOTION, MOTION_PREFIXES, MOTION_SECONDS, MOTION_STICKERS, MOTION_SUB, MOTION_SUFFIXES};
 use crate::model::untrusted;
 use crate::problem::{Code, Problem};
 
@@ -78,14 +78,27 @@ pub(super) enum Kind {
     RemoveEffects,
     Look,
     FadeOut,
+    SideText,
+    Count,
+    Gauge,
+    Quote,
+    Emoji,
+    RemoveMotion,
 }
 
 impl Kind {
-    pub(super) const NAMES: [&'static str; 24] = [
+    /// Every edit; the last [`Kind::MOTION`] are the motion moments', offered only where they are switched on.
+    pub(super) const NAMES: [&'static str; 30] = [
         "cut", "cut_fillers", "cut_silences", "caption_style", "caption_anim", "caption_place", "captions_on", "captions_off", "swears",
         "highlight", "clear_highlights", "fix_caption", "hide_caption", "title", "remove_title", "zoom", "remove_zooms", "flash", "shake",
-        "emphasis", "progress_bar", "remove_effects", "look", "fade_out",
+        "emphasis", "progress_bar", "remove_effects", "look", "fade_out", "side_text", "count", "gauge", "quote", "emoji", "remove_motion",
     ];
+    pub(super) const MOTION: usize = 6;
+
+    /// The names of the edits on offer.
+    pub(super) fn offered(motion: bool) -> &'static [&'static str] {
+        &Self::NAMES[..Self::NAMES.len() - if motion { 0 } else { Self::MOTION }]
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -99,16 +112,18 @@ pub(super) struct Op {
     pub scale: Option<f64>,
     /// How much of a look, in hundredths.
     pub strength: Option<u32>,
+    /// What a counted number counts to, or where a meter's needle stops.
+    pub number: Option<f64>,
 }
 
 impl Op {
     pub(super) fn of(op: Kind) -> Self {
-        Self { op, from: None, to: None, value: None, lines: None, scale: None, strength: None }
+        Self { op, from: None, to: None, value: None, lines: None, scale: None, strength: None, number: None }
     }
 }
 
 /// The list as the model is told it.
-pub(super) fn described() -> String {
+pub(super) fn described(motion: bool) -> String {
     let styles: Vec<String> = STYLES.iter().map(|(name, size)| format!("{name} ({size})")).collect();
     format!(
         "The edits, each an object with \"op\" and what it needs. \"from\" and \"to\" are word numbers (\"to\" is \"from\" when left out).\n\
@@ -128,12 +143,28 @@ pub(super) fn described() -> String {
          clean is brighter, moody is darker and muted, mono is black and white, vintage is faded, cinema is a cinematic vlog grade (warm light, \
          deep blacks). \"Warmer\" is warm_film, \"cinematic\" is cinema. strength is 100 when left out; about 50 for \"a little\".\n\
          - fade_out: fade the end.\n\
-         Reply with \"edits\" (in any order) and \"note\": one short sentence for the person, only needed when something could not be done.\n",
+         {moments}Reply with \"edits\" (in any order) and \"note\": one short sentence for the person, only needed when something could not be done.\n",
         styles.join(", "),
         ANIMATIONS.join(", "),
         PLACES.join(", "),
         SWEARS.join(", "),
         LOOKS.join(", "),
+        moments = if motion { moments() } else { String::new() },
+    )
+}
+
+/// The motion moments, as the model is told them.
+fn moments() -> String {
+    format!(
+        "- Motion graphics, drawn over the picture for the seconds of the words \"from\" to \"to\", one at a time. Add them when the person asks for \
+         motion graphics or for one of these: where a number, a list or a quotable line is said. At most 4 unless more are asked for.\n\
+         - side_text (from, to, lines [keyword of 1 to 4 words, optional short line under it]): big words beside the speaker, such as one item of a list.\n\
+         - count (from, to, number, value: unit {units} or left out, lines [optional few words under it]): a big number counting up, for a number that is said.\n\
+         - gauge (from, to, number 0 to 100, lines [optional title]): a meter from low to high, for how much or how strong something is.\n\
+         - quote (from, to, lines [the quote, up to 140 characters, in the words said]): a quote card typed out, for the line worth keeping.\n\
+         - emoji (from, value: one of {stickers}): a big emoji on a strong word. remove_motion: take every motion graphic off.\n",
+        units = MOTION_PREFIXES.iter().chain(&MOTION_SUFFIXES).copied().collect::<Vec<_>>().join(" "),
+        stickers = MOTION_STICKERS.join(", "),
     )
 }
 
@@ -216,6 +247,10 @@ struct Parsed {
     overlays: BTreeMap<String, Value>,
     #[serde(default)]
     texts: BTreeMap<String, Value>,
+    #[serde(default)]
+    motion: BTreeMap<String, Value>,
+    #[serde(default, rename = "motionOff")]
+    motion_off: bool,
     #[serde(default)]
     look: Option<Value>,
     #[serde(default)]
@@ -646,6 +681,78 @@ fn fresh(prefix: &str, taken: &BTreeMap<String, Value>, made: &Map<String, Value
     (1..).map(|number| format!("{prefix}{number}")).find(|id| !taken.contains_key(id) && !made.contains_key(id)).expect("there is always a next number")
 }
 
+/// The shortest a motion moment is made, and how long each kind is on when the words it is said over are shorter.
+const SHORTEST_MOMENT: f64 = 0.8;
+
+/// The moment an edit asks for: where it starts and ends in the source, and what it holds.
+fn motion_moment(doc: &Doc, op: &Op) -> Result<(f64, f64, Value), String> {
+    let range = doc.range(op)?;
+    let (kind, name, long) = match op.op {
+        Kind::SideText => (MotionKind::SideText, "side_text", 2.5),
+        Kind::Count => (MotionKind::Count, "count", 3.0),
+        Kind::Gauge => (MotionKind::Gauge, "gauge", 4.0),
+        Kind::Quote => (MotionKind::Quote, "quote", 4.0),
+        _ => (MotionKind::Pop, "emoji", 1.6),
+    };
+    let lines = op.lines.as_deref().unwrap_or_default();
+    let mut held = json!({"kind": if kind == MotionKind::Pop { "pop" } else { name }});
+    let number = |most: f64| op.number.filter(|number| (0.0..=most).contains(number)).ok_or_else(|| format!("{name} needs \"number\", from 0 to {most}"));
+    match kind {
+        MotionKind::SideText | MotionKind::Quote => {
+            let words = lines.first().ok_or_else(|| format!("{name} needs \"lines\""))?;
+            held["text"] = json!(shown(words, kind.most_text())?);
+            if let (MotionKind::SideText, Some(sub)) = (kind, lines.get(1).filter(|sub| !sub.trim().is_empty())) {
+                held["sub"] = json!(shown(sub, MOTION_SUB)?);
+            }
+        }
+        MotionKind::Count | MotionKind::Gauge => {
+            held["value"] = json!(number(if kind == MotionKind::Count { 1e12 } else { 100.0 })?);
+            if let Some(words) = lines.first().filter(|words| !words.trim().is_empty()) {
+                held["text"] = json!(shown(words, kind.most_text())?);
+            }
+            if let (MotionKind::Count, Some(unit)) = (kind, op.value.as_deref().filter(|unit| !unit.is_empty())) {
+                if MOTION_PREFIXES.contains(&unit) {
+                    held["prefix"] = json!(unit);
+                } else if MOTION_SUFFIXES.contains(&unit) {
+                    held["suffix"] = json!(unit);
+                } else {
+                    return Err(format!("a count's unit is one of {} {}, or left out", MOTION_PREFIXES.join(" "), MOTION_SUFFIXES.join(" ")));
+                }
+            }
+        }
+        MotionKind::Pop => held["emoji"] = json!(choice(op, &MOTION_STICKERS)?),
+    }
+    let from = doc.heard[*range.start()].word.s;
+    let to = doc.heard[*range.end()].word.e.max(from + long).min(from + MOTION_SECONDS);
+    Ok((from, to, held))
+}
+
+/// The moments asked for, put among those the clip has: one at a time, so each ends where the next starts.
+fn place_moments(doc: &Doc, mut asked: Vec<(f64, f64, Value)>, motion: &mut Map<String, Value>) -> Result<(), String> {
+    let main = &doc.parsed.video.segments[&doc.parsed.video.order[0]].asset;
+    let there: Vec<(f64, f64)> = doc
+        .parsed
+        .motion
+        .iter()
+        .filter(|(id, item)| motion.get(*id) != Some(&Value::Null) && item["from"]["asset"].as_str().is_none_or(|asset| asset == main))
+        .filter_map(|(_, item)| Some((item["from"]["src"].as_f64()?, item["to"]["src"].as_f64()?)))
+        .collect();
+    asked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let starts: Vec<f64> = asked.iter().map(|one| one.0).chain(there.iter().map(|one| one.0)).collect();
+    let mut before = f64::MIN;
+    for (from, to, mut held) in asked {
+        let next = starts.iter().copied().filter(|start| *start > from).fold(to, f64::min);
+        if from < before || there.iter().any(|&(start, end)| from >= start && from < end) || next - from < SHORTEST_MOMENT {
+            return Err("two motion graphics would be on at once: put them on words further apart".into());
+        }
+        before = next;
+        held["from"] = json!({"src": ms(from)});
+        held["to"] = json!({"src": ms(next)});
+        motion.insert(fresh("aim", &doc.parsed.motion, motion), held);
+    }
+    Ok(())
+}
+
 /// The merge patch that does `ops`, and what it changes in words (`None` when it changes nothing). `Err` says why it
 /// cannot be done, in words a model can act on.
 pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), String> {
@@ -655,6 +762,8 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     let mut words: Map<String, Value> = Map::new();
     let mut zooms: Map<String, Value> = Map::new();
     let mut effects: Map<String, Value> = Map::new();
+    let mut motion: Map<String, Value> = Map::new();
+    let mut moments: Vec<(f64, f64, Value)> = Vec::new();
     let mut removed: BTreeMap<usize, bool> = BTreeMap::new();
     let mut silences = false;
     let mut keywords = parsed.captions.keywords.clone();
@@ -673,12 +782,16 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
             Kind::ClearHighlights if !keywords.is_empty() => {
                 keywords.clear();
             }
+            Kind::RemoveMotion => {
+                motion.extend(parsed.motion.keys().map(|id| (id.clone(), Value::Null)));
+            }
             _ => {}
         }
     }
     for op in ops {
         match op.op {
-            Kind::RemoveZooms | Kind::RemoveEffects | Kind::ClearHighlights => {}
+            Kind::RemoveZooms | Kind::RemoveEffects | Kind::RemoveMotion | Kind::ClearHighlights => {}
+            Kind::SideText | Kind::Count | Kind::Gauge | Kind::Quote | Kind::Emoji => moments.push(motion_moment(doc, op)?),
             Kind::Cut => removed.extend(doc.range(op)?.map(|number| (number, false))),
             Kind::CutFillers => {
                 for (number, heard) in doc.heard.iter().enumerate() {
@@ -799,12 +912,14 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
         }
     }
 
+    place_moments(doc, moments, &mut motion)?;
+
     // The video itself. Where cutting every filler and pause would crowd what is on screen, those that would are left.
     removed.retain(|&number, _| !doc.stays(&doc.heard[number]));
     let holes = holes(doc, &removed, silences);
     let fits = |taken: &[bool]| {
         let pieces = cut(doc, &holes, taken);
-        limits(doc, &pieces, &zooms, &effects).map(|()| pieces)
+        limits(doc, &pieces, &zooms, &effects, &motion).map(|()| pieces)
     };
     let mut taken = vec![true; holes.len()];
     let pieces = match fits(&taken) {
@@ -875,8 +990,13 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     }
 
     // Things pinned to a part that is gone are pinned to the moment alone.
-    let lists: [(&str, &BTreeMap<String, Value>, &[&str]); 4] =
-        [("overlays", &parsed.overlays, &["from", "to"]), ("texts", &parsed.texts, &["from", "to"]), ("zooms", &parsed.zooms, &["from", "to"]), ("effects", &parsed.effects, &["from", "to"])];
+    let lists: [(&str, &BTreeMap<String, Value>, &[&str]); 5] = [
+        ("overlays", &parsed.overlays, &["from", "to"]),
+        ("texts", &parsed.texts, &["from", "to"]),
+        ("zooms", &parsed.zooms, &["from", "to"]),
+        ("effects", &parsed.effects, &["from", "to"]),
+        ("motion", &parsed.motion, &["from", "to"]),
+    ];
     let unpinned = |anchor: &Value| anchor["seg"].as_str().is_some_and(|seg| gone.contains(&seg.to_string()));
     for (name, items, ends) in lists {
         for (id, item) in items {
@@ -884,6 +1004,7 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
                 let made = match name {
                     "zooms" => &mut zooms,
                     "effects" => &mut effects,
+                    "motion" => &mut motion,
                     _ => patch.entry(name).or_insert_with(|| json!({})).as_object_mut().expect("made as an object"),
                 };
                 if made.get(id) != Some(&Value::Null) {
@@ -913,6 +1034,13 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     if !effects.is_empty() {
         patch.insert("effects".into(), Value::Object(effects));
     }
+    if !motion.is_empty() {
+        // Moments that were switched off would not be seen.
+        if parsed.motion_off && motion.values().any(|moment| moment.get("kind").is_some()) {
+            patch.insert("motionOff".into(), Value::Null);
+        }
+        patch.insert("motion".into(), Value::Object(motion));
+    }
     prune(&mut patch, &doc.raw);
     let said = said(doc, &patch, &cuts);
     let patch = Value::Object(patch);
@@ -932,7 +1060,7 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
 
 /// What the document may not go past once the change is made (`validate.ts`). Cuts bring what is pinned to the video
 /// closer together, so everything that is on it is looked at, changed by this edit or not.
-fn limits(doc: &Doc, pieces: &[Piece], zooms: &Map<String, Value>, effects: &Map<String, Value>) -> Result<(), String> {
+fn limits(doc: &Doc, pieces: &[Piece], zooms: &Map<String, Value>, effects: &Map<String, Value>, motion: &Map<String, Value>) -> Result<(), String> {
     let parsed = &doc.parsed;
     if pieces.is_empty() {
         return Err("nothing of the video would be left".into());
@@ -951,14 +1079,18 @@ fn limits(doc: &Doc, pieces: &[Piece], zooms: &Map<String, Value>, effects: &Map
     let after = |old: &'_ BTreeMap<String, Value>, new: &'_ Map<String, Value>| -> Vec<Value> {
         old.iter().filter(|(id, _)| new.get(*id) != Some(&Value::Null)).map(|(_, item)| item).chain(new.iter().filter(|(id, item)| !old.contains_key(*id) && !item.is_null()).map(|(_, item)| item)).cloned().collect()
     };
-    let (zooms, effects) = (after(&parsed.zooms, zooms), after(&parsed.effects, effects));
+    let (zooms, effects, motion) = (after(&parsed.zooms, zooms), after(&parsed.effects, effects), after(&parsed.motion, motion));
+    if motion.len() > MOST_MOTION {
+        return Err(format!("a video has at most {MOST_MOTION} motion graphics"));
+    }
     let stickers: Vec<&Value> = effects.iter().filter(|effect| effect["kind"] == "sticker").collect();
-    let lists: [(&str, Vec<&Value>, usize, Option<usize>); 5] = [
+    let lists: [(&str, Vec<&Value>, usize, Option<usize>); 6] = [
         ("close-ups", zooms.iter().collect(), AT_ONCE, None),
         ("effects", effects.iter().collect(), AT_ONCE, Some(EFFECTS_A_SECOND)),
         ("stickers", stickers.clone(), STICKERS_AT_ONCE, None),
         ("pictures over the video", parsed.overlays.values().collect(), OVERLAYS_AT_ONCE, None),
         ("texts", parsed.texts.values().collect(), AT_ONCE, None),
+        ("motion graphics", motion.iter().collect(), 1, None),
     ];
     for (name, items, at_once, a_second) in lists {
         if items.len() > MOST_ITEMS {
@@ -1057,6 +1189,14 @@ fn said(doc: &Doc, patch: &Map<String, Value>, cuts: &Cuts) -> Vec<String> {
     let bars = new.iter().filter(|effect| effect["kind"] == "progress_bar").count();
     if bars > 0 {
         said.push("added a progress bar".into());
+    }
+    let motion = part("motion");
+    if !removed(motion).is_empty() && motion.values().all(Value::is_null) {
+        said.push("removed the motion graphics".into());
+    }
+    let moments = motion.values().filter(|moment| moment.get("kind").is_some()).count();
+    if moments > 0 {
+        said.push(format!("added {}", plural(moments, "motion graphic")));
     }
     if patch.contains_key("ending") {
         said.push("added a fade at the end".into());

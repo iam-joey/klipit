@@ -39,6 +39,13 @@ SEQ = {
     ("step_done", "fetch"): 11,
     ("step_started", "transcript"): 20,
     ("step_done", "transcript"): 21,
+    # A video from an idea: its script (a job of its own), then the voice and the pictures, then the render.
+    ("step_started", "script"): 22,
+    ("step_done", "script"): 23,
+    ("step_started", "voice"): 24,
+    ("step_done", "voice"): 25,
+    ("step_started", "pictures"): 26,
+    ("step_done", "pictures"): 27,
     ("step_started", "pick"): 30,
     ("step_done", "pick"): 31,
     ("step_started", "clean"): 35,
@@ -63,7 +70,7 @@ CLIP_SEQ = 1000
 FINAL = {
     "age_restricted", "bad_file", "bad_input", "geo_blocked", "key_refused", "no_credit", "no_picks", "no_speech",
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
-    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit",
+    "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit", "not_allowed",
 }
 
 #: A source with more pixels than this is rendered on the big machine.
@@ -82,9 +89,20 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks", "spent")
+MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks", "script", "say", "voice", "pictures", "spent")
 #: The job kinds that are one step over a clip's edit document, and the step of each.
 DOC_KINDS = {"ai_edit": "aiedit", "broll": "broll", "hooks": "hooks"}
+#: A video from a typed idea (`docs/phase3-faceless.md`): the job that writes its script, and the one that makes it.
+FACELESS_KINDS = ("faceless_script", "faceless")
+#: The parts of making one that each run on a machine of their own and are told of as one step, `voice`.
+PARTS = {"say": "voice", "speak": "voice"}
+FACELESS_STEPS = ("script", "say", "speak", "voice", "pictures")
+#: The most such a job may be allowed to cost.
+MOST_MAX_USD = 1.0
+#: What the voice must leave for the pictures (each line has one) and for the rest of the job.
+USD_PER_PICTURE, AFTER_VOICE_USD = 0.005, 0.015
+#: The machine that speaks is not started with less than this: loading the model alone takes about a minute.
+LEAST_SPEAK_SECONDS = 90
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
@@ -116,7 +134,7 @@ def model_usage(result: dict) -> List[dict]:
     lines = []
     for line in used_lines(result):
         units, cost = number(line.get("units")), number(line.get("costUsd"))
-        if line.get("kind") in ("speech", "ai") and units is not None and cost is not None:
+        if line.get("kind") in ("speech", "ai", "pictures") and units is not None and cost is not None:
             lines.append({"kind": line["kind"], "provider": text(line.get("provider"), 100), "units": units, "costUsd": min(cost, MOST_USD)})
     return lines
 
@@ -222,11 +240,18 @@ class Job:
         self.stored = 0.0
         #: What ran and no event has told of yet: however the job ends, the last event takes it.
         self.unsaid: List[dict] = []
+        #: What the events have told of so far, in dollars.
+        self.told_usd = 0.0
 
     def told(self) -> List[dict]:
         """What no event has told of, for the one being made."""
         lines, self.unsaid = self.unsaid, []
+        self.told_usd += sum(line.get("costUsd") or 0 for line in lines)
         return lines
+
+    def spent_usd(self) -> float:
+        """What the job has cost so far, as far as it is known: told or not."""
+        return round(self.told_usd + sum(line.get("costUsd") or 0 for line in self.unsaid), 6)
 
     def usage_of(self, step: str, function: str, result: dict) -> List[dict]:
         """What a step used: the machine's time, and what it says itself as far as a step of its kind may say it."""
@@ -291,7 +316,7 @@ class Job:
             function = big
         elif result["error"]["code"] in FINAL:
             return None
-        elif step in DOC_KINDS.values() and result["error"]["code"] == "bad_reply":
+        elif (step in DOC_KINDS.values() or step in FACELESS_STEPS) and result["error"]["code"] == "bad_reply":
             # The step asked twice already, and its answers are saved: another try would hear the same.
             return None
         elif step == "render" and self.job.get("kind") == "edit" and big in SIZES:
@@ -304,6 +329,11 @@ class Job:
         function = self.second(function, step, result)
         if not function:
             return None
+        if "spentUsd" in payload:
+            # What the first try paid for is told now, so that the second knows what is left.
+            if step in MODEL_STEPS:
+                self.spent()
+            payload = {**payload, "spentUsd": self.spent_usd()}
         # Addresses of its own: the first try's may be running out.
         return function, self.backend.run(function, step, {**payload, "grant": self.backend.grant(step, payload)})
 
@@ -389,7 +419,7 @@ class Job:
             raise StepFailed(step, result["error"])
 
     def spent(self) -> None:
-        """What `transcript`, `pick`, `clean`, `aiedit` or `broll` paid for in tries that failed, were killed or were stopped."""
+        """What `transcript`, `pick`, `clean`, `aiedit`, `broll` or a step of a video from an idea paid for in tries that failed, were killed or were stopped."""
         told = self.trusted("spent")
         if told and told["ok"]:
             self.unsaid += model_usage(told)
@@ -583,11 +613,63 @@ class Job:
         (`broll`), or suggestions for it (`hooks`): one step, which opens nothing of the person's video. The change is in
         the job's `patch.json` (the suggestions in `hooks.json`) by the time `done` is told."""
         self.emit("step_started", step)
-        more = {"instruction": self.job["ai"]["instruction"]} if step == "aiedit" else {}
+        more = dict(self.job["ai"]) if step == "aiedit" else {}
         self.step(step, self.payload(step, **more))
         self.emit("step_done", step, usage=self.told())
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": 0, "failed": []}
+
+    def money(self, step: str, **more) -> dict:
+        """The input of a step of a video from an idea: it is told what the job has spent, and starts nothing past what
+        the job may."""
+        return self.payload(step, spentUsd=self.spent_usd(), **more)
+
+    def script(self) -> dict:
+        """The script of a video, written from the person's idea: one step, which makes no clip."""
+        self.emit("step_started", "script")
+        self.step("script", self.money("script"))
+        self.emit("step_done", "script", usage=self.told())
+        self.emit("done", usage=self.stored_usage() or None)
+        return {"status": "done", "clips": 0, "failed": []}
+
+    def speak(self, lines: int) -> None:
+        """The voice, on the GPU, with no longer than the job can pay for."""
+        for attempt in (1, 2):
+            left = number(self.job.get("maxUsd"), 0, MOST_MAX_USD) or 0.0
+            left -= self.spent_usd() + lines * USD_PER_PICTURE + AFTER_VOICE_USD
+            seconds = min(SIZES["speak"].timeout - 30, left / compute_cost("speak", 1.0))
+            if seconds < LEAST_SPEAK_SECONDS:
+                raise StepFailed("voice", {"code": "spend_limit", "message": "This video reached the most that may be spent on it.", "fix": None})
+            result = self.backend.run("speak", "speak", self.payload("speak", gpuSeconds=int(seconds)))
+            self.unsaid += self.usage_of("speak", "speak", result)
+            self.timings["speak"] = {"seconds": round(result["seconds"], 2), "detail": (result.get("output") or {}).get("timings")}
+            if result["ok"]:
+                break
+            if attempt == 2 or result["oom"] or result["error"]["code"] in FINAL:
+                raise StepFailed("voice", result["error"])
+            log.info("running the voice again: %s", result["error"]["code"])
+        self.swept("voice")
+
+    def video_from_idea(self) -> dict:
+        """The video of an approved script: the voice (what is read, then read aloud, then put together), a picture for
+        each line, and the render. Its one clip is the video, told of only when everything is made."""
+        self.emit("step_started", "voice")
+        said = self.step("say", self.money("say"))["output"]
+        lines = number(said.get("lines"), 1, 15)
+        if lines is None:
+            raise StepFailed("voice", {"code": "unexpected", "message": "The lines to read aloud were not said."})
+        self.speak(int(lines))
+        self.step("voice", self.money("voice"))
+        self.emit("step_done", "voice", usage=self.told())
+        self.emit("step_started", "pictures")
+        self.step("pictures", self.money("pictures"))
+        self.emit("step_done", "pictures", usage=self.told())
+        self.emit("step_started", "render")
+        clip = self.clip(1, self.step("render", self.money("render", clip=1))["output"])
+        self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
+        self.emit("step_done", "render", usage=[])
+        self.emit("done", usage=self.stored_usage() or None)
+        return {"status": "done", "clips": 1, "failed": []}
 
     def export(self, machine: str) -> dict:
         """One render, of clip 1, and the result: an edit of an earlier job's clip, for which nothing is fetched whole,
@@ -606,6 +688,12 @@ class Job:
             if self.job.get("kind") == "edit":
                 step = "render"
                 return self.export(self.edit_machine())
+            if self.job.get("kind") == "faceless_script":
+                step = "script"
+                return self.script()
+            if self.job.get("kind") == "faceless":
+                step = "voice"
+                return self.video_from_idea()
             if self.job.get("kind") in DOC_KINDS:
                 step = DOC_KINDS[self.job["kind"]]
                 return self.doc_change(step)
@@ -645,7 +733,7 @@ class Job:
             self.close(step)
             return {"status": "cancelled"}
         except StepFailed as error:
-            return self.fail(error.step, error.error)
+            return self.fail(PARTS.get(error.step, error.step), error.error)
         except Exception:  # A bug or a lost container: the API is still told, so that it can give the credits back.
             log.exception("the job stopped unexpectedly in %s", step)
             return self.fail(step, {"code": "unexpected", "message": "Something went wrong while making the clips.", "fix": "Try again."})
@@ -876,7 +964,8 @@ def check_ai(body: dict) -> dict:
     instruction = ai.get("instruction") if isinstance(ai, dict) else None
     if not isinstance(instruction, str) or not 1 <= len(instruction) <= 500 or body.get("edit") is not None:
         raise ValueError("an ai_edit job has ai.instruction, of 1 to 500 characters")
-    return {"instruction": instruction}
+    # Motion graphics are suggested only where the API says they are switched on.
+    return {"instruction": instruction, **({"motion": True} if ai.get("motion") is True else {})}
 
 
 def check_auto_edit(body: dict) -> dict:
@@ -892,6 +981,30 @@ def check_auto_edit(body: dict) -> dict:
     return {"kind": "edit_full", "autoEdit": dict(asked)}
 
 
+def check_faceless(body: dict) -> dict:
+    """The fields of a job that makes a video from an idea, or writes its script. The engine checks them again."""
+    kind, spec = body.get("kind"), body.get("faceless")
+    if kind not in FACELESS_KINDS or (body.get("source") or {}).get("type") != "faceless":
+        raise ValueError("a faceless_script or faceless job has the source faceless")
+    if any(body.get(name) is not None for name in ("edit", "ai", "autoEdit")):
+        raise ValueError(f"a {kind} job has no edit or instruction")
+    wanted = "idea" if kind == "faceless_script" else "scriptKey"
+    counts = ("seconds", "maxLines", "maxWords", "maxChars")
+    if not isinstance(spec, dict) or set(spec) != {"language", wanted, *counts} or spec["language"] not in ("en", "hi", "hinglish"):
+        raise ValueError(f"faceless is language, seconds, maxLines, maxWords, maxChars and {wanted}")
+    if not all(type(spec[name]) is int and 1 <= spec[name] <= 3000 for name in counts) or not 3 <= spec["maxLines"] <= 15:
+        raise ValueError("the limits of the script are not ones a video has")
+    if kind == "faceless_script":
+        if not isinstance(spec["idea"], str) or not 3 <= len(spec["idea"]) <= 300:
+            raise ValueError("idea is 3 to 300 characters")
+    elif spec["scriptKey"] != f"u/{body['userId']}/j/{body['jobId']}/script.json":
+        raise ValueError("scriptKey is not this job's script.json")
+    most, seconds = number(body.get("maxUsd"), 1e-6, MOST_MAX_USD), number(body.get("maxSeconds"), 1, 120)
+    if most is None or seconds is None:
+        raise ValueError("maxUsd and maxSeconds say what the video may cost and how long it may run")
+    return {"kind": kind, "faceless": dict(spec), "maxUsd": most}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -902,7 +1015,8 @@ def check_start(body, need_max: bool = True) -> tuple:
         if not isinstance(body.get(name), str) or not body[name]:
             raise ValueError(f"{name} is missing")
     source = body.get("source")
-    if not isinstance(source, dict) or source.get("type") not in ("youtube", "upload"):
+    faceless = body.get("kind") in FACELESS_KINDS
+    if not isinstance(source, dict) or source.get("type") not in (("faceless",) if faceless else ("youtube", "upload")):
         raise ValueError("source is youtube or upload")
     options = check_options(body.get("options"))
     # Ids as the API makes them, and nothing of anyone else's. Every step checks this again.
@@ -914,7 +1028,7 @@ def check_start(body, need_max: bool = True) -> tuple:
         key = source.get("key")
         if not isinstance(key, str) or not key.startswith(f"u/{body['userId']}/uploads/") or ".." in key.split("/"):
             raise ValueError("the upload is not this user's")
-    elif not isinstance(source.get("url"), str):
+    elif source["type"] == "youtube" and not isinstance(source.get("url"), str):
         raise ValueError("a link is missing")
     most = body.get("maxSeconds")
     if (need_max or most is not None) and not number(most, 1e-9, 1e9):
@@ -925,7 +1039,10 @@ def check_start(body, need_max: bool = True) -> tuple:
         job["proxy"] = check_proxy(body["proxy"])
     job["source"] = {name: source[name] for name in ("type", "url", "key") if name in source}
     job["options"] = options
-    if body.get("kind") == "ai_edit":
+    if faceless:
+        job["source"] = {"type": "faceless"}
+        job.update(check_faceless(body))
+    elif body.get("kind") == "ai_edit":
         job.update(ai=check_ai(body), kind="ai_edit")
     elif body.get("kind") == "edit_full":
         job.update(check_auto_edit(body))
@@ -938,8 +1055,11 @@ def check_start(body, need_max: bool = True) -> tuple:
     return job, body["callbackUrl"]
 
 
-def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[dict, str], object], hosts: str = "", local: bool = False) -> tuple:
-    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once."""
+def handle_start(
+    authorization: str, raw: bytes, token: str, start: Callable[[dict, str], object], hosts: str = "", local: bool = False, faceless: bool = True
+) -> tuple:
+    """What `start_job` answers: (status, body). `start(job, callbackUrl)` begins the job and returns at once. `faceless`:
+    whether this deployment has the functions of a video from an idea."""
     early = refused(authorization, raw, token)
     if early:
         return early
@@ -947,6 +1067,8 @@ def handle_start(authorization: str, raw: bytes, token: str, start: Callable[[di
         job, callback = check_start(parsed(raw))
         if not callback_allowed(callback, hosts, local):
             raise ValueError("callbackUrl is not an address events may be sent to")
+        if not faceless and job.get("kind") in FACELESS_KINDS:
+            raise ValueError("videos from an idea are not deployed here (CLIPKIT_FACELESS)")
     except ValueError as error:
         return 400, {"code": "bad_input", "message": str(error)}
     start(job, callback)

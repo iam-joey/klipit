@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::checks::{self, Draft, Dropped};
-use super::finish::Check;
+use super::finish::{self, Check};
 use super::prompts;
 use super::run::{a_few_at_a_time, ask_ends, reply_clips, stopped, Answers, Job};
 use super::windows::Window;
@@ -139,7 +139,7 @@ fn scout(job: &Job, basis: &Basis, plan: &[Window], index: usize, span: f64, tie
     let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &wanted, job.chapters) + FIRST_PASS;
     let step = format!("first pass {} of {}", index + 1, plan.len());
     let ask = |tier: &Tier| -> Result<Vec<Find>> {
-        let options = tier.options(job.stoppable(&basis.model.prompt));
+        let options = tier.options(job.stoppable(basis.instructions()));
         let reply = model::ask_json(&job.meter.step(job.provider, step.clone()), &prompt, &scout_schema(job), &options)?;
         Ok(reply_clips(job.provider, &reply)?)
     };
@@ -302,7 +302,7 @@ fn final_prompt(job: &Job, excerpts: &[Excerpt], most: usize) -> String {
 
 fn final_pick(job: &Job, basis: &Basis, excerpts: &[Excerpt], proposed: usize, step: String, tiers: &Tiers) -> Result<Vec<Candidate>> {
     let most = ((KEPT_SHARE * proposed as f64).ceil() as usize).max(1);
-    let options = tiers.strong.options(job.stoppable(&basis.model.prompt));
+    let options = tiers.strong.options(job.stoppable(basis.instructions()));
     let reply = model::ask_json(&job.meter.step(job.provider, step), &final_prompt(job, excerpts, most), &prompts::window_schema(&job.settled), &options)?;
     Ok(reply_clips(job.provider, &reply)?)
 }
@@ -409,7 +409,7 @@ fn judge_opening(job: &Job, basis: &Basis, window: &Window, answers: &Mutex<Answ
     };
     let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, &asked, job.chapters) + OPENING;
     let ask = || -> Result<Vec<Candidate>> {
-        let options = tiers.opening().options(job.stoppable(&basis.model.prompt));
+        let options = tiers.opening().options(job.stoppable(basis.instructions()));
         let reply = model::ask_json(&job.meter.step(job.provider, "early picks of the opening"), &prompt, &prompts::window_schema(&job.settled), &options)?;
         Ok(reply_clips(job.provider, &reply)?)
     };
@@ -448,6 +448,8 @@ fn hand_on(job: &Job, basis: &Basis, mut drafts: Vec<Draft>, answers: &Mutex<Ans
         let check = Check { sentences, talkers, rules, chapters: job.chapters, settled: &job.settled, language: &job.transcript.language };
         let asked: Vec<usize> = (0..drafts.len()).collect();
         let Some(verdicts) = ask_ends(job, &check, &drafts.iter().collect::<Vec<_>>(), "early ending") else { return };
+        let said = drafts.iter().zip(&verdicts).filter_map(|(draft, verdict)| Some(finish::Early::of(draft, verdict.clone()?)));
+        answers.lock().unwrap().early_ends.extend(said);
         drafts = check.apply(drafts, &asked, &verdicts, &mut dropped);
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);

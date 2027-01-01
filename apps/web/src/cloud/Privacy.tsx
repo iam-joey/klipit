@@ -3,7 +3,7 @@ import { APP_NAME } from "../lib/steps";
 import { Button } from "../ui";
 import { useAnalyticsChoice } from "./AnalyticsBanner";
 import { chooseAnalytics } from "./analytics";
-import { COMPANY, Confirm, LegalPage } from "./Legal";
+import { COMPANY, Confirm, LegalPage, NewDraft } from "./Legal";
 import { paths } from "./paths";
 
 /** How long each thing is kept, as the code enforces it (apps/api/src/maintenance.ts unless said otherwise). */
@@ -17,6 +17,9 @@ const KEPT: [string, string][] = [
   ["Clips, thumbnails, transcripts and other working files", "30 days after the job ends, then deleted. Download what you want to keep."],
   ["The list of your jobs (link or file name, title, status)", "Until you delete your account."],
   ["What you asked the AI to change in a clip", "30 days after that request ends, then deleted."],
+  ["Videos made from an idea: what you typed, the script, the voice, the pictures and the video (draft — lawyer to check)", "30 days after the job ends, then deleted."],
+  ["Connected YouTube, TikTok and Facebook accounts and their tokens (draft — lawyer to check)", "Until you disconnect the account or delete yours. One that no longer works: 14 days."],
+  ["Posts to those accounts: title, text, settings and link (draft — lawyer to check)", "30 days after the post is done or has failed, then deleted. At once when you disconnect the account."],
   ["Sound, title, description, transcript and speaker data of a YouTube video, unlisted ones too (shared cache)", "30 days from when they were made."],
   ["Counters that limit repeated tries (hashes made from email or internet address)", "1 day."],
   ["Record of failed sign-ins", "1 year."],
@@ -43,6 +46,12 @@ export function Privacy() {
         <li>
           <strong>What you give us to work on:</strong> the videos you upload (with their file name, size and length) or the YouTube links you paste, the changes you make to
           clips in the editor, and what you type when you ask the AI for a change. If you set them up, also your logo, brand colours, font choice and saved templates.
+        </li>
+        <li>
+          <strong>Videos made from an idea</strong> (if you use this): the idea you type and the script as you approve it. <NewDraft />
+        </li>
+        <li>
+          <strong>Posting</strong> (only if you connect an account): see <a href="#connected-accounts">Connected accounts and posting</a>. <NewDraft />
         </li>
         <li>
           <strong>What we make from it:</strong> the sound, a transcript of what is said (which can include personal data of anyone who speaks or is spoken about), still pictures
@@ -78,7 +87,8 @@ export function Privacy() {
         </li>
         <li>
           <strong>Modal:</strong> the computers that process your video. It keeps what a processing step is given and returns for up to 7 days, and its logs for up to 30 days.{" "}
-          <Confirm>the Modal plan and region</Confirm>
+          <Confirm>the Modal plan and region</Confirm> For a video made from an idea, the AI voice is also made there, by an open voice model we run ourselves: no separate voice
+          company receives the script. The voice's sound then goes to Groq or Deepgram, to time the captions. <NewDraft />
         </li>
         <li>
           <strong>Groq:</strong> turns speech into text; receives the sound and, for a YouTube link, names taken from the video's page to help with spelling. We use its Zero Data
@@ -92,9 +102,16 @@ export function Privacy() {
         <li>
           <strong>OpenRouter, and the AI model providers it passes requests to</strong> (for example Anthropic models run by Amazon or Google): choose the moments and write titles;
           receive the transcript, some still pictures and, for a YouTube link, the video's title, channel name and chapter titles. The name of a file you upload is not sent to
-          them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. With "Edit my video" they receive the words of the whole recording. We ask for providers that keep nothing (zero data
+          them. When you ask for a change to a clip in the editor, they receive what you typed and the words of that clip. With "Edit my video" they receive the words of the whole recording. For a video made from an idea they receive the idea and the script, to write it, check that it is allowed and
+          describe its pictures. <NewDraft /> We ask for providers that keep nothing (zero data
           retention) and do not collect data for training.{" "}
           <Confirm>the OpenRouter account is set to "ZDR only" with logging off</Confirm>
+        </li>
+        <li>
+          <strong>fal.ai</strong> (only for a video made from an idea): draws its pictures; receives a short description of each picture, made from your idea and script, and
+          nothing about you. We ask it not to keep the request and to delete the picture within an hour. Its terms let it use anonymised usage data, which may be derived from what
+          is sent, to improve its services and models. <NewDraft />{" "}
+          <Confirm>whether videos from an idea are switched on, and fal.ai's terms and data processing agreement</Confirm>
         </li>
         <li>
           <strong>Pixabay and Pexels</strong> (only if you use b-roll): receive a few words to search for stock video, either what you type or words the AI picks from the clip,
@@ -120,6 +137,10 @@ export function Privacy() {
         <li>
           <strong>YouTube</strong>, when you paste a link: we fetch the video from it. <Confirm>the name of the network proxy service, if one is used to reach YouTube</Confirm>
         </li>
+        <li>
+          <strong>YouTube (Google), TikTok and Meta (Facebook)</strong>, only when you post to them: receive the video and what you chose to send with it, and handle it under their
+          own privacy policies. <NewDraft />
+        </li>
       </ul>
       <p>
         For a YouTube link, public or unlisted, we store what was fetched (the sound, title, description and other details of its page) and what was made from the sound (the
@@ -133,6 +154,43 @@ export function Privacy() {
       <p>
         Most of these companies are in the United States, so your data is processed outside the country you may live in.{" "}
         <Confirm>a data processing agreement with each, and the safeguard used for transfers from the EU and UK (standard contractual clauses or the Data Privacy Framework)</Confirm>
+      </p>
+
+      <h2 id="connected-accounts">Connected accounts and posting</h2>
+      <p>
+        <NewDraft /> <Confirm>whether posting is switched on, and for which platforms</Confirm>
+      </p>
+      <p>You can connect a YouTube channel, a TikTok account or a Facebook Page to post your clips there. Nothing is posted unless you ask for it, then or at a time you choose.</p>
+      <ul>
+        <li>
+          <strong>What we read:</strong> the name and id of the channel, account or Page, and what it allows when posting (for TikTok, who can see a post and whether comments and
+          the like are on). After posting, whether the video went up, and its link.
+        </li>
+        <li>
+          <strong>What we keep:</strong> that name and id; the tokens that let us post, encrypted (we never see your password there); and for each post its title, text, settings,
+          time, status and link. How long is in the table below. A note that an upload began (platform, channel or account id, your account and the time) is kept for a day, to hold
+          the daily limit; disconnecting does not remove it.
+        </li>
+        <li>
+          <strong>What we send:</strong> the video, and the title, description or caption, hashtags, cover picture and settings you chose, to the platform you post to.
+        </li>
+      </ul>
+      <p>
+        YouTube posting uses YouTube API Services. The{" "}
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
+          Google Privacy Policy
+        </a>{" "}
+        applies to what Google receives, and you can also take our access away at{" "}
+        <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">
+          myaccount.google.com/permissions
+        </a>
+        .
+      </p>
+      <p>
+        <strong>To delete this data:</strong> press Disconnect on the Account page. The account, its tokens and its posts are deleted from our database at once (backups: up to 30
+        days), and YouTube and TikTok are told to cancel our access. For Facebook, also remove {APP_NAME} under Business integrations in your Facebook settings. Deleting your{" "}
+        {APP_NAME} account does the same for every connected account. Videos already posted stay on the platform: delete them there. You can also write to {COMPANY.email} to ask for
+        deletion or with any question about this.
       </p>
 
       <h2>How long we keep it</h2>

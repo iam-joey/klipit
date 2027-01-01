@@ -93,6 +93,8 @@ def default_environment() -> None:
     os.environ.setdefault("CLIPKIT_CAPTIONS", str(REPO / "packages" / "captions"))
     os.environ.setdefault("CLIPKIT_FAKE_SPEECH", "1")
     os.environ.setdefault("CLIPKIT_FAKE_PICKER", "1")
+    os.environ.setdefault("CLIPKIT_FAKE_VOICE", "1")
+    os.environ.setdefault("CLIPKIT_FAKE_PICTURES", "1")
     # Each step has a home of its own, so without one named the engine would download yt-dlp again every time.
     if shutil.which("yt-dlp"):
         os.environ.setdefault("CLIPKIT_YTDLP", shutil.which("yt-dlp"))

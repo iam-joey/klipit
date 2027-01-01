@@ -465,6 +465,49 @@ describe("the editor", () => {
     ]);
   });
 
+  it("adds a motion graphic at the player, turns it into another kind, rewords it, switches them off and takes it off", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    const made = async () => (await stored()).doc.motion ?? {};
+    await user.click(button("Add at the player"));
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "side_text", from: { src: 10 } }));
+    // There is one there now.
+    await user.click(button("Add at the player"));
+    expect((await screen.findByRole("alert")).textContent).toContain("no room");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Kind" }), "count");
+    await waitFor(async () => expect((await made()).m1).toMatchObject({ kind: "count", value: 100 }));
+    expect((await made()).m1!.sub).toBeUndefined();
+    const target = await screen.findByRole("textbox", { name: "Count up to" });
+    await user.clear(target);
+    await user.type(target, "99,000");
+    await user.tab();
+    await waitFor(async () => expect((await made()).m1!.value).toBe(99000));
+    await user.selectOptions(screen.getByRole("combobox", { name: "After" }), "+");
+    await waitFor(async () => expect((await made()).m1!.suffix).toBe("+"));
+    await user.click(screen.getByRole("switch", { name: "Show motion graphics" }));
+    await waitFor(async () => expect((await stored()).doc.motionOff).toBe(true));
+    await user.click(screen.getByRole("button", { name: /^Remove the graphic/ }));
+    await waitFor(async () => expect(await made()).toEqual({}));
+  });
+
+  it("asks the AI for motion graphics, and puts them on only on Apply", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    await user.click(button("Suggest from what is said"));
+    await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 3000 });
+    expect((await stored()).doc.motion).toBeUndefined();
+    await user.click(button("Apply"));
+    await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
+  });
+
+  it("has no motion graphics box where the server does not do it", async () => {
+    await open((edits) => {
+      const first = edits.open;
+      edits.open = async (...sent) => ({ ...(await first(...sent)), motion: false });
+    });
+    expect(screen.queryByRole("switch", { name: "Show motion graphics" })).toBeNull();
+  });
+
   it("searches for footage, puts it in at the word the player is at, swaps it and takes it off", async () => {
     // Every insert's footage has a link, so that the preview draws it.
     const linked = (edit: Awaited<ReturnType<EditsApi["get"]>>) => ({ ...edit, files: Object.fromEntries(Object.keys(edit.doc.assets).map((asset) => [asset, "https://files.example/b.mp4"])) });
@@ -672,6 +715,16 @@ describe("the editor", () => {
   });
 
   describe("on a phone", () => {
+    it("goes to the AI's tool when it is asked from another", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: "Style" }));
+      await user.click(button("Suggest from what is said"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Ask AI" }).getAttribute("aria-selected")).toBe("true"));
+      expect(await screen.findByText("Suggestion: Added 1 motion graphic.", {}, { timeout: 5000 })).toBeTruthy();
+    });
+
     afterEach(() => vi.unstubAllGlobals());
 
     const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));

@@ -58,7 +58,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     /** A render of an edited clip (edits.ts). */
     edit?: { from: string; clip: number; seconds: number; assets?: Record<string, string> };
     /** A change asked of the AI (aiedit.ts). */
-    ai?: { instruction: string; seconds: number };
+    ai?: { instruction: string; seconds: number; motion?: boolean };
     /** "Edit my video" (kind `edit_full`, jobs.ts). A later render or AI edit of it carries this too. */
     auto?: AutoEdit;
     /** B-roll asked for (broll.ts). */
@@ -92,7 +92,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
       edit: { sourcePrefix: `u/${job.user_id}/j/${edit.from}/`, clip: edit.clip, clipKey: `${prefix}edit.json`, ...(edit.assets && { assets: edit.assets }) },
     }),
     // docs/phase2-editing.md, "AI edit".
-    ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction } }),
+    ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction, ...(ai.motion && { motion: true }) } }),
     // docs/phase2-editing.md, "B-roll".
     ...(broll && { kind: "broll" }),
     // docs/phase3-faceless.md, "Engine".

@@ -7,6 +7,7 @@ import { xhrTransport, type PartTransport } from "../bridge/cloudUpload";
 import { createHttpBrand, type BrandApi } from "./brand/api";
 import type { EditsApi } from "./editor/edits";
 import { createHttpEdits } from "./editor/httpEdits";
+import { createHttpPosting, type PostingApi } from "./posting/api";
 
 export interface Services {
   api: CloudApi;
@@ -18,6 +19,8 @@ export interface Services {
   edits: EditsApi | null;
   /** The brand kit and the templates. null: none (tests). */
   brand: BrandApi | null;
+  /** Posting clips. Whether it is offered is the API's to say (`Me.posting`). */
+  posting: PostingApi | null;
   /** null: no bot check in this build (see Turnstile.tsx). */
   turnstileSiteKey: string | null;
   /** Called when the API says the session has ended. Returns what stops listening. */
@@ -32,6 +35,7 @@ export function createServices(overrides: { fetch?: typeof fetch; transport?: Pa
     pollMs: overrides.pollMs ?? 2000,
     edits: overrides.edits ?? createHttpEdits(createRequest(config), undefined, overrides.fetch, config.baseUrl),
     brand: createHttpBrand(createRequest(config), overrides.fetch),
+    posting: createHttpPosting(createRequest(config)),
     api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,
     onSignedOut: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
@@ -42,7 +46,7 @@ export async function detectServices(): Promise<Services> {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("mock")) {
     const { createMockCloud, MOCK_INVITE, MOCK_USER } = await import("../bridge/cloudMock");
     const { mockTransport } = await import("../bridge/cloudMockTransport");
-    const mock = createMockCloud();
+    const mock = createMockCloud({ posting: true });
     console.info(`Mock API. Account ${MOCK_USER.email} / ${MOCK_USER.password}; invite ${MOCK_INVITE}. Email links are in window.clipkitMail.`);
     Object.assign(window, { clipkitMail: mock.mail });
     const { createMockEdits } = await import("./editor/mockEdits");

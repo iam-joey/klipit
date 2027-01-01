@@ -9,6 +9,8 @@ export interface Me {
   editor?: boolean;
   /** The API makes videos from an idea (`FACELESS_ENABLED`). */
   faceless?: boolean;
+  /** Where clips can be posted to (`*_POST_ENABLED`). */
+  posting?: string[];
 }
 
 export type JobSource =
@@ -355,7 +357,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(Array.isArray(user.posting) && user.posting.length ? { posting: user.posting.map(String) } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;

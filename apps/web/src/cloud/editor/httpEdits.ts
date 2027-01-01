@@ -30,7 +30,7 @@ function readEdit(body: Body): Edit {
   const { id: edit, jobId, clip, rev, doc } = body;
   if (typeof edit !== "string" || typeof jobId !== "string" || !num(clip) || !num(rev) || !isBody(doc) || doc.format !== "clipkit.edit" || doc.version !== 1) throw unknownAnswer();
   const files = Object.fromEntries(Object.entries(isBody(body.files) ? body.files : {}).flatMap(([asset, url]) => (webAddress(url) ? [[asset, String(url)]] : [])));
-  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true, ...(Object.keys(files).length > 0 && { files }) };
+  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true, ...(Object.keys(files).length > 0 && { files }), ...(body.motion === true && { motion: true }) };
 }
 
 const string = (value: unknown) => (typeof value === "string" ? value : "");

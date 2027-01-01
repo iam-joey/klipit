@@ -42,10 +42,10 @@ fn too_much(mut files: Vec<(String, u64)>, seconds: u64, clips: u64) -> Vec<(Str
     files
 }
 
-/// The paid length and the number of clips the job's room goes by. An edit and a whole recording made tight hold one video
+/// The paid length and the number of clips the job's room goes by. An edit, a whole recording made tight and a video from an idea hold one video
 /// of at most their own length, which is given the room of a clip for each of its minutes and two more.
 fn needs(job: &Job) -> (u64, u64) {
-    match (job.edit.is_some() || job.whole(), job.max_seconds) {
+    match (job.edit.is_some() || job.whole() || job.faceless.is_some(), job.max_seconds) {
         (true, Some(most)) => {
             let seconds = most.min(checked::LONGEST).ceil() as u64;
             (seconds, 2 + seconds / 60)
