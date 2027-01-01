@@ -343,3 +343,18 @@ describe("a recording cut where its picture stops (security review)", () => {
     expect(before - (after.balance as number)).toBeLessThanOrEqual(10);
   });
 });
+
+describe("what is paid for a recording cut short", () => {
+  it("is never more than was held, and is taken once", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    const ready = { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 3600 }, usage: ai(0.02) };
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBe(120);
+  });
+});

@@ -83,7 +83,10 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let picture_end = work.time("download_part", || {
         part(job, store, work, &video, &folder, window)
     })?;
+    // What a whole recording's clip file kept before that, to be put back: see where the file is written.
+    let mut uncut = None;
     if let Some(end) = picture_end {
+        uncut = job.whole().then(|| (clip.kept.clone(), clip.cuts.clone()));
         clip = end_at(&file, end, window.1)?;
         window = span(&clip).ok_or_else(media::no_picture)?;
     }
@@ -173,6 +176,13 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
+    // A whole recording's keeps all it kept, so that this render run again finds the same and says the same of what is
+    // to be paid. Its video is what its document says, which is cut.
+    if let Some((kept, cuts)) = uncut {
+        let mut whole = clips::load(&file)?;
+        (whole.kept, whole.cuts) = (kept, cuts);
+        clips::save(&file, &whole)?;
+    }
     let key_of_clip = job.key(&format!("clips/{n}.json"));
     match &read {
         Some(cut) => write_back(store, &key_of_clip, &work.scratch.join("latest.json"), &file, cut)?,
@@ -180,7 +190,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         None => store.put(&key_of_clip, &file)?,
     }
     let rendered = clips::load(&file)?;
-    Ok(json!({
+    let mut result = json!({
         "n": n,
         "id": id,
         // The words drawn on the video are in Roman letters; what is shown beside it is too, whatever the model wrote.
@@ -193,7 +203,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "bytes": exported.report.bytes,
         "width": exported.report.width,
         "height": exported.report.height,
-    }))
+    });
+    // A whole recording that was ended where its picture stops is paid for only up to there.
+    if let Some(end) = picture_end.filter(|_| job.whole()) {
+        result["recordingSeconds"] = json!(end);
+    }
+    Ok(result)
 }
 
 /// Puts "none" where the preview, its cleaned sounds and the thumbnail frames of clip `n` go: a words file without words,

@@ -173,7 +173,11 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
             continue;
         };
         assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{name}, said to be {stated} s: {rendered}");
-        // The document, the clip file and the video all end at the same place.
+        // Only a video ended early says how much of the recording it is of: that is what is paid for.
+        let recorded = rendered["recordingSeconds"].as_f64();
+        assert_eq!(recorded.is_some(), ends.is_some(), "{name}: {rendered}");
+        assert!(recorded.is_none_or(|seconds| (seconds - ends.unwrap()).abs() < 0.15), "{name}: {rendered}");
+        // The document and the video end at the same place.
         let read = |file: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(file)).unwrap()).unwrap();
         let (doc, clip) = (read("doc.json"), read("clips/1.json"));
         let segments: Vec<(f64, f64)> = doc["video"]["order"].as_array().unwrap().iter().map(|id| {
@@ -182,7 +186,12 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         }).collect();
         let last = segments.last().unwrap().1;
         assert!((last - ends.unwrap_or(stated)).abs() < 0.15, "{name}, said to be {stated} s: {segments:?}");
-        assert_eq!(clip["kept"].as_array().unwrap().last().unwrap()["end"].as_f64().unwrap(), last, "{name}");
+        // The clip file keeps all, so a render run again cuts the same and says the same.
+        assert!(clip["kept"].as_array().unwrap().last().unwrap()["end"].as_f64().unwrap() >= last, "{name}");
+        if recorded.is_some() {
+            let again = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+            assert_eq!(again["recordingSeconds"], rendered["recordingSeconds"], "{name}: {again}");
+        }
         let kept: f64 = segments.iter().map(|(from, to)| to - from).sum();
         assert!((rendered["seconds"].as_f64().unwrap() - kept).abs() < 0.2, "{name}: {kept} s kept, {rendered}");
         std::fs::remove_dir_all(root).unwrap();

@@ -10,7 +10,7 @@ import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
 import { badInput, json, jsonObject, notFound, Problem, readBody, type Context } from "./http";
 import { ACTIVE, chargeStatements, finishStatements, GOING, noteShortfall } from "./lifecycle";
-import { MAX_JOB_USD } from "./pricing";
+import { MAX_JOB_USD, wholePrice } from "./pricing";
 
 const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done"] as const;
 const MAX_TIME_SKEW = 300;
@@ -19,7 +19,8 @@ interface Event {
   seq: number;
   type: (typeof TYPES)[number];
   step: string | null;
-  clip: { n: number; title: string; seconds: number } | null;
+  /** `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). */
+  clip: { n: number; title: string; seconds: number; recordingSeconds?: number } | null;
   clipNumber: number | null;
   usage: unknown[];
   costMicroUsd: number;
@@ -44,7 +45,9 @@ function readEvent(body: Record<string, unknown>): Event {
   if (body.type === "clip_ready") {
     if (!isObject(given) || !count(given.n, 100) || given.n < 1) throw bad("clip");
     if (typeof given.title !== "string" || given.title.length > 500 || !amount(given.seconds, 3600)) throw bad("clip");
-    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds };
+    const recording = given.recordingSeconds ?? undefined;
+    if (recording !== undefined && !amount(recording, 3600)) throw bad("clip");
+    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording };
     clipNumber = given.n;
   } else if (given !== null) {
     const n = isObject(given) ? given.n : given;
@@ -134,6 +137,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
         `clip:${event.clip.n}`,
         `j.status IN ${ACTIVE} AND EXISTS (SELECT 1 FROM clips c WHERE c.job_id = j.id AND c.n = ?5)`,
         event.clip.n,
+        // A recording cut short is priced as one that long. The hold is still the most that is paid.
+        job.kind === "edit_full" && event.clip.recordingSeconds !== undefined ? wholePrice(event.clip.recordingSeconds).credits : undefined,
       ),
     );
   }
