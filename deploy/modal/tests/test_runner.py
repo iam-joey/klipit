@@ -98,6 +98,12 @@ class Runner(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"the child is still running ({state})")
 
+    def test_what_the_orchestrator_allows_a_run_shortens_its_time(self):
+        began = time.monotonic()
+        result = runner.run_step("render", {"job": common.job("slow"), "machineSeconds": 1}, timeout=20)
+        self.assertEqual(result["error"]["code"], "took_too_long")
+        self.assertLess(time.monotonic() - began, 10)
+
     def test_a_step_that_never_stops_talking_is_stopped(self):
         with mock.patch.object(runner, "MOST_OUTPUT", 100_000):
             result = step("flood", timeout=20)

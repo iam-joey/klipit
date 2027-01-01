@@ -101,6 +101,8 @@ FACELESS_STEPS = ("script", "say", "speak", "voice", "pictures")
 MOST_MAX_USD = 1.0
 #: What the voice must leave for the pictures (each line has one) and for the rest of the job.
 USD_PER_PICTURE, AFTER_VOICE_USD = 0.005, 0.015
+#: A video's render always has this long (a little over what is held back for it), whatever is left of the money.
+LEAST_RENDER_SECONDS = 240
 #: The machine that speaks is not started with less than this: loading the model alone takes about a minute.
 LEAST_SPEAK_SECONDS = 90
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
@@ -334,6 +336,8 @@ class Job:
             if step in MODEL_STEPS:
                 self.spent()
             payload = {**payload, "spentUsd": self.spent_usd()}
+            if "machineSeconds" in payload:
+                payload["machineSeconds"] = self.render_seconds()
         # Addresses of its own: the first try's may be running out.
         return function, self.backend.run(function, step, {**payload, "grant": self.backend.grant(step, payload)})
 
@@ -624,6 +628,11 @@ class Job:
         the job may."""
         return self.payload(step, spentUsd=self.spent_usd(), **more)
 
+    def render_seconds(self) -> int:
+        """How long a video's render may run: as long as what is left of `maxUsd` pays for, and no less than the least."""
+        left = (number(self.job.get("maxUsd"), 0, MOST_MAX_USD) or 0.0) - self.spent_usd()
+        return int(max(LEAST_RENDER_SECONDS, min(left / compute_cost("render", 1.0), SIZES["render"].timeout - 30)))
+
     def script(self) -> dict:
         """The script of a video, written from the person's idea: one step, which makes no clip."""
         self.emit("step_started", "script")
@@ -665,7 +674,7 @@ class Job:
         self.step("pictures", self.money("pictures"))
         self.emit("step_done", "pictures", usage=self.told())
         self.emit("step_started", "render")
-        clip = self.clip(1, self.step("render", self.money("render", clip=1))["output"])
+        clip = self.clip(1, self.step("render", self.money("render", clip=1, machineSeconds=self.render_seconds()))["output"])
         self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
         self.emit("step_done", "render", usage=[])
         self.emit("done", usage=self.stored_usage() or None)

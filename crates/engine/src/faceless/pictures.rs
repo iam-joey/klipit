@@ -278,7 +278,8 @@ pub fn draw(
         if file.is_file() {
             continue;
         }
-        let prompt = format!("{STYLE}\nThe drawing shows: {description}");
+        // The style is said again after the description, which may have asked for another.
+        let prompt = format!("{STYLE}\nThe drawing shows: {description}\nAlways a hand-drawn illustration, never a photograph.");
         let (mut flags, mut faults) = (0u64, 0);
         loop {
             let mut ledger = ledger(folder);

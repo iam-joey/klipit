@@ -167,7 +167,7 @@ Off unless the app is deployed with it (see "Deploy"). `docs/phase3-faceless.md`
 | `render` | `render`: the pictures moving gently, the voice, captions, "Made with AI" in the corner and in the file; then `clip_ready` for clip 1 |
 
 Both kinds come with `maxUsd`. Each step is told what was spent (`spentUsd`) and refuses (`spend_limit`) what would pass it;
-`speak` is given no more GPU seconds than what is left pays for, and is not started with under 90. A failed job tells what
+`speak` is given no more GPU seconds than what is left pays for, and is not started with under 90. The render may run as long as what is left pays for, and no less than 240 s. A failed job tells what
 was used; the API gives the credits back. `usage` of kind `pictures` (provider `fal`) is $0.005 a picture asked for.
 
 The voice's container keeps the model for the next job (`scaledown_window` 20 s; it runs only our code, on up to 15 short
