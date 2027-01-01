@@ -15,7 +15,7 @@ Remaining, low:
 - A prompt echo over silence that is later in a piece, or spread out in time, now stays and would show in captions. Segments Whisper marks as no speech are still dropped.
 - Already on main, not from this branch: `rules::around` looks only at the words right beside a cut, so with overlapping times a cut can reach an earlier word; local Whisper's `without_echo` drops "Hello, this is a" wherever it is said.
 
-Tests: engine 1,641 passed in release (8 ignored), step all passed, editdoc 52 passed, Modal 125 run with 9 skipped, all pass. No paid service was called. It merges cleanly with main f51d6d6.
+Tests: engine 1,641 passed in release (8 ignored), step all passed, editdoc 52 passed, Modal 125 run with 9 skipped, all pass. No paid service was called. It does not merge cleanly: main (31d13aa) conflicts in `crates/engine/src/tighten/mod.rs` and `tighten/tests.rs`. The merged result was not reviewed or tested.
 
 ## First review (80e0819)
 
