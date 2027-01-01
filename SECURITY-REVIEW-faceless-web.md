@@ -6,9 +6,24 @@ Run: API 390 tests and `npm run check` pass; web 824 tests and `tsc` pass; the `
 passes, 10 of 10; a temporary browser run of the whole faceless flow at 375 px and 320 px passed. No outside or paid
 service was called.
 
-Merge gate: **FAIL**. One medium (M1), with a failing test. The fix is one regular expression.
+Merge gate: **PASS** at 221bdfc (re-check below). The first pass, at 03ba64d, failed on M1.
 
-## Medium
+## Re-check at 221bdfc
+
+| | Status | What was checked |
+|---|---|---|
+| M1 | Fixed | The review test is unchanged and passes. The five addresses above are refused; `5 Ways To Drive Better` and the other innocent titles are still kept. |
+| L1 | Fixed | Numbers after a `+` and in five pairs are refused. Digit by digit with no `+` still passes, as intended: the engine's filter has to catch it. |
+| L2 | Fixed | `/faceless/:id` and `/api/faceless/scripts/:id` are hidden by `cleanAddress`; the two collection addresses are left. |
+| L3 | Fixed | A ready script shows a spinner while prices load, and says so when there is none for its length. |
+| L4 | Fixed | The idea page warns when the credits may not reach the video. |
+
+One new note, low, no change needed: the pairs rule also reads a countdown from twenty (`20 19 18 17 16`) as a number.
+Such a draft is dropped and not charged; such a line gets a 400.
+
+Run: API 391 tests and `npm run check` pass; web 825 tests and `tsc` pass. The browser suites were not run again.
+
+## Medium (fixed)
 
 ### M1. The narrower street check lets plain addresses through
 
@@ -35,7 +50,7 @@ Tried: it refuses the five above and still accepts every innocent title in `face
 
 Test: `apps/api/test/review/faceless-web.test.ts`.
 
-## Low
+## Low (fixed)
 
 - **L1. Phone numbers in pairs pass.** `+91 98 76 54 32 10` and `98-76-54-32-10` were refused before and are accepted now
   (no group of three), as is a number spelled digit by digit, which the countdown exception allows. Fix: count a run with
