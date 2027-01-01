@@ -45,6 +45,13 @@ describe("the edit API's adapter", () => {
     expect(asked.every((one) => one.credentials === "include")).toBe(true);
   });
 
+  it("keeps the style the clip was made in, which is said only when the edit is opened", async () => {
+    const recipe = { name: "podcast_punch", title: { mode: "bar", emoji: "skull" } };
+    const { edits } = over(ok({ ...EDIT, recipe }), ok({ ...EDIT, rev: 1 }));
+    expect((await edits.open("job1", 2)).recipe).toEqual(recipe);
+    expect((await edits.patch("e1", 0, { title: null }, "Title")).recipe).toEqual(recipe);
+  });
+
   it("asks the b-roll routes, sends a video of one's own to where the server says, and reads only web links", async () => {
     const clip = { asset: "broll_up_1", source: "upload", author: "", page: "", duration: 4, previewUrl: "https://files.example/b.mp4" };
     const put = vi.fn(async () => new Response(null));

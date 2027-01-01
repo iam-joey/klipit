@@ -21,6 +21,8 @@ interface Edit {            // the answer of create, get, patch, undo, redo
   doc: EditDoc;
   canUndo: boolean;
   canRedo: boolean;
+  recipe?: object;          // create and get only: the style the clip was made in. The export keeps of it what a document
+                            // cannot say (the title bar, its emoji, a frame), so the preview draws with it too
 }                           // header `etag: "<rev>"` (not readable across origins: use `rev`)
 
 interface Media {

@@ -14,7 +14,7 @@
 // programs are, so no real key can be used. See docs/integration-notes.md.
 
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync, realpathSync } from "node:fs";
 import { createServer, request as send } from "node:http";
 import { tmpdir } from "node:os";
@@ -31,6 +31,7 @@ const USAGE = `node scripts/dev-stack.mjs [options]
   --skip-build      use the website already built in the state folder
   --no-engine       start no engine: something else answers on the engine's port (security suite, load test)
   --timed-ai        speech and picker answer as slowly as the real services (port N+5), for timing; see dev-stack/fake_ai.mjs
+  --all-on          every feature flag on, with posting, payments and stock video answered by stand-ins inside the API
   --test-hooks      the API's local test routes (/__test/outbox, /__test/credits); no mail is sent
   --parallel N      renders at once (default 2)
   --var NAME=VALUE  set an API variable (repeatable), e.g. --var MAX_RUNNING_GLOBAL=1000
@@ -45,6 +46,7 @@ const { values: options } = parseArgs({
     "no-engine": { type: "boolean", default: false },
     "timed-ai": { type: "boolean", default: false },
     "test-hooks": { type: "boolean", default: false },
+    "all-on": { type: "boolean", default: false },
     parallel: { type: "string", default: "2" },
     var: { type: "string", multiple: true, default: [] },
     "engine-var": { type: "string", multiple: true, default: [] },
@@ -203,6 +205,33 @@ const vars = {
   TEST_HOOKS: options["test-hooks"] ? "1" : "0",
   MAIL_MODE: "send",
 };
+/** Every flag on, and made-up keys for the stand-ins of dev-stack/all_on_worker.ts. */
+function everything() {
+  const flags = ["EDIT_RENDERS", "EDITOR_ENABLED", "AI_EDIT_ENABLED", "BROLL_ENABLED", "FACELESS_ENABLED", "HOOKS_ENABLED", "MOTION_ENABLED",
+    "PAYMENTS_ENABLED", "YOUTUBE_POST_ENABLED", "TIKTOK_POST_ENABLED", "FACEBOOK_POST_ENABLED", "FACEBOOK_COVER_ENABLED"];
+  // Made from another secret of the folder, so that the same state folder always has the same ones.
+  const derived = (name) => createHmac("sha256", secret.ADMIN_SECRET).update(name).digest("base64");
+  return {
+    ...Object.fromEntries(flags.map((name) => [name, "true"])),
+    POSTING_TOKEN_KEY: derived("posting"),
+    YOUTUBE_CLIENT_ID: "local", YOUTUBE_CLIENT_SECRET: "local",
+    TIKTOK_CLIENT_KEY: "local", TIKTOK_CLIENT_SECRET: "local",
+    FACEBOOK_APP_ID: "local", FACEBOOK_APP_SECRET: "local",
+    DODO_API_URL: "https://test.dodopayments.com", DODO_API_KEY: "local", DODO_WEBHOOK_SECRET: `whsec_${derived("dodo")}`,
+    DODO_PRODUCT_SMALL: "local_small", DODO_PRODUCT_MEDIUM: "local_medium", DODO_PRODUCT_LARGE: "local_large",
+    PEXELS_KEY: "local",
+  };
+}
+if (options["all-on"]) {
+  Object.assign(vars, everything());
+  // The picture the stand-in stock service "has".
+  const broll = join(state, "broll.mp4");
+  if (!existsSync(broll)) {
+    execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=30:duration=6",
+      "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", broll]);
+  }
+}
+
 /** `NAME=VALUE` options as an object. */
 function named(option) {
   return Object.fromEntries(
@@ -217,7 +246,9 @@ Object.assign(vars, named("var"));
 const timed = options["timed-ai"] ? await startTimedAi(ports.ai, (line) => console.log(`[ai] ${line}`)) : null;
 const engineVars = { ...timed?.engineVars, ...named("engine-var") };
 
-run("api", wrangler, ["dev", "--test-scheduled", "--port", String(ports.api), "--ip", "127.0.0.1", "--inspector-port", String(ports.inspector),
+// (The config is named: wrangler would otherwise look for one beside the other entry, and find none.)
+const entry = options["all-on"] ? [join(root, "scripts/dev-stack/all_on_worker.ts"), "--config", join(apiDir, "wrangler.toml")] : [];
+run("api", wrangler, ["dev", ...entry, "--test-scheduled", "--port", String(ports.api), "--ip", "127.0.0.1", "--inspector-port", String(ports.inspector),
   "--persist-to", join(state, "d1"), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])], { cwd: apiDir, env: quiet });
 
 let engineProcess;
@@ -240,6 +271,8 @@ if (!options["no-engine"]) {
       CLIPKIT_YTDLP: ytdlp,
       CLIPKIT_FAKE_SPEECH: "1",
       CLIPKIT_FAKE_PICKER: "1",
+      CLIPKIT_FAKE_VOICE: "1",
+      CLIPKIT_FAKE_PICTURES: "1",
       CLIPKIT_STORAGE: "s3",
       CLIPKIT_S3_ENDPOINT: s3,
       CLIPKIT_S3_BUCKET: DEV.bucket,
@@ -277,6 +310,10 @@ const web = createServer((request, response) => {
     const to = url.searchParams.get("to") ?? "";
     response.writeHead(200, { "content-type": "application/json" });
     return void response.end(JSON.stringify({ messages: outside.seen.mails.filter((mail) => mail.to === to) }));
+  }
+  if (path === "/__broll.mp4" && options["all-on"]) {
+    response.writeHead(200, { "content-type": "video/mp4" });
+    return void response.end(readFileSync(join(state, "broll.mp4")));
   }
   if (path === "/__sentry" || path.startsWith("/__sentry/")) {
     let body = "";

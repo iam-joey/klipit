@@ -2,6 +2,7 @@
 // was made on, and a stale one is refused (`stale_edit`). Every failure is thrown as a `CloudError`. httpEdits.ts asks the API; mockEdits.ts stands in for it.
 
 import type { EditDoc, Patch } from "@editdoc/index.ts";
+import type { PreviewClip } from "../../lib/studio";
 
 export interface Edit {
   id: string;
@@ -13,6 +14,8 @@ export interface Edit {
   canRedo: boolean;
   /** Links to the b-roll and logo the overlays show, by asset, for the preview. */
   files?: Record<string, string>;
+  /** The style of the clip as it was made: what of it a document cannot say is exported, and so is drawn. */
+  recipe?: NonNullable<PreviewClip["recipe"]>;
   /** Motion graphics may be added (`MOTION_ENABLED`): the editor shows their box only then. */
   motion?: boolean;
 }

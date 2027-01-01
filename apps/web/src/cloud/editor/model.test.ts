@@ -1,6 +1,6 @@
 import { applyPatch, insertBrollPatch, type EditDoc, type Patch } from "@editdoc/index.ts";
 import { describe, expect, it } from "vitest";
-import { bounds, clock, limitSaid, momentAt, move, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
+import { bounds, clock, limitSaid, lowerForPreview, momentAt, move, partAt, partOf, parts, previewClip, remove, setTitle, setWord, split, trim, wordAt, wordsOf } from "./model";
 import { sampleDoc } from "./sample";
 
 const doc = () => sampleDoc("a-clip");
@@ -119,6 +119,19 @@ describe("the editor's changes to a document", () => {
     expect(none.title).toBeUndefined();
     expect(previewClip(none).recipe!.title).toEqual({ mode: "off" });
     expect(setTitle(doc(), "Start before you are ready")).toBeNull();
+  });
+
+  it("draws the title, and what else the document cannot say, as the clip was made: as the export does", () => {
+    const made = { name: "podcast_punch", captions: { mode: "phrase", words: 3, anim: "popin" }, title: { mode: "bar", emoji: "skull" }, ending: { fade_out: 1 }, best_first: true };
+    const drawn = lowerForPreview(doc(), made as never).clip.recipe!;
+    expect(drawn.title).toEqual({ mode: "bar", emoji: "skull" });
+    expect(drawn.captions).toMatchObject({ mode: "phrase", words: 3 });
+    // What the document says wins.
+    expect([drawn.name, drawn.captions!.anim, drawn.ending, drawn.best_first]).toEqual(["edit", undefined, undefined, undefined]);
+    const none = after(doc(), setTitle(doc(), " "));
+    expect(lowerForPreview(none, made as never).clip.recipe!.title).toEqual({ mode: "off" });
+    // A clip made with no title that is given one has the caption style's own.
+    expect(lowerForPreview(doc(), { ...made, title: { mode: "off" } } as never).clip.recipe!.title).toBeUndefined();
   });
 
   it("lists the words of each part", () => {

@@ -136,6 +136,10 @@ describe("an edit", () => {
     expect(edit.doc.id).toBe(edit.id);
     expect(edit.doc.assets.main).toEqual({ kind: "video", width: 1920, height: 1080, duration: 1800, fps: 30 });
     expect((await opened(who)).id).toBe(edit.id);
+    // The style the clip was made in comes with opening it, for the preview; a change does not repeat it.
+    expect(edit.recipe).toEqual(CLIP.recipe);
+    expect((await read(await call("GET", `/api/edits/${edit.id}`, undefined, as(who)))).recipe).toEqual(CLIP.recipe);
+    expect((await read(await patch(who, edit.id, 0, title("New")))).recipe).toBeUndefined();
     expect(await count("SELECT COUNT(*) AS n FROM edits WHERE user_id = ?1", who.id)).toBe(1);
     // Nothing of the browser's goes into it.
     const again = await read(await call("POST", "/api/edits", { jobId: who.job, clip: 1, doc: { assets: {} }, duration: 1 }, as(who)));

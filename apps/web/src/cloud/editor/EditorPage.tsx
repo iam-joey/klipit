@@ -312,7 +312,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const doc = reviewing ? ai.preview! : edit?.doc;
   const shown = useRef(doc);
   shown.current = doc;
-  const lowered = useMemo(() => (doc ? lowerForPreview(doc) : null), [doc]);
+  const lowered = useMemo(() => (doc ? lowerForPreview(doc, edit?.recipe) : null), [doc, edit?.recipe]);
   const drawn = lowered?.clip ?? null;
   /** The places in the clip's motion list that the preview found no room for. */
   const [crowded, setCrowded] = useState<number[]>([]);
