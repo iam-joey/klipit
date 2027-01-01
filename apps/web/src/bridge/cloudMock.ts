@@ -21,6 +21,8 @@ export interface MockOptions {
   editable?: boolean;
   /** Make videos from an idea, as the API does with FACELESS_ENABLED. On unless said otherwise. */
   faceless?: boolean;
+  /** Draw motion graphics, as the API does with MOTION_ENABLED. On unless said otherwise. */
+  motion?: boolean;
   /** Post clips to YouTube, TikTok and Facebook, as the API does with its *_POST_ENABLED flags. Off unless said otherwise. */
   posting?: boolean;
 }
@@ -440,7 +442,7 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
+    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
     const social = posting(route, data, user);
     if (social) return social;
     const idea = faceless(route, data, user);

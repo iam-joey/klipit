@@ -328,12 +328,17 @@ class AutoEdits(unittest.TestCase):
         self.assertEqual((job["kind"], job["autoEdit"]), ("edit_full", {"strength": "strong", "format": "16:9"}))
         self.assertNotIn("edit", job)
         self.assertNotIn("autoEdit", orchestrator.check_start({**body, "autoEdit": None})[0])
+        for motion in (True, False):
+            asked = {**body["autoEdit"], "motion": motion}
+            self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
         for bad in (
             {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}},
             {"autoEdit": "strong"},
             {"autoEdit": {"strength": "hard"}},
             {"autoEdit": {"format": "1:1"}},
             {"autoEdit": {"captions": True}},
+            {"autoEdit": {"motion": "yes"}},
+            {"autoEdit": {"motion": 1}},
             {"edit": {"clip": 1}},
             {"ai": {"instruction": "x"}},
             {"kind": "clips"},

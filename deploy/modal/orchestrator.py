@@ -985,8 +985,10 @@ def check_auto_edit(body: dict) -> dict:
     if asked is None:
         return {"kind": "edit_full"}
     allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9")}
-    if not isinstance(asked, dict) or not all(name in allowed and value in allowed[name] for name, value in asked.items()):
-        raise ValueError("autoEdit is strength (light, normal or strong) and format (9:16 or 16:9)")
+    # Whether motion graphics are added, true or false; the API asks for them only where they are switched on.
+    good = lambda name, value: isinstance(value, bool) if name == "motion" else name in allowed and value in allowed[name]
+    if not isinstance(asked, dict) or not all(good(name, value) for name, value in asked.items()):
+        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9) and motion (true or false)")
     return {"kind": "edit_full", "autoEdit": dict(asked)}
 
 

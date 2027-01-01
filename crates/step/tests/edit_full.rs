@@ -68,6 +68,8 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
     assert_eq!(cleaned["clips"], 1);
     assert_eq!(cleaned["cuts"], json!({ "filler": 1, "pause": 2 }), "{cleaned}");
     assert_eq!(cleaned["modelUsed"], true);
+    // Motion graphics were not asked for.
+    assert_eq!(cleaned["motion"], 0);
 
     let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
     let (clip, doc) = (read("clips/1.json"), read("doc.json"));
@@ -80,6 +82,28 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
     for cut in doc["cuts"].as_object().unwrap().values() {
         assert!(cut["out"].as_f64().unwrap() - cut["in"].as_f64().unwrap() >= 0.01 && cut["level"].is_string(), "{cut}");
     }
+
+    assert!(clip.get("motion").is_none() && doc.get("motion").is_none());
+
+    // With motion graphics: the model picks them from the words that are left, into the clip and its document alike.
+    let motion_job = json!({ "jobId": "j3", "userId": "u1", "r2Prefix": "u/u1/j/j3/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                             "kind": "edit_full", "autoEdit": { "format": "9:16", "motion": true }, "maxSeconds": 60 });
+    let motion_folder = root.join("bucket/u/u1/j/j3");
+    let fetched = granted(&root, "fetch", &json!({ "job": motion_job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    let said = "We asked people about money and what they would do with it all today.";
+    let words: Vec<Value> = said.split(' ').enumerate().map(|(n, text)| json!({ "text": text, "start": 0.2 + n as f64 * 0.5, "end": 0.6 + n as f64 * 0.5, "confidence": 0.9 })).collect();
+    let longer = json!({ "language": "en", "model": "test", "words": words, "sentences": [{ "text": said, "start": 0.2, "end": 7.1, "first_word": 0, "word_count": words.len() }] });
+    std::fs::write(motion_folder.join("transcript.json"), longer.to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": motion_job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+    // (Seven seconds take one.)
+    assert_eq!(cleaned["motion"], 1, "{cleaned}");
+    let read_motion = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(motion_folder.join(name)).unwrap()).unwrap();
+    let (clip, doc) = (read_motion("clips/1.json"), read_motion("doc.json"));
+    assert_eq!((clip["motion"][0]["kind"].as_str(), clip["motion"][0]["text"].as_str()), (Some("side_text"), Some("Test words")));
+    assert_eq!(doc["motion"]["m1"]["kind"], "side_text");
+    assert_eq!(doc["motion"]["m1"]["from"]["src"], clip["motion"][0]["start"]);
 
     // Only a whole recording is cleaned, and it is never picked from.
     let clips_job = json!({ "jobId": "j2", "userId": "u1", "r2Prefix": "u/u1/j/j2/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" } });

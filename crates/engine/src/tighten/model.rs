@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -114,40 +115,56 @@ fn faults(reply: &Reply, words: usize) -> Result<(), String> {
 /// What the model names, or `None` when it cannot be asked for within the money there is, or gives no usable answer: the
 /// rules' own finds then stand alone. An error is one of the service's, and a later try may do better.
 pub(super) fn ask(folder: &Path, words: &[Word], sentences: &[Sentence], provider: &dyn ModelProvider) -> Result<Option<Reply>> {
-    let (schema, question) = (schema(), prompt(words, sentences));
+    let asked = Question { step: "tighten", system: SYSTEM, schema: schema(), text: prompt(words, sentences), most_tokens: MOST_TOKENS };
+    question(folder, &asked, provider, |reply: &Reply| faults(reply, words.len()))
+}
+
+/// One question of a recording's edit.
+pub(super) struct Question {
+    pub step: &'static str,
+    pub system: &'static str,
+    pub schema: Value,
+    pub text: String,
+    pub most_tokens: u32,
+}
+
+/// Asks it within what is left of `MOST_USD`, and once more when the reply is not what was asked for or `faults` finds
+/// it unusable. `None` when there is no money for it or no usable answer.
+pub(super) fn question<T: DeserializeOwned>(folder: &Path, asked: &Question, provider: &dyn ModelProvider, faults: impl Fn(&T) -> Result<(), String>) -> Result<Option<T>> {
+    let Question { step, system, schema, text, most_tokens } = asked;
     let model = (provider.id() == openrouter::ID).then(|| std::env::var(MODEL_VARIABLE).ok().filter(|named| !named.trim().is_empty()).unwrap_or_else(|| MODEL.into()));
     let options = AskOptions {
-        system: Some(SYSTEM.to_string()),
+        system: Some(system.to_string()),
         model,
         effort: Some("low".into()),
         timeout: Duration::from_secs(180),
-        most_tokens: Some(MOST_TOKENS),
+        most_tokens: Some(*most_tokens),
         ..AskOptions::default()
     };
     std::fs::create_dir_all(folder)?;
     let meter = Meter::for_job(folder, None);
-    let made = || -> Result<Option<Reply>> {
+    let made = || -> Result<Option<T>> {
         let mut rejected: Option<String> = None;
         for _ in 0..2 {
             let question = match &rejected {
-                Some(reason) => format!("{question}\nYour previous reply was rejected: {reason}. Reply again."),
-                None => question.clone(),
+                Some(reason) => format!("{text}\nYour previous reply was rejected: {reason}. Reply again."),
+                None => text.clone(),
             };
-            let worst = budget::worst(options.model.as_deref(), budget::input_tokens(&question, &schema, &options), options.most_tokens).cost_usd.unwrap_or(MOST_USD);
-            if question.len() + SYSTEM.len() > MOST_ASKED || (usage::paid(provider.id()) && spent(folder) + worst > MOST_USD) {
+            let worst = budget::worst(options.model.as_deref(), budget::input_tokens(&question, schema, &options), options.most_tokens).cost_usd.unwrap_or(MOST_USD);
+            if question.len() + system.len() > MOST_ASKED || (usage::paid(provider.id()) && spent(folder) + worst > MOST_USD) {
                 return Ok(None);
             }
-            let reply = match meter.step(provider, "tighten").ask_json(&question, &schema, &options) {
+            let reply = match meter.step(provider, *step).ask_json(&question, schema, &options) {
                 Err(error) if Problem::of(&error).code == Code::BadReply => Err("it was not the JSON asked for".to_string()),
                 Err(error) => return Err(error),
-                Ok(reply) => model::schema::check(&schema, &reply)
-                    .and_then(|()| serde_json::from_value::<Reply>(reply).map_err(|error| error.to_string()))
-                    .and_then(|reply| faults(&reply, words.len()).map(|()| reply)),
+                Ok(reply) => model::schema::check(schema, &reply)
+                    .and_then(|()| serde_json::from_value::<T>(reply).map_err(|error| error.to_string()))
+                    .and_then(|reply| faults(&reply).map(|()| reply)),
             };
             match reply {
                 Ok(reply) => return Ok(Some(reply)),
                 Err(reason) => {
-                    tracing::warn!("the model's cuts could not be used: {reason}");
+                    tracing::warn!("the model's {step} reply could not be used: {reason}");
                     rejected = Some(reason);
                 }
             }
