@@ -1,6 +1,6 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
-import { clipSeconds, leadOfClip, leadSeconds, toClip, toVideoSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
+import { clipSeconds, leadOfClip, leadSeconds, spanAt, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
 import type { Lead } from "@captions/played.ts";
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookFilterOf, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type LookTable } from "../../lib/studioFrame";
 import { Button } from "../../ui";
@@ -222,7 +222,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
   // `inLead`: the best moment is what the player is showing (the video element is at the moment, not at the clip's start).
-  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, unframed: false, heldFor: null as number | null });
+  // `span`: the kept part playing. The parts may be in another order than the source has them, so the video's own time does not say which comes next.
+  const live = useRef({ playing: true, t: 0, span: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, unframed: false, heldFor: null as number | null });
   const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news", inserts };
   const latest = useRef(given);
   latest.current = given;
@@ -245,11 +246,14 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     const { clip: now, lead: first, sourceStart: start, hasVideo } = latest.current;
     const at = Math.max(0, Math.min(t, latest.current.seconds - 0.01));
     live.current.t = at;
+    const clipAt = at - leadSeconds(first);
+    const inClip = spanAt(now.kept, Math.max(0, clipAt));
+    live.current.span = inClip.index;
     live.current.inLead = !!first && at < leadSeconds(first);
     live.current.cardFrom = null;
     live.current.virtualFrom = performance.now() - at * 1000;
     const element = video.current;
-    if (element && hasVideo) element.currentTime = Math.max(0, toVideoSource(now.kept, first, at) - start);
+    if (element && hasVideo) element.currentTime = Math.max(0, (live.current.inLead ? first!.start + at : inClip.source) - start);
     driver.current.request();
   }
 
@@ -337,22 +341,41 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           player.inLead = false;
           element.currentTime = kept[0]!.start - start;
           player.t = 0;
+          player.span = 0;
         } else if (player.inLead && first) {
           // The best moment plays from the video, as far as its end; then the clip starts from its own first frame (a plain cut).
           if (player.playing && source >= first.end) {
             player.inLead = false;
             element.currentTime = kept[0]!.start - start;
             player.t = leadSeconds(first);
+            player.span = 0;
           } else player.t = Math.min(leadSeconds(first), Math.max(0, source - first.start));
         } else {
-          const spanIndex = kept.findIndex((span) => source >= span.start - 0.04 && source < span.end);
-          if (player.playing && spanIndex === -1) {
-            const next = kept.find((span) => span.start > source);
-            if (next) element.currentTime = next.start - start;
-            else if (tail > 0) player.cardFrom = nowMs;
+          const inside = (index: number) => !!kept[index] && source >= kept[index]!.start - 0.04 && source < kept[index]!.end;
+          if (!kept[player.span]) player.span = 0;
+          const here = kept[player.span]!;
+          // Run off the end of the part playing: on to the one that follows in the video, which may be anywhere in the source.
+          const finished = source >= here.end || (element.ended && source >= here.end - 0.25);
+          if (player.playing && finished && !element.seeking) {
+            const next = kept[player.span + 1];
+            if (next) {
+              player.span += 1;
+              // (One that carries straight on in the source is not sought: the video is already there.)
+              if (!inside(player.span)) {
+                const ended = element.ended;
+                element.currentTime = next.start - start;
+                if (ended) void element.play().catch(() => {});
+              }
+            } else if (tail > 0) player.cardFrom = nowMs;
             else seekTo(0);
-          } else if (spanIndex === -1 && source < kept[0]!.start) element.currentTime = kept[0]!.start - start;
-          player.t = Math.min(length, leadSeconds(first) + toClip(kept, source));
+          } else if (!inside(player.span)) {
+            const found = kept.findIndex((_, index) => inside(index));
+            if (found >= 0) player.span = found;
+            else if (source < here.start || (player.playing && !finished)) element.currentTime = here.start - start;
+          }
+          const span = kept[player.span]!;
+          const before = kept.slice(0, player.span).reduce((sum, one) => sum + one.end - one.start, 0);
+          player.t = Math.min(length, leadSeconds(first) + before + Math.max(0, Math.min(element.currentTime + start, span.end) - span.start));
         }
       } else if (!hasVideo && player.playing) {
         player.t = (nowMs - player.virtualFrom) / 1000;
@@ -362,7 +385,12 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         }
       }
       const t = player.cardFrom !== null ? length : Math.min(player.t, length);
-      const source = toVideoSource(kept, first, t);
+      // The moment of the source on screen, by the part playing: at a join the clip's clock alone could mean either side.
+      const clipAt = t - leadSeconds(first);
+      if (!hasVideo) player.span = spanAt(kept, Math.max(0, clipAt)).index;
+      const playingPart = kept[player.span] ?? kept[0]!;
+      const inPart = clipAt - kept.slice(0, player.span).reduce((sum, one) => sum + one.end - one.start, 0);
+      const source = first && clipAt < 0 ? first.start + Math.max(0, t) : playingPart.start + Math.max(0, Math.min(inPart, playingPart.end - playingPart.start));
       tell.current?.(t);
       // (None on the card after the clip.)
       placeInserts(frame.current, latest.current.inserts, player.cardFrom !== null ? null : source, player.playing);

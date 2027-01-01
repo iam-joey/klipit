@@ -94,6 +94,19 @@ async function checkVideo(job: Job, [width, height]: [number, number]): Promise<
   }
 }
 
+/** The colour of a corner of the one video of a job, `at` seconds into it. */
+async function colour(job: Job, at: number): Promise<"blue" | "red"> {
+  const folder = mkdtempSync(join(tmpdir(), "clipkit-editfull-"));
+  try {
+    const file = join(folder, "video.mp4");
+    writeFileSync(file, await (await page.request.get(job.clips[0]!.downloadUrl)).body());
+    const [red, , blue] = execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1", "-vf", "crop=16:16:4:4,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+    return red! > blue! ? "red" : "blue";
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /** Uploads the recording and has it edited, as the person would. */
 async function edit(strength: "Light" | "Normal" | "Strong", shape: "Tall (9:16)" | "Wide (16:9)"): Promise<Job> {
   const before = (await credits()).balance;
@@ -205,10 +218,27 @@ test("a recording is cut tight, changed in the editor by what was cut, and expor
   await saved();
   const changed = await length();
   expect(changed).toBeGreaterThan(atNormal + 0.3);
+  expect(await colour(made, 0.5)).toBe("blue");
+
+  // The last part, from the recording's second half, is dragged to the front: the export plays the parts in that order.
+  const bar = (await page.locator(".timeline").boundingBox())!;
+  const last = page.locator(".timeline-part").last();
+  const was = (await last.locator(".timeline-label").getAttribute("aria-label"))!.split(", ")[1];
+  const from = (await last.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 2, from.y + from.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: /^Part 1,/ })).toHaveAccessibleName(`Part 1, ${was}`);
+  await saved();
+  expect(await length()).toBeCloseTo(changed, 1);
 
   const exported = await exportVideo();
   expect(Math.abs(exported.clips[0]!.seconds - changed)).toBeLessThan(1);
   await checkVideo(exported, [720, 1280]);
+  expect(await colour(exported, 0.5)).toBe("red");
+  // Then what was the start of the video, which is from the recording's first half.
+  expect(await colour(exported, Number.parseFloat(was!) + 1)).toBe("blue");
 });
 
 test("a wide video, cut hard, is edited and exported at 1920 x 1080", async () => {

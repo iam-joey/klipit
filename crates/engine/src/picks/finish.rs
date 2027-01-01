@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::chapters::Chapters;
 use super::checks::{end_fault, plural, punctuated, same_voice, thought_ends_after, Draft, Dropped, NEAR};
 use super::settings::Opening;
-use super::Settled;
+use super::{LengthKind, Settled};
 use crate::chat::chips::short;
 use crate::clips::around_sentences;
 use crate::speech::Sentence;
@@ -50,6 +50,27 @@ pub struct Saved {
     pub method: u32,
     pub clips: Vec<(usize, usize)>,
     pub verdicts: Vec<Option<Verdict>>,
+}
+
+/// A verdict given while the picking went on, with what was asked about. It answers the same question only: the same words of
+/// it ([`METHOD`]), the same cut, and a clip of the same kind, which is what says where else it may end.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Early {
+    pub method: u32,
+    pub first: usize,
+    pub last: usize,
+    pub length_kind: Option<LengthKind>,
+    pub verdict: Verdict,
+}
+
+impl Early {
+    pub fn of(draft: &Draft, verdict: Verdict) -> Self {
+        Self { method: METHOD, first: draft.first, last: draft.last, length_kind: draft.length_kind, verdict }
+    }
+
+    pub fn answers(&self, draft: &Draft) -> bool {
+        (self.method, self.first, self.last, self.length_kind) == (METHOD, draft.first, draft.last, draft.length_kind)
+    }
 }
 
 /// What the check works on.

@@ -13,14 +13,17 @@ process.env.STACK_STATE ??= join(tmpdir(), `clipkit-editfull-e2e-${process.pid}`
 const port = Number(process.env.STACK_PORT_BASE ?? 8960);
 process.env.STACK_PORT_BASE = String(port);
 
-// A 70 second recording: noise for sound (the fake speech hears nothing of it) and one flat dark colour for picture, so
-// that anything bright in the video was drawn on it.
+// A 70 second recording: noise for sound (the fake speech hears nothing of it) and a flat dark colour for picture, blue
+// for the first half and red for the second, so that anything bright in the video was drawn on it and a part moved from the
+// end to the front can be told by its colour.
 const fixtures = process.env.E2E_FIXTURES ?? join(tmpdir(), "clipkit-stack-fixtures");
-const video = join(fixtures, "talk-70s.mp4");
+const video = join(fixtures, "talk-70s-blue-red.mp4");
 if (!existsSync(video)) {
   mkdirSync(fixtures, { recursive: true });
-  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x1c2b4a:size=1280x720:rate=25:duration=70",
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x1c2b4a:size=1280x720:rate=25:duration=35",
+    "-f", "lavfi", "-i", "color=c=0x4a1c1c:size=1280x720:rate=25:duration=35",
     "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.2:seed=7:duration=70",
+    "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-map", "2:a",
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", video]);
 }
 process.env.STACK_VIDEO = video;

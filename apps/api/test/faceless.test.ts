@@ -147,6 +147,7 @@ describe("the script", () => {
     const contacts = [
       "Visit 12 Baker Street, London", "the house at 221B Baker St", "write to some.one@example.org", "see www.example.com today",
       "go to example.in now", "call +91 98765-43210", "call ९८७६५४३२१० now", "come to house no. 14",
+      "ring +91 98 76 54 32 10", "ring 98-76-54-32-10", "221B Baker St. London",
     ];
     for (const idea of [...contacts, "\u200d\u200d\u200d", "\u3164\u3164\u3164", "... !!"]) {
       expect([idea, (await ask(who, { idea })).status]).toEqual([idea, 400]);
@@ -160,7 +161,9 @@ describe("the script", () => {
       expect([contact, (await make(who, script, [line, line, { text: "ok", picture: contact }])).status]).toEqual([contact, 400]);
     }
     for (const bad of [{ ...DRAFT, title: "www.example.com" }, { ...DRAFT, lines: [...DRAFT.lines, { text: "ok", picture: "the door of 12 Baker Street" }] }]) {
-      expect(await look(who, await drafted(who, bad))).toMatchObject({ status: "failed" });
+      const before = await free(who);
+      expect(await look(who, await drafted(who, bad))).toMatchObject({ status: "failed", error: { code: "draft_dropped" } });
+      expect(await free(who)).toBe(before);
     }
     // Half a letter is replaced before the engine's strict readers see it.
     outside.started.length = 0;
@@ -168,15 +171,33 @@ describe("the script", () => {
     expect(outside.started[0]!.body).toMatchObject({ faceless: { idea: "a monkey \ufffd story" } });
   });
 
+  it("keeps a title or a line in capitals that only looks like an address or a phone number", async () => {
+    const innocent = [
+      "5 Ways To Drive Better", "Top 10 Hard Drive secrets", "In 1666, London's St Paul's burned", "1857 The Grand Trunk Road",
+      "The wars: 1914-1918 (1939-1945)", "10 9 8 7 6 5 4 3 2 1 go",
+      "Count with me 20 19 18 17 16 15 14 13 12 11 10 9", "२० १९ १८ १७ १६ १५ १४ चलो", "100 99 98 97 96 95 go",
+    ];
+    const who = await person(100);
+    const script = { title: innocent[0], lines: innocent.slice(1).map((line) => ({ text: line })) };
+    const jobId = await drafted(who, script);
+    expect(await look(who, jobId)).toMatchObject({ status: "ready", ...script });
+    // A script that is given is paid for.
+    expect(await free(who)).toBe(95);
+    for (const line of innocent) {
+      expect([line, (await ask(who, { idea: line })).status]).toEqual([line, 200]);
+      await env.DB.prepare("UPDATE jobs SET status = 'cancelled' WHERE user_id = ?1 AND status <> 'done'").bind(who.id).run();
+    }
+  });
+
   it("fails when the engine's script is none, too long or not there", async () => {
     for (const script of [null, { title: "t", lines: DRAFT.lines.slice(0, 2) }, { title: "t", lines: Array(9).fill(DRAFT.lines[0]) }, { lines: DRAFT.lines },
       { title: "t", lines: DRAFT.lines.map((line) => ({ ...line, text: "word ".repeat(30) })) }]) {
       const who = await person(100);
       const jobId = await drafted(who, script);
-      expect(await look(who, jobId)).toMatchObject({ status: "failed", error: { code: "bad_reply" } });
+      expect(await look(who, jobId)).toMatchObject({ status: "failed", error: { code: "draft_dropped" } });
       expect((await make(who, jobId)).status).toBe(409);
-      // The model was paid for, so the person pays that much, as for an AI edit.
-      expect(await free(who)).toBe(95);
+      // No script, no charge: the cost is ours.
+      expect(await free(who)).toBe(100);
     }
   });
 

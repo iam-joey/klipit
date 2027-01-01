@@ -82,14 +82,65 @@
   }
 }
 
+/* The bar's window: it scrolls sideways when the bar is longer than it (zoomed in). The room at the sides is the handles', the room above their words'. */
+.timeline-view {
+  --timeline-pad: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 22px var(--timeline-pad) 6px;
+  overscroll-behavior-x: contain;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+}
+
+.timeline-view[data-zoomed],
+.timeline-view[data-zoomed] .timeline {
+  touch-action: pan-x pan-y;
+}
+
 .timeline {
   position: relative;
   height: 56px;
   background: var(--surface-sunken);
   border-radius: var(--radius-s);
   cursor: pointer;
-  touch-action: none;
+  touch-action: pan-y;
+  -webkit-user-select: none;
   user-select: none;
+}
+
+.timeline-part[data-carried] {
+  z-index: 4;
+  border: 2px solid var(--accent);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--surface);
+  opacity: 0.92;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+
+/* Where a part being carried will go. */
+.timeline-drop {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--text);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.timeline-zoom {
+  justify-content: flex-end;
+}
+
+.timeline-zoom span {
+  flex: 1;
+}
+
+.timeline-zoom .btn {
+  min-width: 40px;
+  font-size: 18px;
 }
 
 .timeline-part {
@@ -271,6 +322,11 @@
   background: var(--accent-soft);
 }
 
+/* A chosen word looks chosen also while it is being said. */
+.word[data-now][aria-pressed="true"] {
+  background: var(--accent);
+}
+
 .word[data-changed] {
   color: var(--accent);
 }
@@ -325,6 +381,298 @@
   .editor .btn {
     min-height: 40px;
   }
+}
+
+/* A phone: the whole screen is the editor. The picture takes what room there is, one tool at a time is in the panel below it, and the tabs that choose
+   the tool are at the bottom, where a thumb is. */
+.editor-phone {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.phone-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The clip's name is for a reader of the screen: the room is the buttons'. */
+.phone-head h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.phone-head [role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.editor-phone .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.phone-head .btn {
+  padding: 6px 10px;
+}
+
+.editor-phone > .notice {
+  flex: none;
+  margin: 4px 8px;
+}
+
+/* The picture is as large as the room the panel leaves. */
+.phone-watch {
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 8px;
+  overflow: hidden;
+}
+
+.phone-watch .studio-preview {
+  justify-content: center;
+  height: 100%;
+  gap: 4px;
+}
+
+.phone-watch .studio-stage {
+  width: min(100cqw, (100cqh - 52px) * var(--aspect));
+  min-width: 0;
+}
+
+.phone-watch .studio-transport input {
+  height: 44px;
+}
+
+.phone-sheet {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 44vh;
+  height: 44dvh;
+  min-height: 0;
+  border-radius: 16px 16px 0 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.phone-sheet[data-tall] {
+  height: 64vh;
+  height: 64dvh;
+}
+
+.sheet-handle {
+  flex: none;
+  height: 28px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.sheet-handle::after {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 5px;
+  margin: 0 auto;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 12px 12px;
+}
+
+.sheet-body[hidden] {
+  display: none;
+}
+
+/* The panel already says where it is; the cards in it need no edges of their own. */
+.sheet-body .card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* The words scroll by themselves, and what can be done with the chosen ones stays in sight below them. */
+.sheet-body.words:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-body.words > .stack {
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+}
+
+.sheet-body.words h2 {
+  display: none;
+}
+
+.sheet-body.words > .stack > .stack {
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+}
+
+.sheet-body.words .transcript {
+  flex: 1;
+  min-height: 60px;
+  max-height: none;
+}
+
+.sheet-body .transcript-tools {
+  gap: 6px;
+}
+
+.sheet-body .cut-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.sheet-body .cut-what,
+.sheet-body .strength-one {
+  min-height: 44px;
+}
+
+.sheet-body .cut-what {
+  justify-content: center;
+}
+
+.sheet-body .strength-one {
+  padding: 0 8px;
+}
+
+.sheet-body.trim > .stack {
+  gap: 8px;
+}
+
+.sheet-body .timeline-view {
+  padding-top: 18px;
+  padding-bottom: 4px;
+}
+
+.sheet-body .editor-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sheet-body .editor-tools .btn {
+  padding: 4px;
+  line-height: 1.2;
+  white-space: normal;
+}
+
+/* (An iPhone zooms the page into a field with smaller text than this.) */
+.editor-phone .field {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.phone-tabs {
+  display: flex;
+  flex: none;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.phone-tabs button {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  border: 0;
+  border-top: 3px solid transparent;
+  background: none;
+  padding: 0 2px;
+  font-size: 0.9rem;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.phone-tabs button[aria-selected="true"] {
+  border-top-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A phone on its side: the picture beside the panel, not above it. (The width keeps out a small phone whose keyboard has made the page lower than wide.) */
+@media (orientation: landscape) and (min-width: 560px) {
+  .editor-phone {
+    display: grid;
+    grid-template-columns: 40% minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .phone-head {
+    grid-column: 1 / -1;
+  }
+
+  .editor-phone > .notice {
+    grid-column: 1 / -1;
+  }
+
+  .phone-watch {
+    grid-column: 1;
+    grid-row: 3 / -1;
+  }
+
+  .editor-phone .phone-sheet {
+    grid-column: 2;
+    grid-row: 3;
+    height: auto;
+    border-radius: 0;
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+
+  .phone-tabs {
+    grid-column: 2;
+    grid-row: 4;
+  }
+}
+
+.editor-phone .word {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+/* The same switch to look at, with a finger's room around it. */
+.editor-phone .switch {
+  width: 56px;
+  height: 40px;
+  border: 8px solid transparent;
+  background-clip: padding-box;
 }
 
 /* The footage to choose from: tall tiles, as it will be laid over the clip. */

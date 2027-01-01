@@ -9,7 +9,7 @@ const apply = (doc: EditDoc, patch: Patch | null): EditDoc => {
   expect(patch).not.toBeNull();
   const result = applyPatch(doc, patch!, { reorder: true });
   if (!result.ok) throw new Error(JSON.stringify(result.errors));
-  expect(parseEditDoc(result.doc).ok).toBe(true);
+  expect(parseEditDoc(result.doc, { reorder: true }).ok).toBe(true);
   return result.doc;
 };
 const spans = (doc: EditDoc) => parts(doc).map((part) => [part.in, part.out]);
@@ -149,5 +149,31 @@ describe("what was cut", () => {
       ["c1", ""],
       ["c2", "Only two."],
     ]);
+  });
+});
+
+describe("with the parts in another order than the source has them", () => {
+  /** The sample's second part first. */
+  const swapped = () => apply(sample(), { video: { order: ["s2", "s1"] } });
+
+  it("cuts words, and brings them back to where they were", () => {
+    const doc = swapped();
+    const made = cutWords(doc, ids(doc, "people", "think"))!;
+    const cut = apply(doc, made.patch);
+    const [key, record] = Object.entries(cut.cuts!).find(([, one]) => one.reason === "hand")!;
+    // It is in the part that now plays second.
+    expect(made.at).toBeCloseTo(9.6 + record.in - 10);
+    expect(cutsTold(cut).find((one) => one.id === key)!.at).toBeCloseTo(9.6 + record.in - 10);
+    expect(spans(apply(cut, bringBack(cut, key)))).toEqual([[20.2, 29.8], [10, 19.4]]);
+  });
+
+  it("puts a whole part that was cut back after the one before it in the source", () => {
+    // The first part (the source's 10 to 19.4) is cut out altogether, and plays after the second.
+    const doc = swapped();
+    const gone = apply(doc, { video: { order: ["s2"], segments: { s1: null } }, cuts: { c9: { in: 10, out: 19.4, reason: "hand" } } });
+    expect(spans(apply(gone, bringBack(gone, "c9")))).toEqual([[10, 19.4], [20.2, 29.8]]);
+    // And one from the end of the source goes back after its neighbour there, wherever that plays.
+    const end = apply(doc, { video: { segments: { s2: { out: 25 }, s3: { asset: "main", in: 26, out: 28 } }, order: ["s3", "s2", "s1"] }, cuts: { c9: { in: 25, out: 26, reason: "hand" } } });
+    expect(spans(apply(end, bringBack(end, "c9")))).toEqual([[26, 28], [20.2, 26], [10, 19.4]]);
   });
 });

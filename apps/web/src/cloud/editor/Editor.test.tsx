@@ -23,8 +23,8 @@ const storage = () => {
 async function open(change?: (edits: EditsApi) => void) {
   const kept = storage();
   const view = await renderCloud("/edit/job1/1", { signedIn: true, editor: { storage: kept }, ...(change ? { edits: change } : {}) });
-  // (Longer than the usual second: the first render of the file loads the editor, which a busy machine does slowly.)
-  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 5000 });
+  // (The first test pays for loading the editor, which on a busy machine takes more than the usual second.)
+  await screen.findByRole("heading", { name: "Edit clip 1" }, { timeout: 10_000 });
   const other = createMockEdits(view.services.api, { storage: kept });
   return { ...view, stored: () => other.open("job1", 1), other };
 }
@@ -628,21 +628,65 @@ describe("the editor", () => {
   describe("on a phone", () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    it("trims and fixes caption words, and nothing else", async () => {
-      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 640px)", addEventListener() {}, removeEventListener() {} }));
+    const onAPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.startsWith("(max-width: 640px)"), addEventListener() {}, removeEventListener() {} }));
+    const tab = (name: string) => screen.getByRole("tab", { name });
+
+    it("has every tool, one tab at a time", async () => {
+      onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      for (const name of ["Cut in two here", "Delete part", "Ask", "Start over"]) expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
+      for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
-      expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
-      // Nor do the keys of a keyboard plugged in do what the screen does not offer.
-      await user.keyboard("{ArrowRight}s{Delete}{ArrowRight}o");
-      await waitFor(async () => expect((await stored()).doc.video.segments.s1!.out).toBe(14));
-      expect(partButtons()).toHaveLength(2);
+      // The keys of a keyboard plugged in do what they do elsewhere.
+      await user.keyboard("{ArrowRight}{ArrowRight}s");
+      await waitFor(() => expect(partButtons()).toHaveLength(3));
+
+      await user.click(tab("Words"));
       await user.dblClick(button("motivation"));
       await user.clear(screen.getByRole("textbox", { name: 'Caption for "motivation"' }));
       await user.type(screen.getByRole("textbox", { name: 'Caption for "motivation"' }), "drive{Enter}");
       expect(await screen.findByRole("button", { name: "drive" })).toBeTruthy();
+
+      await user.click(tab("Cuts"));
+      expect(screen.getByRole("tabpanel").textContent).toMatch(/What was cut|Nothing has been cut/);
+      await user.click(tab("Style"));
+      expect(screen.getByRole("combobox", { name: "Caption style" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Title" })).toBeTruthy();
+      expect(button("Start over")).toBeTruthy();
+      await user.click(tab("Ask AI"));
+      await user.type(screen.getByRole("textbox", { name: "What should the AI change?" }), "captions off");
+      await user.click(button("Ask"));
+      await user.click(await screen.findByRole("button", { name: "Apply" }));
+      await waitFor(async () => expect((await stored()).doc.captions.off).toBe(true));
+    });
+
+    it("moves a part to another place", async () => {
+      onAPhone();
+      const { stored } = await open();
+      const user = userEvent.setup();
+      expect((button("Move earlier") as HTMLButtonElement).disabled).toBe(true);
+      await user.click(button("Move later"));
+      await waitFor(async () => expect((await stored()).doc.video.order).toEqual(["s2", "s1"]));
+      expect(partButtons().map((part) => part.getAttribute("aria-label"))).toEqual(["Part 1, 9.6 seconds", "Part 2, 9.4 seconds"]);
+      // The player goes with the part, which is now the second, and the transcript is in the order of the video.
+      await waitFor(() => expect(partButtons()[1]!.getAttribute("aria-pressed")).toBe("true"));
+      await user.click(tab("Words"));
+      expect(screen.getAllByRole("region", { name: /^Words of part/ })[0]!.textContent).toContain("Do");
+      // Back again with the keys.
+      await user.click(tab("Trim"));
+      partButtons()[1]!.focus();
+      await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+      await waitFor(async () => expect((await stored()).doc.video.order).toEqual(["s1", "s2"]));
+    });
+
+    it("says in plain words why a move is refused", async () => {
+      onAPhone();
+      await open((edits) => {
+        edits.patch = () => Promise.reject(new CloudError(400, "bad_edit", "That change cannot be made.", "Segments are moved back more than 20 times."));
+      });
+      await userEvent.setup().click(button("Move later"));
+      expect(await screen.findByText(/moved around too much/)).toBeTruthy();
     });
   });
 });

@@ -17,6 +17,7 @@ export function Transcript({
   onFix,
   onHide,
   onCut,
+  touch,
 }: {
   doc: EditDoc;
   parts: Placed[];
@@ -28,6 +29,8 @@ export function Transcript({
   onFix: (id: string, text: string) => void;
   onHide: (ids: string[], hidden: boolean) => void;
   onCut: (ids: string[]) => void;
+  /** Used with a finger: there is no double-click. */
+  touch?: boolean;
 }) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [several, setSeveral] = useState(false);
@@ -172,7 +175,7 @@ export function Transcript({
             </Button>
           </>
         ) : (
-          <span className="muted small">Choose words to cut them or fix them. Double-click a word to correct it.</span>
+          <span className="muted small">{touch ? "Tap a word to cut it or fix it." : "Choose words to cut them or fix them. Double-click a word to correct it."}</span>
         )}
       </div>
     </div>

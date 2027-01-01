@@ -1,55 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { drawn, fitsAcross, makeMedia, openEditor as open, sourceTime } from "./shared";
 
-// The preview's video: the sample clip's stretch of its made-up source, as a test picture with a tone. Made here (with ffmpeg) and served by the dev
-// server. H.264 in an MP4 as the engine writes it, except for Chromium's test build, which cannot play that.
-const media = (browser: string) => `test-results/editor-media/sample-${browser}.${browser === "chromium" ? "webm" : "mp4"}`;
 let video = false;
 
 test.beforeAll(({ browserName }) => {
-  const file = join(dirname(fileURLToPath(import.meta.url)), "..", media(browserName));
-  mkdirSync(dirname(file), { recursive: true });
-  const coded = browserName === "chromium" ? ["-c:v", "libvpx", "-c:a", "libopus"] : ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"];
-  try {
-    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=854x480:rate=30:duration=32", "-f", "lavfi", "-i", "sine=duration=32", ...coded, "-b:v", "600k", "-g", "30", file]);
-    video = true;
-  } catch {
-    // No ffmpeg here: the editor is tried with no picture behind the words.
-  }
+  video = makeMedia(browserName);
 });
 
-/** Signs in to the stand-in, makes a video's clips and opens the first in the editor; errors of the page are collected. */
-async function openEditor(page: Page, browser: string): Promise<string[]> {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`/?mock${video ? `&video=/${media(browser)}` : ""}`);
-  await page.getByLabel("Email").fill("me@example.com");
-  await page.getByLabel("Password").fill("correct horse battery");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("YouTube link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-  await page.getByRole("button", { name: "Make clips" }).click();
-  await page.getByRole("link", { name: "Edit", exact: true }).first().click({ timeout: 60_000 });
-  await expect(page.getByRole("heading", { name: "Edit clip 1" })).toBeVisible();
-  return errors;
-}
-
-/** How many of a canvas's pixels have something drawn on them. */
-const drawn = (page: Page, selector: string) =>
-  page.locator(selector).evaluate((canvas: HTMLCanvasElement) => {
-    const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-    let count = 0;
-    for (let at = 3; at < data.length; at += 4) if (data[at]! > 0) count++;
-    return count;
-  });
-
-/** Where the hidden video is, in seconds of the source; -1 while it is still getting there. */
-const sourceTime = (page: Page) => page.locator("video.studio-source").evaluate((element: HTMLVideoElement) => (element.seeking || element.readyState < 2 ? -1 : element.currentTime));
-
-/** Nothing sticks out of the window sideways. */
-const fitsAcross = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const openEditor = (page: import("@playwright/test").Page, browser: string) => open(page, browser, video);
 
 test("open a finished clip, cut it, fix a word, undo, and export", async ({ page, browserName }) => {
   const errors = await openEditor(page, browserName);
@@ -122,7 +80,7 @@ test("open a finished clip, cut it, fix a word, undo, and export", async ({ page
 
   await page.getByRole("button", { name: "Most", exact: true }).dblclick();
   await page.getByLabel('Caption for "Most"').fill("Many");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByRole("button", { name: "Most", exact: true })).toBeVisible();
@@ -196,37 +154,73 @@ test.describe("on a tablet held upright", () => {
   });
 });
 
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 780 }, hasTouch: true });
+// The sample clip is the source's 10 to 19.4 seconds, then 20.2 to 29.8. Moved, the second part plays first: the video has to go back for the other.
+test("parts are moved, and the preview plays them in the new order", async ({ page, browserName }) => {
+  const errors = await openEditor(page, browserName);
+  const bar = page.locator(".timeline");
+  const parts = page.getByRole("button", { name: /^Part \d/ });
+  const time = page.getByText(/^\d+:\d\d\.\d of \d+:\d\d\.\d$/);
+  await expect(parts.first()).toHaveAccessibleName("Part 1, 9.4 seconds");
+  // The second part, dragged to the front.
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height / 2, { steps: 8 });
+  await expect(page.locator(".timeline-drop")).toBeVisible();
+  await page.screenshot({ path: `test-results/editor-media/${browserName}-moving.png` });
+  await page.mouse.up();
+  await expect(parts.first()).toHaveAccessibleName("Part 1, 9.6 seconds");
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Words of part 1" }).getByRole("button", { name: "Do", exact: true })).toBeVisible();
+  // The player went with the part: its start is the start of the video.
+  await expect(time).toHaveText(/^0:00\.0 /);
+  // The words follow: two seconds in, they are drawn.
+  await page.getByRole("button", { name: "Part 1," }).press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => drawn(page, "canvas.studio-captions")).toBeGreaterThan(1000);
+  await page.screenshot({ path: `test-results/editor-media/${browserName}-moved.png` });
+  await page.keyboard.press("ArrowLeft");
+  if (video) {
+    await expect.poll(async () => Math.abs((await sourceTime(page)) - 20.2)).toBeLessThan(0.15);
+    // Near the end of what now plays first, then play: on to the source's 10 seconds, and the clock goes on.
+    await page.getByRole("button", { name: "Part 1," }).press("Enter");
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(time).toHaveText(/^0:08\.0 /);
+    await expect.poll(async () => Math.abs((await sourceTime(page)) - 28.2)).toBeLessThan(0.15);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    // (-1 while the video is on its way there, so both ends are asked at once.)
+    await expect.poll(() => sourceTime(page).then((at) => at > 9.9 && at < 19.4), { intervals: [100] }).toBe(true);
+    await expect(time).toHaveText(/^0:(09|1\d)\./);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    // Past the last part, it starts again from the first.
+    await page.getByRole("button", { name: "Part 2," }).press("Enter");
+    for (let n = 0; n < 4; n++) await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => Math.abs((await sourceTime(page)) - 18)).toBeLessThan(0.15);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect.poll(() => sourceTime(page), { intervals: [100] }).toBeGreaterThan(20.1);
+    await expect(time).toHaveText(/^0:0[0-4]\./);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(parts.first()).toHaveAccessibleName("Part 1, 9.4 seconds");
+  expect(errors).toEqual([]);
+});
 
-  test("trims and fixes caption words", async ({ page, browserName }) => {
-    const errors = await openEditor(page, browserName);
-    await expect(page.getByRole("button", { name: "Cut in two here" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Delete part" })).toHaveCount(0);
-    await expect(page.getByLabel("Caption style")).toHaveCount(0);
-    expect(await fitsAcross(page)).toBe(true);
+// Security review (SECURITY-REVIEW-reorder-phone.md, L1). States what must hold; it fails until fixed.
+// Android's on-screen keyboard makes the page itself lower (`interactive-widget=resizes-content`), which is what the change of height here stands for.
+test.describe("review: on a tablet held sideways, with a finger", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
 
-    const bar = page.locator(".timeline");
-    await bar.scrollIntoViewIfNeeded();
-    const end = page.getByRole("slider", { name: "End of part 1" });
-    const before = Number(await end.getAttribute("aria-valuenow"));
-    const [box, handle] = [(await bar.boundingBox())!, (await end.boundingBox())!];
-    // Wide enough for a finger.
-    expect(handle.width).toBeGreaterThanOrEqual(24);
-    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(handle.x - box.width * 0.1, handle.y + handle.height / 2, { steps: 5 });
-    await page.mouse.up();
-    await expect.poll(async () => Number(await end.getAttribute("aria-valuenow"))).toBeLessThan(before);
-    await page.screenshot({ path: `test-results/editor-media/${browserName}-phone.png` });
-
-    await page.getByRole("button", { name: "Most", exact: true }).tap();
-    await page.getByRole("button", { name: "Fix word" }).tap();
-    await page.getByLabel('Caption for "Most"').fill("Many");
-    await page.getByRole("button", { name: "Save" }).tap();
-    await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();
-    await page.screenshot({ path: `test-results/editor-media/${browserName}-phone-full.png`, fullPage: true });
-    expect(await fitsAcross(page)).toBe(true);
-    expect(errors).toEqual([]);
+  test("what is being typed stays when the keyboard opens", async ({ page, browserName }) => {
+    await openEditor(page, browserName);
+    const box = page.getByLabel("What should the AI change?");
+    await box.click();
+    await page.keyboard.type("Cut the pauses");
+    await page.setViewportSize({ width: 1180, height: 430 });
+    // (Time for the layout to be chosen again.)
+    await page.waitForTimeout(1000);
+    await expect(box).toHaveValue("Cut the pauses", { timeout: 2000 });
+    await expect(box).toBeFocused({ timeout: 2000 });
   });
 });

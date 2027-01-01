@@ -131,6 +131,14 @@ pub fn ranking_note(
     text
 }
 
+const FINGERPRINT_START: &str = "\n[gaming signals ";
+
+/// The instructions kept with saved picks as they are sent to a model: without [`fingerprint`], which says nothing to it and
+/// would make every stream's instructions a text of their own, never read back from a provider's cache.
+pub fn without_fingerprint(instructions: &str) -> &str {
+    instructions.rsplit_once(FINGERPRINT_START).map_or(instructions, |(before, _)| before)
+}
+
 /// A short text that changes when the signals the picking is made from do, so that picks made from other signals are made again: the
 /// sound, the chat, and the picture as it was when the look at the windows was finished (`Signals::looked`). The picture that the
 /// picking itself reads afterwards, for the clips it chose, is not in it: a second find of the same video finds its picks as it left them.
@@ -151,7 +159,7 @@ pub fn fingerprint(signals: &Signals) -> String {
     hash.update(super::standalone::VERSION.to_le_bytes());
     hash.update(signals.delay().to_le_bytes());
     format!(
-        "\n[gaming signals {:x}]",
+        "{FINGERPRINT_START}{:x}]",
         hash.finalize()
             .iter()
             .take(6)
@@ -257,6 +265,8 @@ mod tests {
         // Another look at the windows is another picture.
         signals.looked = signals.picture_stamp();
         assert_ne!(fingerprint(&signals), looked);
+        assert_eq!(without_fingerprint(&format!("Pick well.{looked}")), "Pick well.");
+        assert_eq!(without_fingerprint("Pick well."), "Pick well.");
     }
 
     #[test]

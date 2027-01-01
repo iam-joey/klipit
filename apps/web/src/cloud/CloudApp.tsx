@@ -6,13 +6,14 @@ import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { Account } from "./Account";
 import { AnalyticsBanner } from "./AnalyticsBanner";
 import { CheckEmail } from "./CheckEmail";
+import { IdeaPage, ScriptPage } from "./Faceless";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
 import { paths } from "./paths";
 import { Privacy } from "./Privacy";
 import { Reset } from "./Reset";
-import { useSession } from "./session";
+import { useSession, useUser } from "./session";
 import { Shell } from "./Shell";
 import { StatusBanner } from "./StatusBanner";
 import { Terms } from "./Terms";
@@ -31,6 +32,18 @@ const BrandPage = lazy(() => import("./brand/BrandPage").then((made) => ({ defau
 
 // The editor brings the caption fonts, styles and stickers with it: fetched when somebody opens it.
 const EditorPage = lazy(() => import("./editor/EditorPage").then((made) => ({ default: made.EditorPage })));
+
+const NotFound = () => (
+  <div className="page">
+    <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
+    <Link to={paths.home}>Go to Home</Link>
+  </div>
+);
+
+/** The pages of a video from an idea: there only while the API offers it. */
+function FacelessOnly() {
+  return useUser().faceless ? <Outlet /> : <NotFound />;
+}
 
 function Unreachable() {
   const { state, refresh } = useSession();
@@ -102,6 +115,10 @@ export function CloudApp() {
                 </Suspense>
               }
             />
+            <Route element={<FacelessOnly />}>
+              <Route path="faceless" element={<IdeaPage />} />
+              <Route path="faceless/:id" element={<ScriptPage />} />
+            </Route>
             <Route path="account" element={<Account />} />
             <Route
               path="templates"
@@ -111,15 +128,7 @@ export function CloudApp() {
                 </Suspense>
               }
             />
-            <Route
-              path="*"
-              element={
-                <div className="page">
-                  <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
-                  <Link to={paths.home}>Go to Home</Link>
-                </div>
-              }
-            />
+            <Route path="*" element={<NotFound />} />
           </Route>
         </Route>
       </Routes>
