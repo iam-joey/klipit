@@ -51,6 +51,8 @@ SEQ = {
     ("step_done", "aiedit"): 61,
     ("step_started", "broll"): 70,
     ("step_done", "broll"): 71,
+    ("step_started", "hooks"): 80,
+    ("step_done", "hooks"): 81,
     ("done", None): 9000,
     ("failed", None): 9999,
 }
@@ -80,9 +82,9 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "spent")
+MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks", "spent")
 #: The job kinds that are one step over a clip's edit document, and the step of each.
-DOC_KINDS = {"ai_edit": "aiedit", "broll": "broll"}
+DOC_KINDS = {"ai_edit": "aiedit", "broll": "broll", "hooks": "hooks"}
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
 PROXY_GB = {"fetch": 1.0, "render": 0.5}
 PROXY_GB_PER_JOB = 4.0
@@ -578,8 +580,8 @@ class Job:
 
     def doc_change(self, step: str) -> dict:
         """One change of a clip's edit document, from the person's instruction (`aiedit`) or with stock footage
-        (`broll`): one step, which opens nothing of the person's video. The change is in the job's `patch.json` by the
-        time `done` is told."""
+        (`broll`), or suggestions for it (`hooks`): one step, which opens nothing of the person's video. The change is in
+        the job's `patch.json` (the suggestions in `hooks.json`) by the time `done` is told."""
         self.emit("step_started", step)
         more = dict(self.job["ai"]) if step == "aiedit" else {}
         self.step(step, self.payload(step, **more))
@@ -928,10 +930,10 @@ def check_start(body, need_max: bool = True) -> tuple:
         job.update(ai=check_ai(body), kind="ai_edit")
     elif body.get("kind") == "edit_full":
         job.update(check_auto_edit(body))
-    elif body.get("kind") == "broll":
+    elif body.get("kind") in ("broll", "hooks"):
         if body.get("edit") is not None or body.get("ai") is not None:
-            raise ValueError("a broll job has no edit or instruction")
-        job["kind"] = "broll"
+            raise ValueError(f"a {body['kind']} job has no edit or instruction")
+        job["kind"] = body["kind"]
     elif any(body.get(name) is not None for name in ("kind", "edit", "ai")):
         job.update(edit=check_edit(body), kind="edit")
     return job, body["callbackUrl"]

@@ -39,6 +39,18 @@ test('every kind of motion moment is drawn where Instagram draws nothing, clear 
   }
 });
 
+test('a moment over the first seconds keeps clear of the hook words, also when there is no title', () => {
+  const opening = clip.kept[0]!.start;
+  const scene = createScene(changed(clip, (copy) => {
+    copy.motion = [{ ...MOMENTS[3]!, start: opening, end: opening + 3 }];
+    copy.hook_words = { text: 'Watch this one now', seconds: 2 };
+    copy.recipe = { ...copy.recipe!, title: { ...copy.recipe?.title, mode: 'off' } };
+  }), styles);
+  const motion = scene.shown.find((item) => item.kind === 'motion')!;
+  const hook = scene.shown.find((item) => item.kind === 'title')!;
+  assert.ok(hook.start < motion.end && apart(motion.box!, hook.zone!), `${JSON.stringify(motion.box)} is clear of ${JSON.stringify(hook.zone)}`);
+});
+
 test('a count climbs to its value and is written with its signs and commas', () => {
   assert.equal(counted(99000, 0), 34650);
   assert.equal(counted(99000, 1), 99000);

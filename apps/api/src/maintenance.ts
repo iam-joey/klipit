@@ -135,8 +135,8 @@ export async function maintain(env: Env): Promise<void> {
           env.DB.prepare("DELETE FROM edit_steps WHERE edit_id IN (SELECT id FROM edits WHERE job_id = ?1)").bind(job.id),
           env.DB.prepare("DELETE FROM edits WHERE job_id = ?1").bind(job.id),
           env.DB.prepare("DELETE FROM clips WHERE job_id = ?1").bind(job.id),
-          // What the person asked the AI to change goes with the files.
-          env.DB.prepare("UPDATE jobs SET purged_at = ?2, source_json = json_remove(source_json, '$.ai.instruction') WHERE id = ?1").bind(job.id, at),
+          // What the person asked the AI to change, and the idea of a faceless video, go with the files.
+          env.DB.prepare("UPDATE jobs SET purged_at = ?2, source_json = json_remove(source_json, '$.ai.instruction', '$.faceless.idea') WHERE id = ?1").bind(job.id, at),
         ]);
       });
     }

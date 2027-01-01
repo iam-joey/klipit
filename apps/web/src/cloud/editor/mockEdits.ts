@@ -3,7 +3,7 @@
 
 import { addMotionPatch, commit, history, insertBrollPatch, layout, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
 import { CloudError, type CloudApi } from "../../bridge/cloudApi";
-import type { BrollApi, BrollClip, Edit, EditMedia, EditsApi } from "./edits";
+import type { BrollApi, BrollClip, Edit, EditMedia, EditsApi, HooksApi, HooksOptions } from "./edits";
 import { parts, remove, setTitle } from "./model";
 import { sampleDoc } from "./sample";
 
@@ -132,7 +132,47 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     async discard() {},
   };
 
+  const suggested = new Map<string, HooksOptions>();
+  const hooks: HooksApi = {
+    async get(id) {
+      return suggested.get(id) ?? { openings: [], titles: [], thumbnails: [] };
+    },
+    // The clip's own first words, as a model might pick them.
+    async find(id, stop) {
+      const { doc } = load(id).history;
+      await new Promise((done) => setTimeout(done, options.aiDelayMs ?? 0));
+      if (stop?.aborted) throw new CloudError(499, "stopped", "Stopped.");
+      const said = Object.values(doc.captions.words).sort((a, b) => a.s - b.s).map((word) => word.show ?? word.text);
+      const made = {
+        openings: [0, 11, 21].map((from, n) => ({ words: said.slice(from, from + 5).join(" "), line: said.slice(from, from + 10).join(" "), at: n * 4 })),
+        titles: ["Start before you feel ready", "The two minute rule", "Motivation comes second"],
+        thumbnails: ["START NOW", "TWO MINUTES", "NOT READY?"],
+      };
+      suggested.set(id, made);
+      return made;
+    },
+    async frames() {
+      return [{ face: { across: 0.5, top: 0.2 } }, { face: { across: 0.35, top: 0.25 } }, { face: null }];
+    },
+    // A made-up frame: a head and shoulders, each picture in its own colour.
+    async picture(_id, k) {
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [1280, 720];
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return new Blob();
+      ctx.fillStyle = ["#2f4858", "#86422b", "#3d5a40"][k - 1]!;
+      ctx.fillRect(0, 0, 1280, 720);
+      ctx.fillStyle = "#d9b38c";
+      ctx.beginPath();
+      ctx.arc([640, 450, 640][k - 1]!, 300, 150, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillRect([440, 250, 440][k - 1]!, 480, 400, 240);
+      return new Promise((done) => canvas.toBlob((png) => done(png ?? new Blob()), "image/png"));
+    },
+  };
+
   return {
+    hooks,
     broll,
     async open(jobId, clip) {
       const id = `edit-${jobId}-${clip}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);

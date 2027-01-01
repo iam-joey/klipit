@@ -5,6 +5,8 @@ export interface Metrics {
   width: number;
   fontBoundingBoxAscent: number;
   fontBoundingBoxDescent: number;
+  /** Of the text measured: how far its letters reach above the line. */
+  actualBoundingBoxAscent: number;
 }
 
 export interface Canvas2D {
@@ -28,9 +30,12 @@ export interface Canvas2D {
   transform(a: number, b: number, c: number, d: number, e: number, f: number): void;
   /** A sticker picture: whatever the canvas takes as an image (a browser's Image, @napi-rs/canvas's Image). */
   drawImage(image: any, x: number, y: number, width: number, height: number): void; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** A part of a picture, drawn into a box. */
+  drawImage(image: any, sx: number, sy: number, sw: number, sh: number, x: number, y: number, width: number, height: number): void; // eslint-disable-line @typescript-eslint/no-explicit-any
   clearRect(x: number, y: number, width: number, height: number): void;
-  fillText(text: string, x: number, y: number): void;
-  strokeText(text: string, x: number, y: number): void;
+  fillRect(x: number, y: number, width: number, height: number): void;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  strokeText(text: string, x: number, y: number, maxWidth?: number): void;
   measureText(text: string): Metrics;
   beginPath(): void;
   roundRect(x: number, y: number, width: number, height: number, radius: number | number[]): void;

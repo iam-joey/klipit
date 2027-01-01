@@ -4,6 +4,7 @@
 import { onAMachine, probeKey, spentSql, userCapSql, userCapsMicro, userSpentSql } from "./costcap";
 import { callEngine, unknownToEngine } from "./engine";
 import { limits, now, secretIsGood, type Env } from "./env";
+import { engineFaceless, type FacelessJob } from "./faceless";
 import { finishJob, JOB_HELD_SQL } from "./lifecycle";
 import { paidSeconds, wholePaidSeconds } from "./pricing";
 import type { AutoEdit } from "./jobs";
@@ -62,23 +63,27 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     auto?: AutoEdit;
     /** B-roll asked for (broll.ts). */
     broll?: { seconds: number };
+    /** A faceless video or its script (faceless.ts). */
+    faceless?: FacelessJob;
+    /** Hooks asked for (hooks.ts). */
+    hooks?: { seconds: number };
   };
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
   const prefix = `u/${job.user_id}/j/${job.id}/`;
-  const { edit, ai, broll } = source;
+  const { edit, ai, broll, faceless, hooks } = source;
   const whole = job.kind === "edit_full";
   const body = {
     jobId: job.id,
     userId: job.user_id,
-    source: source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
+    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
     options,
     // For a video's clips or a whole recording, the longest one the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: (edit ?? ai ?? broll)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
+    maxSeconds: faceless?.maxSeconds ?? (edit ?? ai ?? broll ?? hooks)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
     // docs/phase2-editing.md, "AI edit my video".
     ...(whole && { kind: "edit_full", autoEdit: source.auto }),
     // docs/phase2-editing.md, "Engine: render an edit".
@@ -90,6 +95,10 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction, ...(ai.motion && { motion: true }) } }),
     // docs/phase2-editing.md, "B-roll".
     ...(broll && { kind: "broll" }),
+    // docs/phase3-faceless.md, "Engine".
+    ...(faceless && { kind: job.kind, maxUsd: faceless.maxUsd, faceless: engineFaceless(faceless, prefix) }),
+    // docs/phase2-editing.md, "Hooks, title and thumbnails".
+    ...(hooks && { kind: "hooks" }),
     r2Prefix: prefix,
     // The one place the engine takes these from: what was quoted and what is charged must not differ.
     proxy: { on: limits(env).youtubeProxy, usdPerGb: limits(env).proxyUsdPerGb },

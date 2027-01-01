@@ -2,7 +2,9 @@
 import { admit } from "./admission";
 import { dropFiles, keepSuggestion } from "./aiedit";
 import { dropBrollFiles, keepBroll } from "./broll";
+import { keepFaceless } from "./faceless";
 import { keepWhole } from "./edits";
+import { dropHooksFiles, keepHooks } from "./hooks";
 import { EDIT_KINDS } from "./jobs";
 import { hmacMatches } from "./crypto";
 import { now, secretIsGood, type Env } from "./env";
@@ -106,9 +108,10 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     return json(job.status === "done" ? { ok: true, ignored: true } : { ok: true, cancel: true });
   }
 
-  // An AI edit or b-roll makes no clips, whatever its engine says, and a whole recording made tight is its job's one.
-  const editing = EDIT_KINDS.includes(job.kind);
-  if (event.clip && (editing || (job.kind === "edit_full" && event.clip.n !== 1))) throw badInput("The event's clip is not right.");
+  // An AI edit, b-roll or a script makes no clips, whatever its engine says, and a whole recording made tight, or a
+  // faceless video, is its job's one.
+  const single = job.kind === "edit_full" || job.kind === "faceless";
+  if (event.clip && (EDIT_KINDS.includes(job.kind) || (single && event.clip.n !== 1))) throw badInput("The event's clip is not right.");
 
   const statements = [
     // The key (job, seq) makes a repeat fail here and undo the whole batch.
@@ -136,8 +139,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   }
   const ends = event.type === "done" || event.type === "failed";
   if (event.type === "done") {
-    // What the AI or the b-roll step suggests is kept only when the editor would take it; if not, the job failed.
-    const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : job.kind === "broll" ? await keepBroll(env, job) : [];
+    // What the AI, the b-roll or the hooks step suggests is kept only when the editor would take it; if not, the job failed.
+    const kept = job.kind === "ai_edit" ? await keepSuggestion(env, job) : job.kind === "broll" ? await keepBroll(env, job) : job.kind === "hooks" ? await keepHooks(env, job) : await keepFaceless(env, job);
     statements.push(...(kept ?? []), ...(kept ? finishStatements(env, job.id, "done") : finishStatements(env, job.id, "failed", { code: "bad_reply" })));
     // The video is delivered whatever becomes of its document, which the editor can still make when it is opened.
     if (job.kind === "edit_full") statements.push(...(await keepWhole(env, job)));
@@ -153,6 +156,7 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   if (ends) {
     if (job.kind === "ai_edit") ctx.waitUntil(dropFiles(env, job));
     if (job.kind === "broll") ctx.waitUntil(dropBrollFiles(env, job));
+    if (job.kind === "hooks") ctx.waitUntil(dropHooksFiles(env, job));
     if (event.type === "done") ctx.waitUntil(noteShortfall(env, job.id));
     ctx.waitUntil(admit(env));
   }

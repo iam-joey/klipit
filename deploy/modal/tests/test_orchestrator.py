@@ -369,6 +369,16 @@ class Broll(unittest.TestCase):
             self.assertEqual(len(backend.calls), tries, code)
             self.assertIn(("spent", None), backend.asked)
 
+    def test_suggesting_hooks_is_one_step_and_takes_nothing_beside_it(self):
+        backend = Backend()
+        outcome, events = run(backend, kind="hooks", maxSeconds=41)
+        self.assertEqual((outcome["status"], backend.calls), ("done", [("hooks", "hooks")]))
+        self.assertEqual(told(events), [("step_started", "hooks"), ("step_done", "hooks"), ("done", None)])
+        body = {**common.job(), "callbackUrl": "https://api.example/x", "kind": "hooks", "maxSeconds": 41}
+        self.assertEqual(orchestrator.check_start(body)[0]["kind"], "hooks")
+        with self.assertRaises(ValueError):
+            orchestrator.check_start({**body, "ai": {"instruction": "x"}})
+
     def test_start_job_takes_a_broll_job_with_nothing_beside_it(self):
         body = {**common.job(), "callbackUrl": "https://api.example/x", "kind": "broll", "maxSeconds": 41}
         job, _ = orchestrator.check_start(body)
@@ -879,8 +889,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "154"])
-        self.assertEqual(renders("250"), ["250", "104"])
+        self.assertEqual(renders(None), ["300", "149"])
+        self.assertEqual(renders("250"), ["250", "99"])
         self.assertEqual(renders("50"), [])
 
 

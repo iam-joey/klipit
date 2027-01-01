@@ -144,6 +144,10 @@ fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
     if let Some(revision) = style_revision(style.unwrap_or(&clip.captions.style)) {
         whole["style_revision"] = json!(revision);
     }
+    // Only a clip that opens with hook words says so.
+    if let Some(words) = &clip.hook_words {
+        whole["hook_words"] = json!(words);
+    }
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
     if !drawn.is_empty() {

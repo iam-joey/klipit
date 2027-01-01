@@ -171,6 +171,8 @@ export interface ClipFile {
   words: ClipWord[];
   /** `short`: the title in two to five words, for the small plain headline (not in clips made before it was written). */
   hook: { lines: string[]; highlight: number[]; short?: string };
+  /** Words shown large on the first `seconds` of the video (an edit document's hook). The title comes after them. */
+  hook_words?: { text: string; seconds: number };
   parts: Part[];
   /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
   zooms?: { at: number; zoom: number }[];
@@ -237,6 +239,8 @@ export function readClipFile(value: unknown, source = 'This clip file'): ClipFil
   if (!Array.isArray(kept) || kept.length === 0) throw broken('it keeps nothing of the video');
   if (!Array.isArray(words)) throw broken('it has no words');
   if (!isObject(hook) || !Array.isArray(hook.lines) || !Array.isArray(hook.highlight)) throw broken('it has no hook title');
+  const opening = (value as Record<string, unknown>).hook_words;
+  if (opening !== undefined && (!isObject(opening) || typeof opening.text !== 'string' || typeof opening.seconds !== 'number')) throw broken('its hook words cannot be read');
   if (!Array.isArray(parts) || parts.length === 0) throw broken('it has no parts');
   if (!isObject(settings)) throw broken('it has no layout settings');
   if (!isObject(captions) || typeof captions.style !== 'string' || !Array.isArray(captions.keywords)) throw broken('it has no caption style');
