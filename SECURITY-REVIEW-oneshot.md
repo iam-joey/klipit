@@ -58,3 +58,52 @@ rate), and a short end that the cutting removes anyway. No real phone, OBS or Zo
 differ by under 0.5 s nearly always, but that is not measured. Recommended: for sound, pad each part to its own length
 (`apad=whole_dur=`) and drop `whole_voice` (no longer render, stays in step); for picture, trim the end to the last
 frame, or hold up to 2 s as before. A blanket cut to the shorter stream would lose talk over a still last screen.
+
+## Gate: `p2-oneshot-lows2`, `97a6038`: FAIL (1 medium, 1 low)
+
+API 443 passed and type check clean, engine and step tests all passed (exit 0).
+
+### M1 (medium). "Edit my video" charges the whole recording for a video cut to its picture
+
+Billing does not use the trimmed length: `chargeStatements` (`apps/api/src/lifecycle.ts`) takes the whole hold for
+`edit_full` once the clip exists. Tried: 60 s of talk with 5 s of picture gives a 5 s video, and 1.2 s of picture gives
+1.2 s; the rest of the talk is dropped, nothing tells the person, and all of the recording is paid for (a 15-minute one,
+180 credits). Before, this was `cut_short` and free. Failing test: `apps/api/test/editfull.test.ts`, "is charged for the
+length that was kept". Fix: have the engine say where it cut (the test suggests `recordingSeconds`), charge that and say
+so on the job page; or refuse (`cut_short`, no charge) when much of the recording would be lost.
+
+### L1 (low). The old rule is still in the doc
+
+`docs/phase2-editing.md`: after the new sentence, "0.5 s of missing picture is the last frame held ... fails with
+`cut_short`" was left in.
+
+### Checked and fine
+
+- The edit documents of trimmed videos pass `parseEditDoc`; segments, the clip file and the video end together, and a
+  second run of `render` gives the same. Words, cut records, zooms and motion past the new end are kept but never drawn.
+- Silence is added only up to a part's own length, so the render is never longer than the length stated and paid for.
+- Audio alone is refused (`bad_file`), video alone too (`no_speech`). Talk wholly after the picture ends is `cut_short`.
+  Sound of 0.3 s with 20 s of picture is made, the rest silent.
+
+## Re-check, `2127708`: PASS (2 low)
+
+API 445 passed and type check clean, engine and step 1733 passed, Modal 133 (one memory test failed in the full run on a
+loaded machine and passes alone).
+
+- **M1 fixed.** The render says `recordingSeconds` (where the picture ends) and the API charges that length's price. My
+  test passes unchanged. Charged for a 15-minute recording (180 held): 1.1, 0 or 0.001 give 10 (the least), 451 gives
+  91, 900 or 3600 give 180; 3601, negative and text are refused; none given charges all. `done` or `failed` afterwards
+  takes no more and nothing stays held. A real run with 1.1 s of picture under 15 minutes of sound says 1.12, the same
+  on a second run.
+- **Old doc sentence removed.**
+
+### L1 (low). The person is not told the video was cut
+
+The job page and editor say nothing; they see a shorter video and a smaller charge. Fix: say it where
+`recordingSeconds` was given.
+
+### L2 (low). A whole transcript for the least price
+
+With 1.1 s of picture under 15 minutes of talk, the edit document still holds every word, for 10 credits, which is a
+little under what that speech costs us. It takes a paid job each time. Fix, if wanted: never charge below the speech
+cost of the recording's full length.

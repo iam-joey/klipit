@@ -118,18 +118,21 @@ fn a_recording_is_made_tight_into_one_clip_and_its_document() {
 
 /// An upload whose stated length runs a little past its sound or its picture (a stream that starts late or ends early, as
 /// phones and editors write them), with the talk reaching the very end: the video is still made and passes its checks.
-/// One that runs well past is refused, and said to be cut short.
+/// Missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; past that the
+/// video ends where its picture does, and one with next to no picture is refused.
 #[test]
 fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_reaches_the_end() {
-    // (name, how late the picture starts, how long the picture runs, how long the sound runs, whether that is too much to make up)
+    // (name, how late the picture starts, how long the picture runs, how long the sound runs, where the video must end:
+    // `None` for the file's stated end, nothing at all for a file that is refused)
     let files = [
-        ("late-picture", "0.04", "8", "8", false),
-        ("short-sound", "0", "8", "7.7", false),
-        ("short-picture", "0", "7.7", "8", false),
-        ("much-short-sound", "0", "8", "6.8", true),
-        ("much-short-picture", "0", "6.8", "8", true),
+        ("late-picture", "0.04", "8", "8", Some(None)),
+        ("sound-0.7-early", "0", "8", "7.3", Some(None)),
+        ("sound-3-early", "0", "8", "5", Some(None)),
+        ("picture-1-early", "0", "7", "8", Some(None)),
+        ("picture-5-early", "0", "7", "12", Some(Some(7.0))),
+        ("hardly-any-picture", "0", "0.4", "8", None),
     ];
-    for (name, late, picture_for, sound_for, refused) in files {
+    for (name, late, picture_for, sound_for, ends) in files {
         let root = std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
@@ -164,11 +167,33 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         assert!(cleaned["error"].is_null(), "{name}: {cleaned}");
 
         let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
-        if refused {
+        let Some(ends) = ends else {
             assert_eq!(rendered["error"]["code"], "cut_short", "{name}, said to be {stated} s: {rendered}");
-        } else {
-            assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{name}, said to be {stated} s: {rendered}");
+            std::fs::remove_dir_all(root).unwrap();
+            continue;
+        };
+        assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{name}, said to be {stated} s: {rendered}");
+        // Only a video ended early says how much of the recording it is of: that is what is paid for.
+        let recorded = rendered["recordingSeconds"].as_f64();
+        assert_eq!(recorded.is_some(), ends.is_some(), "{name}: {rendered}");
+        assert!(recorded.is_none_or(|seconds| (seconds - ends.unwrap()).abs() < 0.15), "{name}: {rendered}");
+        // The document and the video end at the same place.
+        let read = |file: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(file)).unwrap()).unwrap();
+        let (doc, clip) = (read("doc.json"), read("clips/1.json"));
+        let segments: Vec<(f64, f64)> = doc["video"]["order"].as_array().unwrap().iter().map(|id| {
+            let segment = &doc["video"]["segments"][id.as_str().unwrap()];
+            (segment["in"].as_f64().unwrap(), segment["out"].as_f64().unwrap())
+        }).collect();
+        let last = segments.last().unwrap().1;
+        assert!((last - ends.unwrap_or(stated)).abs() < 0.15, "{name}, said to be {stated} s: {segments:?}");
+        // The clip file keeps all, so a render run again cuts the same and says the same.
+        assert!(clip["kept"].as_array().unwrap().last().unwrap()["end"].as_f64().unwrap() >= last, "{name}");
+        if recorded.is_some() {
+            let again = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+            assert_eq!(again["recordingSeconds"], rendered["recordingSeconds"], "{name}: {again}");
         }
+        let kept: f64 = segments.iter().map(|(from, to)| to - from).sum();
+        assert!((rendered["seconds"].as_f64().unwrap() - kept).abs() < 0.2, "{name}: {kept} s kept, {rendered}");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

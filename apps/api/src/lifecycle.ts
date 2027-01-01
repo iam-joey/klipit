@@ -33,11 +33,14 @@ export const margin = (env: Env) => Math.round(limits(env).margin * 100);
 /**
  * Charges what the job has cost and is not yet paid, for one `batch`, out of its own hold and nothing else: the hold is
  * the price the person was shown, and the most they pay. What a job costs above it is ours (watch.ts tells the founder
- * when that adds up). "Edit my video" has a fixed price (pricing.ts): all of its hold is charged once its video is there.
+ * when that adds up). "Edit my video" has a fixed price (pricing.ts): all of its hold is charged once its video is there,
+ * or, for a recording the engine had to cut short, `whole` credits of it, and the rest is given back when the job ends.
  * `part` names the charge (a clip, or the end); `only` is a condition on the job `j`, with `?5` bound to `value`.
  */
-export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number): D1PreparedStatement[] {
-  const amount = `CASE WHEN j.kind = 'edit_full' AND EXISTS (SELECT 1 FROM clips WHERE job_id = j.id) THEN ${JOB_HELD_SQL}
+export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number, whole = Number.MAX_SAFE_INTEGER): D1PreparedStatement[] {
+  // A whole recording is charged once, with its video: what is then left of the hold is not for the end of the job to take.
+  const amount = `CASE WHEN j.kind = 'edit_full' AND EXISTS (SELECT 1 FROM clips WHERE job_id = j.id)
+      THEN CASE WHEN ${CHARGED_SQL} > 0 THEN 0 ELSE MIN(?6, ${JOB_HELD_SQL}) END
     ELSE MIN(${priceSql(env)} - ${CHARGED_SQL}, ${JOB_HELD_SQL}) END`;
   // A part is paid once: `ON CONFLICT` would be too late, as the never-negative trigger runs before it and would undo the
   // whole event.
@@ -47,7 +50,7 @@ export function chargeStatements(env: Env, jobId: string, part: string, only: st
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
        SELECT j.user_id, ${amount}, 'release', j.id, 'job:' || j.id || ':release:' || ?3, ?4
        FROM jobs j WHERE j.id = ?1 AND ${only} AND ${unpaid("j.id", "?3")} AND ${amount} > 0`,
-    ).bind(jobId, margin(env), part, now(), value),
+    ).bind(jobId, margin(env), part, now(), value, whole),
     // Exactly what was just taken out of the hold.
     env.DB.prepare(
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)

@@ -480,7 +480,10 @@ class Job:
         """A rendered clip as the job has it: its number and its files are ours; the rest is only words and measures."""
         prefix = f"u/{self.job['userId']}/j/{self.job['jobId']}/clips/{n}"
         post = output.get("post")
+        # Said of a whole recording that had to be ended early: it is paid for only so far.
+        recorded = number(output.get("recordingSeconds"), 0, 3600)
         return {
+            **({} if recorded is None else {"recordingSeconds": recorded}),
             "n": n,
             "title": text(output.get("title"), 200),
             "seconds": number(output.get("seconds"), 0, 3600) or 0,

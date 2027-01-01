@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, OverlayKind, Shape};
+use clipkit_engine::clips::{self, ClipFile, CutReason, OverlayKind, Shape};
 use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
@@ -57,7 +57,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let fetched = work.scratch.join("clip.json");
     // The cut of the clip file as this render found it in the store.
     let mut read = None;
-    let clip = match &job.edit {
+    let mut clip = match &job.edit {
         Some(edit) => {
             let mut clip = edit::clip(job, edit, store, work, &video)?;
             if !clip.overlays.is_empty() {
@@ -79,10 +79,17 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER))?;
     std::fs::copy(&fetched, &file)?;
 
-    let window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
-    work.time("download_part", || {
+    let mut window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
+    let picture_end = work.time("download_part", || {
         part(job, store, work, &video, &folder, window)
     })?;
+    // What a whole recording's clip file kept before that, to be put back: see where the file is written.
+    let mut uncut = None;
+    if let Some(end) = picture_end {
+        uncut = job.whole().then(|| (clip.kept.clone(), clip.cuts.clone()));
+        clip = end_at(&file, end, window.1)?;
+        window = span(&clip).ok_or_else(media::no_picture)?;
+    }
 
     let out = work.scratch.join("out");
     let content_type = picks::saved_kind(&folder);
@@ -150,7 +157,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         let budget = std::env::var("CLIPKIT_STEP_SECONDS").ok();
         match preview::time_for(budget.as_deref(), work.used_so_far()) {
             Some(limit) => {
-                let made = work.time("preview", || preview::write(job, n, store, work, &video, &folder, window, limit));
+                let made = work.time("preview", || preview::write(job, n, store, work, &video, &folder, window, picture_end, limit));
                 if let Err(error) = made {
                     tracing::warn!("no preview of clip {n}: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
                 }
@@ -165,10 +172,17 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         }
     }
     if job.whole() {
-        work.time("upload", || framed(job, store, work, &file))?;
+        work.time("upload", || framed(job, store, work, &file, picture_end.is_some()))?;
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
+    // A whole recording's keeps all it kept, so that this render run again finds the same and says the same of what is
+    // to be paid. Its video is what its document says, which is cut.
+    if let Some((kept, cuts)) = uncut {
+        let mut whole = clips::load(&file)?;
+        (whole.kept, whole.cuts) = (kept, cuts);
+        clips::save(&file, &whole)?;
+    }
     let key_of_clip = job.key(&format!("clips/{n}.json"));
     match &read {
         Some(cut) => write_back(store, &key_of_clip, &work.scratch.join("latest.json"), &file, cut)?,
@@ -176,7 +190,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         None => store.put(&key_of_clip, &file)?,
     }
     let rendered = clips::load(&file)?;
-    Ok(json!({
+    let mut result = json!({
         "n": n,
         "id": id,
         // The words drawn on the video are in Roman letters; what is shown beside it is too, whatever the model wrote.
@@ -189,7 +203,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "bytes": exported.report.bytes,
         "width": exported.report.width,
         "height": exported.report.height,
-    }))
+    });
+    // A whole recording that was ended where its picture stops is paid for only up to there.
+    if let Some(end) = picture_end.filter(|_| job.whole()) {
+        result["recordingSeconds"] = json!(end);
+    }
+    Ok(result)
 }
 
 /// Puts "none" where the preview, its cleaned sounds and the thumbnail frames of clip `n` go: a words file without words,
@@ -219,11 +238,31 @@ fn thumbnails(job: &Job, n: usize, store: &Store, work: &Work, folder: &Path, cl
     Ok(())
 }
 
-/// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without).
-fn framed(job: &Job, store: &Store, work: &Work, file: &Path) -> Result<()> {
+/// Ends the clip file at `file` where the upload's picture stops, `end` in seconds of the source; `last` is where the
+/// clip ended until now. A clip with next to nothing left is refused.
+fn end_at(file: &Path, end: f64, last: f64) -> Result<ClipFile> {
+    let mut clip = clips::load(file)?;
+    let steps = clip.steps.len();
+    clip.cut_range(end, last, CutReason::Hand).map_err(|_| media::no_picture())?;
+    if clip.seconds() < 1.0 {
+        return Err(media::no_picture());
+    }
+    // Not a change of the user's, so there is nothing to undo.
+    clip.steps.truncate(steps);
+    clips::save(file, &clip)?;
+    Ok(clip)
+}
+
+/// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without), and its
+/// new end where the render had to bring that in.
+fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -> Result<()> {
     let key = job.key(clean::DOC_FILE);
     let mut doc: Value = store.get_json(&key, &work.scratch)?;
-    (doc["framing"], doc["layouts"]) = tighten::framing(&clips::load(file)?);
+    let clip = clips::load(file)?;
+    (doc["framing"], doc["layouts"]) = tighten::framing(&clip);
+    if shortened {
+        doc["video"] = tighten::video(&clip);
+    }
     store.put_json(&key, &doc, &work.scratch)
 }
 
@@ -301,7 +340,8 @@ fn assets(edit: &Edit, store: &Store, work: &Work, folder: &Path, clip: &mut Cli
     Ok(())
 }
 
-/// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides.
+/// Puts the part of the video that holds `window` in the work folder, with room to spare on both sides. Where an
+/// upload's picture stops well before the window does, says where (seconds of the source).
 fn part(
     job: &Job,
     store: &Store,
@@ -309,7 +349,8 @@ fn part(
     video: &Video,
     folder: &Path,
     window: (f64, f64),
-) -> Result<()> {
+) -> Result<Option<f64>> {
+    let mut picture_end = None;
     match &job.source {
         // yt-dlp takes only the stretch asked for, and the engine finds where it starts by its sound.
         Source::Youtube { .. } => {
@@ -340,14 +381,15 @@ fn part(
             let end = (window.1 + SECTION_PADDING).min(video.info.duration);
             let name = PathBuf::from("sections/part.mp4");
             std::fs::create_dir_all(folder.join("sections"))?;
-            media::cut(
+            picture_end = media::cut(
                 &store.link(key)?,
                 format,
                 (start, end - start, window.1.min(end) - start),
                 (video.info.width, video.info.height),
                 video.info.fps,
                 &folder.join(&name),
-            )?;
+            )?
+            .map(|seconds| start + seconds);
             let mut manifest = intake::open(folder)?;
             manifest.info.kind = Kind::File;
             let (width, height) = media::part_size(video.info.width, video.info.height);
@@ -369,5 +411,5 @@ fn part(
         // A video from an idea has its own render (`faceless::render`).
         Source::Faceless => return Err(anyhow!("this job has no video")),
     }
-    Ok(())
+    Ok(picture_end)
 }

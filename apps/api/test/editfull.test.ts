@@ -324,3 +324,37 @@ describe("a finished edit of a video", () => {
     expect(await read(await call("GET", "/api/me", undefined, as(who, { EDITOR_ENABLED: "false" })))).toMatchObject({ editor: false });
   });
 });
+
+describe("a recording cut where its picture stops (security review)", () => {
+  // The engine now ends a whole recording's video where its picture does, dropping whatever is said after that. The
+  // person must not pay for the part that was dropped. `recordingSeconds` (how much of the recording was worked on) is a
+  // suggested name: today nothing tells the API that the recording was cut.
+  it("is charged for the length that was kept, not for all of the recording", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    await event(job, { type: "step_started", step: "clean" });
+    await event(job, { type: "step_done", step: "clean", usage: ai(0.03) });
+    expect((await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 5 }, usage: ai(0.02) })).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    // 600 seconds were held (120 credits); 5 seconds of recording cost the least there is (10).
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("what is paid for a recording cut short", () => {
+  it("is never more than was held, and is taken once", async () => {
+    const who = await person();
+    const before = (await balance(who)).balance as number;
+    const job = await started(who);
+    const ready = { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 5, recordingSeconds: 3600 }, usage: ai(0.02) };
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, ready)).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+    const after = await balance(who);
+    expect(after.held).toBe(0);
+    expect(before - (after.balance as number)).toBe(120);
+  });
+});

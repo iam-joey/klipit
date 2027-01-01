@@ -237,9 +237,9 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 - `maxSeconds` is the length of the recording the person paid for, as for a clips job.
 - v1 limits: a recording of 15 minutes at most (`too_long`, in `fetch`), a finished video of 10 minutes at most (the edit
   document's limit; `too_long`, in `clean`). Raising them needs `editdoc`'s `MOST_SECONDS` and a longer render machine.
-- A file often says it is a little longer than its picture or its sound. In `render` (any job from an upload), up to
-  0.5 s of missing picture is the last frame held, and of missing sound is silence; more than that where the video needs
-  it fails with `cut_short`.
+- A file often says it is longer than its picture or its sound. In `render` (any job from an upload), missing sound is silence, however much of it. Missing picture is the last frame held for up to 2 s; where more is missing, the clip (and a whole recording's document) ends where the picture does. `cut_short` is only for a clip left with next to no picture. A whole
+  recording ended early says `recordingSeconds` (how far into it the video goes) on its clip, and is charged for that
+  length only.
 
 ### Steps and events
 
@@ -312,7 +312,8 @@ video" with it, and an older engine refuses the job.
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
-  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives;
+  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives
+  (a recording ended where its picture stops: the price of that length, and the rest is given back);
   a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
   those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says

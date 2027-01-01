@@ -215,13 +215,14 @@ pub fn part_size(width: u32, height: u32) -> (u32, u32) {
 }
 
 /// The most seconds the last frame of a part is held for, where its picture ends early.
-const HELD: f64 = 0.5;
+const HELD: f64 = 2.0;
 
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
 /// (quickly, at near-lossless quality), since a copy could only start on a keyframe. The clip needs the picture for the
-/// first `needed` seconds of it: one that stops more than [`HELD`] before that is refused.
-pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
+/// first `needed` seconds of it: where it stops more than [`HELD`] before that, the seconds of the part it does run
+/// for are returned, and the clip has to end there. A part with no picture at all is refused.
+pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<Option<f64>> {
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
     let (wide, high) = part_size(width, height);
@@ -244,14 +245,20 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
         });
     }
     // Two frames either way are the rounding of the cut.
-    let short = needed - picture_seconds(dest)?;
-    if short > (2.0 / fps).max(0.1) {
-        return Err(Problem::new(Code::CutShort, "The picture of this video stops well before its sound does.")
-            .fix("Export the video again as an MP4, or trim off the end.")
-            .detail(format!("{short:.2} s short, after the last frame was held {HELD} s"))
-            .into());
+    let reached = picture_seconds(dest)?;
+    if needed - reached <= (2.0 / fps).max(0.1) {
+        return Ok(None);
     }
-    Ok(())
+    // It fell short with the last frame held all it may be, so the picture itself ran that much less.
+    match reached - HELD {
+        seconds if seconds > 0.0 => Ok(Some(seconds)),
+        _ => Err(no_picture()),
+    }
+}
+
+/// There is no picture to make the clip of.
+pub fn no_picture() -> anyhow::Error {
+    Problem::new(Code::CutShort, "This video has no picture for the clip.").fix("Export the video again as an MP4.").into()
 }
 
 /// How long the picture of a part we wrote runs: nothing when there is none.

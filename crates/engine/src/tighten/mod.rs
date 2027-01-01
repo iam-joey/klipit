@@ -26,7 +26,7 @@ use crate::model::ModelProvider;
 use crate::problem::{Code, Problem};
 use crate::speech::{ms, Transcript, Word};
 
-pub use doc::framing;
+pub use doc::{framing, video};
 pub(crate) use model::ASKS;
 pub(crate) use motion::ASKS as MOTION_ASKS;
 pub use model::MOST_USD;
