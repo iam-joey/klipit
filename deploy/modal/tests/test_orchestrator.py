@@ -335,6 +335,74 @@ class AutoEdits(unittest.TestCase):
                 orchestrator.check_start({**body, **bad})
 
 
+class Broll(unittest.TestCase):
+    """A `broll` job is one step over the edit document, never a new video."""
+
+    def test_finding_broll_is_one_step_that_is_told_and_paid_for(self):
+        class Asked(Backend):
+            def run(self, function, step, payload):
+                answer = super().run(function, step, payload)
+                answer["output"]["usage"] = [{"kind": "ai", "provider": "openrouter", "units": 900, "costUsd": 0.01}]
+                return answer
+
+        backend = Asked()
+        outcome, events = run(backend, kind="broll", maxSeconds=41)
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls, [("broll", "broll")])
+        self.assertNotIn("kind", backend.payloads[0]["job"])
+        self.assertNotIn("instruction", backend.payloads[0])
+        self.assertEqual(told(events), [("step_started", "broll"), ("step_done", "broll"), ("done", None)])
+        self.assertEqual([line["costUsd"] for e in events for line in e.get("usage") or [] if line["kind"] == "ai"], [0.01])
+
+    def test_broll_that_fails_still_says_what_it_cost(self):
+        for code, tries in (("bad_reply", 1), ("took_too_long", 2), ("no_key", 2)):
+            backend = Backend({("broll", "broll"): no(code)})
+            outcome, _ = run(backend, kind="broll", maxSeconds=41)
+            self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "broll", code))
+            self.assertEqual(len(backend.calls), tries, code)
+            self.assertIn(("spent", None), backend.asked)
+
+    def test_start_job_takes_a_broll_job_with_nothing_beside_it(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", "kind": "broll", "maxSeconds": 41}
+        job, _ = orchestrator.check_start(body)
+        self.assertEqual(job["kind"], "broll")
+        self.assertFalse({"edit", "ai"} & set(job))
+        for bad in ({"edit": {"clip": 1}}, {"ai": {"instruction": "x"}}, {"maxSeconds": None}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                orchestrator.check_start({**body, **bad})
+
+    def test_an_edit_brings_only_the_users_own_footage_and_logo(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **edit_job()}
+
+        def taken(assets):
+            return orchestrator.check_start({**body, "edit": {**body["edit"], "assets": assets}})[0]["edit"].get("assets")
+
+        good = {
+            "broll_pexels_7": "u/u1/broll/broll_pexels_7.mp4",
+            "broll_up_0123456789abcdef": "u/u1/broll/broll_up_0123456789abcdef.mp4",
+            "brand_logo": "u/u1/brand/logo-0123456789abcdef.png",
+        }
+        self.assertEqual(taken(good), good)
+        self.assertIsNone(taken({}))
+        for asset, key in (
+            ("broll_pexels_7", "u/u2/broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/broll/other.mp4"),
+            ("broll_pexels_7", "gallery/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "https://videos.pexels.com/7.mp4"),
+            ("broll_pexels_7", 7),
+            ("talk", "u/u1/broll/talk.mp4"),
+            ("brand_logo", "u/u2/brand/logo-0123456789abcdef.png"),
+            ("brand_logo", "u/u1/brand/logo-0123456789abcdef.svg"),
+            ("brand_logo", "u/u1/brand/logo-0123456789abcdef.png\n"),
+            ("broll_../x", "u/u1/broll/broll_../x.mp4"),
+        ):
+            with self.assertRaises(ValueError, msg=f"{asset} {key!r}"):
+                taken({asset: key})
+        for bad in ([], "x", {f"broll_{n}": f"u/u1/broll/broll_{n}.mp4" for n in range(41)}):
+            with self.assertRaises(ValueError):
+                taken(bad)
+
+
 class Orchestrator(unittest.TestCase):
     def test_a_job_goes_through_the_steps_and_says_so(self):
         outcome, events = run(Backend())
@@ -562,6 +630,38 @@ class ClipsWhilePicking(unittest.TestCase):
         )
         self.assertEqual(len({e["seq"] for e in events}), len(events))
 
+    def test_a_caption_told_after_its_clip_goes_with_the_clip(self):
+        backend = Telling([{"n": 1}, {"n": 1, "post": "A caption #clips" + "x" * 5000}, {"n": 2}, {"n": 2, "post": ["not words"]}])
+        outcome, events = run(backend)
+        self.assertEqual(outcome["status"], "done")
+        clips = {e["clip"]["n"]: e["clip"] for e in events if e["type"] == "clip_ready"}
+        self.assertEqual((clips[1]["post"][:16], len(clips[1]["post"])), ("A caption #clips", 4000))
+        self.assertIsNone(clips[2]["post"])
+        self.assertEqual(sorted(which for _, which in backend.calls if type(which) is int), [1, 2, 3])
+
+    def test_a_caption_told_after_its_clip_was_made_is_in_the_jobs_result(self):
+        # The picking is still going when the render ends: its caption comes after.
+        class Late(common.InTurn):
+            def next(self):
+                key, clip, result = super().next()
+                if result is not None and key == 1:
+                    self.heard.append(("pick", {"n": 1, "post": "A late caption"}, None))
+                return key, clip, result
+
+        backend = Telling([{"n": 1}])
+        backend.running = lambda: Late(backend)
+        self.assertEqual(run(backend)[0]["status"], "done")
+        finished = next(payload for payload, (_, which) in zip(backend.payloads, backend.calls) if which == "finish")
+        self.assertEqual(finished["clips"][0]["post"], "A late caption")
+
+    def test_a_clip_told_early_may_come_on_top_of_the_clips_asked_for(self):
+        backend = Telling([{"n": 1}], clips=4)
+        outcome, _ = run(backend, options={"maxClips": 3})
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 4))
+        backend = Backend(clips=7)
+        outcome, _ = run(backend, options={"maxClips": 3})
+        self.assertEqual((outcome["status"], outcome["step"]), ("failed", "pick"))
+
     def test_a_second_try_of_pick_tells_the_same_clips_and_they_are_not_started_again(self):
         backend = Telling(fail={("pick", "pick"): no("out_of_memory", oom=True)})
         outcome, events = run(backend)
@@ -772,8 +872,8 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "159"])
-        self.assertEqual(renders("250"), ["250", "109"])
+        self.assertEqual(renders(None), ["300", "154"])
+        self.assertEqual(renders("250"), ["250", "104"])
         self.assertEqual(renders("50"), [])
 
 

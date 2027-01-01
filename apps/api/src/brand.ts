@@ -2,8 +2,9 @@
 // goes from the browser to a place of its own in the bucket, is looked at there (picture.ts), and only what was looked at
 // is kept, under a name no upload link reaches.
 import fonts from "../../../packages/captions/fonts/fonts.json";
+import { logoPatch, type LogoPlace } from "../../../packages/editdoc/src/index.ts";
 import { randomHex } from "./crypto";
-import { editorOn } from "./edits";
+import { change, commit, editorOn } from "./edits";
 import { now, type Env } from "./env";
 import { badInput, json, Problem, readJson, text, type Context } from "./http";
 import { EXTENSIONS, LOGO_SIDES, MOST_LOGO_BYTES, probePicture, type PictureType } from "./picture";
@@ -150,6 +151,26 @@ export async function removeLogo(context: Context): Promise<Response> {
     .run();
   await env.FILES.delete([uploadKey(userId), ...(kit?.logo_key ? [kit.logo_key] : [])]);
   return view(env, userId);
+}
+
+const PLACES: LogoPlace[] = ["top_left", "top_right", "bottom_left", "bottom_right", "bottom_centre"];
+
+/**
+ * `POST /api/edits/:id/logo {rev, place?, size?, opacity?}` puts the person's logo on the whole video, or moves the one
+ * there is; taking it off is a PATCH. The file is the one that was looked at and kept, never one a request names.
+ */
+export async function addLogo(context: Context): Promise<Response> {
+  const { userId, edit, body, doc } = await change(context);
+  const { env } = context;
+  const { place, size, opacity } = body;
+  const number = (value: unknown) => value === undefined || (typeof value === "number" && Number.isFinite(value));
+  if ((place !== undefined && !PLACES.includes(place as LogoPlace)) || !number(size) || !number(opacity)) {
+    throw badInput(`Give a place (${PLACES.join(", ")}), and size and opacity as numbers.`);
+  }
+  const kit = await find(env, userId);
+  if (!kit?.logo_key || !kit.logo_width || !kit.logo_height) throw new Problem(409, "no_logo", "You have no logo yet.", "Add your logo first.");
+  const patch = logoPatch(doc, { width: kit.logo_width, height: kit.logo_height }, { place: place as LogoPlace | undefined, size: size as number | undefined, opacity: opacity as number | undefined });
+  return commit(env, userId, edit, doc, patch, "person", "Logo added");
 }
 
 /** For the cron: what was uploaded and not kept goes after a day, when its link has long run out. */

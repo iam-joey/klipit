@@ -440,6 +440,56 @@ describe("the editor", () => {
     ]);
   });
 
+  it("searches for footage, puts it in at the word the player is at, swaps it and takes it off", async () => {
+    // Every insert's footage has a link, so that the preview draws it.
+    const linked = (edit: Awaited<ReturnType<EditsApi["get"]>>) => ({ ...edit, files: Object.fromEntries(Object.keys(edit.doc.assets).map((asset) => [asset, "https://files.example/b.mp4"])) });
+    const { stored, container } = await open((edits) => {
+      const { insert } = edits.broll!;
+      edits.broll!.insert = async (...sent) => linked(await insert(...sent));
+    });
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search footage" }), "city at night");
+    await user.click(button("Search"));
+    const results = await screen.findByRole("group", { name: "Search results" });
+    await user.click(within(results).getAllByRole("button", { name: "Add" })[0]!);
+    await waitFor(async () => expect(Object.keys((await stored()).doc.overlays ?? {})).toEqual(["ins1"]));
+    expect((await stored()).doc.overlays!.ins1).toMatchObject({ asset: "broll_pixabay_1", volume: 0, fit: "cover" });
+    // Nothing before its word; at its start the preview shows it.
+    const list = await screen.findByRole("list", { name: "B-roll in this clip" });
+    await user.click(within(list).getByRole("button", { name: / to / }));
+    const video = await waitFor(() => {
+      const found = container.querySelector<HTMLVideoElement>("video.studio-insert");
+      expect(found?.style.visibility).toBe("visible");
+      return found!;
+    });
+    expect(video.muted).toBe(true);
+    await user.click(within(list).getByRole("button", { name: "Swap" }));
+    await user.click(within(screen.getByRole("group", { name: "Search results" })).getAllByRole("button", { name: "Use here" })[1]!);
+    await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_2"));
+    await user.click(await within(list).findByRole("button", { name: "Remove" }));
+    await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
+    expect(screen.queryByRole("list", { name: "B-roll in this clip" })).toBeNull();
+  });
+
+  it("applies the footage that was found only when asked to", async () => {
+    const { stored } = await open();
+    const user = userEvent.setup();
+    await user.click(button("Find b-roll for me"));
+    await screen.findByText("Found 1 b-roll insert.");
+    expect((await stored()).rev).toBe(0);
+    await user.click(button("Apply"));
+    await waitFor(async () => expect((await stored()).doc.overlays!.ins1!.asset).toBe("broll_pixabay_9"));
+    await user.click(button("Undo"));
+    await waitFor(async () => expect((await stored()).doc.overlays ?? {}).toEqual({}));
+  });
+
+  it("has no b-roll box where the server does not do it", async () => {
+    await open((edits) => {
+      delete edits.broll;
+    });
+    expect(screen.queryByRole("button", { name: "Find b-roll for me" })).toBeNull();
+  });
+
   describe("by the words", () => {
     const words = (...names: string[]) => names.map((name) => screen.queryByRole("button", { name }) !== null);
     const chosen = () => screen.queryAllByRole("button", { pressed: true }).filter((one) => one.classList.contains("word")).map((one) => one.textContent);
@@ -560,7 +610,7 @@ describe("the editor", () => {
       onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "Ask AI"]);
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Ask AI"]);
       for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
       // The keys of a keyboard plugged in do what they do elsewhere.

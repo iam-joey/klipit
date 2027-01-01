@@ -4,12 +4,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type { EditDoc, Patch, Placed } from "@editdoc/index.ts";
+import { removeOverlayPatch, type EditDoc, type Patch, type Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
 import type { Problem, StudioLook } from "../../bridge/types";
 import { useShortcuts } from "../../lib/shortcuts";
 import { captionStyleNames } from "../../screens/studio/captionsKit";
-import { StudioPreview, type PreviewHandle } from "../../screens/studio/Preview";
+import { StudioPreview, type PreviewHandle, type PreviewInsert } from "../../screens/studio/Preview";
 import { Button, Card, ErrorNotice, PageHeader, Spinner, Switch } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
 import { ShortcutsDialog, ShortcutsLink } from "../../ui/Shortcuts";
@@ -17,12 +17,13 @@ import { creditsChanged } from "../credits";
 import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
+import { BrollBox } from "./BrollBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
+import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim, wordAt } from "./model";
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
 import { usePhone } from "./useMediaQuery";
@@ -35,7 +36,7 @@ function asProblem(error: unknown): Problem {
   return { code: error.code, message: limit ?? error.message, fix: limit ? null : error.fix, subject: null, detail: error.detail };
 }
 
-type Tab = "trim" | "words" | "cuts" | "style" | "ai";
+type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
 function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean }) {
@@ -317,6 +318,11 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, media, doc],
   );
   const parts = useMemo(() => (doc ? partsOf(doc) : []), [doc]);
+  const files = edit?.files;
+  const inserts = useMemo(
+    () => ((drawn as { overlays?: (Omit<PreviewInsert, "url"> & { asset: string })[] } | null)?.overlays ?? []).flatMap((one) => (files?.[one.asset] ? [{ ...one, url: files[one.asset]! }] : [])),
+    [drawn, files],
+  );
 
   const seek = (t: number) => {
     preview.current?.seek(t);
@@ -484,7 +490,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     <>
       {/* (On a phone the panel with the suggestion says it, and the picture is too small to write over.) */}
       {reviewing && !phone ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
+      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} inserts={inserts} />
     </>
   );
   const words = (
@@ -593,6 +599,22 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     </div>
   );
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
+  const broll = api.broll ? (
+    <BrollBox
+      api={api.broll}
+      edit={edit}
+      at={wordAt(edit.doc, time)}
+      inert={reviewing}
+      settled={async () => {
+        await line.current;
+        if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
+        return latest.current!;
+      }}
+      onRun={(label, work) => inTurn({ label, again: false, work })}
+      onRemove={(id) => change("Take b-roll off", (now) => removeOverlayPatch(now, id))}
+      onSeek={seek}
+    />
+  ) : null;
   const asking = api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null;
   const startAgain = (
     <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
@@ -647,6 +669,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
       ["style", "Style", <div className="stack">{looks}{templates}<div>{startAgain}</div></div>],
+      ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
     ];
     return (
@@ -686,6 +709,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
           {templates}
+          {broll}
           {asking}
           <div className="row spread">
             {startAgain}

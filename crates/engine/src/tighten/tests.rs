@@ -185,3 +185,52 @@ fn a_recording_too_long_or_with_nothing_said_is_refused() {
     let silent = run(&folder, &folder, &info(30.0), &silent, Settings::default(), None).unwrap_err();
     assert_eq!(Problem::of(&silent).code, Code::NoSpeech);
 }
+
+/// Security review (passes on Linux ffmpeg 7.1 with 6 filter threads; on a Mac with ffmpeg 9 and 8 cores it FAILS from about 260 parts:
+/// one scale filter per part, each with its own threads, passes the 2048 threads a process may have and frames are lost).
+/// The most cut recording an `edit_full` job can make (about 450 kept parts over 10 minutes) really renders with the
+/// ffmpeg of this machine (sound and picture graphs, the export's own checks). Heavy: run with `-- --ignored`.
+#[test]
+#[ignore]
+fn review_hundreds_of_cuts_render() {
+    use std::process::Command;
+    let folder = scratch("tighten-stress");
+    let ffmpeg = crate::intake::media::tool("ffmpeg").unwrap();
+    let (video, audio, voice, out) = (folder.join("v.mp4"), folder.join("a.wav"), folder.join("voice.wav"), folder.join("out.mp4"));
+    let said: Vec<String> = (0..std::env::var("REVIEW_PARTS").ok().and_then(|n| n.parse().ok()).unwrap_or(470u16)).map(|n| format!("{}{}point.", (b'a' + (n % 26) as u8) as char, (b'a' + (n / 26) as u8) as char)).collect();
+    let sentences: Vec<(f64, &str)> = said.iter().map(|word| (0.98, word.as_str())).collect();
+    let (transcript, mut facts) = talk(&sentences);
+    facts.duration = facts.duration.ceil();
+    let length = facts.duration.to_string();
+    let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
+    run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
+    run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
+    let made = run(&folder, &folder, &facts, &transcript, Settings { strength: Strength::Strong, format: Format::Wide }, None).unwrap();
+    eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
+    let clock = std::time::Instant::now();
+    let picture = crate::export::source::probe(&video, 0.0).unwrap();
+    crate::sounds::mix_voice(&made.clip, &audio, &voice, &crate::clips::Censor::none(), None).unwrap();
+    eprintln!("sound in {:?}", clock.elapsed());
+    let rendered = crate::export::render(
+        &folder.join("home"),
+        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: &voice, out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
+        &crate::export::Cancel::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    eprintln!("picture in {:?}: {} frames, {:.2} s", rendered.took, rendered.report.frames, rendered.report.seconds);
+    assert!(rendered.report.passed(), "{:?}", rendered.report.problems);
+}
+
+/// Security review M1: speech services can time the last words past the end of the video (Whisper often does). That word is to be
+/// dropped, not the whole job refused after the speech was paid for. FAILS at cd3df49.
+#[test]
+fn review_a_word_timed_past_the_end_of_the_video_does_not_fail_the_edit() {
+    let folder = scratch("tighten-past-end");
+    let (mut transcript, facts) = talk(&SPOKEN);
+    let mut last = transcript.words[transcript.words.len() - 1].clone();
+    (last.start, last.end) = (facts.duration + 0.05, facts.duration + 0.3);
+    transcript.words.push(last);
+    let made = run(&folder, &folder, &facts, &transcript, Settings::default(), None);
+    assert!(made.is_ok(), "{:#}", made.err().unwrap());
+}

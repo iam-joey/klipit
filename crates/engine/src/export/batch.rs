@@ -27,7 +27,7 @@ use serde_json::json;
 use super::check::Report;
 use super::size::{self, draws_own_captions, Size};
 use super::source::{aligned, probe, Picture};
-use super::{read_captions_stamped, render, CaptionList, Cancel, Inputs, Mode, Progress, Settings, Songs};
+use super::{overlays, read_captions_stamped, render_with, CaptionList, Cancel, Inputs, Mode, Progress, Settings, Songs};
 use crate::captions::{self, CAPTIONS_FOLDER};
 use crate::clips::{self, Censor, ClipFile};
 use crate::cover;
@@ -917,7 +917,7 @@ fn export_one(
             size: run.size,
         };
         Ok((
-            render(run.home, &inputs, run.cancel, &mut |progress| {
+            render_with(run.home, &inputs, Some(&folder.join(overlays::FOLDER)), run.cancel, &mut |progress| {
                 on_event(Event::Rendering(progress))
             })?,
             mix_took,

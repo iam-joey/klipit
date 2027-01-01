@@ -9,7 +9,7 @@ import { account, call, fakeOutside, grant, outside, read, type Account, type Op
 beforeAll(fakeOutside);
 beforeEach(async () => {
   outside.reset();
-  await env.DB.batch(["DELETE FROM rate_events", "DELETE FROM jobs WHERE status <> 'done' AND id NOT IN (SELECT job_id FROM edits)"].map((sql) => env.DB.prepare(sql)));
+  await env.DB.batch(["DELETE FROM rate_events", "DELETE FROM jobs WHERE status <> 'done' AND id NOT IN (SELECT job_id FROM edits UNION SELECT job_id FROM clips)"].map((sql) => env.DB.prepare(sql)));
 });
 
 const ON: Partial<Env> = { EDITOR_ENABLED: "true", EDIT_RENDERS: "true" };
@@ -114,9 +114,13 @@ describe("asking for an edit of a video", () => {
     const who = await person();
     const key = await upload(who);
     const estimate = await read(await call("POST", "/api/jobs/estimate", request(key), as(who)));
-    expect(estimate).toMatchObject({ credits: 72, etaSeconds: 720 });
+    expect(estimate).toMatchObject({ credits: 120, etaSeconds: 720 });
+    // By the length, rounded up to a whole credit, and at least 10.
+    for (const [seconds, credits] of [[900, 180], [61, 13], [51, 11], [50, 10], [2, 10]] as const) {
+      expect(await read(await call("POST", "/api/jobs/estimate", request(await upload(who, seconds)), as(who)))).toMatchObject({ credits });
+    }
     const job = (await read(await call("POST", "/api/jobs", request(key, { options: { language: "hi", maxClips: 30 } }), as(who)))).jobId as string;
-    expect(await balance(who)).toMatchObject({ held: 72 });
+    expect(await balance(who)).toMatchObject({ held: 120 });
     const [sent] = outside.started as unknown as { body: Record<string, any> }[];
     expect(sent!.body).toMatchObject({
       jobId: job,
@@ -136,9 +140,9 @@ describe("asking for an edit of a video", () => {
   });
 
   it("is a job like another: refused without credits, and five wait at most", async () => {
+    // 100 welcome credits do not reach the 120 of ten minutes.
     const poor = await account();
-    await env.DB.prepare("DELETE FROM credit_ledger WHERE user_id = ?1").bind(poor.id).run().catch(() => {});
-    const dear = await call("POST", "/api/jobs", request(await upload(poor, 900)), as(poor, { CREDIT_MARGIN: "20" }));
+    const dear = await call("POST", "/api/jobs", request(await upload(poor)), as(poor));
     expect(dear.status).toBe(402);
     const who = await person(5000);
     const paused = { MAX_RUNNING_PER_USER: "0" };
@@ -148,7 +152,7 @@ describe("asking for an edit of a video", () => {
 });
 
 describe("a finished edit of a video", () => {
-  it("is a video to download, charged what it cost, and a document with its cuts", async () => {
+  it("is a video to download, charged its price, and a document with its cuts", async () => {
     const who = await person();
     const job = await started(who, { autoEdit: { format: "16:9" } });
     // An edit_full job has one clip.
@@ -160,8 +164,8 @@ describe("a finished edit of a video", () => {
     expect(view.clips).toMatchObject([{ n: 1, seconds: 57 }]);
     expect(view.clips[0].downloadUrl).toContain("my-video.mp4");
     expect(view.steps.every((step: { state: string }) => step.state === "done")).toBe(true);
-    // $0.05 x 3.
-    expect(await balance(who)).toMatchObject({ balance: 1100 - 15, held: 0 });
+    // The fixed price, though it cost 15.
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 120, held: 0 });
 
     // The document is there as soon as the job is done, under an id of its own.
     const row = await env.DB.prepare("SELECT id, rev, doc_json FROM edits WHERE job_id = ?1").bind(job).first<{ id: string; rev: number; doc_json: string }>();
@@ -203,13 +207,18 @@ describe("a finished edit of a video", () => {
     expect(undone.doc.captions.off).toBeUndefined();
   });
 
-  it("is never charged more than was held", async () => {
+  it("is charged its price once, however much it cost or however it ends after delivery", async () => {
     const who = await person();
     const job = await started(who);
     await env.FILES.put(`u/${who.id}/j/${job}/doc.json`, JSON.stringify(DOC));
     await event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 57 }, usage: ai(5) });
     await event(job, { type: "done" });
-    expect(await balance(who)).toMatchObject({ balance: 1100 - 72, held: 0 });
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 120, held: 0 });
+    const later = await started(who);
+    await event(later, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 57 }, usage: ai(0.01) });
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 240, held: 0 });
+    await event(later, { type: "failed", step: "finish", error: { code: "internal" } });
+    expect(await balance(who)).toMatchObject({ balance: 1100 - 240, held: 0 });
   });
 
   it("stays delivered when its document cannot be kept, and makes it when it can", async () => {

@@ -21,6 +21,7 @@ pub(crate) mod cuts;
 mod effects;
 pub(crate) mod encode;
 pub mod looks;
+pub mod overlays;
 mod mature;
 pub(crate) mod plan;
 mod reveal;
@@ -195,6 +196,17 @@ pub fn render(
     cancel: &Cancel,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Rendered> {
+    render_with(home, inputs, None, cancel, on_progress)
+}
+
+/// [`render`], with the folder of the checked assets of the clip's overlays (`overlays::prepare`).
+pub fn render_with(
+    home: &Path,
+    inputs: &Inputs,
+    assets: Option<&Path>,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Rendered> {
     let settings = Settings::load(home)?;
     let list = inputs
         .captions
@@ -211,6 +223,7 @@ pub fn render(
             clip: inputs.clip,
             picture: inputs.picture,
             captions: list.as_ref().map(|(folder, list)| (*folder, list)),
+            assets,
             matte: inputs.matte,
             sound: Some(inputs.sound),
             window: None,
@@ -302,7 +315,7 @@ pub(crate) fn read_captions_stamped(folder: &Path) -> Result<(CaptionList, u64)>
 mod tests {
     use super::*;
     use crate::clips::tests::made;
-    use crate::clips::Rect;
+    use crate::clips::{Fit, Overlay, OverlayKind, Rect};
     use crate::intake::media::tool;
     use crate::process::scratch;
     use serde_json::json;
@@ -564,6 +577,56 @@ mod tests {
         assert!(frame(1.2).iter().any(|luma| *luma > 60), "the picture is there after the opening");
         let card = frame(3.52 + 0.6);
         assert!(card.iter().any(|luma| *luma > 25), "the card's picture is on it");
+    }
+
+    #[test]
+    fn footage_is_cut_in_under_the_captions_and_the_logo_stays_over_them() {
+        let folder = scratch("export-overlays");
+        let Some((mut clip, video, sound, captions)) = set_up(&folder) else {
+            return;
+        };
+        let picture = probe(&video, 9.0).unwrap();
+        let (footage, logo) = (folder.join("stock.mp4"), folder.join("logo.png"));
+        assert!(ffmpeg(&["-f", "lavfi", "-i", "color=c=0x8040c0:s=640x360:r=30:d=4", "-pix_fmt", "yuv420p", footage.to_str().unwrap()]));
+        assert!(ffmpeg(&["-f", "lavfi", "-i", "color=c=0x20c0a0:s=300x300,format=rgba", "-frames:v", "1", "-update", "1", logo.to_str().unwrap()]));
+        // The captions are a red wash over all of the frame for all of the clip.
+        std::fs::write(captions.join("list.json"), json!({"frames": [{"start": 0.0, "end": 3.6, "file": "0000.png"}]}).to_string()).unwrap();
+        let over = |asset: &str, kind, start, end, rect| Overlay { asset: asset.into(), kind, start, end, from: 0.5, fit: Fit::Cover, rect: Some(rect), opacity: 1.0 };
+        let (first, last) = (clip.kept[0].start, clip.kept.last().unwrap().end);
+        clip.overlays = vec![
+            over("stock", OverlayKind::Video, 11.0, 12.0, Rect { x: 90, y: 260, width: 900, height: 506 }),
+            over("brand_logo", OverlayKind::Image, first, last, Rect { x: 48, y: 1656, width: 216, height: 216 }),
+        ];
+        let files = std::collections::BTreeMap::from([("stock".into(), footage), ("brand_logo".into(), logo)]);
+        assert!(overlays::prepare(&folder, &mut clip, &files).unwrap().is_empty());
+        let out = folder.join("overlays.mp4");
+        let made = render_with(
+            &folder.join("home"),
+            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            Some(&folder.join(overlays::FOLDER)),
+            &Cancel::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(made.report.passed(), "{:?}", made.report.problems);
+        assert_eq!(made.report.frames, 88);
+        let raw = std::process::Command::new(tool("ffmpeg").unwrap())
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-vf", "scale=108:192:flags=area,format=rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        let frames: Vec<&[u8]> = raw.chunks(108 * 192 * 3).collect();
+        let is = |frame: &[u8], x: usize, y: usize, colour: [u8; 3]| {
+            let pixel = &frame[(y * 108 + x) * 3..][..3];
+            pixel.iter().zip(colour).all(|(got, want)| got.abs_diff(want) < 20)
+        };
+        assert!(frames.iter().all(|frame| is(frame, 15, 176, [0x20, 0xc0, 0xa0])), "the logo is over the captions in every frame");
+        // The footage under the wash, in the box asked for and not outside it: a second of it, less the fades.
+        let on: Vec<usize> = frames.iter().enumerate().filter(|(_, frame)| is(frame, 54, 51, [204, 26, 77])).map(|(n, _)| n).collect();
+        assert!((16..=25).contains(&on.len()) && on.windows(2).all(|pair| pair[1] == pair[0] + 1), "{on:?}");
+        assert!(frames.iter().all(|frame| !is(frame, 54, 100, [204, 26, 77])), "it stays in its box");
     }
 
     #[test]

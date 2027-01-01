@@ -48,7 +48,9 @@ RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/%s/%s\nSuites: 
 COPY deploy/modal/requirements-engine.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt
 # Steps run as this user (runner.py drops to it): what takes one over cannot read the process that holds the secrets.
-RUN groupadd --gid 10001 step && useradd --uid 10001 --gid 10001 --no-create-home step
+# No USER line: Modal starts every container as root whatever the image says. And no program keeps a way back up.
+RUN groupadd --gid 10001 step && useradd --uid 10001 --gid 10001 --no-create-home step \
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY --from=captions /usr/local/bin/node /usr/local/bin/node
 COPY --from=captions /captions /opt/clipkit/captions
 COPY crates/engine/notices/THIRD_PARTY_NOTICES.txt /opt/clipkit/THIRD_PARTY_NOTICES.txt

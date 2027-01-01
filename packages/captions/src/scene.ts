@@ -11,7 +11,7 @@ import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
-import { cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
+import { branded, cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
 import { captionWords, partAt, partRuns, timeline, type PartRun, type Timeline } from './timeline.ts';
 
@@ -828,7 +828,7 @@ function templateItems(clip: ClipFile, parts: PartRun[], duration: number, fps: 
 export function createScene(played: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
   // A clip that opens with its best moment is drawn as the longer clip it plays as (`played.ts`); any other clip is drawn as it always was.
   const clip = playedClip(played);
-  const style = styles.get(options.style ?? clip.captions.style);
+  const style = branded(styles.get(options.style ?? clip.captions.style), clip.recipe?.brand);
   const fps = options.fps ?? 30;
   const snap: Snap = (seconds) => Math.round(seconds * fps) / fps;
   const time = timeline(clip.kept);

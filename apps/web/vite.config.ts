@@ -26,7 +26,8 @@ export function pagesHeaders(env: Record<string, string>): string {
     `frame-src ${bot}`,
     `connect-src ${connect.join(" ")}`,
     `img-src 'self' data: ${files}`,
-    `media-src 'self' blob: ${files}`,
+    // The API too: a stock video is looked at through it.
+    `media-src ${["'self'", "blob:", files, ...originOf(env.VITE_API_BASE)].join(" ")}`,
     "style-src 'self' 'unsafe-inline'",
     "object-src 'none'",
     "base-uri 'none'",

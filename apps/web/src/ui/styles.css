@@ -1715,6 +1715,12 @@ input[type="range"] {
   pointer-events: none;
 }
 
+/* B-roll and the logo: laid over the picture in the frame's own units. */
+.studio-frame .studio-insert {
+  position: absolute;
+  pointer-events: none;
+}
+
 .studio-flash {
   background: #fff;
   opacity: 0;

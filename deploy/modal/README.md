@@ -14,6 +14,7 @@
 | `local.py` | the same job with no Modal account |
 | `tests/` | the glue's tests |
 | `Dockerfile` | the image the steps run in |
+| `Dockerfile.cross` | only for building that image on an ARM computer |
 
 ## Run a job on this computer
 
@@ -73,6 +74,7 @@ what is transcribed is cut at what the job paid for (`maxSeconds`, at most 4 hou
 | `transcript`, `pick` | `clipkit-ai` | the sound, decoded and encoded again by `fetch` |
 | `aiedit` | `clipkit-ai` | a clip's edit document and the person's instruction: text only |
 | `clean` | `clipkit-ai` | a whole recording's transcript: text only |
+| `broll` | `clipkit-ai`, `clipkit-stock` | a clip's edit document and the gallery's list; it downloads stock video |
 | `finish` | none | nothing of theirs |
 | `probe_video` | the proxy, when named | what a YouTube page says of a video, or the person's upload |
 | `run_job` | `clipkit-api`, `clipkit-store` | no video |
@@ -141,9 +143,10 @@ clip, 480 high) and `preview/<n>.json` (the words round it); one that cannot be 
 `kind: "edit"` and `edit: { sourcePrefix, clip, clipKey }` runs one `render` of the edited clip file and then `finish`, with
 the same events. `maxSeconds` is then the longest the finished video may be (the end card and opening moment a clip's style
 adds are not counted). Its machine goes by what the trusted step `weigh` finds in the edit (`edit_machine`), and a second
-try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`. `kind: "edit_full"` with
-`autoEdit: { strength, format }` ("AI edit my video", uploads only) is `fetch`, `transcript`, `clean`, one `render` on
-`render_big`, `finish`. Any other `kind` is refused.
+try is on the big one. `kind: "ai_edit"` with `ai: { instruction }` is one step, `aiedit`; `kind: "broll"` is one step, `broll`.
+`kind: "edit_full"` with `autoEdit: { strength, format }` ("AI edit my video", uploads only) is `fetch`, `transcript`,
+`clean`, one `render` on `render_big`, `finish`. Any other `kind` is refused. An edit's `assets` are passed to its render
+only when each is that person's own key.
 
 ## Events
 
@@ -203,10 +206,11 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 ## Deploy (needs a Modal account)
 
 1. `pip install --require-hashes -r deploy/modal/requirements-deploy.txt`, `modal token new`.
-2. Three secrets:
+2. Four secrets:
    - `clipkit-store`: `CLIPKIT_STORAGE=s3`, `CLIPKIT_S3_ENDPOINT`, `CLIPKIT_S3_BUCKET`, `CLIPKIT_S3_ACCESS_KEY_ID`,
      `CLIPKIT_S3_SECRET_ACCESS_KEY`.
    - `clipkit-ai`: the speech and AI keys (`CLIPKIT_<NAME>_API_KEY` for Groq, Deepgram and OpenRouter).
+   - `clipkit-stock`: `CLIPKIT_PIXABAY_KEY`, `CLIPKIT_PEXELS_KEY` (may be empty; b-roll then finds only gallery footage).
    - `clipkit-api`: `MODAL_START_TOKEN`, `CLIPKIT_CALLBACK_SECRET`, `CLIPKIT_CALLBACK_HOSTS` (the API's host name; without it
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and
@@ -217,6 +221,45 @@ are lines of their own and are not in these. Replace the guesses with the `compu
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
+
+### Building the image
+
+On x86-64 (Modal does this):
+
+```
+docker build -f deploy/modal/Dockerfile --platform linux/amd64 -t clipkit-engine:local .
+```
+
+On an ARM computer under qemu emulation the Rust stage may not build (seen with Colima's qemu 7.0: the linker crashes).
+Cross-compile the program first; the other stages build emulated:
+
+```
+docker buildx build --platform linux/amd64 -f deploy/modal/Dockerfile.cross -t clipkit-step-program --load .
+docker buildx build --platform linux/amd64 --build-context build=docker-image://clipkit-step-program \
+  -f deploy/modal/Dockerfile -t clipkit-engine:local --load .
+```
+
+Measured on an Apple Silicon Mac (a VM of 4 cores and 8 GiB, qemu), 2027-01-01:
+
+- Size: 338 MB to pull, 917 MB unpacked: ffmpeg and its libraries 448 MB, Python packages 127 MB, Node 125 MB, the
+  Python base 120 MB, `clipkit-step` 61 MB, captions 37 MB.
+- Time, nothing cached: about 13 minutes (the program 8, of which the Rust compile 7; the rest 5).
+- Every subcommand answers `--help`; ffmpeg 7.1 has `lut3d`, `drawtext` and `libx264`; the caption fonts, styles and
+  stickers are in `/opt/clipkit/captions`, the 7 looks are inside the program.
+- No layer holds a sound or video file, a `.env` or key file, or a key of ours (what looks like one is in the code of
+  yt-dlp, its crypto library and GnuTLS). No compiler or build tool. `pip` stays, as Modal asks for it.
+- The image's user is root because Modal always starts containers so; steps run as user 10001, and no program is setuid.
+
+- One upload job (150 s of 720p, one clip made) ran to `done` in 16 minutes, 15 of them the emulated render: not a guide
+  to Modal's times.
+
+A job against the image, with fake speech and picker and no network (put the upload in a folder that user 10001 can write):
+
+```
+docker run --rm --network none -v "$PWD/deploy/modal:/repo/deploy/modal:ro" -v /tmp/clipkit-bucket:/tmp/bucket \
+  -e CLIPKIT_STEP_STORE=fs:/tmp/bucket -e CLIPKIT_FAKE_SPEECH=1 -e CLIPKIT_FAKE_PICKER=1 \
+  -v /tmp/clipkit-job.json:/tmp/job.json:ro clipkit-engine:local python3 -B /repo/deploy/modal/local.py run /tmp/job.json
+```
 
 ### Pins
 
@@ -231,7 +274,7 @@ uvx pip-audit --require-hashes --disable-pip -r deploy/modal/requirements-engine
 
 ## To check on a real account
 
-- The image builds and a job runs end to end.
+- The image builds on Modal and a job runs end to end there (done on this computer only, see "Building the image").
 - YouTube: it often refuses downloads from data centres. A proxy can be set (above); uploads are not affected.
 - Modal takes `Dockerfile.dockerignore`, and a step there can switch to user 10001.
 - The Starter plan allows 250 containers over the whole workspace, under the default cap of 300. 100 people at once need about

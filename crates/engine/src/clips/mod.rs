@@ -20,6 +20,7 @@ mod effects;
 mod extend;
 mod mature;
 mod music;
+mod overlay;
 pub mod prototype;
 mod recipe;
 mod settings;
@@ -47,8 +48,9 @@ pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EX
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use mature::{ranges as mature_ranges, Mature};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
+pub use overlay::{is_asset_id, Fit, Overlay, OverlayKind, MOST_OVERLAYS};
 pub(crate) use recipe::is_zero;
-pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitlePlace, TitleLook, MarkPlace, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+pub use recipe::{is_picture_path, BrandLook, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitlePlace, TitleLook, MarkPlace, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::{extent, first_run, in_source_order, Timeline};
@@ -448,6 +450,9 @@ pub struct ClipFile {
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// Pictures and videos laid over the clip ([`Overlay`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<Overlay>,
     /// What a style preset put on the clip (`clipkit style`): none until one is applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe: Option<Recipe>,
@@ -650,6 +655,7 @@ pub fn from_pick(
         },
         zooms: Vec::new(),
         effects: Vec::new(),
+        overlays: Vec::new(),
         recipe: None,
         sounds: Sounds {
             on: false,

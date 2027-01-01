@@ -39,6 +39,8 @@ pub const HEARD_FILE: &str = "transcript-unproofread.json";
 const WORDS_AT_ONCE: usize = 450;
 /// How many requests are open at the same time.
 const AT_ONCE: usize = 4;
+/// On a server the person waits for every round before the picking starts, and the service takes many requests at once.
+const AT_ONCE_IN_CLOUD: usize = 12;
 const TIMEOUT: Duration = Duration::from_secs(300);
 /// A changed word still sounds like the one heard: at most this share of its letters differ (an edit distance over the longer
 /// word's length). "Singer" for "Singh" is 0.33, "brush" for "breast" 0.5; a different word altogether is far above this.
@@ -262,7 +264,7 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
         let done = Mutex::new(Vec::<usize>::new());
         let meter = Meter::for_provider(folder, provider);
         // `map_parallel`'s threads work for the job this one works for.
-        parallel::map_parallel(&batches, AT_ONCE, |batch| match ask(&meter.step(provider, "proofreading"), context, batch) {
+        parallel::map_parallel(&batches, if crate::mode::is_cloud() { AT_ONCE_IN_CLOUD } else { AT_ONCE }, |batch| match ask(&meter.step(provider, "proofreading"), context, batch) {
             Ok(fixes) => {
                 answered.lock().unwrap().extend(fixes);
                 done.lock().unwrap().extend(batch.iter().map(|(id, _)| *id));

@@ -71,7 +71,8 @@ link and the words; `videoUrl: null` when either file is missing.
   - `render`: the clip file is `clipKey` (already lowered and validated; still through `trusted_clip`). From the original
     `clips/<clip>.json` take what a document cannot say: `patches`, `mature`, `blur_mature`, `post`, `scorecard`,
     `best_moment` (only if it is still inside `kept`), and of `recipe` everything except `name`, `captions.{off,anim,place}`,
-    `title.mode`, `ending`, `size` and `cuts`, which are the edit's.
+    `title.mode`, `ending`, `size`, `cuts` and `brand`, which are the edit's. `overlays` are the edit's too (next
+    section).
   - Set `planned_for` (this version, the look of the merged recipe) so the person's framing is not planned over; only parts
     whose layout is `auto` are the engine's to choose.
   - Fetch only the needed stretch, as now, and report the proxy's bytes in `usage`. `kept` may not be in source order; the
@@ -237,9 +238,10 @@ video" with it, and an older engine refuses the job.
   `options: { language? }` and `autoEdit`. A link, other choices and a recording over 15 minutes (as the probe measured
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
-- Price held (`pricing.ts`, estimates): $0.90 an hour of recording plus $0.09, times the margin; 10 minutes of recording
-  is 72 credits. Charged: what it cost times the margin, never more than held, when the video arrives. Admission, fair
-  share, the queue limit and the cost caps are those of any job. `maxSeconds` is what the hold pays for.
+- Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
+  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives;
+  a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
+  those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says
   `kind` and its steps; the list of videos has it too).
 - On `done` `doc.json` is kept as the edit of `(job, 1)`, within the account's limits on edits. When it cannot be
@@ -262,7 +264,62 @@ not keep the `Secure` session cookie over http on localhost. Gaps found joining 
 - Web: the strength radio jumped back until the server had answered.
 - API: the export of a whole recording's edit was told of as `clips`, and its page offered "Open in editor" again.
 
-## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
+## Engine: overlays and the brand in an export (built; nothing sends them yet)
+
+- The clip file has `overlays: [{ asset, kind: "video" | "image", start, end, from?, fit, rect?, opacity? }]`: source
+  seconds, as the effects; `rect` in the 1080-wide frame, none is the whole frame. `toClipFile` writes them only for
+  assets `Source.file(asset)` says the server holds; without it they stay `unsupported` and the export is refused.
+- It names no file. The step takes each from `edit.assets: { "<asset>": "<key>" }`, whose keys must be this user's:
+  `u/<userId>/j/<job>/assets/<asset>.mp4`, or `u/<userId>/brand/logo-<hex>.<png|jpg|webp>` for `brand_logo`. Never an
+  address. The grant reads only those.
+- Video (MP4, at most 80 MB): drawn under the captions, silent (`volume` above 0 is unsupported), fades 0.15 s in and
+  out. A missing or odd one fails the render.
+- Picture (PNG, JPEG or WebP, at most 2 MB, 16 to 4096 a side): read as that format only, written again as a fresh PNG,
+  drawn over the captions without a fade. One that fails these is left off and the clip is still made.
+- Limits, checked in `packages/editdoc` and again in Rust: 40 stretches, 4 at once, 600 s of playing overlay in all,
+  inside the frame.
+- `doc.brand: { font?, text?, accent? }`: a bundled font (`packages/captions/fonts/fonts.json`) and `#` colours, drawn
+  by the captions and title. A title in a box keeps its own colours, so that it stays readable.
+
+## API: b-roll (built, off: `BROLL_ENABLED`)
+
+Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`, `stock_searches`). An edit then answers
+`broll: true` and `files`, a link for each asset its overlays show.
+
+| Request | Body | 200 |
+|---|---|---|
+| `GET /api/broll/search?q=` | | `{ results, services }`: our gallery first; a service only when the gallery has under 12 hits |
+| `GET /api/broll/preview/:source/:id?q=` | | a found video's smallest size, through us (`Range` works) |
+| `GET /api/broll/clips` | | `{ clips }`: the person's own |
+| `POST /api/broll/clips` | `{ hash }` or `{ source, id, q }` | the clip, now theirs |
+| `DELETE /api/broll/clips/:asset` | | |
+| `POST /api/broll/upload` | `{ type, size }` | `{ asset, url, headers }`: `PUT` the file there |
+| `POST /api/broll/upload/:asset/complete` | | the clip, once it has been looked at |
+| `POST /api/edits/:id/inserts` | `{ rev, asset, at, corner? }` or `{ rev, asset, overlay }` | the edit |
+| `POST /api/edits/:id/broll` | `{ rev }` | `{ jobId, credits, rev }` |
+| `GET\|DELETE /api/edits/:id/broll/:jobId` | | `{ status, summary, clips, error }`; nothing is applied |
+| `POST /api/edits/:id/broll/:jobId/accept` | `{ rev }` | the edit |
+
+- The job is `kind: "broll"` (`clipkit-step broll`, its own Modal function, the only one with the stock keys). It reads
+  `edit.json` and `gallery.json` and writes `patch.json`, which the Worker checks: only new overlays of the footage it
+  brought, silent, over the whole frame, over words that are still there. A job holds and charges like `ai_edit` (12 credits
+  at the default price), 10 an hour and 30 a day, one at a time.
+- **Gallery**: every stock video we fetch is kept once, at `gallery/<sha256>.mp4`, with source, licence, page, author and
+  words, and is used before a service is asked. At 200 GB, what was taken longest ago is dropped for what comes in.
+- **Files**: a person's are `u/<userId>/broll/<asset>.mp4`, at most 100 videos or 2 GB. Uploads: MP4 or MOV, 80 MB, 10
+  minutes, 20 a day; the Worker reads the file's own boxes (`mp4.ts`) and the render probes it again. Footage no edit
+  shows is deleted after 30 days, and all of it with the account. It is in the data export.
+- Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
+
+The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet):
+
+| Request | Body | 200 |
+|---|---|---|
+| `POST /api/edits/:id/logo` | `{ rev, place?, size?, opacity? }` | the edit, with the person's logo over the whole video; asked again, moved |
+
+Taking it off is an ordinary `PATCH` (`removeOverlayPatch(doc, "brand_logo")`).
+
+## Templates and brand kit (API and website built)
 
 Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
 the data export and go with the account.
@@ -290,23 +347,13 @@ the data export and go with the account.
   when the clip is first opened in the editor. The first render, and so the clips as delivered, do not have it: that
   needs the engine.
 
-### The logo: what is checked, and what the engine must do
+### The logo: what is checked
 
 The browser uploads to one place per person (`u/<userId>/brand/upload`, size and type signed into the link).
 `complete` reads it, checks size and type and the file's structure (`apps/api/src/picture.ts`: header, dimensions, no
 animation, nothing after the end of a PNG), and writes those very bytes as `u/<userId>/brand/logo-<hex>.<ext>`, which
 no upload link reaches. An upload not completed is removed after a day. The Worker does not decode the pixels, so the
-file is still untrusted. Before the engine draws it, it must:
-
-1. Be given the key by the API in `start_job` (not built), and a grant to read that one object; fetch it with a 2 MB cap.
-2. Probe it itself: a single still picture whose real format is PNG, JPEG or WebP, 16 to 4096 a side. Name the input
-   format to ffmpeg (no guessing from content, no playlists or URLs: `-protocol_whitelist file`), with a time limit.
-3. Re-encode it to a new PNG (RGBA, no metadata, scaled down to what is drawn) and use only that file, as
-   `recipe.ending.logo.image`. Never pass the person's file to the renderer, and never accept SVG.
-4. A logo that fails these is left out of the clip; the clip is still made.
-
-Colours and font need the engine (and the caption styles) to take them; until then the website says they are only kept,
-and the colours are offered for a template's end card.
+file is still untrusted: the engine checks and redraws it (above).
 
 ## Open (founder)
 

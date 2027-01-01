@@ -155,10 +155,13 @@ fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
         // (Whether the clip opens with its best moment is not the switch alone: the lead that really plays is below.)
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _ } = recipe;
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _, brand } = recipe;
         let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
+        if let Some(brand) = brand {
+            whole["recipe"]["brand"] = json!(brand);
+        }
         // A card with a look of its own for its text says so; the others are drawn from what they always were. (How it fades is the video's.)
         if let Some(look) = card.as_ref().and_then(|card| card.look) {
             whole["recipe"]["card_look"] = json!(look);
@@ -872,7 +875,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false, brand: None });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));

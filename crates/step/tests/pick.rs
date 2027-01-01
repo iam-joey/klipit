@@ -56,7 +56,17 @@ fn said(asked: &str) -> Value {
         let posts: Vec<Value> = ids.iter().map(|id| json!({"id": id, "post": "A caption for this test clip, long enough. #podcastclips"})).collect();
         return json!({"posts": posts});
     }
-    let clips: Vec<Value> = if prompt.contains("This is a quick first pass") {
+    let clips: Vec<Value> = if prompt.contains("only the opening of a longer video") {
+        let mut clip = filled(item);
+        clip["first"] = json!(40);
+        clip["last"] = json!(47);
+        clip["title"] = json!("Test clip from the opening");
+        clip["length_kind"] = json!("long");
+        for score in clip["scores"].as_object_mut().unwrap().values_mut() {
+            *score = json!(9);
+        }
+        vec![clip]
+    } else if prompt.contains("This is a quick first pass") {
         let numbers: Vec<usize> = prompt.split("Transcript:\n").nth(1).unwrap().lines().filter_map(|line| line.split_whitespace().next()?.parse().ok()).collect();
         (0..6)
             .map(|at| numbers[0] + at * numbers.len() / 6 + 2)
@@ -90,13 +100,19 @@ fn said(asked: &str) -> Value {
 
 /// An OpenRouter of our own: answers every request, and counts them.
 fn model() -> (String, Arc<AtomicUsize>) {
+    model_but(|_| None)
+}
+
+/// [`model`], where `instead` may give the answer to a question itself.
+fn model_but(instead: impl Fn(&str) -> Option<Value> + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
+    let instead = Arc::new(instead);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let count = count.clone();
+            let (count, instead) = (count.clone(), instead.clone());
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream);
                 let mut length = 0;
@@ -115,7 +131,7 @@ fn model() -> (String, Arc<AtomicUsize>) {
                 let content = &body["messages"].as_array().unwrap().last().unwrap()["content"];
                 let text = content.as_str().or_else(|| content.as_array()?.last()?["text"].as_str()).unwrap();
                 count.fetch_add(1, Ordering::SeqCst);
-                let reply = json!({"choices": [{"message": {"content": said(text).to_string()}}], "usage": {"prompt_tokens": 100, "completion_tokens": 100, "cost": 0.001}}).to_string();
+                let reply = json!({"choices": [{"message": {"content": instead(text).unwrap_or_else(|| said(text)).to_string()}}], "usage": {"prompt_tokens": 100, "completion_tokens": 100, "cost": 0.001}}).to_string();
                 let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
             });
         }
@@ -172,13 +188,17 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let (result, before) = lines.split_last().unwrap();
     let listed = result["clips"].as_array().unwrap_or_else(|| panic!("{result}"));
-    assert!(!before.is_empty() && before.len() <= 3, "{lines:?}");
-    for (at, line) in before.iter().enumerate() {
-        assert_eq!(line["told"]["n"], at + 1, "{line}");
-        assert_eq!(line["told"], listed[at], "what was told stands in the result");
-        assert!(line["told"]["post"].is_string(), "{line}");
+    // Each clip is told twice: at once, so that its render can start, and again with its caption.
+    assert!(!before.is_empty() && before.len() <= 6 && before.len() % 2 == 0, "{lines:?}");
+    for (at, pair) in before.chunks(2).enumerate() {
+        let (clip, caption) = (&pair[0]["told"], &pair[1]["told"]);
+        assert_eq!((&clip["n"], &caption["n"]), (&json!(at + 1), &json!(at + 1)), "{pair:?}");
+        assert!(clip["post"].is_null() && caption["post"].is_string(), "{pair:?}");
+        let mut whole = clip.clone();
+        whole["post"] = caption["post"].clone();
+        assert_eq!(whole, listed[at], "what was told stands in the result");
     }
-    assert!(listed.len() > before.len() && listed.len() <= 6, "{listed:?}");
+    assert!(listed.len() > before.len() / 2 && listed.len() <= 6, "{listed:?}");
     for (at, clip) in listed.iter().enumerate() {
         assert_eq!(clip["n"], at + 1);
         assert_eq!(read(&root, &format!("u/u1/j/j1/clips/{}.json", at + 1))["post"], clip["post"]);
@@ -204,5 +224,101 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
     let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &probe.display().to_string())]);
     let called = std::fs::read_to_string(&seen).unwrap_or_default();
     assert!(called.contains("talk.mp4"), "{rendered:?} {called}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// SECURITY-REVIEW-faster.md L1. It states what must hold and fails until fixed. A render now starts before its clip's
+// caption is written, and the caption arrives while it runs (here: as the render first opens the video). It renders a
+// real clip, so it needs `packages/captions` installed and built, and takes a few minutes in a debug build.
+#[test]
+fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
+    let root = folder("caption-meanwhile");
+    ready(&root);
+    // A shorter talk than `ready` makes, ten minutes, and sound as a camera records it (the export's checks need it).
+    const SECONDS: u64 = 600;
+    let mut transcript = read(&root, "u/u1/j/j1/transcript.json");
+    let words = transcript["sentences"][SECONDS as usize / 5]["first_word"].as_u64().unwrap() as usize;
+    transcript["sentences"].as_array_mut().unwrap().truncate(SECONDS as usize / 5);
+    transcript["words"].as_array_mut().unwrap().truncate(words);
+    put(&root, "u/u1/j/j1/transcript.json", transcript.to_string());
+    let mut talk = read(&root, "u/u1/j/j1/video.json");
+    talk["info"]["duration"] = json!(SECONDS);
+    put(&root, "u/u1/j/j1/video.json", talk.to_string());
+    let heard = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("sine=frequency=440:sample_rate=48000:duration={SECONDS}"), "-c:a", "aac", "-f", "mp4"])
+        .arg(root.join("bucket/u/u1/j/j1/audio"))
+        .status()
+        .unwrap();
+    assert!(heard.success());
+    let (address, _) = model();
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    step(&root, "pick", json!({ "job": job() }), &vars);
+    let key = "u/u1/j/j1/clips/1.json";
+    let captioned = read(&root, key);
+    let post = captioned["post"].clone();
+    assert!(post.is_string(), "{captioned}");
+    // What the render finds when it starts: the clip as `pick` first uploaded it, with no caption yet.
+    let mut early = captioned.clone();
+    early.as_object_mut().unwrap().remove("post");
+    put(&root, key, early.to_string());
+    std::fs::write(root.join("captioned.json"), captioned.to_string()).unwrap();
+
+    let upload = root.join("bucket/u/u1/uploads/a1/talk.mp4");
+    std::fs::create_dir_all(upload.parent().unwrap()).unwrap();
+    // As long as the part of the video the clip comes from.
+    let end = captioned["kept"].as_array().unwrap().iter().map(|span| span["end"].as_f64().unwrap()).fold(0.0, f64::max);
+    let picture = format!("testsrc2=size=1280x720:rate=30:duration={:.0}", end + 30.0);
+    let tone = format!("sine=frequency=440:sample_rate=48000:duration={:.0}", end + 30.0);
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", &tone])
+        .args(["-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&upload)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut video = read(&root, "u/u1/j/j1/video.json");
+    video["format"] = json!("mov");
+    put(&root, "u/u1/j/j1/video.json", video.to_string());
+    // `pick` finishes the caption and uploads the clip again just as the render, which has read it, opens the video.
+    let ffmpeg = root.join("ffmpeg");
+    let (from, to) = (root.join("captioned.json"), root.join("bucket").join(key));
+    std::fs::write(&ffmpeg, format!("#!/bin/sh\ncase \"$*\" in *talk.mp4*) cp '{}' '{}';; esac\nexec ffmpeg \"$@\"\n", from.display(), to.display())).unwrap();
+    std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
+    assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
+    assert_eq!(read(&root, key)["post"], post, "the caption is gone from the clip's file");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// A render that starts early may end before its clip's caption is written: the caption is added to what it wrote. And a
+// Hindi caption is shown in Roman letters, whatever the model wrote.
+#[test]
+fn a_caption_written_after_its_clip_was_rendered_keeps_what_the_render_wrote_and_is_shown_in_roman_letters() {
+    let root = folder("caption-after");
+    ready(&root);
+    let file = root.join("bucket/u/u1/j/j1/clips/1.json");
+    let (address, _) = model_but(move |asked| {
+        let (prompt, schema) = asked.split_once("It must match this JSON schema:\n")?;
+        serde_json::from_str::<Value>(schema).ok()?["properties"]["posts"].as_object()?;
+        // What the render of the first clip leaves, just as its caption is asked for.
+        if let Ok(mut clip) = serde_json::from_slice::<Value>(&std::fs::read(&file).ok()?) {
+            if clip["post"].is_null() {
+                clip["rendered"] = json!(true);
+                std::fs::write(&file, clip.to_string()).unwrap();
+            }
+        }
+        let posts: Vec<Value> = prompt.lines().filter_map(|line| line.strip_prefix("id ")).map(|id| json!({"id": id, "post": "नमस्ते दोस्तों, यह एक अच्छा क्लिप है। #podcastclips"})).collect();
+        Some(json!({"posts": posts}))
+    });
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    let lines = step(&root, "pick", json!({ "job": job() }), &vars);
+    let clip = read(&root, "u/u1/j/j1/clips/1.json");
+    assert_eq!(clip["rendered"], true, "{clip}");
+    assert!(clip["post"].is_string(), "{clip}");
+    let roman = |post: &Value| post.as_str().is_some_and(|post| post.contains("#podcastclips") && !post.chars().any(|letter| ('\u{0900}'..='\u{097F}').contains(&letter)));
+    let listed = &lines.last().unwrap()["clips"];
+    assert!(listed.as_array().unwrap().iter().all(|clip| roman(&clip["post"])), "{listed}");
+    assert!(lines.iter().filter_map(|line| line["told"].get("post")).filter(|post| !post.is_null()).all(roman), "{lines:?}");
     std::fs::remove_dir_all(root).unwrap();
 }

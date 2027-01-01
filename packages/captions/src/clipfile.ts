@@ -131,6 +131,8 @@ export interface Recipe {
    * picture, and the studio's window as it plays), and nothing is drawn for them here. Hard cuts when not given.
    */
   cuts?: 'leak' | 'dissolve' | 'slide' | 'dip';
+  /** The person's font and colours in place of the caption style's (`branded` in `styles.ts`). */
+  brand?: { font?: string; text?: string; accent?: string };
   /** The clip opens with its best moment (`best_moment` of the clip file), then starts from its beginning, when the moment can be shown first (`leadOf`). */
   best_first?: boolean;
 }
@@ -153,6 +155,8 @@ export interface ClipFile {
   zooms?: { at: number; zoom: number }[];
   layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number>; measures?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
+  /** Pictures and videos laid over the video (`crates/engine/src/clips/overlay.rs`): the export draws them, nothing here does. */
+  overlays?: { asset: string; kind: 'video' | 'image'; start: number; end: number; from?: number; fit?: 'cover' | 'contain'; rect?: Rect; opacity?: number }[];
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */

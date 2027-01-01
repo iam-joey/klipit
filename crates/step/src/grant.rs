@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::{picks, speech};
+use clipkit_engine::{broll as stock, picks, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
 use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, clean};
+use crate::steps::{aiedit, broll, clean};
 use crate::store::Store;
 use crate::Step;
 
@@ -44,6 +44,8 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
             // The clips an earlier try told, which only this step may write.
             reads.push(own(picks::ANSWERS_FILE));
+            // A clip it handed on may have been rendered by the time its caption is added to its file.
+            reads.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
             writes.extend([own(picks::PICKS_FILE), own(picks::ANSWERS_FILE)]);
             writes.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
         }
@@ -65,6 +67,8 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
                         return Err(anyhow!("an edit is one clip"));
                     }
                     reads.extend([made(&format!("clips/{}.json", edit.clip)), edit.clip_key.clone()]);
+                    // The files of its overlays (`check_edit` has held each to this user's own).
+                    reads.extend(edit.assets.values().cloned());
                 }
                 // A new clip also gets the editor's small preview and the words round it.
                 None => {
@@ -87,10 +91,15 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.push(own(aiedit::DOC_FILE));
             writes.push(own(aiedit::PATCH_FILE));
         }
+        Step::Broll => {
+            reads.extend([own(aiedit::DOC_FILE), own(broll::GALLERY_FILE)]);
+            writes.push(own(aiedit::PATCH_FILE));
+            writes.extend((1..=stock::MOST_INSERTS).map(|n| own(&broll::slot(n))));
+        }
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => return Err(anyhow!("a grant for that is not made from a job")),
     }
     // What the steps that pay for speech and AI hand on to each other: what was used, and the answers already had.
-    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit) {
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll) {
         for name in carry::FILES.iter().chain([&carry::ANSWERS, &carry::BILLED]) {
             reads.push(own(name));
             writes.push(own(name));
@@ -161,14 +170,20 @@ mod tests {
             ["u/u1/j/j0/audio", "u/u1/j/j0/clips/3.json", "u/u1/j/j0/picks.json", "u/u1/j/j0/speakers.json", "u/u1/j/j0/video.json", "u/u1/j/j1/edit.json", "u/u1/uploads/a1/talk.mp4"]
         );
         assert_eq!(writes, ["u/u1/j/j1/clips/1.json", "u/u1/j/j1/clips/1.mp4", "u/u1/j/j1/clips/1.jpg"]);
+        // The files of its overlays are read, and only by the render.
+        let mut with_logo = edit.clone();
+        with_logo.job.edit.as_mut().unwrap().assets.insert("brand_logo".into(), "u/u1/brand/logo-0123456789abcdef.png".into());
+        with_logo.job.check().unwrap();
+        assert!(files(Step::Render, &with_logo).unwrap().0.contains(&"u/u1/brand/logo-0123456789abcdef.png".to_string()));
+        assert!(!files(Step::Finish, &with_logo).unwrap().0.iter().any(|key| key.contains("/brand/")));
         let (reads, writes) = files(Step::Finish, &edit).unwrap();
         assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
-        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit] {
+        for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit, Step::Broll] {
             assert!(files(step, &edit).is_err(), "{step:?}");
         }
     }
 
-    const STEPS: [Step; 6] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit];
+    const STEPS: [Step; 7] = [Step::Fetch, Step::Transcript, Step::Pick, Step::Render, Step::Finish, Step::AiEdit, Step::Broll];
 
     #[test]
     fn no_step_is_given_anything_of_another_job_or_user() {

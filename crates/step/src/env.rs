@@ -2,6 +2,8 @@
 //! yt-dlp, Node) can see a key it has no use for. The glue in `deploy/modal/runner.py` already hands a step only what it
 //! needs; this holds for a step started any other way.
 
+use clipkit_engine::broll;
+
 use crate::Step;
 
 /// The bucket's, the API's and the cloud account's: no step keeps them. The grant is made before this is asked.
@@ -10,7 +12,8 @@ const SECRET_WORDS: [&str; 6] = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRA
 /// Named like secrets, and only say where the engine would look.
 const NOT_SECRET: [&str; 2] = ["CLIPKIT_SECRET_STORE", "CLIPKIT_KEYCHAIN_SERVICE"];
 
-/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick`, `clean` and `aiedit` keep the speech and AI keys.
+/// Whether `step` has no business holding the variable `name`. Only `transcript`, `pick`, `clean`, `aiedit` and `broll` keep
+/// the speech and AI keys, and only `broll` those of the stock video services.
 pub fn unwanted(step: Step, name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     if NEVER.iter().any(|start| name.starts_with(start)) || name.starts_with("R2_") {
@@ -20,7 +23,10 @@ pub fn unwanted(step: Step, name: &str) -> bool {
     if name.contains("PROXY") {
         return !matches!(step, Step::Fetch | Step::Probe | Step::Render);
     }
-    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit) {
+    if name == broll::PEXELS_KEY || name == broll::PIXABAY_KEY {
+        return !matches!(step, Step::Broll);
+    }
+    if matches!(step, Step::Transcript | Step::Pick | Step::Clean | Step::AiEdit | Step::Broll) {
         return false;
     }
     !NOT_SECRET.contains(&name.as_str()) && SECRET_WORDS.iter().any(|word| name.contains(word))
@@ -52,8 +58,14 @@ mod tests {
             }
             assert!(!unwanted(step, "CLIPKIT_SECRET_STORE") && !unwanted(step, "PATH") && !unwanted(step, "CLIPKIT_FFMPEG"));
         }
-        for step in [Step::Pick, Step::Clean, Step::AiEdit] {
+        for step in [Step::Pick, Step::Clean, Step::AiEdit, Step::Broll] {
             assert!(!unwanted(step, "CLIPKIT_OPENROUTER_API_KEY"));
+        }
+        for name in [broll::PEXELS_KEY, broll::PIXABAY_KEY] {
+            assert!(!unwanted(Step::Broll, name));
+            for step in [Step::Transcript, Step::Pick, Step::Clean, Step::AiEdit, Step::Render] {
+                assert!(unwanted(step, name), "{step:?} {name}");
+            }
         }
         for step in [Step::Fetch, Step::Probe, Step::Render] {
             assert!(!unwanted(step, "CLIPKIT_YTDLP_PROXY"), "{step:?}");

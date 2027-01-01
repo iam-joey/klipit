@@ -33,11 +33,12 @@ export const margin = (env: Env) => Math.round(limits(env).margin * 100);
 /**
  * Charges what the job has cost and is not yet paid, for one `batch`, out of its own hold and nothing else: the hold is
  * the price the person was shown, and the most they pay. What a job costs above it is ours (watch.ts tells the founder
- * when that adds up). `part` names the charge (a clip, or the end); `only` is a condition on the job `j`, with `?5` bound
- * to `value`.
+ * when that adds up). "Edit my video" has a fixed price (pricing.ts): all of its hold is charged once its video is there.
+ * `part` names the charge (a clip, or the end); `only` is a condition on the job `j`, with `?5` bound to `value`.
  */
 export function chargeStatements(env: Env, jobId: string, part: string, only: string, value: string | number): D1PreparedStatement[] {
-  const amount = `MIN(${priceSql(env)} - ${CHARGED_SQL}, ${JOB_HELD_SQL})`;
+  const amount = `CASE WHEN j.kind = 'edit_full' AND EXISTS (SELECT 1 FROM clips WHERE job_id = j.id) THEN ${JOB_HELD_SQL}
+    ELSE MIN(${priceSql(env)} - ${CHARGED_SQL}, ${JOB_HELD_SQL}) END`;
   // A part is paid once: `ON CONFLICT` would be too late, as the never-negative trigger runs before it and would undo the
   // whole event.
   const unpaid = (job: string, at: string) => `NOT EXISTS (SELECT 1 FROM credit_ledger WHERE key = 'job:' || ${job} || ':charge:' || ${at})`;
@@ -57,10 +58,10 @@ export function chargeStatements(env: Env, jobId: string, part: string, only: st
 }
 
 /**
- * An AI edit that failed, not through our own fault, after the model was paid for: it delivers nothing in parts, so it is
- * charged what it cost. `j` is the job.
+ * An AI edit or b-roll that failed, not through our own fault, after the model was paid for: it delivers nothing in parts,
+ * so it is charged what it cost. `j` is the job.
  */
-const PAID_AI_EDIT_SQL = `j.kind = 'ai_edit'
+const PAID_AI_EDIT_SQL = `j.kind IN ('ai_edit', 'broll')
   AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = j.id
     AND json_extract(line.value, '$.kind') = 'ai' AND json_extract(line.value, '$.costUsd') > 0)`;

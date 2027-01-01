@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use clipkit_engine::clips;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::tighten;
 use serde::{Deserialize, Serialize};
@@ -69,7 +70,16 @@ pub struct Edit {
     pub clip: usize,
     /// The edited clip file, in this job's own folder.
     pub clip_key: String,
+    /// The stored file of each asset the edit's overlays show, by the asset's id: this user's own b-roll
+    /// (`u/<userId>/broll/<asset>.mp4`, the asset's id starting `broll_`) and brand logo (`u/<userId>/brand/logo-<hex>.<ext>`, as `brand_logo`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assets: BTreeMap<String, String>,
 }
+
+/// The asset of an edit document that is the person's brand logo.
+pub const LOGO_ASSET: &str = "brand_logo";
+/// The most assets an edit brings.
+const MOST_ASSETS: usize = 40;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -181,6 +191,9 @@ impl Job {
         if edit.clip == 0 || edit.clip > MOST_CLIPS || edit.clip_key != self.key("edit.json") {
             return Err(bad("The edited clip is not one."));
         }
+        if edit.assets.len() > MOST_ASSETS || !edit.assets.iter().all(|(asset, key)| self.own_asset(asset, key)) {
+            return Err(bad("A picture or video of the edit is not this user's."));
+        }
         if !self.max_seconds.is_some_and(|most| most.is_finite() && most > 0.0) {
             return Err(bad("How long the edit may be was not said."));
         }
@@ -190,6 +203,19 @@ impl Job {
     /// Whether the job makes a whole recording tight.
     pub fn whole(&self) -> bool {
         self.kind.as_deref() == Some("edit_full")
+    }
+
+    /// Whether `key` is where this user's file for `asset` may be. A key, never an address.
+    fn own_asset(&self, asset: &str, key: &str) -> bool {
+        if !clips::is_asset_id(asset) {
+            return false;
+        }
+        let user = &self.user_id;
+        if asset == LOGO_ASSET {
+            let name = key.strip_prefix(&format!("u/{user}/brand/logo-")).and_then(|name| name.split_once('.'));
+            return name.is_some_and(|(hex, kind)| (8..=64).contains(&hex.len()) && hex.chars().all(|c| c.is_ascii_hexdigit()) && ["png", "jpg", "webp"].contains(&kind));
+        }
+        asset.starts_with("broll_") && key == format!("u/{user}/broll/{asset}.mp4")
     }
 
     /// The id of the earlier job an edit is of, when its folder is one of this user's jobs.
@@ -264,11 +290,44 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_brings_only_this_users_own_footage_and_logo_by_key() {
+        let mut good = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
+        good.kind = Some("edit".into());
+        good.max_seconds = Some(60.0);
+        good.edit = Some(Edit { source_prefix: "u/u1/j/j0/".into(), clip: 1, clip_key: "u/u1/j/j1/edit.json".into(), assets: BTreeMap::new() });
+        let with = |asset: &str, key: &str| {
+            let mut job = good.clone();
+            job.edit.as_mut().unwrap().assets.insert(asset.into(), key.into());
+            job.check().is_ok()
+        };
+        assert!(with("broll_pexels_7", "u/u1/broll/broll_pexels_7.mp4"));
+        assert!(with("broll_up_0123456789abcdef", "u/u1/broll/broll_up_0123456789abcdef.mp4"));
+        assert!(with("brand_logo", "u/u1/brand/logo-0123456789abcdef.png"));
+        for (asset, key) in [
+            ("broll_pexels_7", "u/u2/broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/broll/other.mp4"),
+            ("broll_pexels_7", "u/u1/j/../broll/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "u/u1/j/j9/broll/slot-1.mp4"),
+            ("broll_pexels_7", "gallery/broll_pexels_7.mp4"),
+            ("broll_pexels_7", "https://videos.pexels.com/7.mp4"),
+            ("broll_pexels_7", "u/u1/uploads/a1/talk.mp4"),
+            ("talk", "u/u1/broll/talk.mp4"),
+            ("brand_logo", "u/u2/brand/logo-0123456789abcdef.png"),
+            ("brand_logo", "u/u1/brand/upload"),
+            ("brand_logo", "u/u1/brand/logo-0123456789abcdef.svg"),
+            ("brand_logo", "u/u1/brand/logo-../../x.png"),
+            ("../x", "u/u1/broll/../x.mp4"),
+        ] {
+            assert!(!with(asset, key), "{asset} {key}");
+        }
+    }
+
+    #[test]
     fn an_edit_reads_only_its_users_earlier_job_and_its_own_clip_file() {
         let mut good = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
         good.kind = Some("edit".into());
         good.max_seconds = Some(60.0);
-        good.edit = Some(Edit { source_prefix: "u/u1/j/j0/".into(), clip: 2, clip_key: "u/u1/j/j1/edit.json".into() });
+        good.edit = Some(Edit { source_prefix: "u/u1/j/j0/".into(), clip: 2, clip_key: "u/u1/j/j1/edit.json".into(), assets: BTreeMap::new() });
         good.check().unwrap();
         assert_eq!(good.video_job(), "j0");
         assert_eq!((good.source_key("audio"), good.key("audio")), ("u/u1/j/j0/audio".into(), "u/u1/j/j1/audio".into()));

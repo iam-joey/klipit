@@ -671,3 +671,32 @@
   border: 8px solid transparent;
   background-clip: padding-box;
 }
+
+/* The footage to choose from: tall tiles, as it will be laid over the clip. */
+.broll-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+}
+
+.broll-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.broll-grid video {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+  background: #000;
+  border-radius: 8px;
+}
+
+.broll-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

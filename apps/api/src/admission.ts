@@ -55,18 +55,20 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     videoId?: string;
     key?: string;
     /** A render of an edited clip (edits.ts). */
-    edit?: { from: string; clip: number; seconds: number };
+    edit?: { from: string; clip: number; seconds: number; assets?: Record<string, string> };
     /** A change asked of the AI (aiedit.ts). */
     ai?: { instruction: string; seconds: number };
     /** "Edit my video" (kind `edit_full`, jobs.ts). A later render or AI edit of it carries this too. */
     auto?: AutoEdit;
+    /** B-roll asked for (broll.ts). */
+    broll?: { seconds: number };
   };
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
   const { held } = (await env.DB.prepare(`SELECT ${JOB_HELD_SQL} AS held`).bind(job.id).first<{ held: number }>())!;
   const prefix = `u/${job.user_id}/j/${job.id}/`;
-  const { edit, ai } = source;
+  const { edit, ai, broll } = source;
   const whole = job.kind === "edit_full";
   const body = {
     jobId: job.id,
@@ -76,13 +78,18 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(source.videoId && { videoId: source.videoId }),
     options,
     // For a video's clips or a whole recording, the longest one the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: (edit ?? ai)?.seconds ?? (whole ? wholePaidSeconds(env, held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
+    maxSeconds: (edit ?? ai ?? broll)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
     // docs/phase2-editing.md, "AI edit my video".
     ...(whole && { kind: "edit_full", autoEdit: source.auto }),
     // docs/phase2-editing.md, "Engine: render an edit".
-    ...(edit && { kind: "edit", edit: { sourcePrefix: `u/${job.user_id}/j/${edit.from}/`, clip: edit.clip, clipKey: `${prefix}edit.json` } }),
+    ...(edit && {
+      kind: "edit",
+      edit: { sourcePrefix: `u/${job.user_id}/j/${edit.from}/`, clip: edit.clip, clipKey: `${prefix}edit.json`, ...(edit.assets && { assets: edit.assets }) },
+    }),
     // docs/phase2-editing.md, "AI edit".
     ...(ai && { kind: "ai_edit", ai: { instruction: ai.instruction } }),
+    // docs/phase2-editing.md, "B-roll".
+    ...(broll && { kind: "broll" }),
     r2Prefix: prefix,
     // The one place the engine takes these from: what was quoted and what is charged must not differ.
     proxy: { on: limits(env).youtubeProxy, usdPerGb: limits(env).proxyUsdPerGb },
