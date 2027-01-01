@@ -189,8 +189,8 @@ test("parts are moved, and the preview plays them in the new order", async ({ pa
     await expect(time).toHaveText(/^0:08\.0 /);
     await expect.poll(async () => Math.abs((await sourceTime(page)) - 28.2)).toBeLessThan(0.15);
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect.poll(() => sourceTime(page), { intervals: [100] }).toBeLessThan(19.4);
-    expect(await sourceTime(page)).toBeGreaterThan(9.9);
+    // (-1 while the video is on its way there, so both ends are asked at once.)
+    await expect.poll(() => sourceTime(page).then((at) => at > 9.9 && at < 19.4), { intervals: [100] }).toBe(true);
     await expect(time).toHaveText(/^0:(09|1\d)\./);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     // Past the last part, it starts again from the first.
