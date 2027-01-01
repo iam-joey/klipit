@@ -8,7 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -139,6 +140,28 @@ fn model_but(instead: impl Fn(&str) -> Option<Value> + Send + Sync + 'static) ->
     (address, asked)
 }
 
+/// Settles which finds are judged ahead of the rest, which otherwise goes by the order the first pass happens to be answered
+/// in. In this talk the first minutes read as the show's cold open (the lines differ only by a number), so nothing of the
+/// first window can be handed on: the middle window of the three is answered at once, and the other two only once its finds
+/// have been asked about.
+fn middle_window_first(instead: impl Fn(&str) -> Option<Value> + Send + Sync + 'static) -> impl Fn(&str) -> Option<Value> + Send + Sync + 'static {
+    let (judged, told) = (Mutex::new(false), Condvar::new());
+    move |asked| {
+        if asked.contains("\nProposed: sentences ") {
+            *judged.lock().unwrap() = true;
+            told.notify_all();
+        } else if let Some(lines) = asked.contains("This is a quick first pass").then(|| asked.split("Transcript:\n").nth(1).unwrap()) {
+            let mut numbers = lines.lines().filter_map(|line| line.split_whitespace().next()?.parse::<usize>().ok());
+            if numbers.any(|number| number == 1 || number == SENTENCES) {
+                // The limit only ends a test that would otherwise hang.
+                let waited = told.wait_timeout_while(judged.lock().unwrap(), Duration::from_secs(120), |judged| !*judged).unwrap().1;
+                assert!(!waited.timed_out(), "the middle window's finds were not judged ahead");
+            }
+        }
+        instead(asked)
+    }
+}
+
 fn job() -> Value {
     json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" },
         "options": { "contentType": "podcast", "maxClips": 6 } })
@@ -183,7 +206,7 @@ fn ready(root: &Path) {
 fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_without_the_picks() {
     let root = folder("streamed");
     ready(&root);
-    let (address, asked) = model();
+    let (address, asked) = model_but(middle_window_first(|_| None));
     let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let (result, before) = lines.split_last().unwrap();
@@ -298,7 +321,7 @@ fn a_caption_written_after_its_clip_was_rendered_keeps_what_the_render_wrote_and
     let root = folder("caption-after");
     ready(&root);
     let file = root.join("bucket/u/u1/j/j1/clips/1.json");
-    let (address, _) = model_but(move |asked| {
+    let (address, _) = model_but(middle_window_first(move |asked| {
         let (prompt, schema) = asked.split_once("It must match this JSON schema:\n")?;
         serde_json::from_str::<Value>(schema).ok()?["properties"]["posts"].as_object()?;
         // What the render of the first clip leaves, just as its caption is asked for.
@@ -310,7 +333,7 @@ fn a_caption_written_after_its_clip_was_rendered_keeps_what_the_render_wrote_and
         }
         let posts: Vec<Value> = prompt.lines().filter_map(|line| line.strip_prefix("id ")).map(|id| json!({"id": id, "post": "नमस्ते दोस्तों, यह एक अच्छा क्लिप है। #podcastclips"})).collect();
         Some(json!({"posts": posts}))
-    });
+    }));
     let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
     let lines = step(&root, "pick", json!({ "job": job() }), &vars);
     let clip = read(&root, "u/u1/j/j1/clips/1.json");
