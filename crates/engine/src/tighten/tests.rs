@@ -536,3 +536,11 @@ fn both_questions_of_the_longest_recording_fit_within_the_money_for_one_edit() {
     // A first question of a long recording has been seen to cost under 0.035 USD.
     assert!(worst + 0.035 <= MOST_USD, "{worst}");
 }
+
+// SECURITY-REVIEW-hifiller.md. "की कि" (did, that) and "मैं main" (I, main) are two words each, written alike in Roman letters.
+#[test]
+fn two_words_written_alike_in_roman_letters_are_both_kept() {
+    for meant in ["Maine koshish ki ki woh samjhe.", "Ab main main point pe aata hoon."] {
+        assert_eq!(hinglish(&[(0.0, meant)]), meant);
+    }
+}
