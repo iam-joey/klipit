@@ -45,7 +45,7 @@ pub const EXPORTS_FOLDER: &str = "exports";
 /// Changes whenever a change to the engine would change the files it makes, so that old exports are made again.
 const VERSION: u32 = 1;
 /// Slack when looking for the downloaded picture that holds a clip, in seconds.
-const REACH: f64 = 0.1;
+pub(crate) const REACH: f64 = 0.1;
 
 pub struct Options<'a> {
     pub mode: Mode,

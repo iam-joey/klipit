@@ -8,7 +8,7 @@ use clipkit_engine::faceless::{pictures, voice, MOST_LINES, SCRIPT_FILE};
 use clipkit_engine::{broll as stock, cover, picks, speech};
 use serde_json::{json, Value};
 
-use crate::carry;
+use crate::{carry, parts};
 use crate::job::{Input, Source, MOST_CLIPS};
 use crate::steps::{aiedit, broll, clean, faceless, hooks};
 use crate::store::Store;
@@ -87,6 +87,10 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             if let Source::Upload { key, .. } = &job.source {
                 reads.push(key.clone());
             }
+            // A link's part of the video, kept so that it is downloaded once.
+            let (kept, keeps) = parts::keys(job, n);
+            reads.extend(kept);
+            writes.extend(keeps);
             writes.extend(["json", "mp4", "jpg"].map(|kind| own(&format!("clips/{n}.{kind}"))));
             match &job.edit {
                 // An edit is one clip, read from the edited file and from the clip it is an edit of.
