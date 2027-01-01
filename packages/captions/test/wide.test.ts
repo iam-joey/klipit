@@ -82,3 +82,14 @@ test('motion moments of a wide video are inside the frame and clear of the words
     assert.ok(inkBox(ctx)!.y1 <= frame.height, `${motion.kind} is drawn on the picture`);
   }
 });
+
+test('the band of the opening words keeps off the words of the captions on a wide video', () => {
+  const scene = createScene(changed(wide(), (copy) => { copy.captions.style = 'clean'; copy.motion_style = { look: 'clean', accent: '#ffe23d', fonts: 'bold' }; }), styles);
+  const band = scene.shown.find((item) => item.kind === 'title')!;
+  const words = scene.shown.find((item) => item.kind === 'caption' && item.start < band.end)!;
+  // The line of words is in the middle of its room, as tall as its letters.
+  const half = (styles.get('clean').caption.size * 0.6) / 2;
+  const middle = words.zone.y + words.zone.height / 2;
+  assert.ok(band.zone.y + band.zone.height <= middle - half - 8 || band.zone.y >= middle + half + 8, `${JSON.stringify(band.zone)} and words round ${middle}`);
+  assert.ok(band.zone.y >= 0 && band.zone.y + band.zone.height <= frame.height);
+});

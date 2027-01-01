@@ -566,7 +566,9 @@ const BAND_SIDE = 60;
 /** Where the band goes in a part: across the frame under the captions; with no room there, over them; with none there either (a face), near the top. */
 function bandZone(clip: ClipFile, part: number, where: Place | Placing): Rect {
   const frame = canvasOf(clip);
-  const [height, away] = [Math.round(BAND.height * frame.height), Math.round(BAND.under * frame.height)];
+  const by = textScale(frame);
+  // (On a wide frame the words are far taller for its height than `under` was measured for: there it goes by the size of the words.)
+  const [height, away] = [Math.round(BAND.height * frame.height), Math.round(by === 1 ? BAND.under * frame.height : BAND.under * CANVAS.height * by)];
   const captions = captionZone(clip, part, where);
   const middle = Math.round(captions.y + captions.height / 2);
   const band = (y: number): Rect => ({ x: 0, y, width: frame.width, height });
