@@ -1,6 +1,35 @@
-# Security review: Phase 3 faceless videos, API side (branch p3-faceless, 21b3b29)
+# Security review: Phase 3 faceless videos, API side (branch p3-faceless)
 
-**Verdict: FAIL.** High 0, medium 2, low 4.
+**Verdict: PASS** (re-check at 7a15c7f). Open: high 0, medium 0, low 1 (N1, new).
+
+## Re-check at 7a15c7f
+
+`npm run check` passed, `vitest` 383 of 383 passed. `faceless.security.test.ts` is unchanged since it was added and its
+2 tests pass.
+
+| | Status | What was checked |
+|---|---|---|
+| M1 | Fixed in the contract | "Safety" lists every text, and step 3 filters each filled description before drawing. The engine is not built: check it at its gate. |
+| M2 | Fixed | The filter refuses private details; the API also refuses plain addresses and phone numbers in the idea, approved lines and drafts. |
+| L1 | Fixed | 600 / 900 / 1200 characters in all, also sent to the engine as `maxChars`. |
+| L2 | Fixed | Invisible-only text is refused and lone surrogates become U+FFFD. |
+| L3 | Fixed | The title is in the contract's filter list and the API's address check. |
+| L4 | Fixed | Tests for repeated and late events, refunds, pause, both cost caps and the hourly limits. |
+
+The API's address check is a backstop for plain forms only, as the contract says. Lower-case street names,
+`EXAMPLE.COM` and digits split by zero-width joiners pass it; the engine's filter has to catch those.
+
+### N1 (low). The backstops can drop an innocent draft, and the person pays
+
+The street pattern matches title-case text such as `5 Ways To Drive Better`, `Top 10 Hard Drive secrets`,
+`In 1666, London's St Paul's burned` or `1857 The Grand Trunk Road`; the phone pattern matches `1914-1918 (1939-1945)`
+and a countdown from 10. A draft with such a title or line, or with a line of only punctuation or emoji, ends `failed`
+`bad_reply`, which is charged (tried: 5 credits for `5 Ways To Drive Better`). A person's own line like this gets a 400.
+Fix: do not charge for a draft our own check dropped, and narrow the street pattern.
+
+## First review, at 21b3b29
+
+**Verdict then: FAIL.** High 0, medium 2, low 4.
 
 The API code holds up. Both medium findings are gaps in `docs/phase3-faceless.md`, which the engine is to be built from,
 and each is a sentence or two to fix. `FACELESS_ENABLED` is off, so nothing is exposed today.
