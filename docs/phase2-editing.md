@@ -210,7 +210,7 @@ video" with it, and an older engine refuses the job.
   it; 400 `too_long`) are refused before any hold. The 10 minutes of finished video cannot be known before the cutting:
   the engine enforces it (`too_long`, nothing is charged, and the failure counts among a person's unpaid jobs).
 - Price (`pricing.ts`, the founder's): 120 credits for each 10 minutes of recording, linear by length, rounded up to a
-  whole credit (at least 1), whatever the margin. It is held at the start and all of it is charged when the video arrives;
+  whole credit (at least 10), whatever the margin. It is held at the start and all of it is charged when the video arrives;
   a job that fails or is cancelled before then gives it back. Admission, fair share, the queue limit and the cost caps are
   those of any job. `maxSeconds` is what the hold pays for, with a tenth to spare.
 - Events: step `clean`; one clip, `n` 1, which the job page shows and downloads as any clip (`GET /api/jobs/:id` says

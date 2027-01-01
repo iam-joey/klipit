@@ -143,7 +143,7 @@ export function NewVideo() {
     <Card>
       <form className="stack" style={{ gap: 16 }} onSubmit={make} noValidate>
         {offered ? <Segmented label="What to make" value={kind} options={KINDS} onChange={setKind} /> : null}
-        {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most. The price is 120 credits for each 10 minutes of recording, by its length.</p> : null}
+        {whole ? <p className="muted small">One recording of up to 15 minutes. Filler words, long pauses and false starts are cut; the finished video can be 10 minutes at most. The price is 120 credits for each 10 minutes of recording, by its length, and at least 10 credits.</p> : null}
         {upload || whole ? null : (
           <label className="labelled">
             <span>YouTube link</span>

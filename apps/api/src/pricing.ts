@@ -84,13 +84,15 @@ export function aiEditPrice(env: Env): { credits: number; runSeconds: number } {
 // whatever the video cost us (lifecycle.ts, `chargeStatements`).
 const WHOLE_CREDITS_PER_10_MINUTES = 120;
 const WHOLE_SECONDS_A_CREDIT = 600 / WHOLE_CREDITS_PER_10_MINUTES;
+/** A recording of a few seconds still costs the model's and the machines' starts. */
+const WHOLE_LEAST_CREDITS = 10;
 /** The longest recording that is edited (`crates/engine/src/tighten`, `MOST_RECORDING`), and what it may be over. */
 export const MOST_RECORDING_SECONDS = 15 * 60;
 export const MOST_RECORDING_SPARE = 1;
 
 /** The price of an edit of a whole recording, and how long it is expected to run. */
 export function wholePrice(seconds: number): { credits: number; runSeconds: number } {
-  return { credits: Math.max(1, Math.ceil(seconds / WHOLE_SECONDS_A_CREDIT - 1e-9)), runSeconds: Math.round(120 + seconds) };
+  return { credits: Math.max(WHOLE_LEAST_CREDITS, Math.ceil(seconds / WHOLE_SECONDS_A_CREDIT - 1e-9)), runSeconds: Math.round(120 + seconds) };
 }
 
 /** The longest recording these credits pay for, with a tenth to spare, and never more than is edited. */

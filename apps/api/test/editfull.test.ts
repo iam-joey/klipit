@@ -115,8 +115,8 @@ describe("asking for an edit of a video", () => {
     const key = await upload(who);
     const estimate = await read(await call("POST", "/api/jobs/estimate", request(key), as(who)));
     expect(estimate).toMatchObject({ credits: 120, etaSeconds: 720 });
-    // By the length, rounded up to a whole credit.
-    for (const [seconds, credits] of [[900, 180], [61, 13], [2, 1]] as const) {
+    // By the length, rounded up to a whole credit, and at least 10.
+    for (const [seconds, credits] of [[900, 180], [61, 13], [51, 11], [50, 10], [2, 10]] as const) {
       expect(await read(await call("POST", "/api/jobs/estimate", request(await upload(who, seconds)), as(who)))).toMatchObject({ credits });
     }
     const job = (await read(await call("POST", "/api/jobs", request(key, { options: { language: "hi", maxClips: 30 } }), as(who)))).jobId as string;
