@@ -60,7 +60,7 @@ export function Connections({ open }: { open: boolean }) {
   if (!posting || (!open && !social?.accounts.length)) return null;
   return (
     <Card>
-      <h3>Posting</h3>
+      <h2 className="card-title">Posting</h2>
       <p className="muted small">{open ? `Connect an account to post your clips there from ${APP_NAME}. Nothing is posted unless you ask.` : "Posting is switched off for now. You can still disconnect an account."}</p>
       {result ? (
         <div className="notice" role="status">

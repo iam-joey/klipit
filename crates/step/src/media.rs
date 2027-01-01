@@ -63,7 +63,8 @@ fn measure(file: &Path) -> Result<f64> {
 /// and what the steps that hold the speech and AI keys read is then written by our own encoder, not by whoever made the
 /// file. Returns how long it really is.
 pub fn extract_audio(file: &Path, demuxer: &str, most: f64, dest: &Path) -> Result<f64> {
-    if !decode(file, demuxer, most, &["-c:a", "aac", "-b:a", "64k", "-f", "mp4"], dest)? {
+    // The encoder's fast search: an hour takes half as long, and at this rate speech is heard no worse.
+    if !decode(file, demuxer, most, &["-c:a", "aac", "-aac_coder", "fast", "-b:a", "64k", "-f", "mp4"], dest)? {
         return Err(unreadable("the sound could not be decoded"));
     }
     measure(dest)
@@ -214,20 +215,21 @@ pub fn part_size(width: u32, height: u32) -> (u32, u32) {
 }
 
 /// The most seconds the last frame of a part is held for, where its picture ends early.
-const HELD: f64 = 2.0;
+const HELD: f64 = 0.5;
 
 /// Seconds `start` to `start + length` of the upload at `source` (a signed address or a file), made into an MP4 that starts
 /// exactly there, at a steady frame rate. ffmpeg reads only the pieces of the file it needs. The picture is encoded again
-/// (quickly, at near-lossless quality), since a copy could only start on a keyframe.
-pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
+/// (quickly, at near-lossless quality), since a copy could only start on a keyframe. The clip needs the picture for the
+/// first `needed` seconds of it: one that stops more than [`HELD`] before that is refused.
+pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
     let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
     let (wide, high) = part_size(width, height);
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
     command.args(["-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i", source]);
-    // A file's picture can end before its sound does (or before the length it gives): the last frame is held to the end of
-    // what was asked for, and no further.
+    // A file's picture can end before its sound does (or before the length it gives): the last frame is held for what is
+    // missing, never past the end of what was asked for.
     let filter = format!("scale={wide}:{high},tpad=stop_mode=clone:stop_duration={HELD}");
     command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &filter, "-r", &format!("{fps:.3}"), "-t", &format!("{length:.3}")]);
     command.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
@@ -241,7 +243,23 @@ pub fn cut(source: &str, format: &str, (start, length): (f64, f64), (width, heig
             () => Problem::new(Code::Unexpected, "That part of the video could not be read.").into(),
         });
     }
+    // Two frames either way are the rounding of the cut.
+    let short = needed - picture_seconds(dest)?;
+    if short > (2.0 / fps).max(0.1) {
+        return Err(Problem::new(Code::CutShort, "The picture of this video stops well before its sound does.")
+            .fix("Export the video again as an MP4, or trim off the end.")
+            .detail(format!("{short:.2} s short, after the last frame was held {HELD} s"))
+            .into());
+    }
     Ok(())
+}
+
+/// How long the picture of a part we wrote runs: nothing when there is none.
+fn picture_seconds(file: &Path) -> Result<f64> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "default=nw=1:nk=1"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    Ok(out.stdout.trim().parse().unwrap_or(0.0))
 }
 
 /// The tallest the editor's preview is.

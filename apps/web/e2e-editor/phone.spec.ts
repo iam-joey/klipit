@@ -2,7 +2,7 @@
 // touch. The gestures of two fingers and of a held finger can only be made in Chromium (its debugging protocol), so they are tried on the Pixel.
 
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
-import { fitsAcross, makeMedia, openEditor, sourceTime } from "./shared";
+import { fitsAcross, makeMedia, openEditor, signInHome, sourceTime, uploadToResult } from "./shared";
 
 let video = false;
 
@@ -52,6 +52,14 @@ async function wellLaidOut(page: Page): Promise<void> {
   expect(await small(page)).toEqual([]);
   expect(await squeezed(page)).toEqual([]);
 }
+
+test("from Home: a video is uploaded, edited and ready, by touch", async ({ page }, info) => {
+  const errors = await signInHome(page);
+  await uploadToResult(page, (name) => page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-${name}.png`, fullPage: true }));
+  await page.getByRole("link", { name: "Open in editor" }).tap();
+  await expect(page.getByRole("heading", { name: "Edit clip 1" })).toBeVisible({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
 
 test("every tool, by touch", async ({ page, browserName }, info) => {
   const shot = (name: string) => page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-${name}.png` });

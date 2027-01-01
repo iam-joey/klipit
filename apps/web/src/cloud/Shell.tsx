@@ -1,8 +1,11 @@
+import { Suspense } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
+import { Spinner } from "../ui";
 import { creditsText } from "../lib/credits";
 import { APP_NAME } from "../lib/steps";
 import { Brand } from "./Brand";
 import { useCreditBalance } from "./credits";
+import { PageBoundary } from "./lazyPage";
 import { LegalLinks } from "./LegalLinks";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -41,7 +44,18 @@ export function Shell() {
         </span>
       </nav>
       <main className="main">
-        <Outlet />
+        {/* A page whose code is on its way: the way around stays. */}
+        <PageBoundary at={pathname}>
+          <Suspense
+            fallback={
+              <div className="cloud-centre">
+                <Spinner />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
+        </PageBoundary>
         <LegalLinks />
       </main>
     </div>

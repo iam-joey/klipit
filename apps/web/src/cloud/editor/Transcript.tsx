@@ -38,6 +38,7 @@ export function Transcript({
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [several, setSeveral] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const after = useRef<HTMLSpanElement>(null);
   /** Where a run of chosen words was started, and whether the pointer is being dragged from there. */
   const anchor = useRef<string | null>(null);
   const dragging = useRef(false);
@@ -160,6 +161,12 @@ export function Transcript({
 
   return (
     <div className="stack">
+      {/* (Seen only with the keyboard on it: every word is a stop of the Tab key, and what comes after is hundreds of them away.) */}
+      {touch ? null : (
+        <button type="button" className="btn plain skip-words" onClick={() => after.current?.focus()}>
+          Skip the words
+        </button>
+      )}
       <div className="transcript" ref={box} onKeyDown={(event) => event.key === "Escape" && !editing && clear()}>
         {list}
       </div>
@@ -190,6 +197,7 @@ export function Transcript({
           {noMotion}
         </p>
       ) : null}
+      <span className="skip-end" ref={after} tabIndex={-1} />
     </div>
   );
 }

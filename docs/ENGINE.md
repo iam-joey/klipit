@@ -223,14 +223,21 @@ last line is the result as before and lists every clip, the told ones too. A sec
 `pick` is granted it; entries that do not fit the transcript are dropped) and tells the same clips under the same numbers.
 `render` works from the clip file alone, `picks.json` need not be there yet.
 
+Before the first clip is certain (its ending check takes about as long as a render), `pick` uploads the one it will most likely
+be and prints `{"told":{"n":1,"likely":"<cut>",...}}`; clip 1's own line then carries `"cut"`. The same fingerprint means the
+render begun on it stands, and `pick` leaves the clip file alone; any other means it is cancelled and started again. A render
+writes the clip file back only if the one in the store is still of the cut it read.
+
 **On Modal (`deploy/modal`).** `run_step` passes each told line on as it arrives; `pick` and `pick_big` are generator
-functions read with `remote_gen`, which say their call's id first so that a cancel can stop them. Only `n` is taken from a
-told line: each number starts one `render`, once, also across the second try of `pick`. When `pick` ends, the numbers not
-started are rendered. When `pick` fails for good after renders were started, those finish and are delivered, `spent` runs,
-and the job sends `failed` with the code `partial`: delivered clips stay charged, the rest of the hold is released, no
-final charge. A cancel stops the pick and the renders, then runs `spent`, so the picking counts in the daily caps.
-Accepted: an early clip is charged before the picking's cost is reported, so a cancel then leaves the picking unpaid by
-the user (at most 3 clips).
+functions read with `remote_gen`, which say their call's id first so that a cancel can stop them. Only `n`, the caption
+and the cut are taken from a told line: each number starts one `render`, once, also across the second try of `pick`. The
+exception is the early render of a `likely` line: its clip is told to the API only once `pick` names the same cut, and a
+thrown-away one is counted as compute. It happens for uploads and for links without the proxy, where it costs no
+traffic. When `pick` ends, the numbers not started are rendered. When `pick` fails for good after renders were started,
+those finish and are delivered, `spent` runs, and the job sends `failed` with the code `partial`: delivered clips stay
+charged, the rest of the hold is released, no final charge. A cancel stops the pick and the renders, then runs `spent`,
+so the picking counts in the daily caps. Accepted: an early clip is charged before the picking's cost is reported, so a
+cancel then leaves the picking unpaid by the user (at most 3 clips).
 
 The API shows `pick` as done once a render has started (`apps/api/src/jobs.ts`, `stepStates`): cosmetic, the API lane's.
 

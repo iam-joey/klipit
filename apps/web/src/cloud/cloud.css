@@ -207,6 +207,12 @@ a.btn {
   }
 }
 
+/* A card's own heading: the page's second level, at the size these cards have. */
+.card-title {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+
 /* ---- A new video ---- */
 
 .price {
@@ -227,6 +233,37 @@ a.btn {
   overflow-wrap: anywhere;
 }
 
+/* The drop box of Home is the big thing on the page. */
+.drop.big {
+  flex-direction: column;
+  gap: 14px;
+  padding: 36px 18px;
+  font-size: 16px;
+}
+
+/* A finger does not drag files: the button says it all. */
+@media (pointer: coarse) {
+  .drop-hint {
+    display: none;
+  }
+}
+
+.more-choices summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.more-choices[open] summary {
+  margin-bottom: 12px;
+}
+
+.more-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ---- Clips ---- */
 
 .clip-grid {
@@ -236,6 +273,12 @@ a.btn {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
+}
+
+/* One video is shown larger, in the middle, with what to do with it above it, so that a phone shows that without scrolling. */
+.clip-grid.one {
+  grid-template-columns: minmax(0, 340px);
+  justify-content: center;
 }
 
 .clip-card {
@@ -253,6 +296,14 @@ a.btn {
   aspect-ratio: 9 / 16;
   border-radius: var(--radius-s);
   background: #000;
+}
+
+.clip-grid.one .spread {
+  order: -1;
+}
+
+.clip-grid.one video {
+  max-height: 60vh;
 }
 
 @media (max-width: 640px) {

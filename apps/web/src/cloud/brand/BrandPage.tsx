@@ -21,7 +21,7 @@ function Logo({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; onChange: 
   const remove = useSubmit(async () => onChange(await api.removeLogo()));
   return (
     <form className="stack" onSubmit={(event) => void upload.submit(event)}>
-      <h3>Logo</h3>
+      <h2 className="card-title">Logo</h2>
       {kit.logo ? (
         <div className="row">
           <img className="brand-logo" src={kit.logo.url} alt="Your logo" />
@@ -58,7 +58,7 @@ function ColoursAndFont({ api, kit, onChange }: { api: BrandApi; kit: BrandKit; 
   });
   return (
     <form className="stack" onSubmit={(event) => void save.submit(event)}>
-      <h3>Colours and font</h3>
+      <h2 className="card-title">Colours and font</h2>
       <div className="row brand-colours">
         {colours.map((colour, i) => (
           <span className="row" key={i}>
@@ -108,7 +108,7 @@ function TemplateList({ api, saved, colours, onChange }: { api: BrandApi; saved:
   };
   return (
     <div className="stack">
-      <h3>Templates</h3>
+      <h2 className="card-title">Templates</h2>
       <p className="muted small">A template is a look you can put on any clip in the editor. The one set for new videos is put on their clips when you first open them there.</p>
       {saved.templates.length ? (
         <ul className="stack brand-templates" aria-label="Your templates">

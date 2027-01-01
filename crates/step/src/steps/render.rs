@@ -14,12 +14,25 @@ use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, make, picks, speech, tighten};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::job::{Edit, Input, Job, Source};
 use crate::steps::clean;
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{checked, edit, media, preview};
+
+/// A fingerprint of what of a clip file a render draws from: two files with the same give the same video. The caption, the
+/// scores (which shift a little with the clips they are weighed against) and where the video lies are no part of it.
+pub fn cut_of(file: &Path) -> Result<String> {
+    let mut clip: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    if let Some(clip) = clip.as_object_mut() {
+        for name in ["post", "scorecard", "video"] {
+            clip.remove(name);
+        }
+    }
+    Ok(Sha256::digest(clip.to_string()).iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 /// The stretch of the source a clip is made from.
 fn span(clip: &ClipFile) -> Option<(f64, f64)> {
@@ -42,6 +55,8 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // Not there yet for a clip rendered while the picking goes on, which is a podcast's; the clip file is all that is needed.
     work.bring_source(job, store, picks::PICKS_FILE, &folder)?;
     let fetched = work.scratch.join("clip.json");
+    // The cut of the clip file as this render found it in the store.
+    let mut read = None;
     let clip = match &job.edit {
         Some(edit) => {
             let mut clip = edit::clip(job, edit, store, work, &video)?;
@@ -53,6 +68,7 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         }
         None => {
             store.get(&job.key(&format!("clips/{n}.json")), &fetched)?;
+            read = Some(cut_of(&fetched)?);
             trusted_clip(&fetched, &video)?;
             clips::load(&fetched)?
         }
@@ -126,6 +142,11 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     })?;
     // The clip is made: a preview that cannot be is only said.
     if job.edit.is_none() {
+        // A render begun ahead, of a cut since replaced, leaves its own under these names: what this one does not make
+        // anew must not be shown.
+        if let Err(error) = unshow(job, n, store, work) {
+            tracing::warn!("an earlier preview of clip {n} was not cleared: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+        }
         let budget = std::env::var("CLIPKIT_STEP_SECONDS").ok();
         match preview::time_for(budget.as_deref(), work.used_so_far()) {
             Some(limit) => {
@@ -148,11 +169,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
-    // A clip rendered while the picking goes on may have been given its caption since it was read.
-    if job.edit.is_none() {
-        keep_caption(store, &job.key(&format!("clips/{n}.json")), &work.scratch.join("latest.json"), &file);
+    let key_of_clip = job.key(&format!("clips/{n}.json"));
+    match &read {
+        Some(cut) => write_back(store, &key_of_clip, &work.scratch.join("latest.json"), &file, cut)?,
+        // An edit's clip file is its render's own.
+        None => store.put(&key_of_clip, &file)?,
     }
-    store.put(&job.key(&format!("clips/{n}.json")), &file)?;
     let rendered = clips::load(&file)?;
     Ok(json!({
         "n": n,
@@ -168,6 +190,19 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         "width": exported.report.width,
         "height": exported.report.height,
     }))
+}
+
+/// Puts "none" where the preview, its cleaned sounds and the thumbnail frames of clip `n` go: a words file without words,
+/// empty sounds, a list of no frames. The API shows none of them.
+fn unshow(job: &Job, n: usize, store: &Store, work: &Work) -> Result<()> {
+    store.put_json(&job.key(&format!("preview/{n}.json")), &json!({}), &work.scratch)?;
+    store.put_json(&job.key(&format!("thumbs/{n}.json")), &json!({ "version": 1, "frames": [] }), &work.scratch)?;
+    let none = work.scratch.join("none");
+    std::fs::write(&none, b"")?;
+    for name in ["light", "strong"] {
+        store.put(&job.key(&format!("preview/{n}.voice-{name}.m4a")), &none)?;
+    }
+    Ok(())
 }
 
 /// Puts up `thumbs/<n>/<k>.jpg`, the frames of the clip a thumbnail can be made from, and `thumbs/<n>.json`, where the face is in each.
@@ -192,14 +227,30 @@ fn framed(job: &Job, store: &Store, work: &Work, file: &Path) -> Result<()> {
     store.put_json(&key, &doc, &work.scratch)
 }
 
-/// Puts the caption of the clip file now in the store into `file`, when that has none. A file that cannot be had is done
-/// without.
-fn keep_caption(store: &Store, key: &str, copy: &Path, file: &Path) {
-    let read = |path: &Path| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    if store.get(key, copy).is_err() {
-        return;
+/// Puts the rendered clip file back over the picker's, only while that is still of the cut `read`, which this render was
+/// made from: one begun before its clip was certain must not put its file over the one that took its place. The write is
+/// on the condition that the file is still the one just looked at, so what lands in between is never written over. A
+/// caption written meanwhile is kept. A file that cannot be had is left as it is.
+fn write_back(store: &Store, key: &str, copy: &Path, file: &Path, read: &str) -> Result<()> {
+    // More than once: the caption may land between the look and the write.
+    for _ in 0..3 {
+        let Ok(Some(version)) = store.get_versioned(key, copy) else { break };
+        if cut_of(copy).ok().as_deref() != Some(read) {
+            return Ok(());
+        }
+        keep_caption(copy, file);
+        if store.put_if(key, file, &version)? {
+            return Ok(());
+        }
     }
-    let (Some(mut ours), Some(theirs)) = (read(file), read(copy)) else { return };
+    tracing::warn!("the clip file was not written back");
+    Ok(())
+}
+
+/// Puts the caption of the clip file now in the store (`theirs`) into `file`, when that has none.
+fn keep_caption(theirs: &Path, file: &Path) {
+    let read = |path: &Path| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let (Some(mut ours), Some(theirs)) = (read(file), read(theirs)) else { return };
     if ours["post"].is_null() && theirs["post"].is_string() && ours.is_object() {
         ours["post"] = theirs["post"].clone();
         if let Err(error) = std::fs::write(file, ours.to_string()) {
@@ -292,7 +343,7 @@ fn part(
             media::cut(
                 &store.link(key)?,
                 format,
-                (start, end - start),
+                (start, end - start, window.1.min(end) - start),
                 (video.info.width, video.info.height),
                 video.info.fps,
                 &folder.join(&name),

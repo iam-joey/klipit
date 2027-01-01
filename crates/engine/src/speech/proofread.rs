@@ -39,8 +39,9 @@ pub const HEARD_FILE: &str = "transcript-unproofread.json";
 const WORDS_AT_ONCE: usize = 450;
 /// How many requests are open at the same time.
 const AT_ONCE: usize = 4;
-/// On a server the person waits for every round before the picking starts, and the service takes many requests at once.
-const AT_ONCE_IN_CLOUD: usize = 12;
+/// On a server the person waits for every round before the picking starts, and the service takes many requests at once: an
+/// hour of talk is about two dozen, which go in one round.
+const AT_ONCE_IN_CLOUD: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(300);
 /// A changed word still sounds like the one heard: at most this share of its letters differ (an edit distance over the longer
 /// word's length). "Singer" for "Singh" is 0.33, "brush" for "breast" 0.5; a different word altogether is far above this.

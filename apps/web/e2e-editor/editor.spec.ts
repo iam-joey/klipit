@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { drawn, fitsAcross, makeMedia, openEditor as open, sourceTime } from "./shared";
+import { drawn, fitsAcross, makeMedia, openEditor as open, signInHome, sourceTime, uploadToResult } from "./shared";
 
 let video = false;
 
@@ -260,6 +260,12 @@ test("a motion graphic is added over words, drawn on the picture, marked on the 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(marks).toHaveCount(1);
   expect(await fitsAcross(page)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("from Home: a video is uploaded, edited and ready to download or open", async ({ page, browserName }) => {
+  const errors = await signInHome(page);
+  await uploadToResult(page, (name) => page.screenshot({ path: `test-results/editor-media/${name}-${browserName}.png`, fullPage: true }));
   expect(errors).toEqual([]);
 });
 

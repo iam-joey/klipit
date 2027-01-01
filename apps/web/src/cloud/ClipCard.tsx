@@ -7,7 +7,7 @@ import { useServices } from "./services";
 import { clipLength } from "./words";
 
 /** One clip: the preview and the download. */
-export function ClipCard({ jobId, clip, editable, editLabel = "Edit", onStale, children }: { jobId: string; clip: Clip; editable: boolean; editLabel?: string; onStale: () => void; /** Under the card's buttons: posting. */ children?: ReactNode }) {
+export function ClipCard({ jobId, clip, editable, editLabel = "Edit", only, onStale, children }: { jobId: string; clip: Clip; editable: boolean; editLabel?: string; /** The job's one video: its download is what to press. */ only?: boolean; onStale: () => void; /** Under the card's buttons: posting. */ children?: ReactNode }) {
   const { edits } = useServices();
   // Every answer signs the links afresh. The player keeps its first one, or it would start over every 2 seconds.
   const [src, setSrc] = useState(clip.previewUrl);
@@ -31,7 +31,7 @@ export function ClipCard({ jobId, clip, editable, editLabel = "Edit", onStale, c
               {editLabel}
             </Link>
           ) : null}
-          <a className="btn" href={clip.downloadUrl} download onClick={() => track("clip_downloaded", { clip: clip.n })}>
+          <a className={only ? "btn primary large" : "btn"} href={clip.downloadUrl} download onClick={() => track("clip_downloaded", { clip: clip.n })}>
             Download
           </a>
         </span>
