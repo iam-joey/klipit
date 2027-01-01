@@ -1,5 +1,32 @@
 # Security review: posting to YouTube, TikTok and Facebook (p6-posting)
 
+## Re-check at fb37079 (includes 308eabf)
+
+Merge gate: **PASS**. M1 is fixed and the three tests pass unchanged. API: 430 tests pass, typecheck passes. Web: 842
+tests pass, tsc passes. Still merges with main 71ee300 without conflicts. Nothing real was called.
+
+M1: uploads begun are now recorded in `social_uploads` (kept a day, not touched by Remove or disconnect), checked when a
+post is made or tried again, and enforced atomically before each new upload on all three platforms.
+
+Lows: 7 fixed (cancel while waiting, one account's backlog, TikTok revoke, unsure instead of failed, the refresh race,
+YouTube description bytes, late posts), Facebook revoke now documented, and **1 is not fixed**:
+
+- **Switched off, the Account page still hides the connections.** `Connections open={false}` is never reached over the
+  real client: `getMe` leaves `posting` out when the list is empty (apps/web/src/bridge/cloudApi.ts:360), so
+  `user.posting ? ...` (Account.tsx:62) renders nothing. Keep the empty list there. Confirmed with a temporary test
+  (all flags off after connecting: no "Posting" card). docs/phase6-posting.md and the privacy page say it can be done.
+
+New, low: an upload is counted before the platform has accepted its start (youtube.ts, tiktok.ts, facebook.ts
+`begin`), so refused starts (an outage, the shared quota used up) fill a person's day for up to 24 hours with nothing
+uploaded. It errs on the safe side. Removing the row when the start is refused would fix it.
+
+308eabf: the TikTok-only ticks no longer hold back posts elsewhere, and what is sent for TikTok is unchanged. The legal
+wording is marked "Draft" for the lawyer; its posting statements match the code (what is kept and for how long,
+disconnect, Facebook removal). Its fal.ai and voice statements describe the engine, which is not in this branch and was
+not checked.
+
+## First review (7f2c81c)
+
 Reviewed: commits 3cd9701 (API) and 7f2c81c (website), merge base dcb37f8, against main 71ee300 (merges without
 conflicts). API: 421 tests pass, typecheck passes. Web (a clean copy of 7f2c81c): 841 tests pass, tsc passes. Every
 platform call in the tests goes to the stand-ins in apps/api/test/platforms.ts; nothing real was called.
