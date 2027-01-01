@@ -51,7 +51,8 @@ only lever is `prompt`, which Whisper writes in the style of.
 - Sent for English and when the language is left to Whisper. A piece it then finds is not English (or Urdu, which is
   listened to again as Hindi anyway) is asked again without it, and both requests are billed. Nothing is sent for other
   languages.
-- Words that are the prompt said back over silence are taken out.
+- The prompt said back is taken out only at the very start of a piece's reply, word for word, and in less than 0.1 s a
+  word. Anything else is kept.
 
 **To check with a real key:** that Groq keeps fillers the same way, and how far into a 15-minute piece the prompt carries.
 

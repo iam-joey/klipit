@@ -367,8 +367,15 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
     let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
-    // It is quiet on both sides, where the cut's edges go.
-    found.extend(hesitations.into_iter().map(|(from, to)| Candidate { from: (from - BREATHING).max(0.0), to: (to + BREATHING).min(duration), reason: Reason::Filler, level: Strength::Normal, words: None }));
+    // It is quiet on both sides, where the cut's edges go; never into a word's time.
+    found.extend(hesitations.into_iter().map(|(from, to)| {
+        let middle = (from + to) / 2.0;
+        let (before, after): (Vec<&Word>, Vec<&Word>) = words.iter().partition(|word| word.start + word.end < 2.0 * middle);
+        let from = before.iter().map(|word| word.end).fold((from - BREATHING).max(0.0), f64::max);
+        let to = after.iter().map(|word| word.start).fold((to + BREATHING).min(duration), f64::min);
+        // One with nothing left of it is dropped with the other short cuts.
+        Candidate { from, to, reason: Reason::Filler, level: Strength::Normal, words: None }
+    }));
     let reply = match provider.filter(|provider| !crate::model::heuristic::is_offline(*provider)) {
         Some(provider) => model::ask(folder, &words, &transcript.sentences, provider)?,
         None => None,

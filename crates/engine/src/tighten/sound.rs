@@ -24,6 +24,8 @@ const CLICK: f64 = 0.03;
 const TAIL: f64 = 0.4;
 /// The least the loud has to stand over the quiet, in dB, for the two to be told apart.
 const SPREAD: f32 = 10.0;
+/// With no quiet to go to, an edge moves only to a dip this much below where it is (dB).
+const DIP: f32 = 6.0;
 /// What a word keeps, however quiet most of it is.
 const LEAST_WORD: f64 = 0.05;
 /// The rate the sound is also kept at, to tell what it is made of; the window looked at for one measure of that (40 ms),
@@ -41,8 +43,9 @@ const HELD_VOICED: f64 = 0.85;
 const HELD_PITCH: f64 = 3.0;
 const HELD_SHAPE: f64 = 0.14;
 const OWN_WORD: f64 = 0.25;
-/// Sounds with this much quiet between them are apart.
-const APART: f64 = 0.06;
+/// Sounds with this much quiet between them are apart. More than the stop inside a word ("to-day"), whose drawn-out last
+/// syllable would else be taken for an "um".
+const APART: f64 = 0.15;
 
 #[derive(Debug, Clone, Default)]
 pub struct Sound {
@@ -238,11 +241,15 @@ impl Sound {
                 continue;
             }
             for (index, before) in beside {
+                // The order of the words is what everything else goes by: never past the next one's start.
+                let next = words.get(index + 1).map_or(f64::INFINITY, |next| next.start);
                 let word = &mut words[index];
                 if before {
-                    word.end = ms(start);
+                    word.end = ms(start).max(word.start);
                 } else {
-                    word.start = ms((self.frame(end)..self.loud.len()).find(|&frame| self.loud[frame]).map_or(end, |frame| frame as f64 * STEP));
+                    let heard_again = (self.frame(end)..self.loud.len()).find(|&frame| self.loud[frame]).map_or(end, |frame| frame as f64 * STEP);
+                    word.start = ms(heard_again).min(next);
+                    word.end = word.end.max(word.start);
                 }
             }
             found.push((start, end));
@@ -250,14 +257,19 @@ impl Sound {
         found
     }
 
-    /// The quiet moment nearest to `at` between `low` and `high`, or the quietest there is.
+    /// The quiet moment nearest to `at` between `low` and `high`, or else a clear dip there, or else `at`. Never outside them.
     pub(super) fn quiet_near(&self, at: f64, low: f64, high: f64) -> f64 {
-        let (low, high) = (self.frame(low), self.frame(high));
-        let here = self.frame(at).clamp(low, high.max(low));
+        // Whole measures inside the bounds.
+        let (low, high) = ((low.max(0.0) / STEP - 1e-6).ceil() as usize, (high / STEP + 1e-6).floor().min(self.level.len().saturating_sub(1) as f64) as usize);
+        if low > high {
+            return at;
+        }
+        let here = self.frame(at).clamp(low, high);
         // Quiet on both sides, so that the crossfade has room.
         let quiet = |frame: usize| (frame.saturating_sub(1)..=frame + 1).all(|near| !self.loud.get(near).copied().unwrap_or(false));
         let found = (low..=high).filter(|&frame| quiet(frame)).min_by_key(|&frame| frame.abs_diff(here));
-        let found = found.or_else(|| (low..=high.min(self.level.len().saturating_sub(1))).min_by(|&a, &b| self.level[a].total_cmp(&self.level[b])));
+        let clear = self.level.get(here).map_or(f32::NEG_INFINITY, |level| level - DIP);
+        let found = found.or_else(|| (low..=high).min_by(|&a, &b| self.level[a].total_cmp(&self.level[b])).filter(|&frame| self.level[frame] <= clear));
         match found {
             Some(frame) if frame != here => frame as f64 * STEP,
             _ => at,
@@ -334,6 +346,18 @@ mod tests {
         // A held sound that is all there is of a word is the word.
         let mut words = vec![word(1.0, 1.5)];
         assert_eq!(sound.hesitations(&mut words).len(), 1);
+    }
+
+    #[test]
+    fn a_drawn_out_syllable_after_a_stop_is_part_of_its_word() {
+        let mut samples = vec![0.0f32; RATE * 4];
+        // "to-day": 80 ms of quiet inside the word, and the second syllable held.
+        voice(&mut samples, 1.0, 0.35, (110.0, 190.0));
+        voice(&mut samples, 1.43, 0.57, (120.0, 119.0));
+        let sound = Sound::of(&samples).unwrap();
+        let mut words = vec![word(1.0, 2.0)];
+        assert!(sound.hesitations(&mut words).is_empty());
+        assert_eq!((words[0].start, words[0].end), (1.0, 2.0));
     }
 
     #[test]

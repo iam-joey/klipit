@@ -235,7 +235,7 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   and at strong, padding words set off by commas.
 - The sound decides where a cut lands (`tighten/sound.rs`). Speech to text puts words a few tenths off and now and then
   leaves talk out, so: each word's times are moved to where it is heard; a pause is only what is quiet, and a sound of
-  over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet. 0.3 s
+  over 0.7 s inside one (talk with no words, a laugh) stays; the edges of a cut of words move to the nearest quiet, never into the time of a word that stays. 0.3 s
   of quiet is left after a sentence, 0.24 s within one. A sound whose level hardly moves (under 10 dB) says nothing, and
   the words' times are gone by.
 - "Um" and "uh" can only be cut if something writes or hears them:
@@ -249,10 +249,11 @@ Reads `video.json`, `transcript.json` and the sound (`audio`), writes `clips/1.j
   | Any, in a pause long enough to be cut | goes with the pause, written or not |
   | Any, left out by the transcript | by ear (`Sound::hesitations`), only the clearest ones |
 
-  By ear means: a sound with quiet on both sides, 0.25 to 1.2 s, a voice held on one note with the mouth still, and no
-  word that needs it. It is strict on purpose, since words are held sounds too. On 82 minutes of real talk it found 3 fillers
-  the transcript lacked and touched no word it had; most fillers run into the words beside them and cannot be told apart this
-  way. Normal and strong cut what it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`.
+  By ear means: a sound with at least 0.15 s of quiet on both sides (more than the stop inside "to-day"), 0.25 to 1.2 s, a
+  voice held on one note with the mouth still, and no word that needs it. It is strict on purpose, since words are held
+  sounds too, and it finds very little: 3 fillers on 82 minutes of real talk with 0.06 s of quiet asked for, of which 1 is
+  left with 0.15 s. Most fillers run into the words beside them and cannot be told apart this way. Normal and strong cut what
+  it finds, light does not. Hindi fillers are the "hi" list in `clips/fillers.json`.
 - A line is another take of an earlier one only when nearly all of the earlier is said again (or it broke off), so that
   lines that are alike on purpose stay.
 - The model (`anthropic/claude-sonnet-5.5` through OpenRouter, low effort, `CLIPKIT_TIGHTEN_MODEL` changes it) names words

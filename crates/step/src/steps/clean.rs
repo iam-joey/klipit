@@ -25,7 +25,8 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     }
     let transcript = speech::saved(&folder)?;
     let audio = work.audio(job, store, &video, &folder)?;
-    let sound = work.time("sound", || tighten::Sound::read(&audio, video.info.duration))?;
+    // No more of it than is taken, whatever the file holds: a longer recording is refused just below.
+    let sound = work.time("sound", || tighten::Sound::read(&audio, video.info.duration.min(tighten::MOST_RECORDING + 1.0)))?;
     // Without a model the rules alone cut.
     let provider = model::default_provider().ok();
     // Saved in here: a step whose files are lost has told nothing, so what the model cost is told later.

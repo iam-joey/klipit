@@ -71,12 +71,12 @@ pub(super) fn around(words: &[Word], (first, last): (usize, usize), duration: f6
 }
 
 /// Moves the edges of a cut of words to where it is quiet, so that it starts after the word before has died away and
-/// ends before the next one starts. The words that stay keep their middles, and what goes is still all but gone.
+/// ends before the next one starts. Never into the time of a word that stays, and what goes is still all but gone.
 pub(super) fn snap(cut: &mut Candidate, words: &[Word], sound: &Sound) {
     let Some((first, last)) = cut.words else { return };
-    let middle = |word: &Word| (word.start + word.end) / 2.0;
-    let before = first.checked_sub(1).map_or(0.0, |before| middle(&words[before]));
-    let after = words.get(last + 1).map_or(f64::INFINITY, middle);
+    // (An edge that is already inside a neighbour, which speaks over what goes, goes no further in.)
+    let before = first.checked_sub(1).map_or(0.0, |before| words[before].end).min(cut.from);
+    let after = words.get(last + 1).map_or(f64::INFINITY, |next| next.start).max(cut.to);
     // Never far into what goes: a short "uh" run into its neighbours is quietest in its own middle.
     let quarter = |word: &Word| (word.end - word.start) / 4.0;
     let from = sound.quiet_near(cut.from, (cut.from - SNAP).max(before), (cut.from + SNAP).min(words[first].start + quarter(&words[first])));

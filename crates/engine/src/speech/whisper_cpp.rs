@@ -24,7 +24,7 @@ pub(super) const ENGLISH_STYLE: &str =
     "Hello. Um, this is a conversation, uh, written with, um, full punctuation and, uh, capital letters.";
 /// This many words in a row in the hint's own order are an echo of it. Three
 /// could be someone really saying "this is a".
-const ECHO_WORDS: usize = 4;
+pub(super) const ECHO_WORDS: usize = 4;
 const PROGRAM: &str = "whisper-cli";
 const TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
@@ -174,7 +174,7 @@ fn readable(bytes: &[u8]) -> String {
 /// Removes the style hint where Whisper wrote it back as if it had been said,
 /// which it sometimes does over sound with no speech in it. It may or may not
 /// write the hint's "um"s back, so they count for neither side.
-pub(super) fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
+fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
     let told = |word: &String| word != "um" && word != "uh";
     let hint: Vec<String> = hint.split_whitespace().map(plain).filter(told).collect();
     let (places, said): (Vec<usize>, Vec<String>) = words.iter().map(|word| plain(&word.text)).enumerate().filter(|(_, word)| told(word)).unzip();

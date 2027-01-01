@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::deepgram::Deepgram;
-use super::whisper_cpp::{without_echo, ENGLISH_STYLE};
+use super::whisper_cpp::{ENGLISH_STYLE, ECHO_WORDS};
 use super::services::{self, ServiceSpec};
 use super::{hindi, ms, plain, speakers, Heard, SpeechModel, Word};
 use crate::intake::media;
@@ -37,6 +37,9 @@ const QUIET_WITHIN: f64 = 20.0;
 const LEAST_TAIL: f64 = 60.0;
 /// Whisper's prompt holds 224 tokens: this many letters of names stay well under.
 const PROMPT_LETTERS: usize = 500;
+/// Whisper saying its prompt back gives the words no room: less than this many seconds each. People talk at a third of a
+/// second a word, and the fastest at a sixth.
+const ECHO_PACE: f64 = 0.1;
 /// How many times a piece is sent in all.
 const TRIES: usize = 3;
 /// The longest pause Groq's `retry-after` is obeyed for, with another service to turn to and without one.
@@ -239,7 +242,11 @@ impl Groq {
             };
             match (asked, &self.other) {
                 (Ok(mut heard), _) => {
-                    heard.words = without_echo(heard.words, ENGLISH_STYLE);
+                    // The whole prompt, or only its style sentence, said back.
+                    let english = language.is_none_or(super::is_english);
+                    for hint in [self.prompt(english), english.then(|| ENGLISH_STYLE.to_string())].into_iter().flatten() {
+                        drop_opening_echo(&mut heard.words, &hint);
+                    }
                     Ok(heard)
                 }
                 (Err(error), Some(other)) if can_pass(&error) => {
@@ -411,6 +418,15 @@ impl SpeechModel for Groq {
             }
         }
         Ok(Heard { language, words })
+    }
+}
+
+/// Takes the prompt off the start of a reply where Whisper said it back: its own words from the first one, exactly, in
+/// less time than anyone could say them. Anything else is kept, real talk that opens alike included.
+fn drop_opening_echo(words: &mut Vec<Word>, prompt: &str) {
+    let run = words.iter().zip(prompt.split_whitespace()).take_while(|(said, asked)| plain(&said.text) == plain(asked)).count();
+    if run >= ECHO_WORDS && words[run - 1].end - words[0].start < run as f64 * ECHO_PACE {
+        words.drain(..run);
     }
 }
 
@@ -729,15 +745,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_prompt_said_back_at_the_start_in_no_time_is_taken_off() {
+        let left = |pace: f64, said: &str| {
+            let mut words: Vec<Word> = said.split_whitespace().enumerate().map(|(at, text)| Word { text: text.into(), start: at as f64 * pace, end: (at + 1) as f64 * pace, confidence: 0.9 }).collect();
+            drop_opening_echo(&mut words, ENGLISH_STYLE);
+            words.into_iter().map(|word| word.text).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(left(0.02, "Hello. Um, this is a conversation, uh, written. So we start."), "So we start.");
+        // The same said by a person takes a person's time; and elsewhere than the start it is left alone.
+        assert_eq!(left(0.3, "Hello. Um, this is a show."), "Hello. Um, this is a show.");
+        assert_eq!(left(0.02, "So. Hello, um, this is a show."), "So. Hello, um, this is a show.");
+    }
+
+    #[test]
     fn english_is_asked_for_with_its_fillers_and_they_come_back_with_their_times() {
         with_keys("groq-fillers", || {
             let audio = sound("groq-fillers-sound", 20.0, &[]);
-            // A reply as Whisper writes it with the prompt, which it also said back over the silence at the end.
+            // A reply as Whisper writes it with the prompt, which it first said back over the silence at the start.
             let server = serve(vec![
                 answer(reply(
                     "english",
-                    "Umm, so we, uh, start. This is a conversation, uh, written.",
-                    &[("Umm", 0.4, 0.9), ("so", 1.0, 1.2), ("we", 1.2, 1.4), ("uh", 1.6, 2.1), ("start", 2.3, 2.8), ("This", 15.0, 15.1), ("is", 15.1, 15.2), ("a", 15.2, 15.3), ("conversation", 15.3, 15.4), ("uh", 15.4, 15.5), ("written", 15.5, 15.6)],
+                    "Hello. Um, this is a conversation. Umm, so we, uh, start.",
+                    &[("Hello", 0.0, 0.0), ("Um", 0.0, 0.1), ("this", 0.1, 0.1), ("is", 0.1, 0.2), ("a", 0.2, 0.2), ("conversation", 0.2, 0.3), ("Umm", 0.4, 0.9), ("so", 1.0, 1.2), ("we", 1.2, 1.4), ("uh", 1.6, 2.1), ("start", 2.3, 2.8)],
                 )),
                 answer(reply("spanish", "Hola.", &[("Hola", 1.0, 1.4)])),
             ]);
