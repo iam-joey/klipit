@@ -2,6 +2,7 @@
 // "wrote" the edit document below into the bucket, and its events are signed here.
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { admit } from "../src/admission";
 import { hmacHex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { account, call, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
@@ -180,6 +181,18 @@ describe("motion graphics in an edit of a video", () => {
     }
     expect(await read(await call("GET", "/api/me", undefined, as(who, MOTION_ON)))).toMatchObject({ motion: true });
     expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ motion: false });
+  });
+
+  it("are not asked for when they were switched off while the job waited in line", async () => {
+    for (const [after, motion] of [[{}, undefined], [MOTION_ON, true]] as const) {
+      const who = await person();
+      outside.started.length = 0;
+      expect((await call("POST", "/api/jobs", request(await upload(who)), as(who, { ...MOTION_ON, MAX_RUNNING_PER_USER: "0" }))).status).toBe(200);
+      expect(outside.started).toHaveLength(0);
+      await admit({ ...env, ...ON, ...after });
+      const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+      expect(sent!.body.autoEdit).toEqual({ strength: "normal", format: "9:16", ...(motion && { motion }) });
+    }
   });
 
   it("open in the editor with each moment to change or take off", async () => {

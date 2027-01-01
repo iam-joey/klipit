@@ -25,6 +25,7 @@ const FAILURES: Record<string, [Blame, string, string]> = {
   not_found: ["video", "That video was not found.", "Check the link."],
   not_a_video: ["video", "That is not a video we can read.", "Try another file or link."],
   bad_file: ["video", "That file could not be read.", "Export it again as MP4."],
+  cut_short: ["video", "The picture or the sound of that video stops before the video ends.", "Export it again as MP4, or trim off the end."],
   bad_input: ["either", "That video or link could not be used.", "Check it, or try another video."],
   too_long: ["video", "That video is longer than Clipkit takes.", "Use a shorter video, or a part of it."],
   // A faceless video (docs/phase3-faceless.md, "Safety").

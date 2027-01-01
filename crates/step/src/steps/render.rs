@@ -292,7 +292,7 @@ fn part(
             media::cut(
                 &store.link(key)?,
                 format,
-                (start, end - start),
+                (start, end - start, window.1.min(end) - start),
                 (video.info.width, video.info.height),
                 video.info.fps,
                 &folder.join(&name),
