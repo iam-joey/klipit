@@ -66,6 +66,15 @@ impl Tiers {
         }
     }
 
+    /// The model that picks from the opening of a long video by itself, whose clip is the first a person sees: the strong one,
+    /// unless a faster one is named. What it picks passes the same checks, and the final ranking decides its place.
+    pub fn opening(&self) -> Tier {
+        Tier {
+            model: env("CLIPKIT_PICK_OPENING_MODEL").unwrap_or_else(|| self.strong.model.clone()),
+            effort: env("CLIPKIT_PICK_OPENING_EFFORT").or_else(|| self.strong.effort.clone()),
+        }
+    }
+
     /// What tells saved answers of one choice of models from those of another.
     pub fn id(&self) -> String {
         let one = |tier: &Tier| format!("{}@{}", tier.model, tier.effort.as_deref().unwrap_or("default"));

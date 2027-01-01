@@ -51,6 +51,7 @@ Sources:
 | `CLIPKIT_PICK_STRONG_MODEL` | the model chosen in Settings, else `anthropic/claude-sonnet-5.5` |
 | `CLIPKIT_PICK_CHEAP_EFFORT` | `low` |
 | `CLIPKIT_PICK_STRONG_EFFORT` | `medium` |
+| `CLIPKIT_PICK_OPENING_MODEL`, `CLIPKIT_PICK_OPENING_EFFORT` | the strong model and effort. The model that picks from the opening of a long video by itself, whose clip comes first. `anthropic/claude-haiku-5.5` (zero retention, [retention.md](retention.md)) makes it sooner; what it picks passes the same checks, and the final ranking decides its place |
 | `CLIPKIT_ANSWER_CACHE` | a folder for saved answers, default `<home>/cache/answers`; `off` turns it off |
 | `CLIPKIT_ANSWER_SCOPE` | who saved answers are shared among: the user's id, or `shared` for a public video with the usual options. In Cloud nothing is saved without it |
 | `CLIPKIT_JOB_MAX_USD` | the most a whole job may spend on AI; 3 on a server, none on a Mac. Counted from `pick-usage.json`, so pass each step the full figure, not what is left |
