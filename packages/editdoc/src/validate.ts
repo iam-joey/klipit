@@ -31,6 +31,14 @@ export const MOST_LOOK_STRETCHES = 9;
 /** The most that may begin within any one second (segments, effects and sounds on the finished video; words as said in the source). */
 export const PER_SECOND = { segments: 5, words: 20, effects: 8, sounds: 4 };
 /** The most that may be on the picture at once. */
+/** The text item that holds the hook's words, and its limits. */
+export const HOOK_TEXT = 'hook';
+export const MOST_HOOK_WORDS = 8;
+export const MOST_HOOK_CHARS = 60;
+export const HOOK_SECONDS = { least: 0.5, most: 3 };
+/** The longest stretch a video can open with, in seconds. */
+const MOST_OPENING = 20;
+
 export const AT_ONCE = { effects: 8, zooms: 8, stickers: 4, overlays: 4, texts: 8 };
 /**
  * What is dear to draw, by an estimate of its cost. A sticker (with its shadow) is drawn anew for every picture it is on, about a third of a second each on a
@@ -140,6 +148,7 @@ const document = obj(
   },
   {
     title: obj({ lines: arr(str(120), 6, 1), highlight: arr(num(0, 500, true), 100) }, { short: str(60) }),
+    opening: obj({ start: time, end: time }, { first: bool }),
     overlays: map(obj({ asset: id, from: anchor, to: anchor }, { in: time, fit: oneOf('cover', 'contain'), rect, opacity: share, volume: num(0, 2) }), 200),
     texts: map(obj({ kind: oneOf('text', 'image'), from: anchor, to: anchor, x: share, y: share }, { text: str(200), style: name, asset: id, width: share }), 200),
     zooms: map(obj({ from: anchor, to: anchor, keys: arr(zoomKey, 20, 1) }, { focus: obj({ x: share, y: share }) }), 500),
@@ -327,6 +336,21 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     if (t.kind === 'image' && t.asset === undefined) issues.add(`texts.${key}.asset`, 'is missing');
     if (t.asset !== undefined) asset(`texts.${key}.asset`, t.asset, 'image');
     ends(`texts.${key}`, t);
+  }
+  const hook = doc.texts?.[HOOK_TEXT];
+  // The hook's words: a few words on the first seconds of the video.
+  if (hook) {
+    const path = `texts.${HOOK_TEXT}`;
+    const seconds = 't' in hook.to ? hook.to.t : NaN;
+    if (hook.kind !== 'text') issues.add(`${path}.kind`, 'must be text');
+    else if (hook.text !== undefined && (!hook.text.trim() || [...hook.text].length > MOST_HOOK_CHARS || hook.text.trim().split(/\s+/).length > MOST_HOOK_WORDS))
+      issues.add(`${path}.text`, `must be 1 to ${MOST_HOOK_WORDS} words, at most ${MOST_HOOK_CHARS} characters`);
+    if (!('t' in hook.from) || hook.from.t !== 0) issues.add(`${path}.from`, 'must be the start of the video');
+    if (!(seconds >= HOOK_SECONDS.least && seconds <= HOOK_SECONDS.most)) issues.add(`${path}.to`, `must be ${HOOK_SECONDS.least} to ${HOOK_SECONDS.most} seconds in`);
+  }
+  if (doc.opening) {
+    const { start, end } = doc.opening;
+    if (!(end > start && end - start <= MOST_OPENING && start <= duration)) issues.add('opening', `must be at most ${MOST_OPENING} seconds of the source video`);
   }
   for (const [key, z] of Object.entries(doc.zooms ?? {})) {
     ends(`zooms.${key}`, z);

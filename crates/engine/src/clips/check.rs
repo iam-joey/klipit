@@ -60,6 +60,7 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
     kept_fault(clip)
         .or_else(|| words_fault(clip))
         .or_else(|| hook_fault(clip))
+        .or_else(|| hook_words_fault(clip))
         .or_else(|| parts_fault(clip))
         .or_else(|| post_fault(clip))
         .or_else(|| best_moment_fault(clip))
@@ -76,6 +77,14 @@ pub fn is_plain_name(id: &str) -> bool {
         && !id
             .chars()
             .any(|c| c.is_control() || c == '/' || c == '\\' || c == ':')
+}
+
+/// As the edit document limits them (`packages/editdoc/src/validate.ts`).
+fn hook_words_fault(clip: &ClipFile) -> Option<String> {
+    let words = clip.hook_words.as_ref()?;
+    let count = words.text.split_whitespace().count();
+    let fits = (1..=8).contains(&count) && words.text.chars().count() <= 60 && (0.5..=3.0).contains(&words.seconds);
+    (!fits).then(|| "the words it opens with are more than they may be, or on for too long".into())
 }
 
 fn kept_fault(clip: &ClipFile) -> Option<String> {

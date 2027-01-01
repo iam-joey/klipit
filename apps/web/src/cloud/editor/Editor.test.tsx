@@ -681,7 +681,7 @@ describe("the editor", () => {
       onAPhone();
       const { stored } = await open();
       const user = userEvent.setup();
-      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Ask AI"]);
+      expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual(["Trim", "Words", "Cuts", "Style", "B-roll", "Hooks", "Ask AI"]);
       for (const name of ["Cut in two here", "Delete part", "Move earlier", "Move later", "Start part here", "End part here", "Export video", "Undo", "Zoom in"]) expect(button(name)).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: "Caption style" })).toBeNull();
       // The keys of a keyboard plugged in do what they do elsewhere.

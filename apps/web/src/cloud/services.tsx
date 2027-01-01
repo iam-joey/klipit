@@ -30,7 +30,7 @@ export function createServices(overrides: { fetch?: typeof fetch; transport?: Pa
   return {
     transport: overrides.transport ?? xhrTransport,
     pollMs: overrides.pollMs ?? 2000,
-    edits: overrides.edits ?? createHttpEdits(createRequest(config)),
+    edits: overrides.edits ?? createHttpEdits(createRequest(config), undefined, overrides.fetch, config.baseUrl),
     brand: createHttpBrand(createRequest(config), overrides.fetch),
     api: createCloudApi(config),
     turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITEKEY || null,

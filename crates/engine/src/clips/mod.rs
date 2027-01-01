@@ -143,6 +143,14 @@ impl ClipWord {
     }
 }
 
+/// Words shown large on the first seconds of the video (an edit document's hook); the captions program draws them, and the title after them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookWords {
+    pub text: String,
+    pub seconds: f64,
+}
+
 /// The title shown over the start of the clip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -455,6 +463,8 @@ pub struct ClipFile {
     /// of its last, also those in cut parts, so that a cut can be undone.
     pub words: Vec<ClipWord>,
     pub hook: Hook,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_words: Option<HookWords>,
     /// At least one. Each holds until the next starts.
     pub parts: Vec<Part>,
     /// The source show's own logos and pop-ups that the render patches over, found when the layouts were planned.
@@ -668,6 +678,7 @@ pub fn from_pick(
         kept: cleaned.kept,
         cuts: cleaned.cuts,
         words,
+        hook_words: None,
         hook: Hook {
             lines: vec![pick.title.clone()],
             highlight: Vec::new(),

@@ -228,6 +228,8 @@ struct Parsed {
 
 /// A word of the finished video, and where its picture is in the source.
 pub(crate) struct Spoken<'a> {
+    /// What the caption says there.
+    pub text: &'a str,
     /// Seconds of the finished video.
     pub at: f64,
     pub end: f64,
@@ -323,7 +325,7 @@ impl Doc {
                 let id = &self.parsed.video.order[heard.segment];
                 let segment = &self.parsed.video.segments[id];
                 let src = heard.word.s.max(segment.from);
-                Spoken { at: heard.at, end: heard.at + (heard.word.e.min(segment.out) - src).max(0.0), src, asset: &segment.asset, segment: id, segment_end: ends[heard.segment] }
+                Spoken { text: heard.word.show.as_deref().unwrap_or(&heard.word.text), at: heard.at, end: heard.at + (heard.word.e.min(segment.out) - src).max(0.0), src, asset: &segment.asset, segment: id, segment_end: ends[heard.segment] }
             })
             .collect()
     }
@@ -399,7 +401,7 @@ fn ms(seconds: f64) -> f64 {
 
 /// Whether the text holds something that could be followed to a place: a link, a path, a host name with any ending, or a
 /// machine's address.
-fn address(text: &str) -> bool {
+pub(crate) fn address(text: &str) -> bool {
     // The other dots, colons and slashes a link can be written with.
     let plain: String = text
         .chars()

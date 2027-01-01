@@ -8,6 +8,9 @@
 import { writeFileSync } from 'node:fs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { heightOf, type Shape } from './clipfile.ts';
+import { keyWord, plain, wrap } from './words.ts';
+
+export { keyWord, wrap } from './words.ts';
 
 export const COVER = { width: 1080, height: 1920, pictureTop: 800, textTop: 300, textBottom: 790 } as const;
 const FONT = 'League Gothic';
@@ -22,49 +25,6 @@ const SMALLEST = 90;
 /** The gap between lines, in cap heights, and the outline's width, in sizes of the type. */
 const LINE_GAP = 0.2;
 const OUTLINE = 0.1;
-
-/** Words that are never the key word: small ones, fillers and the big but empty ones (everyone, something, actually). */
-const STOP = new Set(
-  `ABOUT ACTUALLY ALWAYS ANOTHER ANYBODY ANYTHING ANYWAY AFTER ALREADY BASICALLY BECAUSE BEFORE BETWEEN COULD EVERYBODY EVERYONE EVERYTHING FROM GONNA
-  HONESTLY JUST KIND LITERALLY MAYBE NEVER NOBODY NOTHING OTHER PEOPLE PROBABLY REALLY SHOULD SOMEBODY SOMEONE SOMETHING STILL STUFF TELLS THEIR THERE THESE
-  THING THINGS THOSE THROUGH WANT WHENEVER WHERE WHICH WHILE WITH WITHOUT WOULD YOURSELF YOUR THEY THAT THIS WHAT WHEN`.split(/\s+/),
-);
-
-const plain = (word: string): string => word.replace(/^[.,!?:;"'“”‘’()-]+|[.,!?:;"'“”‘’()-]+$/g, '');
-
-/** The key word of a hook: the longest word that is not a stop word and not a contraction; the last word when there is none. */
-export function keyWord(words: string[]): string {
-  const candidates = words.map(plain).filter((word) => word && !STOP.has(word) && !/['’]/.test(word));
-  return candidates.reduce((best, word) => (word.length > best.length ? word : best), '') || plain(words.at(-1) ?? '');
-}
-
-/** The text split into at most `most` lines no wider than `limit`, the lines as even as that allows. `null` when it cannot be done. */
-export function wrap(words: string[], width: (text: string) => number, limit: number, most: number): string[][] | null {
-  const greedy = (room: number): string[][] => {
-    const lines: string[][] = [];
-    let line: string[] = [];
-    for (const word of words) {
-      if (line.length && width([...line, word].join(' ')) > room) {
-        lines.push(line);
-        line = [];
-      }
-      line.push(word);
-    }
-    lines.push(line);
-    return lines;
-  };
-  if (words.some((word) => width(word) > limit)) return null;
-  const first = greedy(limit);
-  if (first.length > most) return null;
-  // The narrowest room that keeps the same number of lines: the lines come out even.
-  let [low, high] = [Math.max(...words.map(width)), limit];
-  for (let step = 0; step < 24; step++) {
-    const middle = (low + high) / 2;
-    if (greedy(middle).length <= first.length) high = middle;
-    else low = middle;
-  }
-  return greedy(high);
-}
 
 export interface CoverText {
   size: number;
