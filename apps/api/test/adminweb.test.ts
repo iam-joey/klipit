@@ -190,3 +190,19 @@ describe("what it does", () => {
     expect(await count("SELECT COUNT(*) AS n FROM audit WHERE action = 'admin_unpaid' AND user_id = ?1", who.id)).toBe(1);
   });
 });
+
+// Security review (M1): the page that creates credits must ask for more than a session that can be a month old, as
+// deleting an account already does (accounts.ts). It fails until fixed.
+describe("changing money asks for a recent sign-in", () => {
+  it("is refused on a session that is days old", async () => {
+    const admin = await account();
+    const who = await account();
+    await env.DB.prepare("UPDATE sessions SET created_at = unixepoch() - 3 * 86400 WHERE user_id = ?1").bind(admin.id).run();
+    const theirs: Options = { cookie: admin.cookie, env: { ADMIN_EMAILS: admin.email } };
+    const before = await balance(who.id);
+    const grant = await call("POST", "/api/admin/grant", { user: who.id, credits: 500, reason: "r", ref: "stale-1" }, theirs);
+    const reset = await call("POST", "/api/admin/unpaid", { user: who.id, reason: "r", ref: "stale-2" }, theirs);
+    expect([grant.status, reset.status]).not.toContain(200);
+    expect(await balance(who.id)).toBe(before);
+  });
+});
