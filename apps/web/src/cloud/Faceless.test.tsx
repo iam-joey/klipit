@@ -108,6 +108,17 @@ describe("a video from an idea", () => {
     await screen.findByRole("textbox", { name: "Your idea" });
   });
 
+  it("does not say a written script is still being written when no price can be had for it", async () => {
+    const { services } = await open();
+    await userEvent.type(await screen.findByRole("textbox", { name: "Your idea" }), "a story");
+    await waitFor(() => expect(button("Write the script").disabled).toBe(false));
+    vi.spyOn(services.api, "facelessOptions").mockResolvedValue({ scriptCredits: 9, lengths: [] });
+    await userEvent.click(button("Write the script"));
+    await screen.findByText("This script cannot be made into a video any more.");
+    expect(screen.queryByRole("heading", { name: "Writing your script" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
   it("can be cancelled while the script is written", async () => {
     await open("/faceless", { queueMs: 60_000 });
     await write();
@@ -126,6 +137,7 @@ describe("a video from an idea", () => {
 
   it("does not make a video the credits do not pay for, once the script is there", async () => {
     await open("/faceless", { credits: 20 });
+    await screen.findByText("Your credits pay for the script, but may not be enough for the video afterwards.");
     await write();
     await screen.findByRole("textbox", { name: "Line 1" });
     await screen.findByText("Not enough credits");

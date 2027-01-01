@@ -36,18 +36,23 @@ const CONTACT = [
   /(?:https?:\/\/|www\.)\S/iu,
   // In small letters only, so that a missed space after a full stop ("home.In the") is not a web address.
   /[a-z0-9-]{2,}\.(?:com|net|org|in|io|co|me|ly|app|info|xyz)(?![\p{L}\p{N}])/u,
-  // A number, a name in capitals and a street word that ends the name ("St Paul's" does not).
+  // A number, a name in capitals and a street word. "St" may be a saint ("St Paul's"), "Drive" a verb ("To Drive Better").
   new RegExp(
-    `(?<![\\p{L}\\p{N}])\\p{Nd}{1,5}[A-Za-z]?,?\\s+${NAME}(?:(?:[Ss]treet|St|[Rr]oad|Rd|[Aa]venue|[Ll]ane|[Bb]oulevard|[Nn]agar|[Mm]arg|[Cc]olony|[Gg]ali)(?![\\p{L}'’]|\\.?\\s+\\p{Lu})|[Dd]rive(?=\\s*(?:[,.;:!?)]|$)))`,
+    `(?<![\\p{L}\\p{N}])\\p{Nd}{1,5}[A-Za-z]?,?\\s+${NAME}(?:(?:[Ss]treet|[Rr]oad|Rd|[Aa]venue|[Ll]ane|[Bb]oulevard|[Nn]agar|[Mm]arg|[Cc]olony|[Gg]ali)(?![\\p{L}'’])|St(?![\\p{L}'’]|\\s+\\p{Lu})|[Dd]rive(?=\\s*(?:[,.;:!?)]|$)))`,
     "u",
   ),
   /(?<![\p{L}])(?:house|flat|plot)\s+(?:no\.?|number)\s*\p{Nd}/iu,
 ];
 const YEARS = /(?<!\p{Nd})(?:1\d{3}|20\d{2})\s*[-–]\s*(?:1\d{3}|20\d{2})(?!\p{Nd})/gu;
 
-/** Ten digits or more, written as a number is: with at least one group of three, and not spans of years or a countdown. */
+/** Five pairs in a row, as some write a number. */
+const PAIRS = /(?:(?<!\p{Nd})\p{Nd}{2}(?!\p{Nd})[\s.-]?){5}/u;
+/**
+ * Ten digits or more, written as a number is: after a "+", with a group of three, or in pairs. Spans of years and a
+ * countdown are none of these.
+ */
 const hasPhone = (value: string) =>
-  (value.replace(YEARS, ",").match(/(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => /\p{Nd}{3}/u.test(run));
+  (value.replace(YEARS, ",").match(/\+?(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => run.startsWith("+") || /\p{Nd}{3}/u.test(run) || PAIRS.test(run));
 
 const hasContact = (...values: (string | undefined)[]) =>
   values.some((value) => value !== undefined && (hasPhone(value) || CONTACT.some((form) => form.test(value))));

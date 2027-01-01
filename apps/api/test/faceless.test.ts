@@ -147,6 +147,7 @@ describe("the script", () => {
     const contacts = [
       "Visit 12 Baker Street, London", "the house at 221B Baker St", "write to some.one@example.org", "see www.example.com today",
       "go to example.in now", "call +91 98765-43210", "call ९८७६५४३२१० now", "come to house no. 14",
+      "ring +91 98 76 54 32 10", "ring 98-76-54-32-10", "221B Baker St. London",
     ];
     for (const idea of [...contacts, "\u200d\u200d\u200d", "\u3164\u3164\u3164", "... !!"]) {
       expect([idea, (await ask(who, { idea })).status]).toEqual([idea, 400]);

@@ -1,12 +1,16 @@
 /**
  * An address with nothing in it that names a person or a video. Another host's is cut to the host: the storage's paths name the account and
- * the file. The site's own loses the query (one-time tokens), the fragment, and the ids of videos, uploads and edits: the editor's address is given as its route.
+ * the file. The site's own loses the query (one-time tokens), the fragment, and the ids of videos, uploads, edits and scripts: the editor's address is given as its route.
  */
 export function cleanAddress(url: string): string {
   const bare = url.split(/[?#]/)[0];
   if (!URL.canParse(bare, location.origin)) return "";
   const { origin } = new URL(bare, location.origin);
-  return origin === location.origin ? bare.replace(/\/(jobs|uploads|edits)\/(?!estimate$)[^/]+/, "/$1/:id").replace(/\/edit\/.*/, "/edit/:jobId/:clip") : origin;
+  if (origin !== location.origin) return origin;
+  return bare
+    .replace(/\/(jobs|uploads|edits)\/(?!estimate$)[^/]+/, "/$1/:id")
+    .replace(/\/(faceless\/scripts|faceless)\/(?!scripts$|videos$)[^/]+/, "/$1/:id")
+    .replace(/\/edit\/.*/, "/edit/:jobId/:clip");
 }
 
 // The same rules as apps/api/src/scrub.ts, for text the website sends away. Too much is taken out rather than too little.

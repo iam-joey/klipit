@@ -11,7 +11,7 @@ import { APP_NAME } from "../lib/steps";
 import { Button, Card, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { track } from "./analytics";
 import { creditsChanged, useCreditBalance } from "./credits";
-import { FormError, useSubmit } from "./form";
+import { FormError, formProblem, useSubmit } from "./form";
 import { Segmented } from "./NewVideo";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -103,6 +103,11 @@ export function IdeaPage() {
           )}
           <FormError problem={write.problem ?? problem} />
           {short ? <Short need={options!.scriptCredits} free={free!} /> : null}
+          {!short && length && free !== null && free - options!.scriptCredits < length.credits ? (
+            <p className="notice" role="status">
+              Your credits pay for the script, but may not be enough for the video afterwards.
+            </p>
+          ) : null}
           <p className="muted small">No real people, brands or addresses. Every video is marked “Made with AI”, and you answer for what you post.</p>
           <div>
             <Button variant="primary" large type="submit" busy={write.busy} disabled={!length || idea.trim().length < 3 || short}>
@@ -264,10 +269,26 @@ function ScriptView({ jobId }: { jobId: string }) {
   const length = options?.lengths.find((one) => one.seconds === script?.seconds);
   const back = <Link to={paths.faceless}>Try another idea</Link>;
 
-  if (script?.status === "ready" && length && script.title) {
+  if (script?.status === "ready") {
+    if (length && script.title) {
+      return (
+        <div className="page">
+          <Editor jobId={jobId} title={script.title} draft={script.lines} length={length} />
+        </div>
+      );
+    }
+    // Written, and only the price is still to come, or never will: nothing is being written any more.
     return (
       <div className="page">
-        <Editor jobId={jobId} title={script.title} draft={script.lines} length={length} />
+        <PageHeader title="Your script" />
+        {options || noOptions ? (
+          <>
+            <FormError problem={noOptions ?? formProblem("This script cannot be made into a video any more.")} />
+            {back}
+          </>
+        ) : (
+          <Spinner />
+        )}
       </div>
     );
   }
