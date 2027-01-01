@@ -626,6 +626,7 @@ mod tests {
             audio: None,
             speech: "speech.wav".into(),
             sections: vec![section],
+            voice_in_parts: false,
         };
         let part = part_for(&folder, &manifest, 20.0, 50.0, 1080).unwrap();
         assert!((part.file_from - 10.1).abs() < 1e-9);
@@ -716,6 +717,7 @@ mod tests {
                 part("sections/old.mp4", 1080, 0),
                 part("sections/new.mp4", 1094, 1026),
             ],
+            voice_in_parts: false,
         };
         let used = |width| {
             part_for(&folder, &manifest, 20.0, 50.0, width)

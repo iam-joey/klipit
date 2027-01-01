@@ -902,10 +902,12 @@ fn export_one(
     let (rendered, mix_took) = with_captions(run, clip, (&captions, &usual_list.0), |drawn_in| paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
+        // The voice is the video's own sound at its full quality, never a copy made small for speech to text.
+        let voice = if run.manifest.voice_in_parts { (found.file.as_path(), source_start) } else { (run.audio.as_path(), 0.0) };
         mix_for_export(
             &aligned(clip, &picture),
             &run.library,
-            &run.audio,
+            voice,
             &sound,
             &censor,
         )?;
@@ -1346,6 +1348,7 @@ mod tests {
                 source_start: 0.0,
                 match_score: 1.0,
             }],
+            voice_in_parts: false,
         };
         std::fs::write(
             folder.join("video.json"),

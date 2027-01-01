@@ -522,7 +522,7 @@ pub fn mix(
     out: &Path,
     censor: &Censor,
 ) -> Result<Mixed> {
-    Ok(mix_inner(clip, library, audio, out, censor, None)?.0)
+    Ok(mix_inner(clip, library, (audio, 0.0), out, censor, None)?.0)
 }
 
 /// What a quick look lets the mix leave out: the listening to the voice (`level` is the loudnorm filter an earlier mix of the same voice
@@ -535,13 +535,15 @@ pub struct Quick<'a> {
 fn mix_inner(
     clip: &ClipFile,
     library: &Library,
-    audio: &Path,
+    (audio, audio_from): (&Path, f64),
     out: &Path,
     censor: &Censor,
     quick: Option<Quick>,
 ) -> Result<(Mixed, String)> {
     let encoder = encoder(out)?;
     let (voice_start, span) = voice_window(clip);
+    // Where the voice is read from in `audio`, whose own start is `audio_from` seconds into the video.
+    let seek = (voice_start - audio_from).max(0.0);
     let (mut track, sounds) = sound_track(clip, library)?;
     let covered = censor.covered(clip);
     let lead = lead_place(clip);
@@ -569,11 +571,11 @@ fn mix_inner(
         let cleaned = voice::filters(clip.voice, dir)?;
         let level = match quick.and_then(|quick| quick.level) {
             Some(known) => known.to_string(),
-            None => leveller(clip, audio, voice_start, span, &covered, &cleaned)?,
+            None => leveller(clip, audio, seek, span, &covered, &cleaned)?,
         };
         ffmpeg(&[
             "-ss",
-            &format!("{voice_start:.3}"),
+            &format!("{seek:.3}"),
             "-t",
             &format!("{span:.3}"),
             "-i",
@@ -751,20 +753,20 @@ pub fn mix_voice(
 }
 
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone
-/// (and the sounds its effects ask for, which do not wait for the sounds to be turned on).
+/// (and the sounds its effects ask for, which do not wait for the sounds to be turned on). The voice is read from `audio`, which is the
+/// video's sound from `audio_from` seconds in: 0 for all of it, and where it starts for a part of the video that was fetched.
 pub fn mix_for_export(
     clip: &ClipFile,
     library: &Library,
-    audio: &Path,
+    (audio, audio_from): (&Path, f64),
     out: &Path,
     censor: &Censor,
 ) -> Result<Mixed> {
-    if clip.sounds.on {
-        return mix(clip, library, audio, out, censor);
+    let mut each = clip.clone();
+    if !each.sounds.on {
+        each.sounds.cues.clear();
     }
-    let mut plain = clip.clone();
-    plain.sounds.cues.clear();
-    mix(&plain, library, audio, out, censor)
+    Ok(mix_inner(&each, library, (audio, audio_from), out, censor, None)?.0)
 }
 
 /// [`mix_for_export`] for a quick look (see [`Quick`]). Returns the level it used, for the next mix of the same voice.
@@ -780,7 +782,7 @@ pub fn mix_for_look(
     if !each.sounds.on {
         each.sounds.cues.clear();
     }
-    Ok(mix_inner(&each, library, audio, out, censor, Some(quick))?.1)
+    Ok(mix_inner(&each, library, (audio, 0.0), out, censor, Some(quick))?.1)
 }
 
 #[cfg(test)]
@@ -991,6 +993,27 @@ mod tests {
     }
 
     #[test]
+    fn the_voice_read_from_a_part_of_the_video_is_the_voice_read_from_all_of_it() {
+        let folder = scratch("sounds-part");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        // A tone that rises all the way through, so that sound read from the wrong moment is another sound.
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.3*sin(2*PI*(200+20*t)*t):d=20:s=48000", &text(&source)]).unwrap();
+        let part = folder.join("part.wav");
+        ffmpeg(&["-ss", "0.4", "-t", "14", "-i", &text(&source), &text(&part)]).unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.cues.clear();
+        let (whole, cut) = (folder.join("whole.wav"), folder.join("cut.wav"));
+        mix_for_export(&clip, &library, (&source, 0.0), &whole, &Censor::none()).unwrap();
+        mix_for_export(&clip, &library, (&part, 0.4), &cut, &Censor::none()).unwrap();
+        let (whole, cut) = (samples_of(&whole), samples_of(&cut));
+        assert_eq!(whole.len(), cut.len());
+        let furthest = whole.iter().zip(&cut).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).max().unwrap();
+        assert!(furthest < 200, "{furthest}");
+    }
+
+    #[test]
     fn a_style_can_ask_for_the_sound_to_fade_out_over_a_fifth_of_a_second_at_the_end_and_without_it_the_cut_is_only_kept_from_clicking() {
         let folder = scratch("sounds-ending-fade");
         let Some(source) = voice_file(&folder) else {
@@ -1063,7 +1086,7 @@ mod tests {
         let mixed = mix_for_export(
             &clip,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("e.wav"),
             &Censor::none(),
         )
@@ -1083,7 +1106,7 @@ mod tests {
         let (library, censor) = (Library::starter().unwrap(), Censor::none());
         assert!(voice_only(&clip, &censor));
         let mixed = folder.join("mixed.m4a");
-        let mix = mix_for_export(&clip, &library, &source, &mixed, &censor).unwrap();
+        let mix = mix_for_export(&clip, &library, (&source, 0.0), &mixed, &censor).unwrap();
         let quick = folder.join("quick.m4a");
         let level = mix_voice(&clip, &source, &quick, &censor, None).unwrap();
         let (heard, _) = loudness(&quick).unwrap();
@@ -1125,10 +1148,10 @@ mod tests {
         let (mut clip, library) = (clip(), Library::starter().unwrap());
         clip.sounds.on = false;
         let seconds = |file: &str| (std::fs::metadata(folder.join(file)).unwrap().len() as f64) / f64::from(RATE * 4);
-        mix_for_export(&clip, &library, &source, &folder.join("as-is.wav"), &Censor::none()).unwrap();
+        mix_for_export(&clip, &library, (&source, 0.0), &folder.join("as-is.wav"), &Censor::none()).unwrap();
         for (name, clean) in [("light.wav", crate::clips::Clean::Light), ("strong.wav", crate::clips::Clean::Strong)] {
             clip.voice = Some(crate::clips::Voice { clean, level: true });
-            let mixed = mix_for_export(&clip, &library, &source, &folder.join(name), &Censor::none()).unwrap();
+            let mixed = mix_for_export(&clip, &library, (&source, 0.0), &folder.join(name), &Censor::none()).unwrap();
             assert!((mixed.lufs - TARGET_LUFS).abs() < 1.0 && mixed.peak <= -0.9, "{mixed:?}");
             assert!((seconds(name) - seconds("as-is.wav")).abs() < 0.02, "{name}");
         }
@@ -1150,7 +1173,7 @@ mod tests {
                 off
             },
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("plain.wav"),
             &Censor::none(),
         )
@@ -1192,7 +1215,7 @@ mod tests {
         mix_for_export(
             &off,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("export-off.wav"),
             &Censor::none(),
         )
@@ -1205,7 +1228,7 @@ mod tests {
         mix_for_export(
             &off,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("export-on.wav"),
             &Censor::none(),
         )
@@ -1241,7 +1264,7 @@ mod tests {
             .unwrap();
         assert!(!voice_only(&clip, &censor), "a bed is not just a voice");
         let whole =
-            mix_for_export(&clip, &library, &source, &folder.join("whole.m4a"), &censor).unwrap();
+            mix_for_export(&clip, &library, (&source, 0.0), &folder.join("whole.m4a"), &censor).unwrap();
         let level = mix_for_look(
             &clip,
             &library,
@@ -1310,7 +1333,7 @@ mod tests {
         let plain = mix_for_export(
             &clip,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("plain.wav"),
             &Censor::none(),
         )
@@ -1321,7 +1344,7 @@ mod tests {
             music.level = level;
             clip.set_music(music).unwrap();
             let out = folder.join(format!("music{level}.wav"));
-            let mixed = mix_for_export(&clip, &library, &source, &out, &Censor::none()).unwrap();
+            let mixed = mix_for_export(&clip, &library, (&source, 0.0), &out, &Censor::none()).unwrap();
             let report = mixed.bed.expect("a bed was made");
             assert!((report.speech_db - level).abs() < 0.5, "{report:?}");
             assert!((mixed.lufs - TARGET_LUFS).abs() < 0.5, "{mixed:?}");
@@ -1338,7 +1361,7 @@ mod tests {
         mix_for_export(
             &clip,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("after.wav"),
             &Censor::none(),
         )
@@ -1354,7 +1377,7 @@ mod tests {
             &mix_for_export(
                 &clip,
                 &library,
-                &source,
+                (&source, 0.0),
                 &folder.join("x.wav"),
                 &Censor::none(),
             )
@@ -1379,10 +1402,10 @@ mod tests {
         clip.set_music(music).unwrap();
         let mut recipe: crate::clips::Recipe = serde_json::from_value(serde_json::json!({"name": "x", "ending": {"card": {"seconds": 2.0, "text": "@me"}}})).unwrap();
         recipe.ending.card.as_mut().unwrap().fade_in = 0.0;
-        let without = mix_for_export(&clip, &library, &source, &folder.join("plain.wav"), &Censor::none()).unwrap();
+        let without = mix_for_export(&clip, &library, (&source, 0.0), &folder.join("plain.wav"), &Censor::none()).unwrap();
         clip.recipe = Some(recipe);
         let out = folder.join("card.wav");
-        let mixed = mix_for_export(&clip, &library, &source, &out, &Censor::none()).unwrap();
+        let mixed = mix_for_export(&clip, &library, (&source, 0.0), &out, &Censor::none()).unwrap();
         // 9 s of clip and a 2 s card: the sound is 11 s, as long as the picture.
         let samples = samples_of(&out);
         assert!((samples.len() as f64 / 48000.0 - 11.0).abs() < 0.01, "{}", samples.len());
@@ -1396,7 +1419,7 @@ mod tests {
         assert!(mixed.bed.is_some() && without.bed.is_some());
         // Without a card nothing changes: 9 s.
         clip.recipe = None;
-        mix_for_export(&clip, &library, &source, &folder.join("nocard.wav"), &Censor::none()).unwrap();
+        mix_for_export(&clip, &library, (&source, 0.0), &folder.join("nocard.wav"), &Censor::none()).unwrap();
         assert!((samples_of(&folder.join("nocard.wav")).len() as f64 / 48000.0 - 9.0).abs() < 0.01);
     }
 
@@ -1416,7 +1439,7 @@ mod tests {
             let mut each = clip.clone();
             each.sounds.on = on;
             let out = folder.join(format!("{name}.m4a"));
-            let mixed = mix_for_export(&each, &library, &source, &out, &Censor::none()).unwrap();
+            let mixed = mix_for_export(&each, &library, (&source, 0.0), &out, &Censor::none()).unwrap();
             // What the export's own check measures, of the finished file.
             let (lufs, peak) = loudness(&out).unwrap();
             assert!(
@@ -1470,7 +1493,7 @@ mod tests {
             mix_for_export(
                 &clip,
                 &library,
-                &source,
+                (&source, 0.0),
                 &out,
                 &Censor::new(mode, vec!["was".into()]),
             )
@@ -1494,7 +1517,7 @@ mod tests {
         mix_for_export(
             &clip,
             &library,
-            &source,
+            (&source, 0.0),
             &folder.join("plain.wav"),
             &Censor::none(),
         )
@@ -1697,7 +1720,7 @@ mod tests {
         clip.best_moment = Some(crate::clips::BestMoment { start: word.start - 0.8, end: word.start + 5.2, by: crate::clips::MomentBy::Manual });
         assert!(clip.lead().is_some());
         let out = folder.join("bleep.wav");
-        mix_for_export(&clip, &library, &source, &out, &Censor::new(SwearMode::StarBleep, vec!["was".into()])).unwrap();
+        mix_for_export(&clip, &library, (&source, 0.0), &out, &Censor::new(SwearMode::StarBleep, vec!["was".into()])).unwrap();
         let heard = wav_left(&out);
         let (in_lead, in_clip) = (0.8 + 0.02, 6.0 + (word.start - 1.0) + 0.02);
         let length = word.end - word.start - 0.04;
@@ -1728,9 +1751,9 @@ mod tests {
         (music.offset, music.fade_in_ms, music.level) = (8.0, 0, -6.0);
         clip.set_music(music).unwrap();
         let (with, without) = (folder.join("with.wav"), folder.join("without.wav"));
-        mix_for_export(&clip, &library, &steady, &with, &Censor::none()).unwrap();
+        mix_for_export(&clip, &library, (&steady, 0.0), &with, &Censor::none()).unwrap();
         clip.recipe.as_mut().unwrap().best_first = false;
-        mix_for_export(&clip, &library, &steady, &without, &Censor::none()).unwrap();
+        mix_for_export(&clip, &library, (&steady, 0.0), &without, &Censor::none()).unwrap();
         let (with, without) = (samples_of(&with), samples_of(&without));
         assert!((with.len() as f64 / 48000.0 - 26.0).abs() < 0.01 && (without.len() as f64 / 48000.0 - 20.0).abs() < 0.01);
         // What plays at a moment of the clip is what played there without the lead: the song is at the same place in it (within a few percent).
@@ -1752,7 +1775,7 @@ mod tests {
         (music.offset, music.fade_in_ms, music.level) = (1.0, 0, -6.0);
         early.set_music(music).unwrap();
         let out = folder.join("early.wav");
-        mix_for_export(&early, &library, &steady, &out, &Censor::none()).unwrap();
+        mix_for_export(&early, &library, (&steady, 0.0), &out, &Censor::none()).unwrap();
         let samples = samples_of(&out);
         // Offset 1.0 less 6 is 0: the song starts at its beginning with the video, so at 12.25 s of the video it is 12.25 s in, and at 6.25 s of it 6.25 s in (its
         // height is its time: the two heights are as 12.25 to 6.25 whatever the level, where a song started later in itself would give a smaller ratio).
