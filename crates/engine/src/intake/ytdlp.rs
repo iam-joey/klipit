@@ -259,16 +259,26 @@ fn download(
             let mut command = base_command(route)?;
             // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
             command.args(["--progress", "--newline", "--progress-template"]);
-            command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
+            command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s"));
             configure(&mut command, route);
             source(&mut command);
             let before = saved_bytes(dest);
+            // When a site will not carry on from the part on disk, the file is written from its start, and it grows by less than
+            // what arrived. yt-dlp's count of bytes falls back when that happens: what it had replaced is added to the growth.
+            let (mut high, mut lost) = (saved(dest).iter().map(|file| file.1).max().unwrap_or(0), 0);
             let ran = run_watched(
                 &mut command,
                 net.download_limit(url, Duration::from_secs(2 * 3600)),
                 STALL_AFTER,
                 cancel,
                 |line| {
+                    if let Some(got) = downloaded_bytes(line) {
+                        // Once a try: several pieces fetched at once make the count jitter while it is still small.
+                        if lost == 0 && got < high / 2 {
+                            lost = high;
+                        }
+                        high = high.max(got);
+                    }
                     if let Some((percent, detail)) = parse_progress(line) {
                         on_progress(Progress {
                             percent: Some(percent),
@@ -279,7 +289,7 @@ fn download(
                 },
             );
             // Counted however the try ended: what arrived is paid for.
-            count(route, page + saved_bytes(dest).saturating_sub(before));
+            count(route, page + (saved_bytes(dest) + lost).saturating_sub(before));
             let out = ran?;
             if out.success {
                 Ok(out)
@@ -991,6 +1001,11 @@ pub fn parse_progress(line: &str) -> Option<(f32, String)> {
         _ => String::new(),
     };
     Some((percent, detail))
+}
+
+/// The bytes of the file being fetched that one of our progress lines says are there.
+fn downloaded_bytes(line: &str) -> Option<u64> {
+    line.trim().strip_prefix(PROGRESS_MARK)?.split('|').nth(3)?.trim().parse().ok()
 }
 
 /// Works out why yt-dlp failed, from what it printed. yt-dlp reports every
