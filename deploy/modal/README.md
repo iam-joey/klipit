@@ -195,7 +195,9 @@ What ran and had not been told of then goes in one last `failed` event (`cancell
 `start_job` needs `maxSeconds`; a source longer than it fails in `fetch` with `too_long_for_credits` (a link before it is
 downloaded). `usage` of kind `proxy` is in GB, priced at `CLIPKIT_PROXY_USD_PER_GB` (4 when not set). A link's `fetch` or `render` that
 fails or is stopped is billed what was seen to arrive, and at least 5 MB; a machine Modal gave up on, or a render stopped by
-a cancel, only the 5 MB.
+a cancel, only the 5 MB. The engine counts every try of every download through the proxy, whether or not it worked.
+A link's part of the video is downloaded once for a job: `render` keeps it as `parts/<n>.mp4` with `parts/<n>.json`, and a
+render run again, or the export of an edit of clip `<n>`, takes it from there at no proxy cost.
 
 ## Compute cost
 

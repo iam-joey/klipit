@@ -12,7 +12,7 @@ use clipkit_engine::clips::{self, ClipFile, CutReason, OverlayKind, Shape};
 use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
-use clipkit_engine::{aiedit, cover, make, picks, speech, tighten};
+use clipkit_engine::{aiedit, cover, layouts, make, picks, speech, tighten};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -20,7 +20,7 @@ use crate::job::{Edit, Input, Job, Source};
 use crate::steps::clean;
 use crate::store::Store;
 use crate::work::{Video, Work};
-use crate::{checked, edit, media, preview};
+use crate::{checked, edit, media, parts, preview};
 
 /// A fingerprint of what of a clip file a render draws from: two files with the same give the same video. The caption, the
 /// scores (which shift a little with the clips they are weighed against) and where the video lies are no part of it.
@@ -81,7 +81,10 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
 
     let mut window = span(&clip).ok_or_else(|| anyhow!("the clip keeps nothing"))?;
     let picture_end = work.time("download_part", || {
-        part(job, store, work, &video, &folder, window)
+        parts::restore(job, n, store, work, &folder);
+        let end = part(job, store, work, &video, &folder, window)?;
+        parts::keep(job, n, store, work, &folder);
+        anyhow::Ok(end)
     })?;
     // What a whole recording's clip file kept before that, to be put back: see where the file is written.
     let mut uncut = None;
@@ -366,23 +369,10 @@ fn part(
     match &job.source {
         // yt-dlp takes only the stretch asked for, and the engine finds where it starts by its sound.
         Source::Youtube { .. } => {
-            let manifest = intake::fetch_sections(
-                folder,
-                &[window],
-                1080,
-                &AtomicBool::new(false),
-                &mut |_| {},
-            )
-            .inspect_err(|_| {
-                let arrived = super::fetch::bytes_under(&folder.join("sections"));
-                super::fetch::proxied(work, arrived + super::fetch::PAGE_BYTES);
-            })?;
-            let bytes = manifest
-                .sections
-                .iter()
-                .filter_map(|section| std::fs::metadata(folder.join(&section.file)).ok())
-                .map(|file| file.len());
-            super::fetch::proxied(work, bytes.sum::<u64>() + super::fetch::PAGE_BYTES);
+            // As much as the framing will look at, so that it does not ask for a wider part of its own.
+            let margin = layouts::run::render_margin(&work.home)?;
+            let wide = ((window.0 - margin).max(0.0), window.1 + margin);
+            intake::fetch_sections(folder, &[wide], 1080, &AtomicBool::new(false), &mut |_| {})?;
         }
         Source::Upload { key, .. } => {
             let format = video
