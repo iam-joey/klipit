@@ -4,6 +4,7 @@
 pub mod aiedit;
 pub mod broll;
 pub mod clean;
+pub mod faceless;
 pub mod fetch;
 pub mod finish;
 pub mod hooks;

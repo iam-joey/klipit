@@ -27,12 +27,14 @@ STOP_AT = 0.92
 BASE = frozenset(
     "PATH HOME TMPDIR LANG LC_ALL SSL_CERT_FILE SSL_CERT_DIR CLIPKIT_FFMPEG CLIPKIT_FFPROBE CLIPKIT_YTDLP CLIPKIT_NODE "
     "CLIPKIT_CAPTIONS CLIPKIT_RESOURCES CLIPKIT_VISION CLIPKIT_STEP_SPEED CLIPKIT_STEP_WORK CLIPKIT_FFMPEG_THREADS CLIPKIT_LOG "
-    "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER CLIPKIT_MAX_UPLOAD_BYTES".split()
+    "CLIPKIT_SECRET_STORE CLIPKIT_FAKE_SPEECH CLIPKIT_FAKE_PICKER CLIPKIT_FAKE_VOICE CLIPKIT_FAKE_PICTURES CLIPKIT_MAX_UPLOAD_BYTES".split()
 )
 #: The steps that call speech and models, and so are handed their keys and settings. Neither opens anyone's own file.
-AI_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks")
+AI_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "hooks", "script", "say", "voice", "pictures")
 #: The stock video services' keys, which only `broll` is handed.
 STOCK = ("CLIPKIT_PEXELS_KEY", "CLIPKIT_PIXABAY_KEY")
+#: The picture service's key, which only `pictures` is handed.
+FAL = ("CLIPKIT_FAL_KEY", "FAL_KEY")
 #: The only services whose keys a step is handed, under the names the engine reads them by. Another key of the operator's
 #: in the environment (Anthropic's, Gemini's) goes to no step.
 KEYS = frozenset(form.format(service) for service in ("GROQ", "DEEPGRAM", "OPENROUTER") for form in ("{}_API_KEY", "CLIPKIT_{}_API_KEY", "CLIPKIT_SECRET_{}"))
@@ -60,6 +62,8 @@ def step_env(step: str, environ, link: bool = True) -> dict:
             return True
         if name in STOCK:
             return step == "broll"
+        if name in FAL:
+            return step == "pictures"
         if step in TRUSTED:
             return name.startswith(STORE)
         if step in ASKING:

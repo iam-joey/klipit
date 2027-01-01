@@ -76,6 +76,8 @@ pub enum Code {
     /// A gaming clip has no streamer camera that could be found cleanly, so the
     /// person has to say where it is.
     NoFacecam,
+    /// The words ask for something Clipkit does not make (`faceless::safety`).
+    NotAllowed,
     /// Anything else. The message says what is known. A code this engine does not know reads as this too.
     #[serde(other)]
     Unexpected,

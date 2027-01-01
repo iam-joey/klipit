@@ -48,6 +48,7 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let video = match &job.source {
         Source::Youtube { .. } => youtube(job, store, work)?,
         Source::Upload { key } => upload(job, key, store, work)?,
+        Source::Faceless => return Err(Problem::new(Code::BadInput, "There is no video to fetch.").into()),
     };
     store.put_json(&job.key("video.json"), &video, &work.scratch)?;
     Ok(json!({

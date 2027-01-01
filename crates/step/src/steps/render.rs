@@ -315,6 +315,8 @@ fn part(
                 serde_json::to_string_pretty(&manifest)?,
             )?;
         }
+        // A video from an idea has its own render (`faceless::render`).
+        Source::Faceless => return Err(anyhow!("this job has no video")),
     }
     Ok(())
 }
