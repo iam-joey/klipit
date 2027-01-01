@@ -60,7 +60,7 @@ export interface Options {
 const id = str(64, { pattern: /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/ });
 const time = num(0, DAY);
 const share = num(0, 1);
-const colour = str(7, { pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ });
+export const colour = str(7, { pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ });
 const name = str(64, { pattern: /^[A-Za-z0-9_-]+$/ });
 
 /** A rectangle of a source picture, in whole pixels. */
@@ -101,6 +101,17 @@ const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(10
 const speechCut = obj({ in: time, out: time, reason: oneOf(...CUT_REASONS) }, { asset: id, level: oneOf(...CUT_STRENGTHS), keep: bool });
 const zoomKey = obj({ at: time, scale: num(1, 4) }, { ease: oneOf('linear', 'in', 'out', 'smooth', 'hold') });
 
+export const endingShape = obj(
+  {},
+  {
+    fade_out: num(0.05, 3),
+    audio_fade: num(0.05, 0.6),
+    card: obj({ seconds: num(0.5, 6) }, { text: str(80), colour }),
+    follow: obj({}, { text: str(40), seconds: num(0.8, 6) }),
+    logo: obj({ text: str(30) }, { place: oneOf('top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre') }),
+  },
+);
+
 const document = obj(
   {
     format: oneOf(FORMAT),
@@ -137,16 +148,7 @@ const document = obj(
         sfx: map(obj({ name, at: anchor }, { volume: num(0, 2) }), 200),
       },
     ),
-    ending: obj(
-      {},
-      {
-        fade_out: num(0.05, 3),
-        audio_fade: num(0.05, 0.6),
-        card: obj({ seconds: num(0.5, 6) }, { text: str(80), colour }),
-        follow: obj({}, { text: str(40), seconds: num(0.8, 6) }),
-        logo: obj({ text: str(30) }, { place: oneOf('top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre') }),
-      },
-    ),
+    ending: endingShape,
   },
 );
 

@@ -44,6 +44,8 @@ high (its event tests report made-up costs), `APP_URL` set to the API's own addr
 `POST /api/edits`, `GET|PATCH|DELETE /api/edits/:id`, `POST /api/edits/:id/{undo,redo,render}` (`docs/phase2-editing.md`;
 `render` answers 503 until `EDIT_RENDERS = "true"`, which needs the engine's part first), `GET /api/edits/:id/media`;
 editing is offered and documents are made only with `EDITOR_ENABLED = "true"`.
+With it too: `GET|PATCH /api/brand`, `POST|DELETE /api/brand/logo`, `POST /api/brand/logo/complete`, `GET|POST /api/templates`,
+`PATCH|DELETE /api/templates/:id` (`docs/phase2-editing.md`, "Templates and brand kit").
 With it too, `POST /api/jobs` takes `kind: "edit_full"` ("Edit my video": an upload cut tight as one video;
 `docs/phase2-editing.md`), which needs the engine and the Modal app deployed with it.
 Changes by instruction (`POST /api/edits/:id/ai`, then `GET` or `DELETE /api/edits/:id/ai/:jobId`) also need

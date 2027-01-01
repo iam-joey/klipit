@@ -52,9 +52,11 @@ export async function exportMe(context: Context): Promise<Response> {
       `SELECT id, job_id, clip, rev, updated_at, CASE WHEN SUM(length(doc_json)) OVER (ORDER BY updated_at DESC, id) <= ${MOST_EDIT_BYTES}
          THEN doc_json END AS doc, suggestion_json FROM edits WHERE user_id = ?1`,
       "SELECT edit_id, seq, by, label, undone, created_at FROM edit_steps WHERE user_id = ?1 ORDER BY edit_id, seq",
+      "SELECT colours_json, font, logo_type, logo_width, logo_height, logo_bytes, updated_at FROM brand_kits WHERE user_id = ?1",
+      "SELECT name, style_json, is_default, created_at, updated_at FROM templates WHERE user_id = ?1 ORDER BY created_at, rowid",
     ].map((sql) => env.DB.prepare(sql).bind(user.id)),
   );
-  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps] = results.map((result) => result.results);
+  const [account, sessions, links, ledger, uploads, jobs, clips, activity, unread, checkouts, payments, edits, editSteps, brand, templates] = results.map((result) => result.results);
   const { free, held } = await balances(env, user.id);
   const prefix = `u/${user.id}/`;
   const body = {
@@ -96,6 +98,20 @@ export async function exportMe(context: Context): Promise<Response> {
         .filter((step) => step.edit_id === row.id)
         .map((step) => ({ by: step.by, label: step.label, undone: Boolean(step.undone), at: date(step.created_at) })),
     })),
+    // The logo itself is among the files.
+    brandKit: brand!.map((row) => ({
+      colours: JSON.parse(row.colours_json as string) as unknown,
+      font: row.font,
+      logo: row.logo_type === null ? null : { type: row.logo_type, width: row.logo_width, height: row.logo_height, bytes: row.logo_bytes },
+      updatedAt: date(row.updated_at),
+    }))[0],
+    templates: templates!.map((row) => ({
+      name: row.name,
+      style: parsed(row.style_json),
+      isDefault: Boolean(row.is_default),
+      createdAt: date(row.created_at),
+      updatedAt: date(row.updated_at),
+    })),
     uploads: uploads!.map((row) => ({
       id: row.id,
       name: row.name,
@@ -122,6 +138,7 @@ export async function exportMe(context: Context): Promise<Response> {
         kind: row.kind,
         autoEdit: source.auto,
         options: parsed(row.options_json),
+        template: (source.template as { name?: unknown } | undefined)?.name,
         errorCode: parsed(row.error_json).code ?? null,
         estimatedCredits: row.estimate_credits,
         createdAt: date(row.created_at),

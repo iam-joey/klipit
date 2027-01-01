@@ -4,6 +4,7 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { createMockCloud, MOCK_USER, type MockCloud, type MockOptions } from "../bridge/cloudMock";
 import { mockTransport } from "../bridge/cloudMockTransport";
+import { createMockBrand } from "./brand/mock";
 import { CloudApp } from "./CloudApp";
 import type { EditsApi } from "./editor/edits";
 import { createMockEdits, type MockEditsOptions } from "./editor/mockEdits";
@@ -15,6 +16,7 @@ export async function renderCloud(path = "/", options: MockOptions & { signedIn?
   const services = createServices({ fetch: mock.fetch, transport: mockTransport(mock), pollMs: 20 });
   services.edits = options.editor ? createMockEdits(services.api, options.editor) : null;
   if (services.edits) services.edits = options.edits?.(services.edits) || services.edits;
+  services.brand = options.editor ? createMockBrand() : null;
   if (options.signedIn) await services.api.signin(MOCK_USER.email, MOCK_USER.password);
   const view = render(
     <ServicesProvider services={services}>

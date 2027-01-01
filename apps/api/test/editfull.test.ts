@@ -189,6 +189,17 @@ describe("a finished edit of a video", () => {
     expect(data.edits[0].document.cuts).toMatchObject(DOC.cuts);
   });
 
+  it("takes the default template as a step that can be undone, like any clip", async () => {
+    const who = await person();
+    await call("POST", "/api/templates", { name: "Mine", style: { captions: { style: "bold", off: true } }, isDefault: true }, as(who));
+    const job = await started(who);
+    await finished(who, job);
+    const edit = await read(await open(who, job));
+    expect(edit).toMatchObject({ rev: 1, canUndo: true, doc: { rev: 1, captions: { off: true }, cuts: DOC.cuts } });
+    const undone = await read(await call("POST", `/api/edits/${edit.id}/undo`, { rev: 1 }, as(who)));
+    expect(undone.doc.captions.off).toBeUndefined();
+  });
+
   it("is never charged more than was held", async () => {
     const who = await person();
     const job = await started(who);
