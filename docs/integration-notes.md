@@ -92,6 +92,66 @@ API p95 (ms): with 20 people, poll 60, sign in 900, create job 297. With 100, po
 A new sign-up gets no welcome credits past `SIGNUP_CREDITS_DAILY_CAP` (5,000 a day, so 50 people): raise it for a
 load test, and check it before a launch.
 
+### 100 people, "Edit my video" and YouTube clips (on `ce2accf`)
+
+60 uploaded a 3 to 15 minute recording for "Edit my video" (motion graphics on), 40 pasted a 20 to 90 minute YouTube
+link (10 clips, proxy on), all within 30 s. The real API and the real orchestrator over pretend containers
+(`tools/loadtest/modal_sim.py`). Step times come from real engine runs on the Mac with the timed AI stand-ins, CPU
+doubled; **nothing was measured on Modal**. Seconds from creating the job to the result, p50 / p95:
+
+| Caps | Edit my video | Clips (first clip) | Clips (all) | Failed |
+|---|---|---|---|---|
+| as on `ce2accf` (300 containers) | 1,767 / 3,392 | 402 / 510 | 541 / 642 | 3 edits, lost at `run_job`'s 1 hour limit |
+| now (400) | 752 / 1,197 | 280 / 428 | 425 / 588 | none |
+
+In the first run the local API's slow sign-in spread the arrivals over a few minutes, which flatters the old caps; in
+the second, people's links had already been looked at, so `probe_video` was asked for the uploads only.
+
+Most containers at once (and the p95 wait for one):
+
+| Function | Before | Now |
+|---|---|---|
+| `render` | 140 of 149 | 188 of 188 (14 s) |
+| `render_big` (every edit) | 10 of 10 (42 min) | 40 of 40 (6 min) |
+| `clean` | 10 of 10 (212 s) | 20 of 20 (35 s) |
+| `pick` | 20 of 20 (84 s) | 30 of 30 (57 s) |
+| `probe_video` | 20 of 20 (28 s: over `probe`'s 22 s, so a 503) | 17 of 30 (none) |
+| `fetch` | 30 of 30 (27 s) | 30 of 30 (68 s) |
+| `transcript` | 20 of 20 (21 s) | 20 of 20 (7 s) |
+
+The videos-from-an-idea functions were not in the mix (their 23 containers are on top of the cap).
+
+Cost per job at list prices, and what is charged:
+
+| | Edit my video (8.7 min) | Clips (48 min, 10 clips) |
+|---|---|---|
+| YouTube proxy ($4/GB) | | $1.12 (78%) |
+| AI | $0.049 | $0.226 |
+| Machines | $0.042 | $0.044 |
+| Speech (Groq; Deepgram is several times this) | $0.006 | $0.032 |
+| Storage | $0.003 | $0.003 |
+| **Job / minute of video** | **$0.10 / $0.0115** | **$1.43 / $0.029** |
+| Price | 120 credits per 10 min = $0.12 a minute | cost x 3 (about 428 credits) |
+| Margin | about 90% | about 67% |
+
+Not in these: container start-up (under 0.5%), the orchestrator and web containers, the payment service's fee.
+
+Fixed: the caps above, 200 jobs in the orchestrator (150 before, under the API's `MAX_RUNNING_GLOBAL`), `run_job` may
+run 4 hours, and an export with very many scalers gets fewer filter threads: a 15 minute recording with 155 cuts made a
+video 18 s short on this Mac's ffmpeg 9 and failed its check (the cloud image's ffmpeg 7.1 joins it whole).
+
+Left, the bigger ones:
+
+- An edit is rendered by one container: a 15 minute recording takes about 14 minutes with no queue at all. Render it in
+  pieces, or give `render_big` more cores. The upload is also encoded again first (about a fifth of the render), and the
+  editor's preview is another sixth.
+- A job waiting for a container says nothing, and one silent for 65 minutes is failed by the watchdog. A burst several
+  times this size reaches that.
+- A recording of 12 to 15 minutes is taken, then fails if more than 10 minutes are left after the cutting.
+- `DAILY_COST_CAP_USD` is 100 by default and this one burst costs about $63, most of it the proxy.
+- The Starter plan's 250 containers leave 38 for renders.
+- `fetch` is now the longest short queue; 50 of it and 60 `render_big` would need about 440 containers.
+
 ## Time per job
 
 | Video | First clip | Done | fetch / transcript / pick / render | When |

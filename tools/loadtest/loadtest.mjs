@@ -14,6 +14,7 @@ const { values: args } = parseArgs({
     users: { type: 'string', default: '100' },
     ramp: { type: 'string', default: '30' }, // seconds over which people arrive
     mix: { type: 'string', default: '0.5' }, // share that uploads; the rest paste a link
+    edit: { type: 'string', default: '0' }, // share that uploads a recording for "Edit my video"; --mix splits the rest
     clips: { type: 'string', default: '10' },
     containers: { type: 'string', default: '100' },
     'time-scale': { type: 'string', default: '1' }, // 0.02 = the pretend engine runs 50 times faster
@@ -24,6 +25,7 @@ const { values: args } = parseArgs({
     'size-kb': { type: 'string', default: '64' },
     'engine-port': { type: 'string', default: '8799' },
     'external-engine': { type: 'boolean', default: false },
+    'no-download': { type: 'boolean', default: false }, // an engine that writes no files (modal_sim.py)
     mock: { type: 'boolean', default: false },
     json: { type: 'string' },
     help: { type: 'boolean', default: false },
@@ -112,7 +114,7 @@ async function account() {
   client.cookie = '';
   await expect('sign in', () => client.signin());
   await expect('set credits', () => client.post('/__test/credits', { email: client.email, balance: Number(args.credits) }));
-  client.cookie = '';
+  // They stay signed in: signing in costs the local API seconds of CPU each, which would spread the arrivals out.
   return client;
 }
 
@@ -135,13 +137,14 @@ async function journey(client, index) {
   const result = { index, outcome: 'error', clips: 0, downloaded: 0 };
   const began = performance.now();
   try {
-    await expect('sign in', () => client.signin());
-    // Spread uploads and links evenly through the arrivals.
-    const share = Number(args.mix);
-    const uploads = Math.floor((index + 1) * share) > Math.floor(index * share);
+    // Spread each kind evenly through the arrivals.
+    const nth = (i, share) => Math.floor((i + 1) * share) > Math.floor(i * share);
+    const edit = nth(index, Number(args.edit));
+    const uploads = edit || nth(index - Math.floor(index * Number(args.edit)), Number(args.mix));
     const source = uploads ? await upload(client) : { type: 'youtube', url: `https://youtu.be/${String(index).padStart(11, 'v')}` };
-    result.source = source.type;
-    const created = await expect('create job', () => client.post('/api/jobs', client.jobRequest(source, clipsPerJob)));
+    result.kind = edit ? 'edit' : source.type;
+    const request = edit ? { kind: 'edit_full', source, autoEdit: { motion: true } } : client.jobRequest(source, clipsPerJob);
+    const created = await expect('create job', () => client.post('/api/jobs', request));
     const asked = performance.now();
     const id = created.body.jobId;
     let job;
@@ -163,7 +166,7 @@ async function journey(client, index) {
     result.allClips = since(asked);
     result.journey = since(began);
     result.clips = job.clips.length;
-    for (const clip of job.clips) {
+    for (const clip of args['no-download'] ? [] : job.clips) {
       const response = await call('download', () => client.get(clip.downloadUrl));
       if (response.ok && response.bytes.length) result.downloaded += 1;
       else note(`download: ${response.status}`);
@@ -223,7 +226,9 @@ const report = {
     queueWait: spread(results.map((r) => r.queueWait)),
     firstClip: spread(results.map((r) => r.firstClip)),
     allClips: spread(done.map((r) => r.allClips)),
-    signInToAllClips: spread(done.map((r) => r.journey)),
+    arrivalToAllClips: spread(done.map((r) => r.journey)),
+    // "Create job" to the result, for each kind.
+    ...Object.fromEntries([...new Set(done.map((r) => r.kind))].flatMap((kind) => ['firstClip', 'allClips'].map((what) => [`${what}: ${kind}`, spread(done.filter((r) => r.kind === kind).map((r) => r[what]))]))),
   },
   api: Object.fromEntries([...new Set(requests.map((r) => r.what))].map((what) => [what, spread(requests.filter((r) => r.what === what).map((r) => r.ms), 0)])),
   problems: Object.fromEntries([...problems].sort((a, b) => b[1] - a[1])),
@@ -232,7 +237,7 @@ const report = {
 const targets = [
   [`nobody waits more than ${maxWait} s for all clips`, done.length > 0 && done.every((r) => r.allClips <= maxWait) && results.every((r) => r.outcome !== 'timed out')],
   ['no job fails or gets stuck', done.length === users],
-  ['every clip downloads', clips > 0 && downloaded === clips],
+  ...(args['no-download'] ? [] : [['every clip downloads', clips > 0 && downloaded === clips]]),
   ['no event is refused', !engine || engine.stats.eventsRefused === 0],
 ];
 report.targets = Object.fromEntries(targets);

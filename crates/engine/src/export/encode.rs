@@ -35,13 +35,26 @@ fn threads() -> Option<u32> {
     std::env::var("CLIPKIT_FFMPEG_THREADS").ok()?.trim().parse().ok().filter(|threads| *threads > 0)
 }
 
-/// `args` held to `threads` threads, for the filters and for the encoder (which goes before the output, the last argument).
+/// Each scaler of a filter graph starts as many threads as the graph may use, and a process may only have so many (2048
+/// on macOS). Past that, ffmpeg 9 drops the frames of a scaler it cannot start and only says so in its log: a 15 minute
+/// edit, with some 300 scalers, came out 18 s short and failed its check.
+const SCALER_THREADS: usize = 1000;
+
+/// `args` held to `threads` threads, for the filters and for the encoder (which goes before the output, the last argument),
+/// and the filters of a graph with very many scalers to fewer still.
 fn with_threads(args: &[String], threads: Option<u32>) -> Vec<String> {
     let mut args = args.to_vec();
-    if let Some(threads) = threads.map(|threads| threads.to_string()) {
+    let graph = args.iter().position(|arg| arg == "-filter_complex").and_then(|at| args.get(at + 1));
+    let scalers = graph.map_or(0, |graph| graph.matches("scale=").count());
+    // Left alone, ffmpeg gives the filters a thread for each core.
+    let cores = threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32));
+    let most = (SCALER_THREADS / scalers.max(1)).max(1) as u32;
+    if let Some(threads) = threads {
         let at = args.len().saturating_sub(1);
-        args.splice(at..at, ["-threads".to_string(), threads.clone()]);
-        args.splice(0..0, ["-filter_complex_threads".to_string(), threads]);
+        args.splice(at..at, ["-threads".to_string(), threads.to_string()]);
+    }
+    if let Some(filters) = if scalers > 0 && cores > most { Some(most) } else { threads } {
+        args.splice(0..0, ["-filter_complex_threads".to_string(), filters.to_string()]);
     }
     args
 }
@@ -79,5 +92,11 @@ mod tests {
         let args: Vec<String> = ["-i", "a.mp4", "out.mp4"].map(String::from).to_vec();
         assert_eq!(with_threads(&args, None), args);
         assert_eq!(with_threads(&args, Some(4)), ["-filter_complex_threads", "4", "-i", "a.mp4", "-threads", "4", "out.mp4"]);
+        // 300 scalers may have 3 threads each, whatever the machine or the setting allows.
+        let graph = "scale=2:2,".repeat(300);
+        let args: Vec<String> = ["-filter_complex", graph.as_str(), "out.mp4"].iter().map(|item| item.to_string()).collect();
+        assert_eq!(with_threads(&args, Some(8))[..2], ["-filter_complex_threads", "3"]);
+        assert!(with_threads(&args, Some(8)).ends_with(&["-threads".into(), "8".into(), "out.mp4".into()]));
+        assert_eq!(with_threads(&args, Some(2))[..2], ["-filter_complex_threads", "2"]);
     }
 }

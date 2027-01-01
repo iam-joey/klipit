@@ -25,12 +25,12 @@ class Size:
 SIZES = {
     "fetch": Size(cpu=1, memory=1024, limit=4096, timeout=1200, containers=30),
     "transcript": Size(cpu=1, memory=1024, limit=3072, timeout=900, containers=20),
-    "pick": Size(cpu=0.5, memory=1024, limit=3072, timeout=900, containers=20),
+    "pick": Size(cpu=0.5, memory=1024, limit=3072, timeout=900, containers=30),
     # As many as the global cap leaves (set below).
     "render": Size(cpu=2, memory=3072, limit=6144, timeout=900, containers=0),
     "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
     # A whole recording made tight ("AI edit my video"): words only, and up to two questions to the model.
-    "clean": Size(cpu=0.25, memory=512, limit=1024, timeout=600, containers=10),
+    "clean": Size(cpu=0.25, memory=512, limit=1024, timeout=600, containers=20),
     # One change of an edit document by the model: it waits for the answer and opens no media.
     "aiedit": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
     # Stock footage for an edit: the model's choice of moments, and up to eight downloads of 80 MB.
@@ -45,16 +45,21 @@ SIZES = {
     "voice": Size(cpu=1, memory=1024, limit=2048, timeout=600, containers=5),
     "pictures": Size(cpu=0.25, memory=512, limit=1024, timeout=900, containers=5),
     # Before a job: somebody is waiting for the price. The step is stopped 30 s under the timeout, so after 18 s.
-    "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=20),
+    "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=30),
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
     "transcript_big": Size(cpu=2, memory=4096, limit=12288, timeout=1800, containers=2),
     "pick_big": Size(cpu=2, memory=4096, limit=8192, timeout=1800, containers=2),
-    "render_big": Size(cpu=4, memory=8192, limit=16384, timeout=1800, containers=10),
+    # Also where every "Edit my video" is rendered, for ten minutes or so each: with 10 containers, 60 of them at once
+    # waited up to 45 minutes (docs/integration-notes.md, "Load").
+    "render_big": Size(cpu=4, memory=8192, limit=16384, timeout=1800, containers=40),
 }
 
 #: The orchestrator and the web endpoint only wait, so each container takes many jobs at once.
-ORCHESTRATOR_CONTAINERS = 3
+# Together as many jobs as the API runs at once (`MAX_RUNNING_GLOBAL`, 200): one more would not be started.
+ORCHESTRATOR_CONTAINERS = 4
 ORCHESTRATOR_JOBS_PER_CONTAINER = 50
+#: How long `run_job` may run, its waits for free containers included. One that is killed tells the API nothing.
+ORCHESTRATOR_TIMEOUT = 4 * 3600
 #: The web endpoints, `start_job` and `probe`, and the containers of each.
 WEB_FUNCTIONS = 2
 WEB_CONTAINERS = 1
@@ -66,8 +71,8 @@ FACELESS = os.environ.get("CLIPKIT_FACELESS") == "1"
 FACELESS_FUNCTIONS = ("script", "say", "speak", "voice", "pictures")
 
 #: The most containers over the rest of the app: the sum of every other function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
-#: time. 100 people at once needed about 300; the Starter plan allows 250 in a workspace, the Team plan 10,000.
-GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 300)
+#: time. 100 people at once need about 400; the Starter plan allows 250 in a workspace, the Team plan 10,000.
+GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 400)
 
 _faceless = sum(SIZES[name].containers for name in FACELESS_FUNCTIONS)
 _others = sum(size.containers for size in SIZES.values()) - _faceless + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS

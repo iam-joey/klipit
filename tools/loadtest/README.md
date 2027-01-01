@@ -25,6 +25,7 @@ Exit code 0 only when all targets pass:
 | `--users` | 100 | 1 to 1000 |
 | `--ramp` | 30 | seconds (real-engine time) over which they arrive |
 | `--mix` | 0.5 | share that uploads; the rest paste a link |
+| `--edit` | 0 | share that uploads a recording for "Edit my video" with motion graphics (needs `EDITOR_ENABLED`, `MOTION_ENABLED` and an engine that knows it: `modal_sim.py`); `--mix` splits the rest |
 | `--clips` | 10 | clips per video |
 | `--containers` | 100 | how many machines the pretend engine has: set it to the Modal limit of the plan |
 | `--time-scale` | 1 | 0.05 = the pretend engine runs 20 times faster; times are reported as if at 1 |
@@ -33,6 +34,7 @@ Exit code 0 only when all targets pass:
 | `--file` | made-up bytes | a real video to upload (needed with a real engine) |
 | `--size-kb` | 64 | size of the made-up upload |
 | `--external-engine` | off | use the API's own engine (lane 2's local runner) instead of the pretend one |
+| `--no-download` | off | the engine writes no files (`modal_sim.py`): downloads are not tried or judged |
 | `--engine-port` | 8799 | where the pretend engine listens |
 | `--json file` | | the report as JSON |
 
@@ -57,6 +59,24 @@ One container per step, first come first served, `--containers` in all. Seconds 
 transcript 30, pick 45, each render 60, finish 3 (±20%). **These are guesses** for about an hour of podcast; replace them
 in `STEP_SECONDS` (`engine-sim.mjs`) with what lane 2 measures on Modal. A pass here says the API and the queue can do it,
 not that the real engine is fast enough.
+
+## The real orchestrator over pretend containers (`modal_sim.py`)
+
+`engine-sim.mjs` has one pool of containers and an hour-long video for everybody. `modal_sim.py` runs each job through the
+real `deploy/modal/orchestrator.py`, with one pool for each function as large as `sizes.SIZES` says, `probe` and
+"Edit my video" included, and adds up what each job would cost. It needs Python and nothing else.
+
+```
+MODAL_START_TOKEN=... CLIPKIT_CALLBACK_SECRET=... python3 tools/loadtest/modal_sim.py --port 8962 --time-scale 0.2 --json sim.json
+API_BASE_URL=... node tools/loadtest/loadtest.mjs --external-engine --no-download --time-scale 0.2 --edit 0.6 --mix 0 --max-wait 2400
+```
+
+The API needs `EDITOR_ENABLED`, `MOTION_ENABLED` and `YOUTUBE_PROXY` true, and the daily cost caps raised
+(`node scripts/dev-stack.mjs --no-engine --test-hooks --var ...` starts one). Give both the same `--time-scale`.
+
+Its step times are **not measured on Modal**: they come from real engine runs with the timed stand-ins on an Apple M-series
+core, the CPU doubled: a clip 260 CPU-seconds on Modal, an edit 6 for each second of the finished video, with motion
+graphics, and about 1.3 s of wall time.
 
 ## Why a Node script and not k6 or autocannon
 

@@ -1067,7 +1067,7 @@ class Cap(unittest.TestCase):
     def test_every_function_together_stays_under_the_global_cap(self):
         self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
 
-    def test_the_cap_is_300_unless_set(self):
+    def test_the_cap_is_400_unless_set(self):
         def renders(cap, faceless=None):
             code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers, sizes.total_containers())"
             env = {key: value for key, value in os.environ.items() if key not in ("CLIPKIT_MAX_CONTAINERS", "CLIPKIT_FACELESS")}
@@ -1075,11 +1075,11 @@ class Cap(unittest.TestCase):
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["300", "149", "300"])
-        self.assertEqual(renders("250"), ["250", "99", "250"])
+        self.assertEqual(renders(None), ["400", "188", "400"])
+        self.assertEqual(renders("250"), ["250", "38", "250"])
         # A video from an idea has containers of its own: the renders keep theirs.
-        self.assertEqual(renders(None, "1"), ["300", "149", "323"])
-        self.assertEqual(renders("227", "1"), ["227", "76", "250"])
+        self.assertEqual(renders(None, "1"), ["400", "188", "423"])
+        self.assertEqual(renders("227", "1"), ["227", "15", "250"])
         self.assertEqual(renders("50"), [])
 
 

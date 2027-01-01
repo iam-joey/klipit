@@ -361,7 +361,7 @@ if sizes.FACELESS:
 
 
 # The engine's image for `clipkit-step grant`; no video is ever opened here.
-@app.function(image=engine_image, secrets=_secrets("run_job"), cpu=0.25, memory=512, timeout=3600, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
+@app.function(image=engine_image, secrets=_secrets("run_job"), cpu=0.25, memory=512, timeout=sizes.ORCHESTRATOR_TIMEOUT, max_containers=sizes.ORCHESTRATOR_CONTAINERS)
 @modal.concurrent(max_inputs=sizes.ORCHESTRATOR_JOBS_PER_CONTAINER)
 def run_job(job: dict, callback_url: str) -> dict:
     secret = os.environ["CLIPKIT_CALLBACK_SECRET"]

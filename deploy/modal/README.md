@@ -245,7 +245,8 @@ are lines of their own and are not in these. Replace the guesses with the `compu
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and
    `MODAL_PROBE_URL`. At deploy time,
-   `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 300; 250 on the Starter plan), and `CLIPKIT_PROXY_SECRET`
+   `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 400, which needs the Team plan; 250 on the Starter plan, which
+   leaves 38 for renders), and `CLIPKIT_PROXY_SECRET`
    names a secret with `CLIPKIT_YTDLP_PROXY` (and any other `CLIPKIT_YTDLP_*` of `docs/integrations/youtube-fetch.md`) for
    what asks YouTube (the fetches, the renders and `probe_video`).
 4. Videos from a typed idea, only when wanted: make the secret `clipkit-fal` (`CLIPKIT_FAL_KEY`) and deploy with
