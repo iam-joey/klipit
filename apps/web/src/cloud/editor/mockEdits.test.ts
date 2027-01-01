@@ -38,8 +38,17 @@ describe("the stand-in for the edit API", () => {
   it("refuses a broken change and one to what the source is", async () => {
     const edits = createMockEdits(api());
     const { id } = await edits.open("job1", 1);
-    for (const patch of [{ assets: { main: { duration: 9999 } } }, { canvas: { fps: 60 } }, { video: { order: ["s2", "s1"] } }, { extra: 1 }]) await expect(edits.patch(id, 0, patch, "x")).rejects.toEqual(failure(400, "bad_edit"));
+    for (const patch of [{ assets: { main: { duration: 9999 } } }, { canvas: { fps: 60 } }, { video: { order: ["s2", "s2"] } }, { extra: 1 }]) await expect(edits.patch(id, 0, patch, "x")).rejects.toEqual(failure(400, "bad_edit"));
     expect((await edits.get(id)).rev).toBe(0);
+  });
+
+  it("puts the parts in another order, and keeps them so", async () => {
+    const edits = createMockEdits(api());
+    const { id } = await edits.open("job1", 1);
+    await edits.patch(id, 0, { video: { order: ["s2", "s1"] } }, "Move a part");
+    // Read again from what was kept: a document with moved parts is a good one.
+    expect((await edits.open("job1", 1)).doc.video.order).toEqual(["s2", "s1"]);
+    expect(await edits.render(id, 1)).toEqual({ jobId: "made", credits: 1 });
   });
 
   it("exports the rev asked for, and nothing that cannot be drawn", async () => {

@@ -40,7 +40,7 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     if (!text) throw notFound();
     const stored = JSON.parse(text) as Stored;
     // (What was kept by an older build may not be a good document any more.)
-    if (!parseEditDoc(stored.history.doc).ok) {
+    if (!parseEditDoc(stored.history.doc, { reorder: true }).ok) {
       storage.removeItem(PREFIX + id);
       throw notFound();
     }
@@ -92,7 +92,8 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
       const stored = at(id, rev);
       const canvas = patch.canvas;
       if (Object.hasOwn(patch, "assets") || canvas === null || (typeof canvas === "object" && Object.hasOwn(canvas, "fps"))) throw new CloudError(400, "bad_edit", "What the source video is cannot be changed.");
-      const changed = commit(stored.history, patch, label);
+      // (As the API: the parts may be in another order than the source has them.)
+      const changed = commit(stored.history, patch, label, "person", { reorder: true });
       if (!changed.ok) throw new CloudError(400, "bad_edit", "That change cannot be made.", sentence(changed.errors[0]!.message));
       return write(id, stored, changed.history);
     },

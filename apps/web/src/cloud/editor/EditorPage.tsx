@@ -1,7 +1,8 @@
 // The editor of one finished clip: the picture as it will be, the clip as a bar of parts to cut and trim, the words, and how the captions look.
 // Every change is a patch to the clip's document, sent with the rev it was made on; Undo and Redo are the server's. Only Export makes a video.
+// A phone has all of it too: the picture on top, and one tool at a time in a panel below it, chosen by the tabs at the bottom.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { EditDoc, Patch, Placed } from "@editdoc/index.ts";
 import { CloudError } from "../../bridge/cloudApi";
@@ -21,19 +22,66 @@ import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, hideWords, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
+import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
 import { useMediaQuery } from "./useMediaQuery";
 import "./editor.css";
 
-const asProblem = (error: unknown): Problem =>
-  error instanceof CloudError
-    ? { code: error.code, message: error.message, fix: error.fix, subject: null, detail: error.detail }
-    : { code: "editor", message: "That did not work.", fix: "Reload the page and try again.", subject: null, detail: null };
+function asProblem(error: unknown): Problem {
+  if (!(error instanceof CloudError)) return { code: "editor", message: "That did not work.", fix: "Reload the page and try again.", subject: null, detail: null };
+  // A change refused for one of the document's limits is told of as what the person can do about it.
+  const limit = error.code === "bad_edit" ? limitSaid(error.fix ?? "") : null;
+  return { code: error.code, message: limit ?? error.message, fix: limit ? null : error.fix, subject: null, detail: error.detail };
+}
 
-/** A screen this narrow is a phone. */
-const PHONE = "(max-width: 640px)";
+/** A screen this narrow is a phone, and so is one a finger uses that is this low (a phone on its side). */
+const PHONE = "(max-width: 640px), (pointer: coarse) and (max-height: 500px)";
+
+type Tab = "trim" | "words" | "cuts" | "style" | "ai";
+
+/** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
+function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean }) {
+  const [tab, setTab] = useState<Tab>("trim");
+  const [tall, setTall] = useState(false);
+  /** Where a pull on the panel's handle started. */
+  const from = useRef<number | null>(null);
+  return (
+    <>
+      <section className="phone-sheet" data-tall={tall || undefined}>
+        <button
+          type="button"
+          className="sheet-handle"
+          aria-label={tall ? "Make the panel smaller" : "Make the panel bigger"}
+          aria-expanded={tall}
+          onPointerDown={(event) => {
+            from.current = event.clientY;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          }}
+          onPointerUp={(event) => {
+            const pulled = event.clientY - (from.current ?? event.clientY);
+            from.current = null;
+            setTall((was) => (Math.abs(pulled) < 20 ? !was : pulled < 0));
+          }}
+          // The keyboard's press has no pointer.
+          onClick={(event) => event.detail === 0 && setTall((was) => !was)}
+        />
+        {tabs.map(([key, , tool]) => (
+          <div key={key} role="tabpanel" id={`panel-${key}`} aria-labelledby={`tab-${key}`} className={`sheet-body ${key}`} hidden={tab !== key} inert={still && key !== "ai"}>
+            {tool}
+          </div>
+        ))}
+      </section>
+      <div className="phone-tabs" role="tablist" aria-label="What to change">
+        {tabs.map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-controls={`panel-${key}`} aria-selected={tab === key} onClick={() => setTab(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
 
 /** A change on its way: what the person would call it, how it is made on the newest document, and whether it can be made again on another's version
  * (not an undo, which would take theirs back). */
@@ -75,7 +123,6 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
-  // A phone trims and fixes caption words; the rest is for a bigger screen.
   const phone = useMediaQuery(PHONE);
   /** The words chosen in the transcript. */
   const [selected, setSelected] = useState<string[]>([]);
@@ -231,7 +278,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     },
   });
   // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
-  const reviewing = !!ai.preview && !phone;
+  const reviewing = !!ai.preview;
 
   // Words chosen on a version that is gone are not chosen any more.
   useEffect(() => setSelected([]), [rev]);
@@ -308,6 +355,29 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const endHere = () => atPlayer("End the part here", (now, part, moment) => trim(now, part.id, "out", moment, media?.words), (part, t) => Math.max(part.start, t - 0.05));
   const deletePart = () => atPlayer("Delete a part", (now, part) => remove(now, part.id), (part) => part.start);
 
+  /** Puts a part in another place, and the player with it. `find` and `where` say which and where from the document as it is when the turn comes. */
+  function movePart(find: (now: EditDoc) => string | undefined, where: (index: number) => number) {
+    inTurn({
+      label: "Move a part",
+      again: true,
+      work: async (now) => {
+        const id = find(now.doc);
+        const patch = id ? move(now.doc, id, where(now.doc.video.order.indexOf(id))) : null;
+        if (!patch) return null;
+        const next = await api.patch(now.id, now.rev, patch, "Move a part");
+        goTo.current = partsOf(next.doc).find((part) => part.id === id)!.start;
+        return next;
+      },
+    });
+  }
+  /** One place earlier (-1) or later (1): the part the player is in. */
+  function moveCurrent(by: -1 | 1) {
+    const now = latest.current?.doc;
+    if (!now) return;
+    const moment = momentAt(now, preview.current?.time() ?? time);
+    movePart((doc) => partOf(doc, moment)?.part.id, (index) => index + by);
+  }
+
   useShortcuts("editor", {
     play: () => preview.current?.togglePlay(),
     step: (seconds) => {
@@ -315,10 +385,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       setTime(preview.current?.time() ?? 0);
     },
     sound: () => preview.current?.toggleSound(),
-    split: phone || reviewing ? undefined : cut,
+    split: reviewing ? undefined : cut,
     startHere: reviewing ? undefined : startHere,
     endHere: reviewing ? undefined : endHere,
-    remove: reviewing ? undefined : selected.length ? () => cutChosen(selected) : phone ? undefined : deletePart,
+    remove: reviewing ? undefined : selected.length ? () => cutChosen(selected) : deletePart,
     undo: reviewing ? undefined : undo,
     redo: reviewing ? undefined : redo,
     help: () => setDialog("keys"),
@@ -382,29 +452,28 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   }
 
   const current = partAt(doc, time);
+  const at = parts.findIndex((part) => part.id === current.id);
   const length = parts[parts.length - 1]!.end;
-  return (
-    <div className="page wide editor">
-      <div className="editor-head">
-        <div>
-          <Link to={paths.job(jobId)}>Back to the clips</Link>
-          <h1>Edit clip {clip}</h1>
-        </div>
-        <div className="row">
-          <span className="muted small" role="status">
-            {saving ? "Saving…" : waiting ? "Not saved" : "Saved"}
-          </span>
-          <Button onClick={undo} disabled={!edit.canUndo || reviewing} title="Undo (⌘ Z)">
-            Undo
-          </Button>
-          <Button onClick={redo} disabled={!edit.canRedo || reviewing} title="Redo (⌘ Shift Z)">
-            Redo
-          </Button>
-          <Button variant="primary" onClick={() => setDialog("export")} disabled={!!waiting || reviewing}>
-            Export video
-          </Button>
-        </div>
-      </div>
+  const position = `${clock(time)} of ${clock(length)}`;
+
+  const head = (
+    <>
+      <span className="muted small" role="status">
+        {saving ? "Saving…" : waiting ? "Not saved" : "Saved"}
+      </span>
+      <Button onClick={undo} disabled={!edit.canUndo || reviewing} title="Undo (⌘ Z)">
+        Undo
+      </Button>
+      <Button onClick={redo} disabled={!edit.canRedo || reviewing} title="Redo (⌘ Shift Z)">
+        Redo
+      </Button>
+      <Button variant="primary" aria-label="Export video" onClick={() => setDialog("export")} disabled={!!waiting || reviewing}>
+        {phone ? "Export" : "Export video"}
+      </Button>
+    </>
+  );
+  const notices = (
+    <>
       {problem ? <ErrorNotice problem={problem} /> : null}
       {waiting?.why === "offline" ? (
         <div className="notice row spread" role="alert">
@@ -412,117 +481,130 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Button onClick={tryAgain}>Try again</Button>
         </div>
       ) : null}
-      <div className="editor-columns">
-        <div className="editor-watch">
-          {reviewing ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-          <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
+    </>
+  );
+  const watch = (
+    <>
+      {/* (On a phone the panel with the suggestion says it, and the picture is too small to write over.) */}
+      {reviewing && !phone ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
+      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} />
+    </>
+  );
+  const words = (
+    <div className="stack">
+      <h2>Transcript</h2>
+      <Transcript
+        doc={doc}
+        parts={parts}
+        time={time}
+        selected={selected}
+        onSelect={setSelected}
+        onSeek={seek}
+        onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
+        onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
+        onCut={cutChosen}
+        touch={phone}
+      />
+    </div>
+  );
+  const trimming = (
+    <div className="stack">
+      {/* (A phone's panel is low: the tab already says what this is, and the time goes beside the zoom buttons.) */}
+      {phone ? null : (
+        <div className="row spread">
+          <h2>Cut and trim</h2>
+          <span className="muted small">{position}</span>
         </div>
-        <div className="stack editor-work">
-          <Card inert={reviewing}>
-            <div className="stack">
-              <h2>Transcript</h2>
-              <Transcript
-                doc={doc}
-                parts={parts}
-                time={time}
-                selected={selected}
-                onSelect={setSelected}
-                onSeek={seek}
-                onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
-                onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
-                onCut={cutChosen}
-              />
-            </div>
-          </Card>
-          <Card inert={reviewing}>
-            <div className="stack">
-              <div className="row spread">
-                <h2>Cut and trim</h2>
-                <span className="muted small">
-                  {clock(time)} of {clock(length)}
-                </span>
-              </div>
-              <Timeline parts={parts} time={time} current={current.id} onSeek={seek} onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to, media.words))} />
-              <div className="row editor-tools">
-                {phone ? null : (
-                  <Button onClick={cut} title="S">
-                    Cut in two here
-                  </Button>
-                )}
-                <Button onClick={startHere} title="I">
-                  Start part here
-                </Button>
-                <Button onClick={endHere} title="O">
-                  End part here
-                </Button>
-                {phone ? null : (
-                  <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
-                    Delete part
-                  </Button>
-                )}
-              </div>
-              <p className="muted small">These act on the part the player is in. Drag the ends of a part to make it longer or shorter.</p>
-            </div>
-          </Card>
-          {phone || !Object.keys(doc.cuts ?? {}).length ? null : (
-            <Card inert={reviewing}>
-              <div className="stack">
-                <h2>What was cut</h2>
-                <CutList
-                  doc={doc}
-                  busy={saving > 0}
-                  onSeek={seek}
-                  onStrength={(strength) => change("How much to cut", (now) => setStrength(now, strength))}
-                  onBack={(id) => change("Bring back a cut", (now) => bringBack(now, id, media.words))}
-                  onAgain={(id) => change("Cut again", (now) => cutAgain(now, id))}
-                />
-              </div>
-            </Card>
-          )}
-          {phone ? null : (
-            <Card inert={reviewing}>
-              <div className="stack">
-                <h2>Captions and title</h2>
-                <div className="row spread">
-                  <span>Show captions</span>
-                  <Switch label="Show captions" checked={!doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
-                </div>
-                <label className="labelled">
-                  <span>Caption style</span>
-                  <select className="field" value={doc.captions.style} onChange={(event) => {
-                    const style = event.target.value;
-                    change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
-                  }}>
-                    {[...new Set([doc.captions.style, ...captionStyleNames()])].map((name) => (
-                      <option key={name} value={name}>
-                        {styleTitle(name)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="labelled">
-                  <span>Title</span>
-                  <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
-                </label>
-              </div>
-            </Card>
-          )}
-          {phone ? (
-            <p className="muted small">On a phone you can trim the clip, cut words and fix captions. Open it on a bigger screen for the rest.</p>
-          ) : (
-            <>
-              {brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null}
-              {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
-              <div className="row spread">
-                <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
-                  Start over
-                </Button>
-                <ShortcutsLink onClick={() => setDialog("keys")} />
-              </div>
-            </>
-          )}
-        </div>
+      )}
+      <Timeline
+        parts={parts}
+        time={time}
+        current={current.id}
+        label={phone ? <span>{position}</span> : undefined}
+        onSeek={seek}
+        onTrim={(id, edge, to) => change(edge === "in" ? "Move a start" : "Move an end", (now) => trim(now, id, edge, to, media.words))}
+        onMove={(id, to) => movePart(() => id, () => to)}
+      />
+      <div className="row editor-tools">
+        <Button onClick={cut} title="S">
+          Cut in two here
+        </Button>
+        <Button onClick={startHere} title="I">
+          Start part here
+        </Button>
+        <Button onClick={endHere} title="O">
+          End part here
+        </Button>
+        <Button onClick={() => moveCurrent(-1)} disabled={at <= 0} title="Alt ← on a part">
+          Move earlier
+        </Button>
+        <Button onClick={() => moveCurrent(1)} disabled={at >= parts.length - 1} title="Alt → on a part">
+          Move later
+        </Button>
+        <Button variant="danger" onClick={deletePart} disabled={parts.length < 2} title="Delete">
+          Delete part
+        </Button>
       </div>
+      <p className="muted small">
+        {phone
+          ? "The buttons act on the part the player is in. Drag its ends to trim it. Hold a part, then drag, to move it. Two fingers zoom."
+          : "These act on the part the player is in. Drag the ends of a part to make it longer or shorter, or drag the part itself to move it."}
+      </p>
+    </div>
+  );
+  const cutList = Object.keys(doc.cuts ?? {}).length ? (
+    <div className="stack">
+      <h2>What was cut</h2>
+      <CutList
+        doc={doc}
+        busy={saving > 0}
+        onSeek={seek}
+        onStrength={(strength) => change("How much to cut", (now) => setStrength(now, strength))}
+        onBack={(id) => change("Bring back a cut", (now) => bringBack(now, id, media.words))}
+        onAgain={(id) => change("Cut again", (now) => cutAgain(now, id))}
+      />
+    </div>
+  ) : null;
+  const looks = (
+    <div className="stack">
+      <h2>Captions and title</h2>
+      <div className="row spread">
+        <span>Show captions</span>
+        <Switch label="Show captions" checked={!doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
+      </div>
+      <label className="labelled">
+        <span>Caption style</span>
+        <select
+          className="field"
+          value={doc.captions.style}
+          onChange={(event) => {
+            const style = event.target.value;
+            change("Caption style", (now) => (now.captions.style === style ? null : { captions: { style } }));
+          }}
+        >
+          {[...new Set([doc.captions.style, ...captionStyleNames()])].map((name) => (
+            <option key={name} value={name}>
+              {styleTitle(name)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="labelled">
+        <span>Title</span>
+        <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
+      </label>
+    </div>
+  );
+  const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
+  const asking = api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null;
+  const startAgain = (
+    <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
+      Start over
+    </Button>
+  );
+
+  const dialogs = (
+    <>
       {waiting?.why === "conflict" ? (
         <Dialog title="This clip was changed somewhere else" onClose={() => hold(null)}>
           <p>The newer version is shown. Not saved: {waiting.changes.map((change) => change.label).join(", ")}.</p>
@@ -559,6 +641,62 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         </Dialog>
       ) : null}
       {dialog === "keys" ? <ShortcutsDialog screen="editor" onClose={() => setDialog(null)} /> : null}
+    </>
+  );
+
+  if (phone) {
+    const tabs: [Tab, string, ReactNode][] = [
+      ["trim", "Trim", trimming],
+      ["words", "Words", words],
+      ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
+      ["style", "Style", <div className="stack">{looks}{templates}<div>{startAgain}</div></div>],
+      ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
+    ];
+    return (
+      <div className="editor editor-phone">
+        <div className="phone-head">
+          <Link className="btn" to={paths.job(jobId)} aria-label="Back to the clips">
+            ‹
+          </Link>
+          <h1>Edit clip {clip}</h1>
+          {head}
+        </div>
+        {notices}
+        <div className="phone-watch" style={{ "--aspect": 1080 / doc.canvas.height } as CSSProperties}>
+          {watch}
+        </div>
+        <PhonePanel tabs={tabs} still={reviewing} />
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="page wide editor">
+      <div className="editor-head">
+        <div>
+          <Link to={paths.job(jobId)}>Back to the clips</Link>
+          <h1>Edit clip {clip}</h1>
+        </div>
+        <div className="row">{head}</div>
+      </div>
+      {notices}
+      <div className="editor-columns">
+        <div className="editor-watch">{watch}</div>
+        <div className="stack editor-work">
+          <Card inert={reviewing}>{words}</Card>
+          <Card inert={reviewing}>{trimming}</Card>
+          {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
+          <Card inert={reviewing}>{looks}</Card>
+          {templates}
+          {asking}
+          <div className="row spread">
+            {startAgain}
+            <ShortcutsLink onClick={() => setDialog("keys")} />
+          </div>
+        </div>
+      </div>
+      {dialogs}
     </div>
   );
 }

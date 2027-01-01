@@ -2,7 +2,7 @@
 // segments say; a record in `doc.cuts` says what was taken out and why. Each change here moves the two together, in one patch.
 
 import { applyPatch, SHORTEST_SEGMENT, type CutStrength, type EditDoc, type Patch, type Placed, type Segment, type SpeechCut, type Word } from "@editdoc/index.ts";
-import { firstFrom, freeId, newWords, parts, sections, unpin, type Heard } from "./model";
+import { firstFrom, freeId, movedLike, newWords, parts, sections, unpin, type Heard } from "./model";
 
 /** The silence kept beside a word at a cut. */
 const MARGIN = 0.12;
@@ -72,12 +72,6 @@ function saidIn(words: Word[], stretch: Stretch): Word[] {
 
 const quiet = (words: Word[], from: number, to: number) => to - from < LEFTOVER && !saidIn(words, { in: from, out: to }).length;
 
-/** The move the clip's cuts make, when they all make the same one: a new cut makes it too, or the export could not draw it. */
-function movedLike(video: Video): Segment["transition"] {
-  const joins = video.order.slice(1).map((id) => JSON.stringify(video.segments[id]!.transition));
-  return joins.every((join) => join === joins[0]) ? video.segments[video.order[1] ?? ""]?.transition : undefined;
-}
-
 /** Takes a stretch of a video out of the segments. `words` says what is worth keeping of a short piece that is left. */
 function takeOut(video: Video, taken: Record<string, unknown>, asset: string, stretch: Stretch, words: Word[], moved: Segment["transition"]): void {
   for (const id of [...video.order]) {
@@ -127,9 +121,14 @@ function putBack(video: Video, taken: Record<string, unknown>, asset: string, st
       video.segments[after] = { ...video.segments[after]!, in: ms(gap.in) };
     } else if (alone && gap.out - gap.in >= SHORTEST_SEGMENT - 1e-9) {
       const id = freeId({ ...taken, ...video.segments }, "s");
-      const later = video.order.findIndex((one) => video.segments[one]!.asset === asset && video.segments[one]!.in >= gap.out - HAIR);
+      // After the part that comes before it in the source, wherever that was moved to; else before the one that comes after it.
+      const near = shownOf(video, asset);
+      const earlier = near.findLast((segment) => segment.out <= gap.in + HAIR);
+      const later = near.find((segment) => segment.in >= gap.out - HAIR);
+      const placeOf = (segment: Segment) => video.order.findIndex((one) => video.segments[one] === segment);
+      const at = earlier ? placeOf(earlier) + 1 : later ? placeOf(later) : video.order.length;
       video.segments[id] = { asset, in: ms(gap.in), out: ms(gap.out) };
-      video.order.splice(later < 0 ? video.order.length : later, 0, id);
+      video.order.splice(at, 0, id);
     }
   }
 }
@@ -316,7 +315,10 @@ export function cutsTold(doc: EditDoc): Told[] {
       const out = leftOut(cut, shown);
       if (!out && !cut.keep) return [];
       const holding = out ? undefined : same.find((part) => part.in <= cut.in + HAIR && part.out > cut.in);
-      const at = holding ? holding.start + Math.max(0, cut.in - holding.in) : (same.findLast((part) => part.out <= cut.in + HAIR)?.end ?? same.find((part) => part.in >= cut.out - HAIR)?.start ?? 0);
+      // Left out: it is where the part before it in the source ends (wherever that plays), else where the one after it starts.
+      const earlier = same.filter((part) => part.out <= cut.in + HAIR).sort((a, b) => b.out - a.out)[0];
+      const later = same.filter((part) => part.in >= cut.out - HAIR).sort((a, b) => a.in - b.in)[0];
+      const at = holding ? holding.start + Math.max(0, cut.in - holding.in) : (earlier?.end ?? later?.start ?? 0);
       const said = saidIn(words, cut).map((word) => word.show ?? word.text);
       return [{ id, cut, out, words: said.join(" "), at }];
     });

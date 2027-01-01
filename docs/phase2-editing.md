@@ -105,6 +105,20 @@ The strength switch only moves what the switch itself took: it never restores a 
 alone when a part beside it was trimmed or deleted since. `keep: true` is the person's word that a stretch stays: the
 switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 
+### Parts in another order, and phones (built)
+
+- Parts can be moved: dragged along the bar (a finger holds the part a moment first), "Move earlier" / "Move later", or
+  Alt with an arrow on a part. `video.order` is the only thing that changes (a transition shared by every cut goes to the
+  part that is no longer first). The preview plays `kept` in its own order; the captions, the clip file and the export
+  already did.
+- The document's limits stay (20 moves back in source order, 8 readings of the source, 5 parts beginning in a second,
+  10 minutes). The editor says them in plain words (`limitSaid` in `model.ts`).
+- A phone (up to 640 px wide, or a low touch screen) has the whole editor: the picture on top, one tool at a time in a
+  panel below it (Trim, Words, Cuts, Style, Ask AI). The bar zooms with two fingers or the buttons.
+- Browser tests: `npm run test:e2e:phone` (iPhone SE and 14 in WebKit, Pixel 7 in Chromium; the held-finger and pinch
+  gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
+- Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
+
 ## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 
 `clipkit-step aiedit` (`crates/engine/src/aiedit/`). The model does not write the patch: it picks from a fixed list of
