@@ -25,7 +25,7 @@ import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
 import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim } from "./model";
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
-import { useMediaQuery } from "./useMediaQuery";
+import { usePhone } from "./useMediaQuery";
 import "./editor.css";
 
 function asProblem(error: unknown): Problem {
@@ -34,9 +34,6 @@ function asProblem(error: unknown): Problem {
   const limit = error.code === "bad_edit" ? limitSaid(error.fix ?? "") : null;
   return { code: error.code, message: limit ?? error.message, fix: limit ? null : error.fix, subject: null, detail: error.detail };
 }
-
-/** A screen this narrow is a phone, and so is one a finger uses that is this low (a phone on its side). */
-const PHONE = "(max-width: 640px), (pointer: coarse) and (max-height: 500px)";
 
 type Tab = "trim" | "words" | "cuts" | "style" | "ai";
 
@@ -123,7 +120,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [dialog, setDialog] = useState<"export" | "reset" | "keys" | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
-  const phone = useMediaQuery(PHONE);
+  const phone = usePhone();
   /** The words chosen in the transcript. */
   const [selected, setSelected] = useState<string[]>([]);
 

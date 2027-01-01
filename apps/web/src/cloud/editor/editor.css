@@ -621,8 +621,8 @@
   color: var(--accent);
 }
 
-/* A phone on its side: the picture beside the panel, not above it. */
-@media (orientation: landscape) {
+/* A phone on its side: the picture beside the panel, not above it. (The width keeps out a small phone whose keyboard has made the page lower than wide.) */
+@media (orientation: landscape) and (min-width: 560px) {
   .editor-phone {
     display: grid;
     grid-template-columns: 40% minmax(0, 1fr);
