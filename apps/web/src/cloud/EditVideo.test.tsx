@@ -54,20 +54,20 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await screen.findByRole("heading", { name: "Edit clip 1" }, LONG);
   });
 
-  it("offers motion graphics, on until they are turned off", async () => {
+  it("offers motion graphics, off until they are turned on", async () => {
     const { services } = await open();
     const made = vi.spyOn(services.api, "createJob");
     await ready();
     const group = within(await screen.findByRole("group", { name: "Motion graphics" }));
-    expect(group.getByRole("button", { name: "On" }).getAttribute("aria-pressed")).toBe("true");
+    expect(group.getByRole("button", { name: "Off" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
     await screen.findByText("Uploaded");
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
-    await userEvent.click(group.getByRole("button", { name: "Off" }));
+    await userEvent.click(group.getByRole("button", { name: "On" }));
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
-    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false });
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: true });
   });
 
   it("does not offer motion graphics while they are off", async () => {
@@ -89,9 +89,15 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await userEvent.upload(screen.getByLabelText("Video file"), video("long.mp4"));
     expect((await screen.findByRole("alert", undefined, LONG)).textContent).toContain("over 15 minutes");
     await userEvent.click(screen.getByRole("button", { name: "Make clips from it instead" }));
+    // The box says what it will make now.
+    screen.getByText("We pick the best moments and make short clips from it.");
+    expect(screen.queryByText(/You get one finished video/)).toBeNull();
     const submit = screen.getByRole("button", { name: "Make clips" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false), LONG);
     expect(screen.queryByRole("alert")).toBeNull();
+    // Without the file it offers to edit again.
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await ready();
   });
 
   it("is not offered while editing is off", async () => {

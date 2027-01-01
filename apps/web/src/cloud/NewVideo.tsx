@@ -162,13 +162,17 @@ function UploadCard() {
   const [kind, setKind] = useState<JobKind>("edit_full");
   const [maxClips, setMaxClips] = useState(10);
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
-  // Motion graphics are on until the person turns them off, where they are offered at all.
-  const [graphics, setGraphics] = useState(true);
+  // Motion graphics are off until the person turns them on (founder, 2027-01-01: the looks wait for reels they pick).
+  const [graphics, setGraphics] = useState(false);
   const [over, setOver] = useState(false);
   const chooser = useRef<HTMLInputElement>(null);
 
   const offered = !!edits && editor === true;
   const whole = offered && kind === "edit_full";
+  // With the file taken away the box is as it was: it offers to edit the next one.
+  useEffect(() => {
+    if (!upload) setKind("edit_full");
+  }, [upload]);
   const request: JobRequest | null = upload?.key
     ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: motion ? { ...autoEdit, motion: graphics } : autoEdit } : {}) }
     : null;
@@ -198,7 +202,7 @@ function UploadCard() {
         <div>
           <h2>Upload a video</h2>
           <p className="muted">
-            {offered ? `We cut the filler words and long pauses${motion ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
+            {whole ? `We cut the filler words and long pauses${motion ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
           </p>
         </div>
         {upload ? (
