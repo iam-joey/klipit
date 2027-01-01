@@ -212,6 +212,11 @@ def run_step(
     Setting `stop` (a `threading.Event`) ends it. `told(clip)` is called, from another thread, as the step tells of each
     clip."""
     began = time.monotonic()
+    # What the orchestrator allows this run of a step, in seconds; no step reads it.
+    allowed = payload.get("machineSeconds")
+    if allowed:
+        payload = {name: value for name, value in payload.items() if name != "machineSeconds"}
+        timeout = min(timeout or allowed, allowed)
     # The API's word on the proxy travels with the job; no step reads it.
     job = payload.get("job")
     terms = job.get("proxy") if isinstance(job, dict) else None

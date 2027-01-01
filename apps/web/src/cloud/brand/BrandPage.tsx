@@ -212,7 +212,7 @@ function Brand({ api }: { api: BrandApi }) {
           <Card>
             <div className="stack">
               <h2>Brand kit</h2>
-              <p className="notice small">Your videos do not show the logo or the font yet. They are kept here for when they can. Your colours can be picked for a template's end card.</p>
+              <p className="notice small">Put your logo on a video from its editor, under “Your logo”. The font is kept here for later. Your colours can be picked for a template's end card.</p>
               <Logo api={api} kit={kit} onChange={setKit} />
               <ColoursAndFont api={api} kit={kit} onChange={setKit} />
             </div>

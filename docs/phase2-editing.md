@@ -122,6 +122,15 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
   gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
 - Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
 
+## Colour looks and plain panels in the editor (built)
+
+- "Colour look": the seven lookup-table looks and "None", each tile the preview's current picture under the same SVG
+  filter the preview uses (close to the export's `.cube`, not equal to it), a strength slider, and "Whole video"
+  (`look`) or "Part of the video" (`effects` of kind `look`). The two are never both there: choosing one replaces the
+  other. A stretch that overlaps another replaces it. The preview now draws a stretch's look only over that stretch.
+- Each panel says in one line what it does, says so when there is nothing in it, and shows grey shapes while it loads.
+- A phone has the looks and the logo under "Style".
+
 ## Clean voice (built)
 
 `audio.voice: { clean: "off"|"light"|"strong", level: true }` in the document (absent is off), lowered to the clip file's
@@ -349,7 +358,7 @@ Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`
   shows is deleted after 30 days, and all of it with the account. It is in the data export.
 - Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
 
-The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet):
+The brand logo (needs only `EDITOR_ENABLED`; the editor's "Your logo" panel puts it on, moves it and takes it off):
 
 | Request | Body | 200 |
 |---|---|---|

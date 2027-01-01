@@ -308,21 +308,41 @@ export const atStrength = (look: LookTable, strength: number): LookTable => ({
   balance: look.balance?.map((steps) => steps.map((v) => v * strength)) as LookTable["balance"],
 });
 
-/** The name of the filter that draws the clip's look, and the table for it when the look is drawn at part strength (the others are always there). */
-export function lookFilterOf(clip: PreviewClip): { id: string; table?: LookTable } | null {
-  const name = lookOf(clip);
-  if (!name) return null;
-  const strength = (clip.effects ?? []).find((one) => one.kind === "look")?.strength ?? 1;
+type Effect = NonNullable<PreviewClip["effects"]>[number];
+
+/** The clip's looks that can be drawn. */
+const looksOf = (clip: PreviewClip): Effect[] => (clip.effects ?? []).filter((one) => one.kind === "look" && typeof one.params?.name === "string" && !!LOOKS[one.params.name]);
+
+/** The look on the picture at `source` (seconds of the source video); the first one there is when no moment is said. */
+function lookAt(clip: PreviewClip, source?: number): Effect | undefined {
+  const all = looksOf(clip);
+  return source === undefined ? all[0] : all.find((one) => source >= (one.start ?? -Infinity) - 0.001 && source < (one.end ?? Infinity) + 0.001);
+}
+
+/** The name of the filter for one look effect, and the table for it when it is drawn at part strength (the others are always there). */
+function filterFor(effect: Effect): { id: string; table?: LookTable } {
+  const name = effect.params!.name as string;
+  const strength = effect.strength ?? 1;
   if (!LOOKS[name]!.blends || strength >= 1) return { id: name };
   return { id: `${name}-${Math.round(strength * 100)}`, table: atStrength(LOOKS[name]!, Math.max(0, strength)) };
 }
 
-/** The look an effect list puts on the clip, if one is on. */
-export const lookOf = (clip: PreviewClip): string | null => {
-  const effect = (clip.effects ?? []).find((one) => one.kind === "look");
-  const name = effect?.params?.name;
-  return typeof name === "string" && LOOKS[name] ? name : null;
-};
+/** The filter that draws the clip's look at `source` (see `lookAt`), if a look is on there. */
+export function lookFilterOf(clip: PreviewClip, source?: number): { id: string; table?: LookTable } | null {
+  const effect = lookAt(clip, source);
+  return effect ? filterFor(effect) : null;
+}
+
+/** The filters the clip needs besides the ones of the whole looks: one for each look at part strength. */
+export function partLookFilters(clip: PreviewClip): [string, LookTable][] {
+  return [...new Map(looksOf(clip).flatMap((effect): [string, LookTable][] => {
+    const { id, table } = filterFor(effect);
+    return table ? [[id, table]] : [];
+  }))];
+}
+
+/** The look an effect list puts on the clip at `source` (see `lookAt`), if one is on. */
+export const lookOf = (clip: PreviewClip, source?: number): string | null => (lookAt(clip, source)?.params?.name as string | undefined) ?? null;
 
 /** The moves at a cut that are drawn on the picture (`export/cuts.rs`, which this is the window's copy of): how long each takes, in seconds. */
 export const CUT_SECONDS = { dissolve: 0.133, slide: 0.1, dip: 1 / 30 } as const;

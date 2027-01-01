@@ -23,6 +23,8 @@ import { HooksBox } from "./HooksBox";
 import { MotionBox } from "./MotionBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
+import { LogoBox } from "./LogoBox";
+import { LookBox } from "./LookBox";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
@@ -43,8 +45,11 @@ function asProblem(error: unknown): Problem {
 type Tab = "trim" | "words" | "cuts" | "style" | "broll" | "hooks" | "ai";
 
 /** The panel under a phone's picture, and the tabs that choose what is in it. Every tool stays mounted, so that it is as it was left. */
-function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean }) {
+function PhonePanel({ tabs, still, asking }: { tabs: [Tab, string, ReactNode][]; /** A suggestion of the AI is looked at: only its tool can be touched. */ still: boolean; /** The AI is working: its tool says so, also when it was asked from another. */ asking: boolean }) {
   const [tab, setTab] = useState<Tab>("trim");
+  useEffect(() => {
+    if (asking) setTab("ai");
+  }, [asking]);
   const [tall, setTall] = useState(false);
   /** Where a pull on the panel's handle started. */
   const from = useRef<number | null>(null);
@@ -68,6 +73,7 @@ function PhonePanel({ tabs, still }: { tabs: [Tab, string, ReactNode][]; /** A s
           // The keyboard's press has no pointer.
           onClick={(event) => event.detail === 0 && setTall((was) => !was)}
         />
+        {still && tab !== "ai" ? <p className="notice small sheet-note">Apply or discard the suggestion first (in Ask AI).</p> : null}
         {tabs.map(([key, , tool]) => (
           <div key={key} role="tabpanel" id={`panel-${key}`} aria-labelledby={`tab-${key}`} className={`sheet-body ${key}`} hidden={tab !== key} inert={still && key !== "ai"}>
             {tool}
@@ -114,7 +120,7 @@ const styleTitle = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.sl
 
 function TitleBox({ lines, onSave }: { lines: string[]; onSave: (text: string) => void }) {
   const [text, setText] = useState(lines.join("\n"));
-  return <textarea className="field" rows={2} aria-label="Title" placeholder="No title" maxLength={200} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(text)} />;
+  return <textarea className="field" rows={2} aria-label="Title" placeholder="Type a title" maxLength={200} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(text)} />;
 }
 
 function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: number }) {
@@ -342,6 +348,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     [drawn, files],
   );
 
+  const still = useCallback((into: HTMLCanvasElement) => preview.current?.still(into) ?? false, []);
+
   /** Where the player is, in the clip's seconds: its start while the best moment is shown before it. */
   const playerAt = () => (preview.current ? Math.max(0, preview.current.time() - lead.current) : time);
   const seek = (t: number) => {
@@ -474,7 +482,16 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             </div>
           </>
         ) : (
-          <Spinner />
+          <div className="editor-loading" role="status">
+            <div className="skeleton skeleton-picture" />
+            <div className="stack">
+              <p className="muted">
+                <Spinner /> Opening your clip…
+              </p>
+              <div className="skeleton skeleton-card" />
+              <div className="skeleton skeleton-card" />
+            </div>
+          </div>
         )}
       </div>
     );
@@ -589,6 +606,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const cutList = Object.keys(doc.cuts ?? {}).length ? (
     <div className="stack">
       <h2>What was cut</h2>
+      <p className="muted small">Pauses and filler words taken out of the talk. Bring any of them back.</p>
       <CutList
         doc={doc}
         busy={saving > 0}
@@ -602,6 +620,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const looks = (
     <div className="stack">
       <h2>Captions and title</h2>
+      <p className="muted small">The words on the video, and the title at the top.</p>
       <div className="row spread">
         <span>Show captions</span>
         <Switch label="Show captions" checked={!doc.captions.off} onChange={(on) => change("Captions on or off", (now) => (!now.captions.off === on ? null : { captions: { off: on ? null : true } }))} />
@@ -624,11 +643,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         </select>
       </label>
       <label className="labelled">
-        <span>Title</span>
+        <span>Title (leave empty for none)</span>
         <TitleBox key={doc.title?.lines.join("\n") ?? ""} lines={doc.title?.lines ?? []} onSave={(text) => change("Title", (now) => setTitle(now, text))} />
       </label>
     </div>
   );
+  const colour = <LookBox doc={doc} time={time} length={length} still={still} onChange={change} onSeek={seek} />;
+  const logo = brand ? <LogoBox api={brand} doc={edit.doc} inert={reviewing} onPut={(place) => inTurn({ label: "Logo", again: true, work: (now) => api.addLogo(now.id, now.rev, place) })} onRemove={() => change("Take the logo off", (now) => removeOverlayPatch(now, "brand_logo"))} /> : null;
   const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
   const motion = edit.motion ? <MotionBox doc={doc} crowded={crowded.flatMap((place) => lowered?.motion[place] ?? [])} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
@@ -698,7 +719,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
       ["trim", "Trim", trimming],
       ["words", "Words", words],
       ["cuts", "Cuts", cutList ?? <p className="muted">Nothing has been cut out of the talk.</p>],
-      ["style", "Style", <div className="stack">{looks}{voice}{motion}{templates}<div>{startAgain}</div></div>],
+      ["style", "Style", <div className="stack sheet-sections">{looks}{colour}{voice}{motion}{logo}{templates}<div>{startAgain}</div></div>],
       ...(broll ? ([["broll", "B-roll", broll]] as [Tab, string, ReactNode][]) : []),
       ...(hooks ? ([["hooks", "Hooks", hooks]] as [Tab, string, ReactNode][]) : []),
       ...(asking ? ([["ai", "Ask AI", asking]] as [Tab, string, ReactNode][]) : []),
@@ -716,7 +737,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="phone-watch" style={{ "--aspect": 1080 / doc.canvas.height } as CSSProperties}>
           {watch}
         </div>
-        <PhonePanel tabs={tabs} still={reviewing} />
+        <PhonePanel tabs={tabs} still={reviewing} asking={ai.state.at === "working"} />
         {dialogs}
       </div>
     );
@@ -739,8 +760,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
           <Card inert={reviewing}>{trimming}</Card>
           {cutList ? <Card inert={reviewing}>{cutList}</Card> : null}
           <Card inert={reviewing}>{looks}</Card>
+          <Card inert={reviewing}>{colour}</Card>
           {voice}
           {motion}
+          {logo}
           {templates}
           {broll}
           {hooks}
