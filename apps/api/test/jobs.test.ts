@@ -125,6 +125,15 @@ describe("jobs", () => {
     ]);
   });
 
+  it("does not keep why a clip was picked when it holds a phone number", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 30, reason: "Ring +1 (555) 010-9999 to hear more." } });
+    const [clip] = (await job(who, id)).clips;
+    expect(clip).toMatchObject({ n: 1, title: "A clip" });
+    expect(clip).not.toHaveProperty("reason");
+  });
+
   it("counts a repeated event once", async () => {
     const who = await account();
     const id = await create(who);

@@ -2,7 +2,7 @@
 import { admit } from "./admission";
 import { dropFiles, keepSuggestion } from "./aiedit";
 import { dropBrollFiles, keepBroll } from "./broll";
-import { keepFaceless } from "./faceless";
+import { hasContact, keepFaceless } from "./faceless";
 import { keepWhole } from "./edits";
 import { dropHooksFiles, keepHooks } from "./hooks";
 import { EDIT_KINDS } from "./jobs";
@@ -49,7 +49,8 @@ function readEvent(body: Record<string, unknown>): Event {
     if (recording !== undefined && !amount(recording, 3600)) throw bad("clip");
     // Words to show, nothing more: a clip is not refused for want of them.
     const reason = typeof given.reason === "string" ? given.reason.replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, " ").trim().slice(0, 300) : "";
-    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording, reason: reason || null };
+    // (A model that read a stranger's video wrote them: none that gives a number to ring or an address is kept.)
+    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording, reason: reason && !hasContact(reason) ? reason : null };
     clipNumber = given.n;
   } else if (given !== null) {
     const n = isObject(given) ? given.n : given;

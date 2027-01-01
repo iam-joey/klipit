@@ -67,7 +67,7 @@ function counting(run: string): boolean {
 const hasPhone = (value: string) =>
   (value.replace(YEARS, ",").match(/\+?(?:\p{Nd}[\s().-]{0,2}){10,}/gu) ?? []).some((run) => run.startsWith("+") || (!counting(run) && (/\p{Nd}{3}/u.test(run) || PAIRS.test(run))));
 
-const hasContact = (...values: (string | undefined)[]) =>
+export const hasContact = (...values: (string | undefined)[]) =>
   values.some((value) => value !== undefined && (hasPhone(value) || CONTACT.some((form) => form.test(value))));
 const noContacts = () => badInput("Leave out addresses, phone numbers and e-mail or web addresses.");
 
