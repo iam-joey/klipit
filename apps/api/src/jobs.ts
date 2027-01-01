@@ -7,14 +7,22 @@ import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
-import { MAX_JOB_MICRO_USD, MAX_SECONDS, price } from "./pricing";
+import { MAX_JOB_MICRO_USD, MAX_SECONDS, MOST_RECORDING_SECONDS, MOST_RECORDING_SPARE, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
 import { defaultTemplate } from "./templates";
 
-export const STEPS = ["fetch", "transcript", "pick", "render", "finish"] as const;
+export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
+/** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
+const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
+
+/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, and the shape of the video made. */
+export interface AutoEdit {
+  strength: "light" | "normal" | "strong";
+  format: "9:16" | "16:9";
+}
 
 interface Source {
   type: "youtube" | "upload";
@@ -22,6 +30,7 @@ interface Source {
   videoId?: string;
   key?: string;
   title: string;
+  auto?: AutoEdit;
 }
 
 /** Only a link to one YouTube video, rebuilt from its id: the person's own text never reaches the engine. */
@@ -43,11 +52,31 @@ export function youtubeUrl(input: string): string | null {
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
-/** The request of `estimate` and of a new job, checked. An upload must be this person's and complete. */
+/** `autoEdit` of the request, each choice in its words; what is left out is the engine's own default. */
+function autoEdit(value: unknown): AutoEdit {
+  const asked = value ?? {};
+  const bad = () => badInput("The cut is light, normal or strong, and the shape 9:16 or 16:9.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => key !== "strength" && key !== "format")) throw bad();
+  const { strength = "normal", format = "9:16" } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string)) throw bad();
+  return { strength, format } as AutoEdit;
+}
+
+/**
+ * The request of `estimate` and of a new job, checked. An upload must be this person's and complete. With
+ * `kind: "edit_full"` the job makes no clips: it cuts the whole of an upload tight (docs/phase2-editing.md).
+ */
 async function readRequest(env: Env, userId: string, request: Request) {
   const body = await readJson(request);
   const given = (body.source ?? {}) as Record<string, unknown>;
   const asked = (body.options ?? {}) as Record<string, unknown>;
+  const kind = body.kind === undefined ? "clips" : body.kind;
+  if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
+  const whole = kind === "edit_full" ? autoEdit(body.autoEdit) : null;
+  if (whole) {
+    if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
+    if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");
+  }
   let source: Source;
   /** The video's length, asked of the engine; never what the browser says. */
   let length: () => Promise<number>;
@@ -69,7 +98,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
       .bind(userId, text(given.key))
       .first<Measured & { name: string }>();
     if (!upload) throw new Problem(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
-    source = { type: "upload", key: upload.key, title: upload.name };
+    source = { type: "upload", key: upload.key, title: upload.name, ...(whole && { auto: whole }) };
     length = () => uploadSeconds(env, userId, upload);
   } else {
     throw badInput("Nothing to make clips from.", "Paste a link or upload a video.");
@@ -78,7 +107,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const options = {
     contentType: text(asked.contentType) || "auto",
     language: text(asked.language) || "auto",
-    maxClips: asked.maxClips === undefined ? 10 : typeof asked.maxClips === "number" ? asked.maxClips : 0,
+    maxClips: whole ? 1 : asked.maxClips === undefined ? 10 : typeof asked.maxClips === "number" ? asked.maxClips : 0,
   };
   if (!["auto", "podcast", "gaming"].includes(options.contentType)) throw badInput("The kind of video is auto, podcast or gaming.");
   if (!/^(auto|[a-z]{2}(-[A-Za-z]{2,4})?)$/.test(options.language)) throw badInput("That is not a language code.");
@@ -87,9 +116,15 @@ async function readRequest(env: Env, userId: string, request: Request) {
   // Only once the rest of the request is right.
   const seconds = await length();
   if (seconds > MAX_SECONDS) throw badInput("That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video.");
+  if (whole) {
+    if (seconds > MOST_RECORDING_SECONDS + MOST_RECORDING_SPARE) {
+      throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
+    }
+    return { kind, source, options, quote: wholePrice(seconds) } as const;
+  }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
   const linkClips = source.type === "youtube" ? options.maxClips : undefined;
-  return { source, options, minutes: seconds / 60, linkClips };
+  return { kind, source, options, quote: price(env, seconds / 60, linkClips) } as const;
 }
 
 /** How long a finished job has been taking lately. */
@@ -118,7 +153,7 @@ export async function estimate(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
   const asked = await readRequest(env, user.id, request);
-  const { credits, runSeconds } = price(env, asked.minutes, asked.linkClips);
+  const { credits, runSeconds } = asked.quote;
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
   return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds });
 }
@@ -231,7 +266,7 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit" | "ai_edit" | "broll";
+  kind: "clips" | "edit_full" | "edit" | "ai_edit" | "broll";
   /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts), b-roll in `source.broll`. */
   source: object;
   options: object;
@@ -300,7 +335,7 @@ export async function createJob(context: Context): Promise<Response> {
   await mayStartJob(env, user.id);
 
   const asked = await readRequest(env, user.id, request);
-  const { credits, runSeconds } = price(env, asked.minutes, asked.linkClips);
+  const { credits, runSeconds } = asked.quote;
   // Cancelling gives the hold back, so the holds do not limit how often a job can be made.
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
@@ -308,7 +343,7 @@ export async function createJob(context: Context): Promise<Response> {
   // Kept with the job: a template changed later does not change videos already made.
   const template = env.EDITOR_ENABLED === "true" ? await defaultTemplate(env, user.id) : null;
   const source = template ? { ...asked.source, template } : asked.source;
-  await queueJob(env, user.id, { id, kind: "clips", source, options: asked.options, credits, runSeconds });
+  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds });
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }
@@ -355,6 +390,8 @@ async function summary(env: Env, job: JobRow) {
   const source = JSON.parse(job.source_json) as Source;
   return {
     jobId: job.id,
+    // An export of a whole recording's edit is that video again, and is told of as one.
+    kind: job.kind === "edit_full" || (job.kind === "edit" && source.auto) ? "edit_full" : "clips",
     // For the website, admitted and not yet answered is already running.
     status: job.status === "starting" ? "running" : job.status,
     title: source.title,
@@ -374,8 +411,9 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
     // One clip rendered is not the render step done.
     if (event.type === "step_done" && !(step === "render" && event.clip !== null)) finished.add(step);
   }
-  const reached = Math.max(-1, ...STEPS.map((name, at) => (started.has(name) ? at : -1)));
-  return STEPS.map((name, at) => {
+  const steps = job.kind === "edit_full" ? WHOLE_STEPS : STEPS;
+  const reached = Math.max(-1, ...steps.map((name, at) => (started.has(name) ? at : -1)));
+  return steps.map((name, at) => {
     let state: "waiting" | "running" | "done" | "failed" = "waiting";
     if (job.status === "done" || finished.has(name) || at < reached) state = "done";
     else if (at === reached) state = job.status === "failed" ? "failed" : "running";
@@ -386,13 +424,17 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
 function failure(job: JobRow) {
   if (job.status !== "failed") return null;
   const code = job.error_json ? text((JSON.parse(job.error_json) as { code?: unknown }).code) : "";
+  // The engine's one code for both of its limits, in words that fit a recording.
+  if (code === "too_long" && job.kind === "edit_full") {
+    return { code, message: "That recording is too long to edit: it may be 15 minutes, and 10 once cut.", fix: "Record it in shorter parts, and edit each." };
+  }
   return failureWords(code);
 }
 
 /** `GET /api/jobs`: the newest 50. */
 export async function listJobs(context: Context): Promise<Response> {
   const user = await requireUser(context);
-  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind = 'clips' ORDER BY created_at DESC, rowid DESC LIMIT 50`)
+  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
     .bind(user.id)
     .all<JobRow>();
   return json({ jobs: await Promise.all(results.map((job) => summary(context.env, job))) });
@@ -413,7 +455,7 @@ export async function getJob(context: Context): Promise<Response> {
   return json({
     ...(await summary(env, job)),
     // Whether the website offers to edit these clips (not those of a render, which are edits already).
-    editable: env.EDITOR_ENABLED === "true" && job.kind === "clips",
+    editable: env.EDITOR_ENABLED === "true" && (job.kind === "clips" || job.kind === "edit_full"),
     steps: stepStates(job, events),
     clips: await Promise.all(
       clips.map(async (clip) => ({
@@ -421,7 +463,7 @@ export async function getJob(context: Context): Promise<Response> {
         title: clip.title,
         seconds: clip.seconds,
         previewUrl: await downloadUrl(env, clip.video_key),
-        downloadUrl: await downloadUrl(env, clip.video_key, `clip-${clip.n}.mp4`),
+        downloadUrl: await downloadUrl(env, clip.video_key, job.kind === "edit_full" ? "my-video.mp4" : `clip-${clip.n}.mp4`),
         thumbnailUrl: await downloadUrl(env, clip.thumb_key),
       })),
     ),

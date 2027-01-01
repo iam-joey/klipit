@@ -124,7 +124,7 @@ export interface Recipe {
   /** `fade_out`: the clip fades to black over this long at its end (the video's own: the export does it). */
   ending?: { fade_out?: number; card?: EndCard; follow?: FollowBadge; logo?: Watermark };
   template?: RecipeTemplate;
-  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
+  /** The shape of the video: `9:16` (the usual), `1:1`, `4:5` or `16:9`. */
   size?: Shape;
   /**
    * What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`); `dissolve`, `slide` and `dip` are the video's own (the export draws them on the
@@ -178,11 +178,11 @@ export interface ClipFile {
 /** The frame every layout is planned on: 1080 wide, and 1920 tall for 9:16 (see {@link canvasOf} for the other shapes). */
 export const CANVAS = { width: 1080, height: 1920 } as const;
 
-/** The shape of a video: `9:16` (the usual), `1:1` or `4:5`. */
-export type Shape = '9:16' | '1:1' | '4:5';
+/** The shape of a video: `9:16` (the usual), `1:1`, `4:5` or `16:9` (a whole recording made tight for YouTube). */
+export type Shape = '9:16' | '1:1' | '4:5' | '16:9';
 
 /** How tall the frame is, by the shape a clip's style gives it (`recipe.size`). */
-export const HEIGHTS: Record<Shape, number> = { '9:16': 1920, '1:1': 1080, '4:5': 1350 };
+export const HEIGHTS: Record<Shape, number> = { '9:16': 1920, '1:1': 1080, '4:5': 1350, '16:9': 608 };
 
 /** How tall the frame of a shape is (the 9:16 one when there is none, or it is not one of them). */
 export const heightOf = (shape: Shape = '9:16'): number => HEIGHTS[shape] ?? CANVAS.height;

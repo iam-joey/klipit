@@ -51,6 +51,7 @@ pub mod sounds;
 pub mod speech;
 pub mod stats;
 pub mod storage;
+pub mod tighten;
 pub mod studio;
 pub mod tools;
 pub(crate) mod vault;

@@ -120,7 +120,7 @@ test("open a finished clip, cut it, fix a word, undo, and export", async ({ page
   await page.mouse.up();
   await expect.poll(async () => Number(await end.getAttribute("aria-valuenow"))).toBeLessThan(before);
 
-  await page.getByRole("button", { name: "Most", exact: true }).click();
+  await page.getByRole("button", { name: "Most", exact: true }).dblclick();
   await page.getByLabel('Caption for "Most"').fill("Many");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();
@@ -128,6 +128,29 @@ test("open a finished clip, cut it, fix a word, undo, and export", async ({ page
   await expect(page.getByRole("button", { name: "Most", exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();
+
+  // By the words: drag over two of them, cut them with the key, bring them back, and cut harder.
+  const word = (name: string) => page.getByRole("button", { name, exact: true });
+  await word("two").scrollIntoViewIfNeeded();
+  const from = (await word("Do").boundingBox())!;
+  const to = (await word("two").boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator(".word[aria-pressed=true]")).toHaveText(["Do", "two"]);
+  await page.screenshot({ path: `test-results/editor-media/${browserName}-words-chosen.png` });
+  await page.keyboard.press("Delete");
+  await expect(word("Do")).toHaveCount(0);
+  const cuts = page.getByRole("list", { name: "Cuts" });
+  await cuts.getByRole("listitem").filter({ hasText: "Cut by you" }).getByRole("button", { name: "Bring back" }).click();
+  await expect(word("Do")).toBeVisible();
+  await page.getByRole("radio", { name: "Strong" }).check();
+  await expect(word("Only")).toHaveCount(0);
+  await expect(cuts).toContainText("Repeated take");
+  await page.screenshot({ path: `test-results/editor-media/${browserName}-what-was-cut.png`, fullPage: true });
+  await page.getByRole("radio", { name: "Normal" }).check();
+  await expect(word("Only")).toBeVisible();
 
   // The AI box (the stand-in's): working, a suggestion shown and discarded, then asked again, applied and undone.
   await page.getByLabel("What should the AI change?").fill("remove the last part");
@@ -166,6 +189,7 @@ test.describe("on a tablet held upright", () => {
     await page.getByRole("button", { name: "started." }).scrollIntoViewIfNeeded();
     await expect(page.getByRole("img", { name: /^The clip/ })).toBeInViewport({ ratio: 0.9 });
     await page.getByRole("button", { name: "Most", exact: true }).tap();
+    await page.getByRole("button", { name: "Fix word" }).tap();
     await expect(page.getByLabel('Caption for "Most"')).toBeVisible();
     await page.screenshot({ path: `test-results/editor-media/${browserName}-tablet-words.png` });
     expect(errors).toEqual([]);
@@ -197,6 +221,7 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: `test-results/editor-media/${browserName}-phone.png` });
 
     await page.getByRole("button", { name: "Most", exact: true }).tap();
+    await page.getByRole("button", { name: "Fix word" }).tap();
     await page.getByLabel('Caption for "Most"').fill("Many");
     await page.getByRole("button", { name: "Save" }).tap();
     await expect(page.getByRole("button", { name: "Many", exact: true })).toBeVisible();

@@ -42,6 +42,12 @@ export const MOST_OVERLAY_SECONDS = MOST_SECONDS;
 export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 'vintage', 'cinema'];
 /** Every look a document may name: the engine's filter looks, which have no strength, and the lookup tables. */
 export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
+/** Records of cuts: far more than the talk of the longest video has fillers and pauses. */
+export const MOST_CUTS = 2000;
+/** The shortest stretch a cut's record may name, in seconds. */
+export const SHORTEST_CUT = 0.01;
+export const CUT_REASONS = ['filler', 'pause', 'false_start', 'retake', 'hand'];
+export const CUT_STRENGTHS = ['light', 'normal', 'strong'];
 /** The fonts a brand look may name: those that come with the captions (`packages/captions/fonts/fonts.json`, which a test holds this to). */
 export const FONTS = [
   'Inter Bold', 'Inter Medium', 'Nunito Sans SemiBold', 'Nunito Sans Bold', 'Nunito Sans ExtraBold', 'League Gothic', 'Gelasio Bold', 'Gelasio SemiBold Italic',
@@ -99,6 +105,7 @@ const effect: Check = (value, path, issues) => {
 const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40) });
 const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 1080), 16), measures: map(num(-1920, 1920), 64), enlargement: num(0, 100) });
 const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(100), hidden: bool });
+const speechCut = obj({ in: time, out: time, reason: oneOf(...CUT_REASONS) }, { asset: id, level: oneOf(...CUT_STRENGTHS), keep: bool });
 const zoomKey = obj({ at: time, scale: num(1, 4) }, { ease: oneOf('linear', 'in', 'out', 'smooth', 'hold') });
 
 export const endingShape = obj(
@@ -118,7 +125,7 @@ const document = obj(
     version: oneOf(VERSION),
     id,
     rev: num(0, Number.MAX_SAFE_INTEGER, true),
-    canvas: obj({ width: oneOf(1080), height: oneOf(1920, 1080, 1350), fps: num(1, 120) }),
+    canvas: obj({ width: oneOf(1080), height: oneOf(1920, 1080, 1350, 608), fps: num(1, 120) }),
     assets: map(obj({ kind: oneOf('video', 'image', 'audio') }, { width: num(1, 16_384, true), height: num(1, 16_384, true), duration: time, fps: num(1, 240) }), 100, 1),
     video: obj({
       order: arr(id, 500, 1),
@@ -138,6 +145,8 @@ const document = obj(
     zooms: map(obj({ from: anchor, to: anchor, keys: arr(zoomKey, 20, 1) }, { focus: obj({ x: share, y: share }) }), 500),
     effects: map(effect, 500),
     look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
+    cuts: map(speechCut, MOST_CUTS),
+    cutStrength: oneOf(...CUT_STRENGTHS),
     brand: obj({}, { font: oneOf(...FONTS), text: colour, accent: colour }),
     audio: obj(
       {},
@@ -277,6 +286,12 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     if (w.asset !== undefined) asset(`${path}.asset`, w.asset, 'video', 'audio');
     if (w.e < w.s) issues.add(path, 'ends before it starts');
     if ((w.asset ?? main) === main && w.s > duration) issues.add(`${path}.s`, 'is past the end of the source');
+  }
+  for (const [key, c] of Object.entries(doc.cuts ?? {})) {
+    const path = `cuts.${key}`;
+    if (c.asset !== undefined) asset(`${path}.asset`, c.asset, 'video');
+    if (c.out - c.in < SHORTEST_CUT - 1e-9) issues.add(path, `must be at least ${SHORTEST_CUT} seconds long`);
+    if ((c.asset ?? main) === main && c.out > duration + 0.05) issues.add(`${path}.out`, 'is past the end of the source');
   }
   if (doc.title) {
     // (Spaces as the engine counts them: U+FEFF is not one there.)

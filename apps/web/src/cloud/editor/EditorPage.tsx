@@ -17,12 +17,14 @@ import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
+import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
+import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim, wordAt } from "./model";
+import { clock, hideWords, momentAt, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim, wordAt } from "./model";
 import { Timeline } from "./Timeline";
-import { Words } from "./Words";
+import { Transcript } from "./Transcript";
 import { useMediaQuery } from "./useMediaQuery";
 import { cleanedUrl, VoiceBox, type Heard } from "./VoiceBox";
 import "./editor.css";
@@ -79,6 +81,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const [heard, setHeard] = useState<Heard>("after");
   // A phone trims and fixes caption words; the rest is for a bigger screen.
   const phone = useMediaQuery(PHONE);
+  /** The words chosen in the transcript. */
+  const [selected, setSelected] = useState<string[]>([]);
 
   // The newest document, for changes made before the screen has caught up, and the line they wait in so that each is made on the one before.
   const latest = useRef<Edit | null>(null);
@@ -233,6 +237,20 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
   const reviewing = !!ai.preview && !phone;
 
+  // Words chosen on a version that is gone are not chosen any more.
+  useEffect(() => setSelected([]), [rev]);
+  const cutChosen = (ids: string[]) =>
+    inTurn({
+      label: "Cut words",
+      again: true,
+      work: async (now) => {
+        const made = cutWords(now.doc, ids);
+        if (!made) return null;
+        goTo.current = made.at;
+        return api.patch(now.id, now.rev, made.patch, "Cut words");
+      },
+    });
+
   // A changed clip is drawn again where the player was, or where the change says to look.
   useEffect(() => {
     if (rev === undefined) return;
@@ -309,7 +327,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     split: phone || reviewing ? undefined : cut,
     startHere: reviewing ? undefined : startHere,
     endHere: reviewing ? undefined : endHere,
-    remove: phone || reviewing ? undefined : deletePart,
+    remove: reviewing ? undefined : selected.length ? () => cutChosen(selected) : phone ? undefined : deletePart,
     undo: reviewing ? undefined : undo,
     redo: reviewing ? undefined : redo,
     help: () => setDialog("keys"),
@@ -416,6 +434,22 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
         <div className="stack editor-work">
           <Card inert={reviewing}>
             <div className="stack">
+              <h2>Transcript</h2>
+              <Transcript
+                doc={doc}
+                parts={parts}
+                time={time}
+                selected={selected}
+                onSelect={setSelected}
+                onSeek={seek}
+                onFix={(id, text) => change("Change a word", (now) => setWord(now, id, text))}
+                onHide={(ids, hidden) => change(hidden ? "Hide words" : "Show words", (now) => hideWords(now, ids, hidden))}
+                onCut={cutChosen}
+              />
+            </div>
+          </Card>
+          <Card inert={reviewing}>
+            <div className="stack">
               <div className="row spread">
                 <h2>Cut and trim</h2>
                 <span className="muted small">
@@ -444,6 +478,21 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
               <p className="muted small">These act on the part the player is in. Drag the ends of a part to make it longer or shorter.</p>
             </div>
           </Card>
+          {phone || !Object.keys(doc.cuts ?? {}).length ? null : (
+            <Card inert={reviewing}>
+              <div className="stack">
+                <h2>What was cut</h2>
+                <CutList
+                  doc={doc}
+                  busy={saving > 0}
+                  onSeek={seek}
+                  onStrength={(strength) => change("How much to cut", (now) => setStrength(now, strength))}
+                  onBack={(id) => change("Bring back a cut", (now) => bringBack(now, id, media.words))}
+                  onAgain={(id) => change("Cut again", (now) => cutAgain(now, id))}
+                />
+              </div>
+            </Card>
+          )}
           {phone ? null : (
             <Card inert={reviewing}>
               <div className="stack">
@@ -473,15 +522,8 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
             </Card>
           )}
           {phone ? null : <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />}
-          <Card inert={reviewing}>
-            <div className="stack">
-              <h2>Words</h2>
-              <p className="muted small">{phone ? "Tap" : "Click"} a word to fix its spelling or take it out of the captions.</p>
-              <Words doc={doc} parts={parts} time={time} onSeek={seek} onChange={(id, text) => change("Change a word", (now) => setWord(now, id, text))} />
-            </div>
-          </Card>
           {phone ? (
-            <p className="muted small">On a phone you can trim the clip and fix caption words. Open it on a bigger screen for the rest.</p>
+            <p className="muted small">On a phone you can trim the clip, cut words and fix captions. Open it on a bigger screen for the rest.</p>
           ) : (
             <>
               {brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null}

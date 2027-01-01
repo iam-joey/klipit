@@ -41,6 +41,8 @@ SEQ = {
     ("step_done", "transcript"): 21,
     ("step_started", "pick"): 30,
     ("step_done", "pick"): 31,
+    ("step_started", "clean"): 35,
+    ("step_done", "clean"): 36,
     ("step_started", "render"): 40,
     ("step_done", "render"): 5000,
     ("step_started", "finish"): 5010,
@@ -78,7 +80,7 @@ SWEEP_TRIES, SWEEP_PAUSE = 3, 2.0
 #: The most one line of usage may cost: the API takes no more.
 MOST_USD = 20.0
 #: The steps that call speech and models, and so may say what they cost.
-MODEL_STEPS = ("transcript", "pick", "aiedit", "broll", "spent")
+MODEL_STEPS = ("transcript", "pick", "clean", "aiedit", "broll", "spent")
 #: The job kinds that are one step over a clip's edit document, and the step of each.
 DOC_KINDS = {"ai_edit": "aiedit", "broll": "broll"}
 #: The most a step may say it downloaded through the proxy, in GB, and the most for a whole job.
@@ -385,7 +387,7 @@ class Job:
             raise StepFailed(step, result["error"])
 
     def spent(self) -> None:
-        """What `transcript`, `pick`, `aiedit` or `broll` paid for in tries that failed, were killed or were stopped."""
+        """What `transcript`, `pick`, `clean`, `aiedit` or `broll` paid for in tries that failed, were killed or were stopped."""
         told = self.trusted("spent")
         if told and told["ok"]:
             self.unsaid += model_usage(told)
@@ -585,11 +587,11 @@ class Job:
         self.emit("done", usage=self.stored_usage() or None)
         return {"status": "done", "clips": 0, "failed": []}
 
-    def export(self) -> dict:
-        """An edit of an earlier job's clip: one render, of clip 1, and the result. Nothing is fetched whole, listened to,
-        picked or shared."""
+    def export(self, machine: str) -> dict:
+        """One render, of clip 1, and the result: an edit of an earlier job's clip, for which nothing is fetched whole,
+        listened to, picked or shared, or a whole recording made tight."""
         self.emit("step_started", "render")
-        clip = self.clip(1, self.step("render", self.payload("render", clip=1), self.edit_machine())["output"])
+        clip = self.clip(1, self.step("render", self.payload("render", clip=1), machine)["output"])
         self.emit("clip_ready", "render", clip=clip, usage=self.told(), seq=CLIP_SEQ + 1)
         self.emit("step_done", "render", usage=[])
         return self.finish([clip], [])
@@ -601,7 +603,7 @@ class Job:
         try:
             if self.job.get("kind") == "edit":
                 step = "render"
-                return self.export()
+                return self.export(self.edit_machine())
             if self.job.get("kind") in DOC_KINDS:
                 step = DOC_KINDS[self.job["kind"]]
                 return self.doc_change(step)
@@ -618,6 +620,12 @@ class Job:
             else:
                 self.simple("transcript")
                 self.keep()
+            if self.job.get("kind") == "edit_full":
+                # The recording is made tight into one clip: nothing is picked, and its long render has the big machine.
+                step = "clean"
+                self.simple("clean")
+                step = "render"
+                return self.export("render_big")
             step = "pick"
             video = fetched.get("video") if isinstance(fetched.get("video"), dict) else {}
             big = (number(video.get("width")) or 0) * (number(video.get("height")) or 0) > BIG_PICTURE
@@ -869,6 +877,19 @@ def check_ai(body: dict) -> dict:
     return {"instruction": instruction}
 
 
+def check_auto_edit(body: dict) -> dict:
+    """The fields of a job that makes a whole recording tight ("AI edit my video")."""
+    if body["source"]["type"] != "upload" or body.get("edit") is not None or body.get("ai") is not None:
+        raise ValueError("an edit_full job is of an upload, with no edit and no ai")
+    asked = body.get("autoEdit")
+    if asked is None:
+        return {"kind": "edit_full"}
+    allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9")}
+    if not isinstance(asked, dict) or not all(name in allowed and value in allowed[name] for name, value in asked.items()):
+        raise ValueError("autoEdit is strength (light, normal or strong) and format (9:16 or 16:9)")
+    return {"kind": "edit_full", "autoEdit": dict(asked)}
+
+
 def check_start(body, need_max: bool = True) -> tuple:
     """(job, callbackUrl) from `start_job`'s body; raises ValueError when something is missing. The engine checks the
     ids, the keys and the link again in every step. `need_max`: the API always says what was paid for; a run by hand may
@@ -904,6 +925,8 @@ def check_start(body, need_max: bool = True) -> tuple:
     job["options"] = options
     if body.get("kind") == "ai_edit":
         job.update(ai=check_ai(body), kind="ai_edit")
+    elif body.get("kind") == "edit_full":
+        job.update(check_auto_edit(body))
     elif body.get("kind") == "broll":
         if body.get("edit") is not None or body.get("ai") is not None:
             raise ValueError("a broll job has no edit or instruction")

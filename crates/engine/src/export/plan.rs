@@ -808,7 +808,7 @@ fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
 
 /// Whether the final video is made by the 4K recipe: the Mac's hardware encoder, and a bitrate for the size.
 fn four_k(wanted: &Wanted) -> bool {
-    draws_own_captions(wanted.mode, wanted.size) && wanted.encoders.videotoolbox
+    wanted.size == Size::P2160 && draws_own_captions(wanted.mode, wanted.size) && wanted.encoders.videotoolbox
 }
 
 /// The encoder's arguments.

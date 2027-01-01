@@ -210,7 +210,8 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   for (const [id] of byId(doc.texts)) unsupported.push(`texts.${id}`);
 
   const { off, anim, place } = doc.captions;
-  const size = doc.canvas.height === 1080 ? '1:1' : doc.canvas.height === 1350 ? '4:5' : undefined;
+  // (608 tall in the 1080 wide frame is 16:9, exported at 1920 x 1080.)
+  const size = doc.canvas.height === 1080 ? '1:1' : doc.canvas.height === 1350 ? '4:5' : doc.canvas.height === 608 ? '16:9' : undefined;
   const recipe = given({
     name: 'edit',
     captions: given({ off, anim, place }),

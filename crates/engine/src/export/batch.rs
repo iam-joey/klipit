@@ -640,7 +640,7 @@ pub fn run(
     let manifest = &intake::fetch_sections(
         folder,
         &windows,
-        size.width(),
+        size.source_height(),
         cancel.flag(),
         &mut |progress| on_event(Event::Fetching(progress)),
     )?;
@@ -828,7 +828,7 @@ fn export_one(
         .into());
     }
     let (reach_from, reach_to) = reach(clip, run.manifest.info.duration);
-    let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.width())?;
+    let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.source_height())?;
     let source_start = found.source_start;
     let censor = Censor::for_clip(run.home, clip)?;
     let usual_list = read_captions_stamped(&captions)?;

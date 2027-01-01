@@ -55,6 +55,11 @@ export function tidy(doc: EditDoc, language: string, asked: Asked): { patch: Pat
   const joins = order.slice(1).map((id) => JSON.stringify(segments[id]!.transition));
   const moved = joins.every((join) => join === joins[0]) ? segments[order[1] ?? ""]?.transition : undefined;
 
+  // What the person brought back after it was cut stays: no filler in it goes, and no cut reaches into it.
+  const kept = Object.values(doc.cuts ?? {})
+    .filter((cut) => cut.keep)
+    .sort((a, b) => a.in - b.in);
+
   const pieces: { id: string; segment: Segment }[] = [];
   let [next, filled, paused, seconds] = [0, 0, 0, 0];
   for (const id of order) {
@@ -63,14 +68,20 @@ export function tidy(doc: EditDoc, language: string, asked: Asked): { patch: Pat
       .filter(([, word]) => (word.asset ?? main) === segment.asset && (word.s + word.e) / 2 >= segment.in && (word.s + word.e) / 2 < segment.out)
       .sort(([a, one], [b, other]) => one.s - other.s || (a < b ? -1 : 1))
       .map(([, word]) => word);
-    const gone = words.map((word) => fillers.has(plain(word.text)));
+    const stays = kept.filter((cut) => (cut.asset ?? main) === segment.asset);
+    const gone = words.map((word) => fillers.has(plain(word.text)) && !stays.some((cut) => (word.s + word.e) / 2 >= cut.in && (word.s + word.e) / 2 < cut.out));
     filled += gone.filter(Boolean).length;
     const holes: [number, number][] = [];
     const hole = (from: number, to: number): boolean => {
-      const [a, b] = [ms(Math.max(from, segment.in)), ms(Math.min(to, segment.out))];
-      if (b - a < 0.05) return false;
-      holes.push([a, b]);
-      return true;
+      const had = holes.length;
+      let open = ms(Math.max(from, segment.in));
+      const end = ms(Math.min(to, segment.out));
+      for (const cut of [...stays, { in: end, out: end }]) {
+        const upTo = Math.min(ms(cut.in), end);
+        if (upTo - open >= 0.05) holes.push([open, upTo]);
+        open = Math.max(open, ms(cut.out));
+      }
+      return holes.length > had;
     };
     for (let first = 0; first < words.length; first++) {
       const before = words[first - 1];

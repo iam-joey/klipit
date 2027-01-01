@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, Part, Recipe, Title};
-use clipkit_engine::layouts;
+use clipkit_engine::clips::{self, ClipFile, Part, Recipe, Shape, Title};
+use clipkit_engine::{layouts, tighten};
 use clipkit_engine::problem::{Code, Problem};
 use serde_json::{json, Value};
 
@@ -282,6 +282,11 @@ pub fn frame(file: &Path, work: &Work, folder: &Path, content_type: &str) -> Res
     let mut clip = clips::load(file)?;
     if !to_plan(&clip) {
         return Ok(());
+    }
+    // A 16:9 video has one look, and nothing is planned for it.
+    if clip.shape() == Shape::Wide {
+        tighten::wide(&mut clip);
+        return clips::save(file, &clip);
     }
     // A copy is planned as a new clip is: a layout the person chose is kept and given its crops, "auto" is chosen.
     let mut copy = clip.clone();

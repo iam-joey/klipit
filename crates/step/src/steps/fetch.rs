@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use clipkit_engine::intake::{self, media, ytdlp, Kind, VideoInfo};
 use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::tighten;
 use serde_json::{json, Value};
 
 use crate::checked::{self, LONGEST, MOST_SIDE, SPARE};
@@ -58,6 +59,9 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
 pub fn within(job: &Job, seconds: f64) -> Result<()> {
     if seconds > LONGEST + SPARE {
         return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
+    }
+    if job.whole() && seconds > tighten::MOST_RECORDING + SPARE {
+        return Err(Problem::new(Code::TooLong, "The recording is over 15 minutes long, which is more than can be edited for now.").fix("Record it in shorter parts, and edit each.").into());
     }
     if job.max_seconds.is_some_and(|most| seconds > most + SPARE) {
         return Err(intake::OverLimit { seconds }.into());
