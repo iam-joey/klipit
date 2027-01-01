@@ -52,6 +52,7 @@ Order when you do not know what leaked: admin logins, then Cloudflare tokens, th
 | User passwords | if hashes may have been read: delete sessions, mark accounts `must_reset`, mail a reset link | sign-in until reset |
 | `ADMIN_SECRET` | new `openssl rand -hex 32` in the env file, `setup.sh <env> --apply`; read the audit for `admin_` rows | the admin tool until the file is updated |
 | `SIGNUP_HASH_SECRET` | only if leaked (it lets someone test whether an address had welcome credits): new value, `setup.sh --apply` | addresses that had welcome credits can get them once more |
+| `DELETION_NOTE_KEY` | only if leaked (with write access to the files bucket it can delete accounts): put the old value into `DELETION_NOTE_KEY_PREVIOUS`, after any already there, and a new one (`openssl rand -hex 32`) into `DELETION_NOTE_KEY`, then `setup.sh <env> --apply`. Keep old ones listed: without them a restore brings deleted accounts back. A leaked one still counts while listed, so change the R2 keys too | nothing |
 | Modal account token | Modal dashboard: delete the token, `modal token new`; then rotate every secret in Modal, which that token could read | deploys until updated |
 | Proxy password | new one at the proxy service, then the Modal secret (`CLIPKIT_YTDLP_PROXY`), deploy the engine | link fetching for a minute |
 | Backup key | `node deploy/cloudflare/backup/keygen.mjs` for a new pair, new `BACKUP_AGE_RECIPIENT`, deploy; keep the old private key 30 days (or, if leaked, check who could read the backup bucket) | nothing |

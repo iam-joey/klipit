@@ -498,6 +498,22 @@ describe("rendering an edit", () => {
     expect((await read(tooFar)).code).toBe("too_spread");
   });
 
+  it("takes a stretch as long as the longest recording (901 s, crates/engine/limits.json), and no longer", async () => {
+    const who = await made();
+    const { id } = await opened(who);
+    const { doc } = await read(await call("GET", `/api/edits/${id}`, undefined, { cookie: who.cookie }));
+    const first = Math.min(...doc.video.order.map((name: string) => doc.video.segments[name].in));
+    const until = (end: number) => ({ asset: "main", in: end - 2, out: end });
+    const order = [...doc.video.order, "far"];
+    // 900 and 901 s from the first kept moment to the last are exported; 902 are not.
+    for (const [rev, span, status] of [[0, 900, 200], [1, 901, 200], [2, 902, 422]] as const) {
+      expect((await patch(who, id, rev, { video: { order, segments: { far: until(first + span) } } })).status).toBe(200);
+      const answer = await render(who, id, rev + 1);
+      expect(answer.status, `${span} s`).toBe(status);
+      if (status === 422) expect((await read(answer)).code).toBe("too_spread");
+    }
+  });
+
   it("needs the upload the clip came from", async () => {
     const who = await account();
     const key = `u/${who.id}/uploads/up1/video.mp4`;

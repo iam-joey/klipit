@@ -18,6 +18,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -37,8 +38,22 @@ pub(crate) use model::ASKS;
 pub(crate) use motion::ASKS as MOTION_ASKS;
 pub use model::MOST_USD;
 
-/// The longest recording taken, and the longest video that may come of it (`packages/editdoc`, `MOST_SECONDS`).
-pub const MOST_RECORDING: f64 = 900.0;
+/// One number of `crates/engine/limits.json`, which the API (`apps/api/src/pricing.ts`) and the orchestrator
+/// (`deploy/modal/orchestrator.py`) read too.
+fn limit(name: &str) -> f64 {
+    static LIMITS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../limits.json")).expect("limits.json is JSON"));
+    LIMITS[name].as_f64().expect("limits.json has this number")
+}
+
+/// The longest recording that is edited.
+pub fn most_recording() -> f64 {
+    limit("mostRecordingSeconds")
+}
+
+/// What a recording may be over that and still be taken; so also the longest stretch of one that an export may need.
+pub fn longest_recording() -> f64 {
+    most_recording() + limit("recordingSpareSeconds")
+}
 pub const MOST_SECONDS: f64 = 600.0;
 /// The most parts the video is kept in (the document takes 500, and the person may split some).
 const MOST_KEPT: usize = 450;
@@ -367,7 +382,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
 /// Without a `provider` only the rules cut. With the recording's `sound`, cuts land where it is quiet, and talk that the
 /// words do not have is not taken for a pause.
 pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, sound: Option<&Sound>, settings: Settings, provider: Option<&dyn ModelProvider>) -> Result<Made> {
-    if info.duration > MOST_RECORDING + 1.0 {
+    if info.duration > longest_recording() {
         return Err(too_long("The recording is over 15 minutes long, which is more than can be edited for now."));
     }
     // One frame short of the end: a file often holds less than its length says, and parts are rounded to whole frames, so

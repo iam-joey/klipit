@@ -61,7 +61,7 @@ pub fn within(job: &Job, seconds: f64) -> Result<()> {
     if seconds > LONGEST + SPARE {
         return Err(Problem::new(Code::NotAVideo, "That video is more than 4 hours long, which is more than Clipkit takes.").into());
     }
-    if job.whole() && seconds > tighten::MOST_RECORDING + SPARE {
+    if job.whole() && seconds > tighten::most_recording() + SPARE {
         return Err(Problem::new(Code::TooLong, "The recording is over 15 minutes long, which is more than can be edited for now.").fix("Record it in shorter parts, and edit each.").into());
     }
     if job.max_seconds.is_some_and(|most| seconds > most + SPARE) {

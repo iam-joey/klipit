@@ -59,12 +59,18 @@ def _chosen(image: modal.Image) -> modal.Image:
     return image.env(CHOSEN) if CHOSEN else image
 
 
+def _with_limits(image: modal.Image) -> modal.Image:
+    """With the limits the API and the engine read too, beside the modules, where `orchestrator.py` looks for them."""
+    # Inside a container the repository is not there, and the image is already built.
+    return image.add_local_file(HERE.parents[1] / "crates/engine/limits.json", "/root/limits.json") if modal.is_local() else image
+
+
 #: The engine's image has FastAPI too (`probe` is a web endpoint that runs `clipkit-step grant`): nothing is installed on
 #: top of it, which its user could not do.
-engine_image = _chosen(_engine_image()).add_local_python_source(*SOURCE)
+engine_image = _with_limits(_chosen(_engine_image()).add_local_python_source(*SOURCE))
 #: `start_job`'s: Python by digest, and every package by hash (`requirements-web.txt`).
 PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
-small_image = _chosen(modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes")).add_local_python_source(*SOURCE)
+small_image = _with_limits(_chosen(modal.Image.from_registry(PYTHON).pip_install_from_requirements(str(HERE / "requirements-web.txt"), extra_options="--require-hashes")).add_local_python_source(*SOURCE))
 #: The API gives up after 25 s: what is left of it once a container has started.
 PROBE_WAIT = 22
 

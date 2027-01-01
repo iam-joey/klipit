@@ -28,6 +28,7 @@ MODAL_PROBE_URL=http://127.0.0.1:8799/probe
 MODAL_START_TOKEN=local-made-up-modal-token-000000000000
 ENGINE_EVENTS_SECRET=local-made-up-events-secret-0123456789
 SIGNUP_HASH_SECRET=local-made-up-signup-hash-secret-000000
+DELETION_NOTE_KEY=local-made-up-deletion-note-key-0000
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 R2_ACCESS_KEY_ID=local-access-key-id
 R2_SECRET_ACCESS_KEY=local-secret-access-key

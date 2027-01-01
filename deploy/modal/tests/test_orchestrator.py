@@ -297,6 +297,14 @@ def auto_job(**more):
 class AutoEdits(unittest.TestCase):
     """An `edit_full` job: a whole recording is made tight by `clean`, and rendered once. Nothing is picked."""
 
+    def test_the_longest_recording_is_the_one_the_api_and_the_engine_read(self):
+        self.assertEqual(orchestrator.longest_recording(), 901)
+        body = {**common.job(), **auto_job(), "callbackUrl": "https://api.example/x"}
+        for seconds in (900, 901):
+            self.assertEqual(orchestrator.check_start({**body, "maxSeconds": seconds})[0]["maxSeconds"], seconds)
+        with self.assertRaises(ValueError):
+            orchestrator.check_start({**body, "maxSeconds": 902})
+
     def test_a_recording_is_fetched_heard_cleaned_and_rendered_on_the_big_machine(self):
         backend = Backend()
         outcome, events = run(backend, **auto_job())

@@ -107,8 +107,9 @@ describe("asking for an edit of a video", () => {
     expect(await balance(who)).toMatchObject({ held: 0 });
     expect(outside.started).toHaveLength(0);
     expect(outside.probed).toHaveLength(0);
-    // A recording of 15 minutes is taken.
-    expect((await post(request(await upload(who, 900.5)))).status).toBe(200);
+    // A recording of 15 minutes is taken, with the second it may be over (crates/engine/limits.json), and no more.
+    for (const seconds of [900, 901]) expect((await post(request(await upload(who, seconds)))).status, `${seconds}`).toBe(200);
+    expect((await post(request(await upload(who, 901.5)))).status).toBe(400);
   });
 
   it("is priced by the recording's length, held, and sent to the engine as edit_full", async () => {

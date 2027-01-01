@@ -115,6 +115,10 @@ export interface Env {
   ENGINE_EVENTS_SECRET_PREVIOUS?: string;
   /** Keys the hash under which an address's welcome credits are remembered. Set it once and never change it. */
   SIGNUP_HASH_SECRET: string;
+  /** Signs the notes that keep deleted accounts deleted through a restore (tombstones.ts, at least 32 characters). */
+  DELETION_NOTE_KEY: string;
+  /** What it was before, comma-separated: notes signed with those still count. Never emptied. */
+  DELETION_NOTE_KEY_PREVIOUS?: string;
   TURNSTILE_SECRET_KEY: string;
   RESEND_API_KEY?: string;
   /** The stock video services' keys, for searches by hand (the engine has its own). Without them only our gallery is searched. */
