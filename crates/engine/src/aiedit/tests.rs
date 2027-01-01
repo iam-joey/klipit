@@ -156,6 +156,29 @@ fn filler_words_and_pauses_are_cut_without_a_model() {
 }
 
 #[test]
+fn what_the_person_brought_back_is_not_cut_again() {
+    let mut doc = talk();
+    let before = heard_after(&doc, &json!({}));
+    // "Um," was cut once and brought back, and so was the long pause.
+    let pauses = free(&doc, "cut the pauses").patch;
+    let plain = heard_after(&doc, &free(&doc, "remove the ums").patch);
+    assert!(!plain.contains(&"Um,".to_string()));
+    let mut records = vec![json!({"in": 7.1, "out": 7.5, "reason": "filler", "keep": true})];
+    // And one over the whole video.
+    records.push(json!({"in": 0, "out": doc["assets"]["main"]["duration"], "reason": "pause"}));
+    doc["cuts"] = json!({"c1": records[0]});
+    let fillers = free(&doc, "remove the ums");
+    assert!(fillers.summary.starts_with("Removed 1 filler word, "), "{}", fillers.summary);
+    assert_eq!(heard_after(&doc, &fillers.patch), before.iter().filter(|word| *word != "uh").cloned().collect::<Vec<_>>());
+    accepted(&[(&doc, &fillers.patch)]);
+    // A record that is not kept changes nothing; kept, nothing in it is cut.
+    doc["cuts"] = json!({"c1": records[1]});
+    assert_eq!(free(&doc, "cut the pauses").patch, pauses);
+    doc["cuts"]["c1"]["keep"] = json!(true);
+    assert_eq!(free(&doc, "remove filler words and pauses").patch, json!({}));
+}
+
+#[test]
 fn only_a_plain_ask_goes_without_the_model() {
     for plain in ["remove the ums", "Please cut all the pauses", "delete silences", "take out the uhs and ums", "get rid of the filler words"] {
         assert!(quick(plain).is_some(), "{plain}");

@@ -188,8 +188,22 @@ struct Title {
     lines: Vec<String>,
 }
 
+/// A record of something cut, of which only what the person brought back matters here.
+#[derive(Debug, Clone, Deserialize)]
+struct SpeechCut {
+    #[serde(default)]
+    asset: Option<String>,
+    #[serde(rename = "in")]
+    from: f64,
+    out: f64,
+    #[serde(default)]
+    keep: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct Parsed {
+    #[serde(default)]
+    cuts: BTreeMap<String, SpeechCut>,
     video: Video,
     captions: Captions,
     #[serde(default)]
@@ -306,6 +320,21 @@ impl Doc {
         untrusted::block(&now)
     }
 
+    /// The stretches of `asset` the person brought back after they were cut, in the order of the source: nothing cuts
+    /// into them again.
+    fn kept(&self, asset: &str) -> Vec<(f64, f64)> {
+        let main = &self.parsed.video.segments[&self.parsed.video.order[0]].asset;
+        let mut kept: Vec<(f64, f64)> = self.parsed.cuts.values().filter(|cut| cut.keep && cut.asset.as_ref().unwrap_or(main) == asset).map(|cut| (cut.from, cut.out)).collect();
+        kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+        kept
+    }
+
+    /// Whether the word is in a stretch that was brought back.
+    fn stays(&self, heard: &Heard) -> bool {
+        let asset = &self.parsed.video.segments[&self.parsed.video.order[heard.segment]].asset;
+        self.kept(asset).iter().any(|&(from, out)| within((heard.word.s + heard.word.e) / 2.0, from, out))
+    }
+
     /// The words from `from` to `to`, which must be words of the clip.
     fn range(&self, op: &Op) -> Result<std::ops::RangeInclusive<usize>, String> {
         let from = op.from.ok_or_else(|| format!("{:?} needs \"from\"", op.op))?;
@@ -407,10 +436,15 @@ fn holes(doc: &Doc, removed: &BTreeMap<usize, bool>, silences: bool) -> Vec<Hole
         let segment = &segments[id];
         // Whether each word goes, and as a filler.
         let words: Vec<(Option<bool>, &Word)> = doc.heard.iter().enumerate().filter(|(_, heard)| heard.segment == at).map(|(number, heard)| (removed.get(&number).copied(), &heard.word)).collect();
+        let kept = doc.kept(&segment.asset);
         let mut hole = |from: f64, to: f64, what: What| {
-            let (from, to) = (ms(from.max(segment.from)), ms(to.min(segment.out)));
-            if to - from >= 0.05 {
-                holes.push(Hole { at, from, to, what });
+            let (mut open, end) = (ms(from.max(segment.from)), ms(to.min(segment.out)));
+            for &(a, b) in kept.iter().chain([&(end, end)]) {
+                let up_to = ms(a).min(end);
+                if up_to - open >= 0.05 {
+                    holes.push(Hole { at, from: open, to: up_to, what });
+                }
+                open = open.max(ms(b));
             }
         };
         // Until when the words that stay are heard: two people may speak at once.
@@ -721,6 +755,7 @@ pub(super) fn compile(doc: &Doc, ops: &[Op]) -> Result<(Value, Option<String>), 
     }
 
     // The video itself. Where cutting every filler and pause would crowd what is on screen, those that would are left.
+    removed.retain(|&number, _| !doc.stays(&doc.heard[number]));
     let holes = holes(doc, &removed, silences);
     let fits = |taken: &[bool]| {
         let pieces = cut(doc, &holes, taken);
