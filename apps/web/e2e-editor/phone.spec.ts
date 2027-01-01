@@ -47,7 +47,7 @@ async function wellLaidOut(page: Page): Promise<void> {
 test("every tool, by touch", async ({ page, browserName }, info) => {
   const shot = (name: string) => page.screenshot({ path: `test-results/editor-media/phone-${info.project.name.replaceAll(" ", "-")}-${name}.png` });
   const errors = await openEditor(page, browserName, video);
-  await expect(page.getByRole("tab")).toHaveText(["Trim", "Words", "Cuts", "Style", "Ask AI"]);
+  await expect(page.getByRole("tab")).toHaveText(["Trim", "Words", "Cuts", "Style", "B-roll", "Ask AI"]);
   await wellLaidOut(page);
   await shot("trim");
   // Every button of the first tool is there without scrolling the panel.
@@ -220,7 +220,7 @@ test("on its side, the picture is beside the tools", async ({ page, browserName 
   const { width, height } = page.viewportSize()!;
   await page.setViewportSize({ width: Math.max(width, height), height: Math.min(width, height) });
   const errors = await openEditor(page, browserName, video);
-  await expect(page.getByRole("tab")).toHaveCount(5);
+  await expect(page.getByRole("tab")).toHaveCount(6);
   expect(await fitsAcross(page)).toBe(true);
   const stage = (await page.locator(".studio-stage").boundingBox())!;
   const sheet = (await page.locator(".phone-sheet").boundingBox())!;
