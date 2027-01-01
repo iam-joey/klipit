@@ -54,7 +54,7 @@ fn found(id: u64, words: &str, duration: f64, files: &[(&str, u32, u32)]) -> Fou
 
 /// A word every half second for `seconds`, the video one segment.
 fn said(seconds: f64) -> Vec<Spoken<'static>> {
-    (0..(seconds * 2.0) as usize).map(|n| Spoken { at: n as f64 * 0.5, end: n as f64 * 0.5 + 0.4, src: 100.0 + n as f64 * 0.5, asset: "main", segment: "s1", segment_end: seconds }).collect()
+    (0..(seconds * 2.0) as usize).map(|n| Spoken { text: "word", at: n as f64 * 0.5, end: n as f64 * 0.5 + 0.4, src: 100.0 + n as f64 * 0.5, asset: "main", segment: "s1", segment_end: seconds }).collect()
 }
 
 fn pick(from: usize, to: usize) -> Pick {

@@ -291,6 +291,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         kept,
         cuts,
         words: transcript.words.iter().map(|word| ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence.clamp(0.0, 1.0), fix: None }).collect(),
+        hook_words: None,
         hook: clips::Hook { lines: vec![if title.is_empty() { "My video".into() } else { title }], highlight: Vec::new(), short: None },
         patches: Vec::new(),
         layout_settings: BTreeMap::new(),

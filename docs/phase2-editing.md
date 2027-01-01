@@ -325,6 +325,30 @@ The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet
 
 Taking it off is an ordinary `PATCH` (`removeOverlayPatch(doc, "brand_logo")`).
 
+## Hooks, title and thumbnails (built, off: `HOOKS_ENABLED`)
+
+Needs `EDITOR_ENABLED` too. Migration `0014_hooks.sql` (`edits.hooks_json`). An edit then answers `hooks: true`.
+
+| Request | Body | 200 |
+|---|---|---|
+| `POST /api/edits/:id/hooks` | `{ rev }` | `{ jobId, credits, rev }` |
+| `GET\|DELETE /api/edits/:id/hooks/:jobId` | | `{ status, openings, titles, thumbnails, error }`; nothing is applied |
+| `GET /api/edits/:id/hooks` | | `{ openings, titles, thumbnails }`: what was suggested last |
+| `GET /api/edits/:id/thumbs` | | `{ frames: [{ face }] }` |
+| `GET /api/edits/:id/thumbs/:k` | | frame `k` (1 to 3), a JPEG, through the Worker so the page may draw on it |
+
+- The job is `kind: "hooks"` (`clipkit-step hooks`, its own Modal function with the AI keys). It reads `edit.json` and
+  writes `hooks.json`: three lines of the clip that could open it (each with at most 8 words to show), three titles (60
+  characters) and three sets of thumbnail words (4 words). One model request, at most $0.10 (`CLIPKIT_HOOKS_MODEL`).
+  It holds and charges like `ai_edit` (9 credits at the default price), 20 an hour and 60 a day, one at a time.
+- Picking is an ordinary `PATCH`. Opening words are `doc.texts.hook` (`hookPatch`): 1 to 8 words from the start for 0.5
+  to 3 seconds (2 from the panel), drawn in the title's room, and the title follows them. "Open with the best moment" is
+  `doc.opening.first` (`openingPatch`), there when picking named one for the clip (documents made from now on).
+- **Thumbnails**: a new clip's `render` also saves `thumbs/<n>/<k>.jpg`, up to three of the sharp frames its cover was
+  chosen from, at least 2 s apart, and `thumbs/<n>.json` (where the face is). The browser draws the words on one
+  (`packages/captions/src/thumbnail.ts`, brand font and colours) and saves a 1280x720 or 1080x1920 PNG; nothing is sent
+  back. Clips rendered earlier, and gaming clips, have no frames.
+
 ## Templates and brand kit (API and website built)
 
 Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in

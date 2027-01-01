@@ -5,7 +5,7 @@ import type { ClipFile } from '../../captions/src/clipfile.ts';
 import type { Issue } from './schema.ts';
 import { layout, overlaySpans, range, sourceRun, sourcePieces, sourceSpans, type Layout, type Span } from './timeline.ts';
 import type { Anchor, EditDoc } from './types.ts';
-import { LUT_LOOKS, SHORTEST_SEGMENT } from './validate.ts';
+import { HOOK_TEXT, LUT_LOOKS, SHORTEST_SEGMENT } from './validate.ts';
 
 /** What the server knows about the source video and the document does not say (a document holds ids, never paths or links). */
 export interface Source {
@@ -207,7 +207,12 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
       from += end - start;
     }
   }
-  for (const [id] of byId(doc.texts)) unsupported.push(`texts.${id}`);
+  // Of the text items, the export draws the hook's words.
+  const hook = doc.texts?.[HOOK_TEXT];
+  const hookWords = hook?.kind === 'text' && hook.text && 't' in hook.to ? { text: hook.text.trim(), seconds: hook.to.t } : undefined;
+  for (const [id] of byId(doc.texts)) if (id !== HOOK_TEXT || !hookWords) unsupported.push(`texts.${id}`);
+  // Opening with the best moment (`played.ts` and the engine decide whether the moment can still be shown first).
+  const opening = doc.opening?.first ? { start: inside(doc.opening.start), end: inside(doc.opening.end), by: 'manual' as const } : undefined;
 
   const { off, anim, place } = doc.captions;
   // (608 tall in the 1080 wide frame is 16:9, exported at 1920 x 1080.)
@@ -221,6 +226,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     size,
     cuts,
     brand: doc.brand && Object.keys(doc.brand).length ? doc.brand : undefined,
+    best_first: opening ? true : undefined,
   }) as NonNullable<ClipFile['recipe']>;
   const fallback = [...source.title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()].slice(0, 60).join('') || 'Clip';
 
@@ -240,6 +246,8 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
     ...(effects.length ? { effects } : {}),
     ...(overlays.length ? { overlays } : {}),
     recipe,
+    ...(opening ? { best_moment: opening } : {}),
+    ...(hookWords ? { hook_words: hookWords } : {}),
     sounds: { on: cues.length > 0, volume: 1, auto: false, cues },
     ...(voice ? { voice } : {}),
     ...(music ? { music } : {}),

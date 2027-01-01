@@ -179,8 +179,8 @@ const LANE_SQL = `MAX(
  */
 const UNPAID_A_DAY = 5;
 const UNPAID_AI_EDITS_A_DAY = 10;
-/** The small one-step jobs, which make no clip: a change to one clip's edit document (aiedit.ts, broll.ts), a script (faceless.ts). */
-export const EDIT_KINDS = ["ai_edit", "broll", "faceless_script"];
+/** The small one-step jobs, which make no clip: a change to one clip's edit document (aiedit.ts, broll.ts, hooks.ts), a script (faceless.ts). */
+export const EDIT_KINDS = ["ai_edit", "broll", "hooks", "faceless_script"];
 export const EDIT_KINDS_SQL = `('${EDIT_KINDS.join("', '")}')`;
 /** The kinds a person has only one of at work at a time. */
 const ONE_AT_A_TIME = [...EDIT_KINDS, "faceless"];
@@ -271,10 +271,10 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit_full" | "edit" | "ai_edit" | "broll" | "faceless" | "faceless_script";
+  kind: "clips" | "edit_full" | "edit" | "ai_edit" | "broll" | "hooks" | "faceless" | "faceless_script";
   /**
    * An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts),
-   * b-roll in `source.broll`, a faceless video and its script in `source.faceless` (faceless.ts).
+   * b-roll in `source.broll`, hooks in `source.hooks`, a faceless video and its script in `source.faceless` (faceless.ts).
    */
   source: object;
   options: object;

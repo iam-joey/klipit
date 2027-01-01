@@ -28,6 +28,7 @@ export default defineConfig({
           AI_EDIT_ENABLED: "true",
           BROLL_ENABLED: "true",
           FACELESS_ENABLED: "true",
+          HOOKS_ENABLED: "true",
         },
       },
     })),

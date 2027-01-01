@@ -46,6 +46,8 @@ pub enum Step {
     /// Stock footage for a finished clip: videos from the gallery or a service, and the change that shows them. Opens no
     /// video of the person's.
     Broll,
+    /// Opening lines, titles and thumbnail words for a clip. Opens no media.
+    Hooks,
     /// Before a job: a video's length, title and size, without downloading it.
     Probe,
     /// The videos many people ask for: taken before `fetch`, kept after `transcript`. Opens no media.
@@ -86,7 +88,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
     let input: job::Input = usable(serde_json::from_value(value))?;
     input.job.check()?;
     // An edit is one render of what an earlier job made: nothing is fetched whole, listened to or picked for it.
-    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit | Step::Broll) {
+    if input.job.edit.is_some() && matches!(args.step, Step::Fetch | Step::Transcript | Step::Pick | Step::Cache | Step::AiEdit | Step::Broll | Step::Hooks) {
         return Err(Problem::new(Code::BadInput, "An edit has no such step.").into());
     }
     // A whole recording is cut by `clean`, never picked from; and only it is.
@@ -125,6 +127,7 @@ fn run(args: &Args, spent: &mut Vec<work::Usage>) -> Result<Value> {
         Step::Finish => steps::finish::run(&input, &store, &work),
         Step::AiEdit => steps::aiedit::run(&input, &store, &work),
         Step::Broll => steps::broll::run(&input, &store, &work),
+        Step::Hooks => steps::hooks::run(&input, &store, &work),
         Step::Probe | Step::Grant | Step::Cache | Step::Spent | Step::Sweep | Step::Weigh => unreachable!("answered above"),
     };
     if result.is_err() {

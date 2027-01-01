@@ -355,3 +355,39 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.hooks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hooks-frame {
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.hooks-frame[aria-pressed="true"] {
+  border-color: currentColor;
+}
+
+.hooks-frame canvas {
+  display: block;
+  width: 96px;
+  border-radius: 4px;
+}
+
+/* Saved at its full size; shown as large as fits. */
+.hooks-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.hooks-picture[data-shape="9:16"] {
+  width: 55%;
+}

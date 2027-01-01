@@ -9,6 +9,7 @@ import {
   acceptBroll, addClip, completeClip, discardBroll, findBroll, getBroll, insertBroll, listClips, previewStock, removeClip, searchBroll, uploadClip,
 } from "./broll";
 import { addLogo, completeLogo, getBrand, removeLogo, setBrand, uploadLogo } from "./brand";
+import { askHooks, discardHooks, getFrame, getHooks, listFrames, listHooks } from "./hooks";
 import { createEdit, deleteEdit, editMedia, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
@@ -64,6 +65,12 @@ export const router = new Router()
   .on("POST", "/api/edits/:id/render", renderEdit)
   .on("POST", "/api/edits/:id/logo", addLogo)
   .on("POST", "/api/edits/:id/inserts", insertBroll)
+  .on("POST", "/api/edits/:id/hooks", askHooks)
+  .on("GET", "/api/edits/:id/hooks", listHooks)
+  .on("GET", "/api/edits/:id/hooks/:jobId", getHooks)
+  .on("DELETE", "/api/edits/:id/hooks/:jobId", discardHooks)
+  .on("GET", "/api/edits/:id/thumbs", listFrames)
+  .on("GET", "/api/edits/:id/thumbs/:k", getFrame)
   .on("POST", "/api/edits/:id/broll", findBroll)
   .on("GET", "/api/edits/:id/broll/:jobId", getBroll)
   .on("DELETE", "/api/edits/:id/broll/:jobId", discardBroll)

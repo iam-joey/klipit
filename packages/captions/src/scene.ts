@@ -11,6 +11,7 @@ import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
+import { keyWord, plain } from './words.ts';
 import { branded, cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
 import { captionWords, partAt, partRuns, timeline, type PartRun, type Timeline } from './timeline.ts';
@@ -527,6 +528,47 @@ function titleAt(clip: ClipFile, part: number, where: TitlePlace): Rect {
   return zones.title;
 }
 
+/** How much larger than the title the hook's words are, and the most lines they take. */
+const HOOK_LARGER = 1.25;
+const HOOK_LINES = 3;
+
+/** Until when the hook's words are on screen (seconds of the video as played); 0 when there are none. */
+const hookEnd = (clip: ClipFile, duration: number, snap: Snap) => (clip.hook_words ? Math.min(duration, snap(clip.hook_words.seconds)) : 0);
+
+/** The hook's words on the first seconds of the video, large, in the title's room; the title comes after them. */
+function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration: number, snap: Snap): Item[] {
+  const end = hookEnd(clip, duration, snap);
+  const words = (clip.hook_words?.text ?? '').split(/\s+/).filter(Boolean);
+  if (end <= 0 || words.length === 0) return [];
+  const key = keyWord(words.map((word) => word.toUpperCase()));
+  let lit = false;
+  const items: Item[] = [];
+  for (const run of parts) {
+    const part = run.part;
+    const from = Math.max(0, run.start);
+    const to = Math.min(end, run.end);
+    if (to - from <= EPS) continue;
+    const zone = titleZone(clip, part);
+    const size = Math.round((style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size) * HOOK_LARGER);
+    lit = false;
+    const line = words.map((word): block.Run => {
+      const marked = !lit && plain(word.toUpperCase()) === key;
+      lit ||= marked;
+      return { text: cased(word, style.case), font: style.font, size, colour: (marked && style.highlight) || style.colour, glows: style.glow !== null && (style.glow.words === 'all' || marked) };
+    });
+    const text = placed(zone, style.anchor, true, [line], lookOf(style), HOOK_LINES);
+    items.push({
+      shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
+      state(t) {
+        const scale = stylePop(style.pop, t);
+        return { key: `h${part}|${scale}`, view: { scale, steps: [] } };
+      },
+      paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
+    });
+  }
+  return items;
+}
+
 function titleItems(clip: ClipFile, own: TitleStyle, parts: PartRun[], duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
   const setting = clip.recipe?.title;
   if (setting?.mode === 'off') return [];
@@ -549,9 +591,11 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: PartRun[], duration:
   const emoji = bar?.emoji;
   const art = emoji ? stickers?.get(emoji) : undefined;
   if (emoji && art === undefined) throw missingSticker(emoji, stickers?.keys() ?? []);
-  const start = bar ? 0 : snap(style.start);
+  // (After the hook's words, when the video opens with them.)
+  const after = hookEnd(clip, duration, snap);
+  const start = bar ? after : snap(style.start) + after;
   // (A title that is not a bar stays up as long as it would have on the clip: the lead comes before.)
-  const end = bar ? duration : Math.min(duration, snap(style.until) + (clip.lead ?? 0));
+  const end = bar ? duration : Math.min(duration, snap(style.until) + (clip.lead ?? 0) + after);
   const items: Item[] = [];
   for (const run of parts) {
     const part = run.part;
@@ -884,6 +928,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     ...stickers,
     ...leakItems(clip, time, parts, snap),
     ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
+    ...hookItems(clip, style.title, parts, time.duration, snap),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
   const items = [...made, ...moveItems(clip, style, parts, time.duration, snap, where, frame, options.logo, made, flat !== null)];

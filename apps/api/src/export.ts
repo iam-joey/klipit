@@ -50,7 +50,7 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT id, credits, total_cents, refunded_cents, currency, created_at FROM payments WHERE user_id = ?1 ORDER BY created_at",
       // The documents of the editor, newest first, up to `MOST_EDIT_BYTES` of them.
       `SELECT id, job_id, clip, rev, updated_at, CASE WHEN SUM(length(doc_json)) OVER (ORDER BY updated_at DESC, id) <= ${MOST_EDIT_BYTES}
-         THEN doc_json END AS doc, suggestion_json FROM edits WHERE user_id = ?1`,
+         THEN doc_json END AS doc, suggestion_json, hooks_json FROM edits WHERE user_id = ?1`,
       "SELECT edit_id, seq, by, label, undone, created_at FROM edit_steps WHERE user_id = ?1 ORDER BY edit_id, seq",
       "SELECT colours_json, font, logo_type, logo_width, logo_height, logo_bytes, updated_at FROM brand_kits WHERE user_id = ?1",
       "SELECT name, style_json, is_default, created_at, updated_at FROM templates WHERE user_id = ?1 ORDER BY created_at, rowid",
@@ -95,6 +95,8 @@ export async function exportMe(context: Context): Promise<Response> {
       document: row.doc === null ? undefined : parsed(row.doc),
       // A change the AI suggested that was never applied.
       aiSuggestion: row.suggestion_json === null ? undefined : parsed(row.suggestion_json),
+      // The opening lines, titles and thumbnail words suggested for the clip.
+      suggestedHooks: row.hooks_json === null ? undefined : parsed(row.hooks_json),
       steps: editSteps!
         .filter((step) => step.edit_id === row.id)
         .map((step) => ({ by: step.by, label: step.label, undone: Boolean(step.undone), at: date(step.created_at) })),

@@ -17,6 +17,7 @@ import { paths } from "../paths";
 import { useServices } from "../services";
 import { AiBox } from "./AiBox";
 import { BrollBox } from "./BrollBox";
+import { HooksBox } from "./HooksBox";
 import { bringBack, cutAgain, cutWords, setStrength } from "./cuts";
 import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
@@ -212,11 +213,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const ai = useAi({
     api,
     rev,
-    settled: async () => {
-      await line.current;
-      if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
-      return latest.current!;
-    },
+    settled: () => settled(),
     // On the version it was made on and on no other, so it is not made again over somebody else's.
     send: async (label: string, suggestion: AiSuggestion) => {
       let saved = false;
@@ -237,6 +234,12 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   // While a suggestion is looked at, the screen shows the clip as it would be and nothing else changes it.
   const reviewing = !!ai.preview && !phone;
 
+  /** The clip once everything on its way is saved, for what is asked of the server about it. */
+  const settled = async () => {
+    await line.current;
+    if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
+    return latest.current!;
+  };
   // Words chosen on a version that is gone are not chosen any more.
   useEffect(() => setSelected([]), [rev]);
   const cutChosen = (ids: string[]) =>
@@ -533,16 +536,13 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
                   edit={edit}
                   at={wordAt(edit.doc, time)}
                   inert={reviewing}
-                  settled={async () => {
-                    await line.current;
-                    if (held.current) throw new CloudError(409, "not_saved", "Your last change is not saved yet.");
-                    return latest.current!;
-                  }}
+                  settled={settled}
                   onRun={(label, work) => inTurn({ label, again: false, work })}
                   onRemove={(id) => change("Take b-roll off", (now) => removeOverlayPatch(now, id))}
                   onSeek={seek}
                 />
               ) : null}
+              {api.hooks ? <HooksBox key={edit.id} api={api.hooks} edit={edit} inert={reviewing} settled={settled} onChange={change} onSeek={seek} /> : null}
               {api.aiEdit ? <AiBox state={ai.state} editId={edit.id} rev={edit.rev} onAsk={(said) => void ai.ask(said)} onStop={ai.stop} onApply={() => void ai.apply()} onDiscard={ai.discard} onUndo={undoAt} /> : null}
               <div className="row spread">
                 <Button variant="plain" disabled={reviewing} onClick={() => setDialog("reset")}>
