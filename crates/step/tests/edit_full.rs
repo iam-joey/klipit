@@ -253,3 +253,69 @@ fn a_long_recording_is_rendered_in_pieces_and_joined() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// SECURITY-REVIEW-load2, M1. A recording whose picture stops before its sound does is made into a video that ends with
+/// the picture, and is paid for only so far (`recordingSeconds`), however it is rendered: in one or in pieces.
+#[test]
+fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so_far() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-picture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    // 150 s of sound, 135 s of picture.
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=135", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+
+    let syllables = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "vu", "ze"];
+    let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.5_f64);
+    for sentence in 0..29 {
+        let (first, start) = (words.len(), at);
+        let mut said = Vec::new();
+        for word in 0..9 {
+            let n = sentence * 9 + word;
+            let mut text = format!("{}{}{}", syllables[n / 100], syllables[n / 10 % 10], syllables[n % 10]);
+            if word == 8 {
+                text.push('.');
+            }
+            words.push(json!({ "text": text, "start": at, "end": at + 0.4, "confidence": 0.95 }));
+            said.push(text);
+            at += 0.45;
+        }
+        sentences.push(json!({ "text": said.join(" "), "start": start, "end": at - 0.05, "first_word": first, "word_count": 9 }));
+        at += 1.2;
+    }
+    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+
+    let weighed = run(&root, "weigh", &json!({ "job": job }));
+    let of = weighed["pieces"].as_u64().unwrap_or(0);
+    let done = if of == 0 {
+        granted(&root, "render", &json!({ "job": job, "clip": 1 }))
+    } else {
+        let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+        for n in 1..=of {
+            let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": of })));
+            assert!(picture["error"].is_null(), "piece {n} of {of}: {picture}");
+        }
+        let sound = granted(&root, "render", &piece(json!({ "kind": "sound" })));
+        assert!(sound["error"].is_null(), "{sound}");
+        granted(&root, "render", &piece(json!({ "kind": "join", "of": of })))
+    };
+    assert!(done["error"].is_null(), "{done}");
+    let paid = done["recordingSeconds"].as_f64().unwrap_or_else(|| panic!("no recordingSeconds: {done}"));
+    assert!((132.0..138.0).contains(&paid), "{done}");
+    assert!(done["seconds"].as_f64().unwrap() <= paid + 0.1, "{done}");
+    std::fs::remove_dir_all(root).unwrap();
+}
