@@ -54,20 +54,20 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
     await screen.findByRole("heading", { name: "Edit clip 1" }, LONG);
   });
 
-  it("offers motion graphics, on until they are turned off", async () => {
+  it("offers motion graphics, off until they are turned on", async () => {
     const { services } = await open();
     const made = vi.spyOn(services.api, "createJob");
     await ready();
     const group = within(await screen.findByRole("group", { name: "Motion graphics" }));
-    expect(group.getByRole("button", { name: "On" }).getAttribute("aria-pressed")).toBe("true");
+    expect(group.getByRole("button", { name: "Off" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.upload(screen.getByLabelText("Video file"), video("talk.mp4"));
     await screen.findByText("Uploaded");
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
-    await userEvent.click(group.getByRole("button", { name: "Off" }));
+    await userEvent.click(group.getByRole("button", { name: "On" }));
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
-    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false });
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: true });
   });
 
   it("does not offer motion graphics while they are off", async () => {
