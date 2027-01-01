@@ -405,3 +405,48 @@ describe("reading an MP4", () => {
     expect(await probeVideoFile(env, "t/none.mp4")).toBeNull();
   });
 });
+
+describe("the brand logo on an edit", () => {
+  // A PNG's header and its end: all the Worker reads.
+  const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const chunk = (name: string, data: number[]) => [...u32(data.length), ...new TextEncoder().encode(name), ...data, 0, 0, 0, 0];
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk("IHDR", [...u32(200), ...u32(100), 8, 6, 0, 0, 0]), ...chunk("IDAT", [1, 2, 3]), ...chunk("IEND", [])]);
+
+  async function withLogo(who: Made) {
+    expect((await call("POST", "/api/brand/logo", { type: "image/png", size: PNG.length }, as(who))).status).toBe(200);
+    await env.FILES.put(`u/${who.id}/brand/upload`, PNG);
+    expect((await call("POST", "/api/brand/logo/complete", {}, as(who))).status).toBe(200);
+  }
+  const put = (who: Made, body: object, by: Account = who) => call("POST", `/api/edits/${who.edit}/logo`, body, as(by));
+
+  it("is the owner's own, kept copy, put on and moved, and goes to the export by our key alone", async () => {
+    const who = await made();
+    const other = await made();
+    await withLogo(other);
+    expect((await read(await put(who, { rev: 0 }))).code).toBe("no_logo");
+    await withLogo(who);
+    expect((await put(who, { rev: 0 }, other)).status).toBe(404);
+    expect((await call("POST", `/api/edits/${who.edit}/logo`, { rev: 0 })).status).toBe(401);
+    expect((await put(who, { rev: 0, place: "middle" })).status).toBe(400);
+    expect((await put(who, { rev: 0, size: "big" })).status).toBe(400);
+
+    // Nothing a request says of a file is listened to.
+    const first = await read(await put(who, { rev: 0, key: `u/${other.id}/brand/upload`, asset: "broll_up_0", logo: "https://evil.example/x.png" }));
+    expect(Object.keys(first.doc.assets)).toEqual(["main", "brand_logo"]);
+    expect(first.doc.overlays.brand_logo.asset).toBe("brand_logo");
+    expect(new URL(first.files.brand_logo as string).pathname).toMatch(new RegExp(`/u/${who.id}/brand/logo-[0-9a-f]{16}\\.png$`));
+
+    const moved = await read(await put(who, { rev: first.rev, place: "bottom_left", size: 0.2 }));
+    expect(moved.doc.overlays.brand_logo.rect.x).toBe(48);
+    expect(Object.keys(moved.doc.overlays)).toEqual(["brand_logo"]);
+
+    outside.started.length = 0;
+    expect((await call("POST", `/api/edits/${who.edit}/render`, { rev: moved.rev }, as(who, { EDIT_RENDERS: "true" }))).status).toBe(200);
+    const sent = outside.started.at(-1)!.body as unknown as { edit: { assets: Record<string, string> } };
+    expect(Object.keys(sent.edit.assets)).toEqual(["brand_logo"]);
+    expect(sent.edit.assets.brand_logo).toMatch(new RegExp(`^u/${who.id}/brand/logo-[0-9a-f]{16}\\.png$`));
+
+    const off = await read(await call("PATCH", `/api/edits/${who.edit}`, { rev: moved.rev, patch: removeOverlayPatch(moved.doc, "brand_logo") }, as(who)));
+    expect(off.doc.overlays ?? {}).toEqual({});
+  });
+});

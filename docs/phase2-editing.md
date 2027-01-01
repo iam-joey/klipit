@@ -180,13 +180,19 @@ Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`
   brought, silent, over the whole frame, over words that are still there. A job holds and charges like `ai_edit` (12 credits
   at the default price), 10 an hour and 30 a day, one at a time.
 - **Gallery**: every stock video we fetch is kept once, at `gallery/<sha256>.mp4`, with source, licence, page, author and
-  words, and is used before a service is asked.
+  words, and is used before a service is asked. At 200 GB, what was taken longest ago is dropped for what comes in.
 - **Files**: a person's are `u/<userId>/broll/<asset>.mp4`, at most 100 videos or 2 GB. Uploads: MP4 or MOV, 80 MB, 10
   minutes, 20 a day; the Worker reads the file's own boxes (`mp4.ts`) and the render probes it again. Footage no edit
   shows is deleted after 30 days, and all of it with the account. It is in the data export.
 - Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
 
-Not built: a route that puts the brand logo on an edit (`logoPatch` is ready).
+The brand logo (needs only `EDITOR_ENABLED`; the editor has no button for it yet):
+
+| Request | Body | 200 |
+|---|---|---|
+| `POST /api/edits/:id/logo` | `{ rev, place?, size?, opacity? }` | the edit, with the person's logo over the whole video; asked again, moved |
+
+Taking it off is an ordinary `PATCH` (`removeOverlayPatch(doc, "brand_logo")`).
 
 ## Templates and brand kit (API and website built)
 

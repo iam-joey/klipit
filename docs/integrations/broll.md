@@ -86,8 +86,9 @@ The API, the Modal step and the editor's panel are built (`docs/phase2-editing.m
    `CLIPKIT_PIXABAY_KEY` / `CLIPKIT_PEXELS_KEY` (the step). The secret has to exist before a deploy, empty or not.
 2. Apply migration `0013_broll.sql`, then set `BROLL_ENABLED="true"`.
 3. Before that: the "Not verified" lines above, and **the gallery**. People search the footage we kept, which a lawyer
-   should hold against both services' "no stock platform" and "no standalone copies" rules. Nothing can be downloaded
-   from it; if that is not enough, the search can stop listing the gallery and only use it to fetch no video twice.
+   should hold against both services' "no stock platform" and "no standalone copies" rules. There is no download button,
+   but a search answers with a signed link to the whole file, which a signed-in person can save. If that is too much,
+   the search can stop listing the gallery and only use it to fetch no video twice.
 4. The live links: a first real key has to show that downloads and previews work (see the hosts above).
 
 Not done: the credit line as an option in the export's post caption.

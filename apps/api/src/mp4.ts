@@ -102,7 +102,8 @@ export async function probeVideoFile(env: Env, key: string): Promise<VideoInfo |
       // Nothing is taken for a video that does not begin as one.
       if ((n === 0 && type !== "ftyp") || size < start || at + size > bytes) return null;
       if (type === "moov") {
-        if (size > MOST_MOOV) return null;
+        // (An empty one too: the store refuses to be asked for no bytes.)
+        if (size > MOST_MOOV || size === start) return null;
         const moov = await part(env, key, at + start, size - start);
         const found = moov && video(moov);
         if (!found) return null;

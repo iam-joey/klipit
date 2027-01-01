@@ -37,9 +37,21 @@ CREATE TABLE gallery (
   duration REAL NOT NULL,
   fps REAL NOT NULL,
   created_at INTEGER NOT NULL,
+  -- When somebody last took it; the gallery, when full, drops what was taken longest ago.
+  used_at INTEGER,
   UNIQUE (source, source_id)
 );
 CREATE INDEX gallery_new ON gallery (created_at);
+CREATE INDEX gallery_used ON gallery (COALESCE(used_at, created_at));
+
+-- Every place an upload may land. A link writes there again for as long as it is good, whether or not its clip is still
+-- wanted, so the place is emptied once the link has long run out.
+CREATE TABLE upload_links (
+  key TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX upload_links_age ON upload_links (created_at);
 
 CREATE TABLE stock_searches (
   source TEXT NOT NULL,

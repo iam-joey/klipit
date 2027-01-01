@@ -108,8 +108,6 @@ async function intoGallery(env: Env, from: string, credit: Credit, hash: string)
   if (there) return there;
   const info = await probeVideoFile(env, from);
   if (!info || info.bytes > MOST_STOCK_BYTES) return null;
-  const { total } = (await env.DB.prepare("SELECT COALESCE(SUM(bytes), 0) AS total FROM gallery").first<{ total: number }>())!;
-  if (total + info.bytes > MOST_GALLERY_BYTES) return null;
   const object = await env.FILES.get(from);
   if (!object) return null;
   try {
@@ -124,8 +122,29 @@ async function intoGallery(env: Env, from: string, credit: Credit, hash: string)
   )
     .bind(hash, credit.source, credit.id, credit.page, credit.author, credit.words, info.bytes, info.width, info.height, info.duration, info.fps, LICENCES[credit.source], now())
     .run();
+  await makeRoom(env, hash);
   return byHash(env, hash);
 }
+
+/** A full gallery drops what was taken longest ago (never `newest`), so that it is never full for what comes next. */
+async function makeRoom(env: Env, newest: string): Promise<void> {
+  const { total } = (await env.DB.prepare("SELECT COALESCE(SUM(bytes), 0) AS total FROM gallery").first<{ total: number }>())!;
+  let over = total - MOST_GALLERY_BYTES;
+  if (over <= 0) return;
+  const { results } = await env.DB.prepare("SELECT hash, bytes FROM gallery WHERE hash <> ?1 ORDER BY COALESCE(used_at, created_at), rowid LIMIT 100")
+    .bind(newest)
+    .all<{ hash: string; bytes: number }>();
+  const gone: string[] = [];
+  for (const { hash, bytes } of results) {
+    if (over <= 0) break;
+    gone.push(hash);
+    over -= bytes;
+  }
+  await env.DB.prepare("DELETE FROM gallery WHERE hash IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(gone)).run();
+  await env.FILES.delete(gone.map(galleryKey));
+}
+
+const used = (env: Env, hash: string) => env.DB.prepare("UPDATE gallery SET used_at = ?2 WHERE hash = ?1").bind(hash, now()).run();
 
 interface ClipRow extends VideoInfo {
   asset: string;
@@ -152,7 +171,12 @@ const clipView = async (env: Env, userId: string, row: ClipRow) => ({
   previewUrl: await downloadUrl(env, libraryKey(userId, row.asset)),
 });
 
-/** Room for `more` bytes of one more clip. */
+/** The same as SQL, for the `INSERT` itself, so that requests made together cannot all pass. `?1` is the person. */
+const hasRoom = (more: string) =>
+  `(SELECT COUNT(*) FROM broll_clips WHERE user_id = ?1) < ${MOST_KEPT}
+     AND (SELECT COALESCE(SUM(bytes), 0) FROM broll_clips WHERE user_id = ?1) + ${more} <= ${MOST_KEPT_BYTES}`;
+
+/** Room for `more` bytes of one more clip: asked before the work of making one. */
 async function room(env: Env, userId: string, more: number): Promise<void> {
   const used = (await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM broll_clips WHERE user_id = ?1")
     .bind(userId)
@@ -162,6 +186,7 @@ async function room(env: Env, userId: string, more: number): Promise<void> {
 
 /** Copies a gallery video into the person's own, unless it is there. */
 async function keep(env: Env, userId: string, asset: string, from: Held): Promise<void> {
+  await used(env, from.hash);
   if (await readyClip(env, userId, asset)) {
     await env.DB.prepare("UPDATE broll_clips SET created_at = ?3 WHERE user_id = ?1 AND asset = ?2").bind(userId, asset, now()).run();
     return;
@@ -170,12 +195,17 @@ async function keep(env: Env, userId: string, asset: string, from: Held): Promis
   const object = await env.FILES.get(galleryKey(from.hash));
   if (!object) throw new Problem(410, "broll_gone", "That footage is not there any more.", "Search again.");
   await env.FILES.put(libraryKey(userId, asset), object.body, video);
-  await env.DB.prepare(
-    `INSERT INTO broll_clips (user_id, status, ${CLIP_COLUMNS}, created_at) VALUES (?1, 'ready', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-     ON CONFLICT(user_id, asset) DO NOTHING`,
+  const kept = await env.DB.prepare(
+    `INSERT INTO broll_clips (user_id, status, ${CLIP_COLUMNS}, created_at) SELECT ?1, 'ready', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+     WHERE ${hasRoom("?7")} ON CONFLICT(user_id, asset) DO NOTHING`,
   )
     .bind(userId, asset, from.source, from.page, from.author, from.words, from.bytes, from.width, from.height, from.duration, from.fps, now())
     .run();
+  // Nothing written: another request made the same one, or took the last of the room.
+  if (!kept.meta.changes && !(await readyClip(env, userId, asset))) {
+    await env.FILES.delete(libraryKey(userId, asset));
+    throw full();
+  }
 }
 
 const spec = (info: { width: number; height: number; duration: number; fps: number }): Asset => ({
@@ -287,13 +317,19 @@ export async function listClips(context: Context): Promise<Response> {
   return json({ clips: await Promise.all(results.map((row) => clipView(env, userId, row))) });
 }
 
+/** Remembers a place that is written to, for the sweep. */
+const linked = (env: Env, userId: string, key: string) =>
+  env.DB.prepare("INSERT OR REPLACE INTO upload_links (key, user_id, created_at) VALUES (?1, ?2, ?3)").bind(key, userId, now()).run();
+
 /** A found video, fetched into the gallery. */
 async function fetched(env: Env, userId: string, found: StockVideo): Promise<Held> {
   const size = keptFile(found);
   const file = size && (await stockDownload(size.url));
   const gone = new Problem(502, "service_down", "That video cannot be had right now.", "Try another.");
   if (!file) throw gone;
+  // (Noted, in case this request is cut off before it takes the file away.)
   const temp = incomingKey(userId, randomHex(8));
+  await linked(env, userId, temp);
   try {
     const fixed = new FixedLengthStream(file.length);
     const piped = file.body.pipeTo(fixed.writable);
@@ -311,6 +347,7 @@ async function fetched(env: Env, userId: string, found: StockVideo): Promise<Hel
     throw gone;
   } finally {
     await env.FILES.delete(temp);
+    await env.DB.prepare("DELETE FROM upload_links WHERE key = ?1").bind(temp).run();
   }
 }
 
@@ -351,12 +388,16 @@ export async function uploadClip(context: Context): Promise<Response> {
   if ((await attempt(env.DB, `broll:upload:${userId}`, 20, 24 * 60 * 60)) === null) {
     throw new Problem(429, "busy", "You have uploaded many videos today.", "Try again tomorrow.");
   }
-  await room(env, userId, size);
   const asset = `broll_up_${randomHex(8)}`;
-  await env.DB.prepare("INSERT INTO broll_clips (user_id, asset, status, source, bytes, created_at) VALUES (?1, ?2, 'pending', 'upload', ?3, ?4)")
+  const announced = await env.DB.prepare(
+    `INSERT INTO broll_clips (user_id, asset, status, source, bytes, created_at) SELECT ?1, ?2, 'pending', 'upload', ?3, ?4 WHERE ${hasRoom("?3")}`,
+  )
     .bind(userId, asset, size, now())
     .run();
-  return json({ asset, url: await putUrl(env, incomingKey(userId, asset), type, size, UPLOAD_SECONDS), headers: { "content-type": type } });
+  if (!announced.meta.changes) throw full();
+  const key = incomingKey(userId, asset);
+  await linked(env, userId, key);
+  return json({ asset, url: await putUrl(env, key, type, size, UPLOAD_SECONDS), headers: { "content-type": type } });
 }
 
 const uploaded = (asset: string) => /^broll_up_[0-9a-f]{16}$/.test(asset);
@@ -577,6 +618,8 @@ async function brought(env: Env, prefix: string, told: unknown) {
     const credit = { source, id, page: stockPage(page, source), author: plain(author, 80), words: plain(words, 300) } satisfies Credit;
     row = await intoGallery(env, `${prefix}broll/slot-${slot}.mp4`, credit, hash);
   }
+  // (Just suggested: not the next to be dropped.)
+  if (row) await used(env, row.hash);
   return row ? { asset, row } : null;
 }
 
@@ -626,10 +669,19 @@ export async function keepBroll(env: Env, job: { id: string; user_id: string; so
 
 // The cron.
 
-/** Stock searches go after a day, uploads never finished too, and a person's clips after 30 days unless an edit shows them. */
+/**
+ * Stock searches go after a day, uploads never finished and whatever an upload link wrote too, and a person's clips after 30
+ * days unless an edit shows them.
+ */
 export async function sweepBroll(env: Env): Promise<void> {
   const day = now() - 24 * 60 * 60;
   await env.DB.prepare("DELETE FROM stock_searches WHERE at <= ?1").bind(day).run();
+  const { results: links } = await env.DB.prepare("SELECT key FROM upload_links WHERE created_at < ?1 LIMIT 500").bind(day).all<{ key: string }>();
+  if (links.length) {
+    const keys = links.map((link) => link.key);
+    await env.FILES.delete(keys);
+    await env.DB.prepare("DELETE FROM upload_links WHERE key IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(keys)).run();
+  }
   const { results } = await env.DB.prepare(
     `SELECT user_id, asset FROM broll_clips c WHERE (status = 'pending' AND created_at < ?1)
        OR (status = 'ready' AND created_at < ?2 AND NOT EXISTS (SELECT 1 FROM edits e WHERE e.user_id = c.user_id AND instr(e.doc_json, '"' || c.asset || '"') > 0))
