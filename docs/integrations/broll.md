@@ -73,16 +73,15 @@ No new item type: a new `video` asset and an `overlays` item, so the limits of `
 ```
 
 Anchored to the source, an insert moves with its words when the clip is cut again. B-roll fills the video's frame and is silent;
-the export, once it draws overlays, puts the captions above it. An overlay whose asset id starts with `broll_` is a b-roll insert.
+the export puts the captions above it. An overlay whose asset id starts with `broll_` is a b-roll insert.
 Remove: `{"overlays": {"broll1": null}}`. Swap: search the credit's query again without the ids already used, add the
-new asset and point the overlay at it.
+new asset and point the overlay at it (`swapBrollPatch`, `removeOverlayPatch` in `packages/editdoc`).
 
 ## Left to do
 
-1. **The export cannot draw overlays yet** (`lower.ts` lists them as unsupported, so `POST .../export` refuses a
-   document that has one). Needed: overlays in the clip file, their inputs in `export/plan.rs` (scale and crop to cover,
-   no sound, under the captions), and the web preview. Nothing should offer b-roll to people before this.
-2. A `clipkit-step` step and an API job (like `ai_edit`): the worker calls `broll::add`, puts the files in the job's
-   storage as the assets' files, and applies the patch itself (a person's PATCH may not add assets).
+The export draws the inserts (`docs/phase2-editing.md`, "overlays and the brand in an export").
+
+1. The web preview does not draw overlays. Nothing should offer b-roll to people before it does.
+2. The `clipkit-step broll` step, the API job and the Modal change (`docs/phase2-editing.md`, "b-roll and logo jobs").
 3. Charge: one job, with the spend above; decide the credits.
 4. Swap and remove in the editor, with the credits shown.

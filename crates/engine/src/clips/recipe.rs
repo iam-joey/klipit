@@ -576,6 +576,30 @@ fn fade_in() -> f64 {
     0.333
 }
 
+/// The person's own look for the words on the picture (their brand kit): a font of the ones that come with the captions, the
+/// colour of the words and the colour of those that stand out (`packages/captions/src/styles.ts`, `branded`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrandLook {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+}
+
+impl BrandLook {
+    fn fault(&self) -> Option<String> {
+        static FONTS: std::sync::OnceLock<std::collections::BTreeMap<String, String>> = std::sync::OnceLock::new();
+        let fonts = FONTS.get_or_init(|| serde_json::from_str(include_str!("../../../../packages/captions/fonts/fonts.json")).expect("the list of fonts is JSON"));
+        if self.font.as_ref().is_some_and(|font| !fonts.contains_key(font)) {
+            return Some("the brand's font is not one that comes with the captions".into());
+        }
+        [&self.text, &self.accent].into_iter().flatten().any(|colour| !is_colour(colour)).then(|| "a colour of the brand is not a colour such as #ffffff".into())
+    }
+}
+
 /// A card on black after the last line of the clip: a handle (text) or a logo (a picture file), or nothing (a hard cut to black).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -776,6 +800,9 @@ pub struct Recipe {
     /// The clip opens with its best moment (the clip file's `best_moment`), then starts from its beginning. Whether it really does is `ClipFile::lead`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub best_first: bool,
+    /// The person's font and colours in place of the caption style's, when their brand kit is on the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<BrandLook>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
@@ -817,6 +844,9 @@ impl Recipe {
     pub(super) fn fault(&self) -> Option<String> {
         if self.name.trim().is_empty() {
             return Some("a recipe has no name".into());
+        }
+        if let Some(fault) = self.brand.as_ref().and_then(BrandLook::fault) {
+            return Some(fault);
         }
         if self.captions.words.is_some_and(|words| !(1..=8).contains(&words)) {
             return Some("the number of caption words is not from 1 to 8".into());

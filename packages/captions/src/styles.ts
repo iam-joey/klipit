@@ -257,6 +257,44 @@ export class StyleSet {
   }
 }
 
+/** The person's own font and colours (their brand kit), as a clip's recipe has them (`recipe.brand`). */
+export interface BrandLook {
+  /** One of the fonts that come with the captions (`fonts/fonts.json`). */
+  font?: string;
+  /** The colour of the words. */
+  text?: string;
+  /** The colour of the words that stand out: the key words, the word being said, the title's highlighted words. */
+  accent?: string;
+}
+
+/** A style with the person's font and colours in place of its own; the style itself when there are none. */
+export function branded(style: Style, brand: BrandLook | undefined): Style {
+  if (!brand) return style;
+  const { font, text, accent } = brand;
+  const caption = { ...style.caption };
+  const title = { ...style.title };
+  if (font) {
+    caption.font = title.font = font;
+    if (caption.keyword) caption.keyword = { ...caption.keyword, font: null };
+    if (caption.tail) caption.tail = { ...caption.tail, font: undefined };
+  }
+  if (text) {
+    caption.colour = text;
+    caption.speakerColours = null;
+    delete caption.gradient;
+    // A title in a box keeps the colours that read on its box.
+    if (!title.box) title.colour = text;
+  }
+  if (accent) {
+    if (caption.keyword) caption.keyword = { ...caption.keyword, colour: accent };
+    if (caption.highlight) caption.highlight = { ...caption.highlight, colour: accent };
+    else if (!caption.keyword) caption.highlight = { colour: accent, ink: '#111111', box: null };
+    if (caption.tail?.colour) caption.tail = { ...caption.tail, colour: accent };
+    if (!title.box) title.highlight = accent;
+  }
+  return { ...style, caption, title };
+}
+
 /** A word as a style writes it. */
 export function cased(word: string, how: Text['case']): string {
   if (how === 'upper') return word.toUpperCase();
