@@ -1,5 +1,24 @@
 # Security and edge-case review: p2-cutquality (cut rules by sound, filler words)
 
+## Re-check at 4b01e2e
+
+**PASS.** M1, M2, M3, L1 and L2 are fixed. The three review tests are unchanged and pass. Nothing medium or higher.
+
+- M1 fixed: a cut of words stops at the neighbor's start or end, and a cut found by ear is clipped to the words' times. An edge moves only to quiet or to a dip of 6 dB.
+- M2 fixed: a moved word stops at the next one's start. 6,000 fuzzed runs with overlapping times: no "comes before" error.
+- M3 fixed: only the prompt said back word for word at the start of a reply, at under 0.1 s a word, is taken off. Real talk that opens alike stays.
+- L1 fixed: 0.15 s of quiet is asked on both sides. The author reports 1 of 3 real finds left, and mid-sound edges up from 16 to 21 on 9 files (not re-run here). Safer, so accepted.
+- L2 fixed: no more than 15 minutes and 1 second of sound is read.
+- Cuts into kept words: over 60,809 words that overlap no other, 2 lost 40 and 140 ms, both next to a made-up word of no or almost no length, from logic main already has (below).
+
+Remaining, low:
+- A prompt echo over silence that is later in a piece, or spread out in time, now stays and would show in captions. Segments Whisper marks as no speech are still dropped.
+- Already on main, not from this branch: `rules::around` looks only at the words right beside a cut, so with overlapping times a cut can reach an earlier word; local Whisper's `without_echo` drops "Hello, this is a" wherever it is said.
+
+Tests: engine 1,641 passed in release (8 ignored), step all passed, editdoc 52 passed, Modal 125 run with 9 skipped, all pass. No paid service was called. It merges cleanly with main f51d6d6.
+
+## First review (80e0819)
+
 Head 80e0819 against main (merge base 5905851).
 
 **FAIL.** No high. Three medium, each with a failing test. Two low.
