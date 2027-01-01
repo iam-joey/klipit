@@ -61,7 +61,7 @@ export function Connections({ open }: { open: boolean }) {
   return (
     <Card>
       <h3>Posting</h3>
-      <p className="muted small">Connect an account to post your clips there from {APP_NAME}. Nothing is posted unless you ask.</p>
+      <p className="muted small">{open ? `Connect an account to post your clips there from ${APP_NAME}. Nothing is posted unless you ask.` : "Posting is switched off for now. You can still disconnect an account."}</p>
       {result ? (
         <div className="notice" role="status">
           {result}

@@ -155,7 +155,8 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 which the engine's own types check and `packages/captions` draws (so the preview and the export show the same). At most 12,
 one at a time, 10 s each. Kinds: `side_text` (keyword, small line), `count` (value, unit, words), `gauge` (0 to 100,
 title), `quote`, `pop` (a sticker). They keep off the captions and title as drawn while they are on, and off the parts of a
-reel that Instagram covers; one with no room to be read in is left out.
+reel that Instagram covers; one with no room to be read in is left out, and the editor says so under it (the scene names it in
+`crowded`).
 
 - API: with the switch off a change that adds or alters a moment is `not_yet` (taking one off, and unpinning one from a
   part that is cut away, are allowed), and the edit says `motion: false`, so the editor has no box for it.

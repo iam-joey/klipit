@@ -165,7 +165,7 @@ const IDLE: Driver = { request() {}, frame() {} };
  * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
  * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[] }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[]; /** Told which motion moments (places in the clip's `motion`) have no room to be drawn in. */ onCrowded?: (places: number[]) => void }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS, onCrowded }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -214,6 +214,11 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   logoArt.current = logo;
   // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
   const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
+  const crowded = useRef(onCrowded);
+  crowded.current = onCrowded;
+  useEffect(() => {
+    if (scene) crowded.current?.(scene.crowded);
+  }, [scene]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
   const cutMove = cutMoveOf(clip);

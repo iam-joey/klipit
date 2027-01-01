@@ -87,3 +87,21 @@ describe("the day's uploads of an account stay counted", () => {
     expect((await post(who, id)).status).toBe(429);
   });
 });
+
+// Re-check of 0c9cbf0: `uploadLimitExceeded` is a 400 for the channel's own limit (the person's doing, not the project's).
+// Google charges every request, invalid ones too, so a start refused for it has to stay counted.
+describe("a start the person can have refused at will stays counted", () => {
+  it("when the channel is at its own upload limit and the post is made again and again", async () => {
+    const who = await account();
+    const id = await connected(who);
+    const starts = "POST www.googleapis.com/upload";
+    for (let at = 0; at < A_DAY + 2; at++) {
+      platforms.next(starts, () => Response.json({ error: { code: 400, errors: [{ reason: "uploadLimitExceeded" }] } }, { status: 400 }));
+      const made = await post(who, id);
+      if (made.status !== 201) break;
+      await run();
+      expect((await ask(who, "DELETE", `/api/posts/${made.id}`)).status).toBe(200);
+    }
+    expect(platforms.calls(starts).length).toBeLessThanOrEqual(A_DAY);
+  });
+});

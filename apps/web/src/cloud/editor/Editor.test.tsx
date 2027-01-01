@@ -14,6 +14,14 @@ import tightened from "./fixtures/tightened.json";
 import type { EditDoc } from "@editdoc/index.ts";
 import { renderCloud } from "../testing";
 
+/** The moments a scene says have no room. The tests' browser has no canvas to lay a real one out on (packages/captions tests that). */
+const crowd = vi.hoisted(() => ({ places: null as number[] | null }));
+vi.mock("../../screens/studio/captionsKit", async (original) => {
+  const real = await original<typeof import("../../screens/studio/captionsKit")>();
+  const stub = () => ({ scene: { crowded: crowd.places, shown: [], keyAt: () => "", draw: () => {} } as never, problem: null });
+  return { ...real, sceneOf: (...given: Parameters<typeof real.sceneOf>) => (crowd.places ? stub() : real.sceneOf(...given)) };
+});
+
 const storage = () => {
   const kept = new Map<string, string>();
   return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
@@ -488,6 +496,16 @@ describe("the editor", () => {
     await waitFor(async () => expect((await stored()).doc.motionOff).toBe(true));
     await user.click(screen.getByRole("button", { name: /^Remove the graphic/ }));
     await waitFor(async () => expect(await made()).toEqual({}));
+  });
+
+  it("says why a motion graphic with no room is not shown", async () => {
+    crowd.places = [0];
+    const { stored } = await open();
+    expect(screen.queryByText(/Not shown: there is no room/)).toBeNull();
+    await userEvent.click(button("Add at the player"));
+    await screen.findByText(/Not shown: there is no room for it/);
+    await waitFor(async () => expect(Object.keys((await stored()).doc.motion ?? {})).toEqual(["m1"]));
+    crowd.places = null;
   });
 
   it("asks the AI for motion graphics, and puts them on only on Apply", async () => {

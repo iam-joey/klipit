@@ -64,7 +64,8 @@ not sure (**It is there** / **post again**). One account per post. Posting costs
 A video made from an idea is always marked as AI on all three.
 
 The day's limit counts uploads begun (`social_uploads`, kept a day), failed ones too, plus posts due that day: removing
-a post or disconnecting does not free it.
+a post or disconnecting does not free it. A start the platform refused without spending anything is not counted (TikTok
+and Facebook: any refusal; YouTube: a used-up quota or a dead login, not an invalid request).
 
 ## API (all under the signed-in session; `apps/api/src/posting/`)
 

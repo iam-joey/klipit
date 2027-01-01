@@ -538,6 +538,23 @@ describe("after the security review", () => {
     expect((await post(who, id, await clip(who), forYouTube)).status).toBe(429);
   });
 
+  it("does not count a start the platform refused without spending anything", async () => {
+    const counted = async (who: Account, platform: string, when: string, status: number, body: object) => {
+      await made(who, await connected(who, platform), platform === "tiktok" ? forTikTok : platform === "youtube" ? forYouTube : { ...words, privacy: "public" });
+      platforms.next(when, () => Response.json(body, { status }));
+      await run();
+      await env.DB.prepare("DELETE FROM social_posts").run();
+      return (await env.DB.prepare("SELECT COUNT(*) AS n FROM social_uploads WHERE user_id = ?1 AND platform = ?2").bind(who.id, platform).first<{ n: number }>())!.n;
+    };
+    const youtube = "POST www.googleapis.com/upload";
+    expect(await counted(await account(), "youtube", youtube, 403, { error: { errors: [{ reason: "quotaExceeded" }] } })).toBe(0);
+    expect(await counted(await account(), "youtube", youtube, 401, {})).toBe(0);
+    // An invalid request is charged to the shared quota.
+    expect(await counted(await account(), "youtube", youtube, 400, { error: { errors: [{ reason: "invalidMetadata" }] } })).toBe(1);
+    expect(await counted(await account(), "tiktok", "POST open.tiktokapis.com/v2/post/publish/video/init/", 403, { error: { code: "spam_risk_too_many_posts" } })).toBe(0);
+    expect(await counted(await account(), "facebook", "POST graph.facebook.com", 400, { error: { code: 100 } })).toBe(0);
+  });
+
   it("lets a post that is waiting to try again be cancelled", async () => {
     const who = await account();
     const { id } = await made(who, await connected(who, "youtube"), forYouTube);

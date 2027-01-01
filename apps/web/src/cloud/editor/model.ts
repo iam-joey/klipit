@@ -33,12 +33,14 @@ export function partOf(doc: EditDoc, moment: number): { part: Placed; t: number 
 }
 
 /** The clip the preview draws: the document through the same lowering the export uses. */
-export function previewClip(doc: EditDoc): PreviewClip {
+export function lowerForPreview(doc: EditDoc): { clip: PreviewClip; motion: string[] } {
   const main = doc.assets[parts(doc)[0]!.asset]!;
   // `file`: the inserts and the logo are lowered too, for the preview to draw; one with no link is left out there.
-  const { clip } = toClipFile(doc, { key: doc.id, origin: "preview", title: "Clip", language: "en", transcript: "preview", width: main.width!, height: main.height!, duration: main.duration!, file: () => true });
-  return clip as unknown as PreviewClip;
+  const { clip, motion } = toClipFile(doc, { key: doc.id, origin: "preview", title: "Clip", language: "en", transcript: "preview", width: main.width!, height: main.height!, duration: main.duration!, file: () => true });
+  return { clip: clip as unknown as PreviewClip, motion };
 }
+
+export const previewClip = (doc: EditDoc): PreviewClip => lowerForPreview(doc).clip;
 
 /** Where footage added now goes: the start of the word said at `t`, or of the next one, and that word; `t` itself when none is left. */
 export function wordAt(doc: EditDoc, t: number): { t: number; word: string | null } {
