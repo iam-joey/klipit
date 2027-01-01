@@ -131,10 +131,11 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 `motion: { <id>: { kind, from, to, ... } }` and `motionOff: true` in the document, lowered to the clip file's `motion`,
 which the engine's own types check and `packages/captions` draws (so the preview and the export show the same). At most 12,
 one at a time, 10 s each. Kinds: `side_text` (keyword, small line), `count` (value, unit, words), `gauge` (0 to 100,
-title), `quote`, `pop` (a sticker). They keep off the captions, the title and the parts of a reel that Instagram covers.
+title), `quote`, `pop` (a sticker). They keep off the captions and title as drawn while they are on, and off the parts of a
+reel that Instagram covers; one with no room to be read in is left out.
 
-- API: with the switch off a change that adds or alters a moment is `not_yet` (taking one off is allowed), and the edit
-  says `motion: false`, so the editor has no box for it.
+- API: with the switch off a change that adds or alters a moment is `not_yet` (taking one off, and unpinning one from a
+  part that is cut away, are allowed), and the edit says `motion: false`, so the editor has no box for it.
 - AI edit: with the switch on the job carries `ai.motion: true`, and only then are the motion edits on offer. Their words
   pass the same address filter as titles, within the same cost cap.
 

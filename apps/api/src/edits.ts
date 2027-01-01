@@ -354,10 +354,14 @@ function addStep(env: Env, userId: string, editId: string, mark: string, step: {
 
 export const motionOn = (env: Env): boolean => env.MOTION_ENABLED === "true";
 
-/** Whether a change puts motion graphics on, or changes one: taking them off is always allowed. */
+/** A change of a moment that only lets go of a part that was cut away: `{from: {seg: null}}`, `{to: {seg: null}}` or both. */
+const unpins = (moment: object): boolean =>
+  Object.entries(moment).every(([end, anchor]) => (end === "from" || end === "to") && typeof anchor === "object" && anchor !== null && Object.entries(anchor).every(([key, value]) => key === "seg" && value === null));
+
+/** Whether a change puts motion graphics on, or changes one: taking them off, and cutting what one is pinned to, are always allowed. */
 export function addsMotion(patch: unknown): boolean {
   const motion = (patch as { motion?: unknown } | null)?.motion;
-  return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null);
+  return typeof motion === "object" && motion !== null && Object.values(motion).some((moment) => moment !== null && !(typeof moment === "object" && unpins(moment)));
 }
 
 /** What a browser may not change: what was measured of the source, and the clock the export counts by. */

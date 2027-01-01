@@ -729,8 +729,17 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
-/** The motion moments of the clip, each placed clear of the captions, the title, the faces and what Instagram draws over a reel. */
-function motionItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined, where: Place): Item[] {
+/** The smallest rectangle round all of `rects`. */
+const round = (rects: Rect[]): Rect => {
+  const [x, y] = [Math.min(...rects.map((rect) => rect.x)), Math.min(...rects.map((rect) => rect.y))];
+  return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
+};
+
+/**
+ * The motion moments of the clip, each placed clear of what Instagram draws over a reel, of the captions and titles as they are drawn while it is on
+ * (`written`), and of the faces in every part it runs over. One with no room to be read in is left out.
+ */
+function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap, stickers: Stickers | undefined, written: Item[]): Item[] {
   return (clip.motion ?? []).flatMap((motion, index): Item[] => {
     const kept = time.keptSpan(motion.start, motion.end);
     if (!kept) return [];
@@ -739,9 +748,10 @@ function motionItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stick
     if (end - start <= EPS) return [];
     const art = motion.kind === 'pop' ? stickers?.get(motion.emoji ?? '') : undefined;
     if (motion.kind === 'pop' && art === undefined) throw missingSticker(motion.emoji ?? '', stickers?.keys() ?? []);
-    const part = partAt(clip, time.run(motion.start, motion.end)!.from);
+    const over = parts.filter((run) => run.start < end - EPS && run.end > start + EPS).map((run) => run.part);
+    const part = over[0] ?? partAt(clip, time.run(motion.start, motion.end)!.from);
+    const covered = over.length ? over : [part];
     const frame = canvasOf(clip);
-    const titled = !clip.recipe?.template && clip.recipe?.title?.mode !== 'off';
     const spoken = captionWords(clip)
       .filter((word) => word.start >= start - 0.05 && word.start < end - 0.2)
       .map((word) => Math.max(0, snap(word.start) - start));
@@ -749,11 +759,9 @@ function motionItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stick
       motion,
       {
         frame,
-        picture: pictureOf(clip, part) ?? { x: 0, y: 0, ...frame },
-        captions: clip.recipe?.captions?.off ? null : captionZone(clip, part, where),
-        // The hook's words are in the title's room over the first seconds.
-        title: titled || start < hookEnd(clip, time.duration, snap) ? titleRoom(clip, part) : null,
-        faces: clip.parts[part]?.faces ?? [],
+        picture: round(covered.map((one) => pictureOf(clip, one) ?? { x: 0, y: 0, ...frame })),
+        taken: written.filter((item) => item.shown.start < end - EPS && item.shown.end > start + EPS).map((item) => item.shown.zone),
+        faces: covered.flatMap((one) => clip.parts[one]?.faces ?? []),
         spoken,
         art,
       },
@@ -966,15 +974,16 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     const sticker = under(item.shown);
     if (sticker) item.shown.end = Math.min(item.shown.end, Math.max(item.shown.start, sticker.shown.start));
   }
+  const words = captions.filter((item) => item.shown.end - item.shown.start > EPS);
+  const titles = [...hookItems(clip, style.title, parts, time.duration, snap), ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers))];
   const made = [
     ...card.items,
     ...stickers,
     ...leakItems(clip, time, parts, snap),
     // Under the captions and the title, so that a moment's dimming never darkens them.
-    ...motionItems(clip, time, snap, options.stickers, where),
-    ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
-    ...hookItems(clip, style.title, parts, time.duration, snap),
-    ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
+    ...motionItems(clip, time, parts, snap, options.stickers, [...words, ...titles]),
+    ...words,
+    ...titles,
   ];
   const items = [...made, ...moveItems(clip, style, parts, time.duration, snap, where, frame, options.logo, made, flat !== null)];
   const of = (layer: Layer) => (item: Item) => layer === 'all' || (layer === 'behind') === (item.shown.behind === true);

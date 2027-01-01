@@ -28,9 +28,8 @@ export interface Surroundings {
   frame: { width: number; height: number };
   /** The picture's rectangle; the whole frame when the layout has none of its own. */
   picture: Rect;
-  /** The room of the captions, and of the title when the clip shows one: a moment is never on them. */
-  captions: Rect | null;
-  title: Rect | null;
+  /** The rooms the captions, the title and the hook's words are drawn in while the moment is on: it is never on them. */
+  taken: Rect[];
   faces: Rect[];
   /** When the words said during the moment begin, in seconds from its start: words of the moment come in step with them. */
   spoken: number[];
@@ -56,12 +55,12 @@ export function safeArea(frame: { width: number; height: number }): Rect {
 }
 
 /** The tallest band of the safe area with no captions and no title in it; as wide as Instagram's buttons leave it. */
-export function freeBand({ frame, captions, title }: Pick<Surroundings, 'frame' | 'captions' | 'title'>): Rect {
+export function freeBand({ frame, taken }: Pick<Surroundings, 'frame' | 'taken'>): Rect {
   const safe = safeArea(frame);
   let bands = [{ from: safe.y, to: safe.y + safe.height }];
-  for (const taken of [captions, title]) {
-    if (!taken || taken.height <= 0) continue;
-    const [from, to] = [taken.y - GAP, taken.y + taken.height + GAP];
+  for (const room of taken) {
+    if (room.height <= 0) continue;
+    const [from, to] = [room.y - GAP, room.y + room.height + GAP];
     bands = bands.flatMap((band) => [{ from: band.from, to: Math.min(band.to, from) }, { from: Math.max(band.from, to), to: band.to }]).filter((band) => band.to > band.from);
   }
   const best = bands.reduce((most, band) => (band.to - band.from > most.to - most.from ? band : most), { from: safe.y, to: safe.y });
@@ -541,7 +540,11 @@ function pop(_motion: Motion, around: Surroundings, length: number): MotionDrawi
 
 const KINDS = { side_text: sideText, count, gauge, quote, pop } satisfies Record<(typeof MOTION_KINDS)[number], (motion: Motion, around: Surroundings, length: number) => MotionDrawing>;
 
-/** The drawing of a moment that is `length` seconds long; null for a kind this version does not know. */
+/** The least height of free room each kind can be read in, in pixels of the frame. */
+const LEAST_ROOM: Record<Motion['kind'], number> = { side_text: 220, count: 160, gauge: 240, quote: 360, pop: 140 };
+
+/** The drawing of a moment that is `length` seconds long; null when there is no room for it, or for a kind this version does not know. */
 export function motionDrawing(motion: Motion, around: Surroundings, length: number): MotionDrawing | null {
-  return Object.hasOwn(KINDS, motion.kind) ? KINDS[motion.kind](motion, around, length) : null;
+  if (!Object.hasOwn(KINDS, motion.kind) || freeBand(around).height < LEAST_ROOM[motion.kind]) return null;
+  return KINDS[motion.kind](motion, around, length);
 }

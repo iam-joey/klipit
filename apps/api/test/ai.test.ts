@@ -238,9 +238,11 @@ describe("asking the AI for a change", () => {
     expect((await view(ON)).doc.motion).toEqual(put.motion);
     // A limit of the document is held.
     expect((await send(1, { motion: { m1: { value: -1 } } }, ON)).status).toBe(400);
-    // Switched off again: what is there can still be taken off, not changed.
+    // Switched off again: what is there can still be taken off, and let go of a part that is cut away, not changed.
     expect((await send(1, { motion: { m1: { value: 5 } } })).status).toBe(503);
-    expect((await send(1, { motion: { m1: null } })).status).toBe(200);
+    expect((await send(1, { motion: { m1: { from: { src: 101, seg: null } } } })).status).toBe(503);
+    expect((await send(1, { motion: { m1: { from: { seg: null }, to: { seg: null } } } })).status).toBe(200);
+    expect((await send(2, { motion: { m1: null } })).status).toBe(200);
   });
 
   it("makes no clips, whatever its engine says", async () => {
