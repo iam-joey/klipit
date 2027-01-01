@@ -1,5 +1,22 @@
 # Security review: faster first clip (p1-speed)
 
+**Re-check at 2cfd963: PASS.** M1 and both lows are fixed. One new low.
+
+- M1: the clip file is written back with `If-Match` on the ETag just read (R2 supports it on PutObject; the folder store
+  compares and writes under a lock). A 412 or 409 reads again and stops if the cut changed. The test added for M1 is
+  unchanged and passes. An edit's clip file is still written unconditionally, and only its own render writes it.
+- Preview low: the render first puts empty placeholders over the preview words, cleaned sounds and frame list. The API change
+  (`sounds[at]?.size`) only stops it linking an empty sound file; missing words or frames already showed nothing.
+- Double count low: fixed, with a test.
+- New low, `crates/step/src/store.rs` `get_versioned`: ureq asks for gzip by default, and R2 is reported to answer compressed
+  JSON with a weak ETag (`W/"..."`), which `If-Match` never matches. Step-written JSON has no content type, so it is likely
+  not compressed; if it were, no clip file would be written back after a render (framing lost to the editor, a warning in the
+  log, nothing superseded shown). Fix: send `Accept-Encoding: identity` on that read. Not tried on a real bucket: check one
+  clip file keeps its layouts at go-live.
+- Tests: engine and step 1731 passed; API 441 passed, typecheck clean; Modal 132 run, OK (9 skipped).
+
+## First review, at d4f694e (failed)
+
 **Verdict: FAIL** (1 medium). No security hole and no double charge. One race can still deliver a superseded cut.
 Reviewed `git diff main...d4f694e`.
 
