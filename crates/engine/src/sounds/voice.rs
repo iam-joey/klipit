@@ -154,4 +154,30 @@ mod tests {
         })
         .unwrap();
     }
+
+    /// Security review M1: one steady voice, with one pause of 2 s, evened out: it must stay steady. At c8ec34b its first second is
+    /// 10 dB under the rest and the words next to the pause 18 dB under (`t=0.015` lets a pause's gain of 1 spread 1.6 s to each
+    /// side, and with no `b=1` the gain fades in and out at the ends). FAILS at c8ec34b.
+    #[test]
+    fn review_evening_does_not_turn_down_the_start_or_the_words_round_a_pause() {
+        if find_binary("ffmpeg").is_none() {
+            return;
+        }
+        in_scratch_dir("voice-test", |dir| {
+            let (file, out) = (dir.join("steady.wav"), dir.join("even.raw"));
+            ffmpeg(&["-f", "lavfi", "-i", "aevalsrc='if(between(t,5,7),0,0.06*sin(2*PI*220*t))':d=12:s=48000", &file.to_string_lossy()])?;
+            let chain = filters(Some(Voice { clean: Clean::Off, level: true }), dir)?;
+            ffmpeg(&["-i", &file.to_string_lossy(), "-af", &format!("{chain}anull"), "-ac", "1", "-ar", "48000", "-f", "s16le", &out.to_string_lossy()])?;
+            let sound: Vec<f64> = std::fs::read(out)?.as_chunks::<2>().0.iter().map(|pair| f64::from(i16::from_le_bytes(*pair))).collect();
+            let decibels = |at: f64| {
+                let stretch = &sound[(at * 48_000.0) as usize..((at + 0.2) * 48_000.0) as usize];
+                10.0 * (stretch.iter().map(|sample| sample * sample).sum::<f64>() / stretch.len() as f64).log10()
+            };
+            let heard: Vec<(f64, f64)> = [0.1, 3.0, 4.5, 7.1, 9.0].into_iter().map(|at| (at, decibels(at).round())).collect();
+            let (low, high) = heard.iter().fold((f64::MAX, f64::MIN), |(low, high), (_, level)| (low.min(*level), high.max(*level)));
+            assert!(high - low <= 3.0, "(second, dB): {heard:?}");
+            Ok(())
+        })
+        .unwrap();
+    }
 }
