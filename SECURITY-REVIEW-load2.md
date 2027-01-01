@@ -1,4 +1,35 @@
-# Security review: p1-load2 at c52aa7c against main
+# Security review: p1-load2 at 925530d
+
+Verdict: PASS (the medium and the five lows are fixed; nothing new at high or medium). The first review, at c52aa7c (FAIL: 1 medium, 5 low), is below as it was written.
+
+## Re-check at 925530d
+
+- M1 fixed. `fetch` measures where the picture stops, and `whole_clip` ends the recording there for the weigh, the segments, the sound, the preview and the join alike. The join says `recordingSeconds` and puts the clip file's cuts back. The first review's test passes unchanged (its clip now renders in one).
+- The builder's new test (200 s sound, 180 s picture) does exercise segments and the trim: 2 pieces, both segment renders with grants, then sound, preview and join. With the trim switched off it fails (the weigh answers 3 pieces instead of 2).
+- Extra probe, a gap in the picture across the first join (no frames 58 s to 76 s): 3 pieces, 199.96 s of picture and of sound, checks pass.
+- Sound: the "sound" piece and the preview's cleaned voices read the upload's own sound (`media::voice`), not the small speech copy. `voice.rs` checks the highs of `pieces/sound.m4a`. A whole recording is at most 15 minutes, so reading it all is small.
+- Heartbeat and cancel slot: a heartbeat for an ended job is answered "cancel" and writes nothing, so the place and the cost hold stay until the engine's closing event, which it now always sends after a heartbeat cancel. An engine that dies frees the place after 15 minutes and the cost hold after `STUCK_JOB_MINUTES`, as before.
+- L1 fixed (`Running.next` looks at the cancel once a second). L2 fixed (stopped pieces are counted by the clock). L3 fixed (`sweep` with `ended` removes `pieces/`). L4 fixed (piece addresses last 5 hours). L5 fixed (no join within a word or a motion graphic; one piece fewer when there is nowhere to part).
+
+Noted, no change needed: the clock count of a stopped piece includes its wait for a machine, so the daily caps can count a little high.
+
+## Before merging into main (not a security finding)
+
+Main (8e04083) now has the clean look, which this branch does not.
+
+- `crates/step/src/steps/render.rs` conflicts (both add functions at one place; keep both).
+- By reading the code: a clean-look recording cut into pieces would show the opening words again at the start of every piece. The clean look sets `hook_words`, `split::splittable` does not refuse it, and `keeping` copies it into each piece. Refuse it in `splittable`, or keep it in the first piece only (and the piece must then be long enough for it).
+- Not checked: whether the joined document's punch-in zooms (`framed`, `punched_zooms`) are right after a render in pieces.
+
+## Runs at 925530d
+
+- Engine and step: 1767 passed, 0 failed.
+- Modal: 141 tests, 9 skipped, one memory test failed under load and passed alone (`test_runner.py`, 27 passed).
+- API: 463 passed, typecheck passed.
+
+---
+
+# First review: p1-load2 at c52aa7c against main
 
 Verdict: **FAIL** (1 medium, 5 low).
 
