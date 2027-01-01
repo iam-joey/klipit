@@ -89,6 +89,13 @@ fn consistent(made: &Made) {
 const SPOKEN: [(f64, &str); 4] = [(0.1, "So um today we test this."), (1.0, "It is, like, very very good."), (2.0, "That was the whole plan."), (0.1, "Thank you all for watching.")];
 
 #[test]
+fn the_voice_is_cleaned_lightly_and_evened_in_the_video_and_in_the_document_alike() {
+    let made = made(&SPOKEN, at(Strength::Normal), None);
+    assert_eq!(made.clip.voice, Some(crate::clips::Voice::AI_EDIT));
+    assert_eq!(made.doc["audio"], serde_json::json!({"voice": {"clean": "light", "level": true}}));
+}
+
+#[test]
 fn each_strength_takes_its_own_and_the_stronger_finds_are_recorded_too() {
     let light = made(&SPOKEN, at(Strength::Light), None);
     let normal = made(&SPOKEN, at(Strength::Normal), None);

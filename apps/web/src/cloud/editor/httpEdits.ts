@@ -51,7 +51,9 @@ function readClip(body: Body): BrollClip {
 
 function readMedia(body: Body): EditMedia {
   const words = (Array.isArray(body.words) ? body.words : []).filter(isBody).flatMap((word) => (num(word.s) && num(word.e) && typeof word.text === "string" ? [{ s: word.s, e: word.e, text: word.text }] : []));
-  return { videoUrl: webAddress(body.videoUrl) ? String(body.videoUrl) : null, start: num(body.start) ? body.start : 0, words };
+  const said = isBody(body.voice) ? body.voice : {};
+  const voice = Object.fromEntries((["light", "strong"] as const).flatMap((name) => (webAddress(said[name]) ? [[name, String(said[name])]] : [])));
+  return { videoUrl: webAddress(body.videoUrl) ? String(body.videoUrl) : null, start: num(body.start) ? body.start : 0, words, ...(Object.keys(voice).length ? { voice } : {}) };
 }
 
 /** What the document's check found wrong, as a sentence for the person. */

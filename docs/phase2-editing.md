@@ -115,10 +115,30 @@ switch, "remove the ums / cut the pauses" and the AI's cuts leave it alone.
 - The document's limits stay (20 moves back in source order, 8 readings of the source, 5 parts beginning in a second,
   10 minutes). The editor says them in plain words (`limitSaid` in `model.ts`).
 - A phone (up to 640 px wide, or a low touch screen) has the whole editor: the picture on top, one tool at a time in a
-  panel below it (Trim, Words, Cuts, Style, Ask AI). The bar zooms with two fingers or the buttons.
+  panel below it (Trim, Words, Cuts, Style, B-roll, Ask AI). The bar zooms with two fingers or the buttons.
 - Browser tests: `npm run test:e2e:phone` (iPhone SE and 14 in WebKit, Pixel 7 in Chromium; the held-finger and pinch
   gestures in Chromium only), `npm run test:e2e:editor` (moving parts), and `test:e2e:editfull` exports a moved part.
 - Not tried on a real phone: the on-screen keyboard over the panel (iOS), and pinching in iOS Safari.
+
+## Clean voice (built)
+
+`audio.voice: { clean: "off"|"light"|"strong", level: true }` in the document (absent is off), lowered to the clip file's
+`voice: { clean, level }`, which the engine's own types check. The export does it to the voice before it is levelled to
+-14 LUFS; a clip without it is not made again.
+
+- `clean`: a highpass at 80 Hz and RNNoise (ffmpeg `arnndn`). `light` mixes in 85 % of its answer; `strong` all of it and
+  turns what is left between words down. The network is RNNoise 0.1.1's own (BSD-3-Clause, `models/RNNOISE-LICENSE.txt`),
+  built into the program. It takes out steady noise (fan, hum, traffic), not other voices or much of a room's echo.
+- `level`: `dynaudnorm`, which brings quiet stretches up (6 times at most) and loud ones down.
+- Preview: a new clip's `render` also writes `preview/<n>.voice-light.m4a` and `.voice-strong.m4a` (mono, the preview
+  video's own stretch, level evened, as loud as the video's sound). `GET /api/edits/:id/media` answers
+  `voice: { light?, strong? }` as signed links; the editor plays one in place of the video's sound ("Hear after"). It is
+  close to the export, not equal to it (the export works on the cut voice). Clips made before this have none, and level
+  alone has none.
+- Cost: no speech or AI call. Noise reduction is about 1 CPU-second for each minute of sound, done twice in a render
+  (measure, then make) and once for each preview: under $0.0001 a clip at Modal's CPU price.
+- "Edit my video" (`tighten`) sets light and level on the clip file it renders and on the document it leaves
+  (`audio.voice`). The desktop app has no control for it.
 
 ## AI edit (built; `AI_EDIT_ENABLED` stays `false` until Modal is deployed)
 

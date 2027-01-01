@@ -302,6 +302,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         overlays: Vec::new(),
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
+        voice: Some(clips::Voice::AI_EDIT),
         music: None,
         scorecard: None,
         best_moment: None,

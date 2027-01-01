@@ -2,11 +2,12 @@
 //! the words said round it. Made by `render` from the part of the video it has already fetched.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
+use clipkit_engine::clips::{Clean, Voice};
 use clipkit_engine::intake::{self, Section, SECTION_PADDING};
-use clipkit_engine::speech;
+use clipkit_engine::{sounds, speech};
 use serde_json::{json, Value};
 
 use crate::job::Job;
@@ -38,7 +39,8 @@ const MOST_LETTERS: usize = 100;
 const MOST_BYTES: usize = 1_000_000;
 
 /// Writes `preview/<n>.mp4` and `preview/<n>.json` for the clip that keeps the source from `clip.0` to `clip.1`, taking
-/// no longer than `limit` to encode.
+/// no longer than `limit` to encode. With time to spare it also writes the same stretch's sound as "Clean voice" leaves it,
+/// `preview/<n>.voice-light.m4a` and `preview/<n>.voice-strong.m4a`, both with its level evened.
 #[allow(clippy::too_many_arguments)]
 pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, folder: &Path, clip: (f64, f64), limit: Duration) -> Result<()> {
     let manifest = intake::open(folder)?;
@@ -52,6 +54,7 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
     // The picture round the clip, as far as the part that was fetched goes.
     let from = (clip.0 - SECTION_PADDING).max(section.start).max(section.source_start).max(0.0);
     let to = (clip.1 + SECTION_PADDING).min(section.end).min(video.info.duration);
+    let began = Instant::now();
     let small = work.scratch.join("preview.mp4");
     let made = media::preview(&folder.join(&section.file), (from - section.source_start, to - from), &small, limit)?;
 
@@ -66,6 +69,14 @@ pub fn write(job: &Job, n: usize, store: &Store, work: &Work, video: &Video, fol
 
     store.put(&job.key(&format!("preview/{n}.mp4")), &small)?;
     store.put_json(&job.key(&format!("preview/{n}.json")), &about, &work.scratch)?;
+    for (name, clean) in [("light", Clean::Light), ("strong", Clean::Strong)] {
+        if began.elapsed() >= limit / 2 {
+            break;
+        }
+        let file = work.scratch.join(format!("voice-{name}.m4a"));
+        sounds::voice_proxy(Voice { clean, level: true }, &folder.join(&section.file), (from - section.source_start, made.seconds), &file)?;
+        store.put(&job.key(&format!("preview/{n}.voice-{name}.m4a")), &file)?;
+    }
     Ok(())
 }
 

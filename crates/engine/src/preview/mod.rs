@@ -689,6 +689,9 @@ fn sound_for(
     if let Some(lead) = moved.lead() {
         made_from["lead"] = json!([lead.start, lead.end]);
     }
+    if let Some(voice) = clip.voice {
+        made_from["voice"] = json!(voice);
+    }
     // How long the sound fades out at the end is the style's to say (a gaming clip's soft landing): a track made with another is another track.
     if let Some(fade) = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade) {
         made_from["closing"] = json!(fade);
@@ -727,6 +730,8 @@ fn sound_for(
 struct Level {
     audio: String,
     kept: Vec<clips::Span>,
+    #[serde(default)]
+    voice: Option<clips::Voice>,
     filter: String,
 }
 
@@ -752,12 +757,13 @@ fn with_known_level(
     let record = work.join("level.json");
     let stamp = file_stamp(audio);
     let known = paths::read_json::<Level>(&record)
-        .filter(|saved| saved.audio == stamp && same_voice(&saved.kept, &clip.kept));
+        .filter(|saved| saved.audio == stamp && saved.voice == clip.voice && same_voice(&saved.kept, &clip.kept));
     let filter = make(known.as_ref().map(|saved| saved.filter.as_str()))?;
     if known.is_none() {
         let saved = Level {
             audio: stamp,
             kept: clip.kept.clone(),
+            voice: clip.voice,
             filter,
         };
         paths::write_atomic(&record, &serde_json::to_string(&saved)?)?;

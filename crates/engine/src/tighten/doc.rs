@@ -96,6 +96,9 @@ pub(super) fn document(clip: &ClipFile, info: &VideoInfo, cuts: &[Candidate], st
         "cuts": records,
         "cutStrength": strength,
     });
+    if let Some(voice) = clip.voice {
+        doc["audio"] = json!({ "voice": voice });
+    }
     if !zooms.is_empty() {
         doc["zooms"] = Value::Object(zooms);
     }

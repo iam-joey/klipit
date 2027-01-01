@@ -11,6 +11,8 @@ export interface MockEditsOptions {
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** A video file for the preview to show, standing for the source from its first second. */
   videoUrl?: string | null;
+  /** Sound files standing for the cleaned sound of that video. */
+  voice?: EditMedia["voice"];
   /** The document a clip starts as. */
   seed?: (id: string) => EditDoc;
   /** How long the stand-in's AI is "working". */
@@ -179,7 +181,7 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
       return { jobId, credits: 1 };
     },
     async media(): Promise<EditMedia> {
-      return { videoUrl: options.videoUrl ?? null, start: 0 };
+      return { videoUrl: options.videoUrl ?? null, start: 0, ...(options.voice ? { voice: options.voice } : {}) };
     },
     // The stand-in for the AI: a few sentences it knows, so that the box can be tried. No model is asked.
     async aiEdit(id, instruction, stop) {

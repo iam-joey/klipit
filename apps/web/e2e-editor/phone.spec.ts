@@ -273,7 +273,7 @@ test("on its side, the picture is beside the tools", async ({ page, browserName 
   const { width, height } = page.viewportSize()!;
   await page.setViewportSize({ width: Math.max(width, height), height: Math.min(width, height) });
   const errors = await openEditor(page, browserName, video);
-  await expect(page.getByRole("tab")).toHaveCount(5);
+  await expect(page.getByRole("tab")).toHaveCount(6);
   expect(await fitsAcross(page)).toBe(true);
   const stage = (await page.locator(".studio-stage").boundingBox())!;
   const sheet = (await page.locator(".phone-sheet").boundingBox())!;
