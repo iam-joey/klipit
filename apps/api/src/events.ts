@@ -12,7 +12,8 @@ import { badInput, json, jsonObject, notFound, Problem, readBody, type Context }
 import { ACTIVE, chargeStatements, finishStatements, GOING, noteShortfall } from "./lifecycle";
 import { MAX_JOB_USD } from "./pricing";
 
-const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done"] as const;
+/** What an event may be. A `heartbeat` only says the job is still at work: it is not kept, and has no number of its own. */
+const TYPES = ["step_started", "step_done", "clip_ready", "failed", "done", "heartbeat"] as const;
 const MAX_TIME_SKEW = 300;
 
 interface Event {
@@ -98,9 +99,14 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
 
   // An ended or deleted job changes no more, but what the engine spent on it still counts towards the daily cap.
   // `cancel` tells the engine to stop, which also frees the job's place among the running.
+  if (job && event.type === "heartbeat" && GOING.includes(job.status)) {
+    // Heard from: the watch for lost jobs (`maintenance.ts`) starts its wait again.
+    await env.DB.prepare(`UPDATE jobs SET updated_at = ?2 WHERE id = ?1 AND status IN ${ACTIVE}`).bind(job.id, at).run();
+    return json({ ok: true });
+  }
   if (!job || !GOING.includes(job.status)) {
     await env.DB.batch([
-      insert(null, null, "ON CONFLICT(job_id, seq) DO NOTHING"),
+      ...(event.type === "heartbeat" ? [] : [insert(null, null, "ON CONFLICT(job_id, seq) DO NOTHING")]),
       env.DB.prepare("UPDATE jobs SET stopping_until = NULL WHERE id = ?1").bind(params.id!),
     ]);
     if (!job) throw notFound();

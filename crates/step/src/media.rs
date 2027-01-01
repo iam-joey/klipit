@@ -214,6 +214,12 @@ pub fn part_size(width: u32, height: u32) -> (u32, u32) {
     (even(width), even(height))
 }
 
+/// The frame rate a part of a video of `fps` frames a second is made at (to the three decimals ffmpeg is told).
+pub fn part_fps(fps: f64) -> f64 {
+    let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
+    (fps * 1000.0).round() / 1000.0
+}
+
 /// The most seconds the last frame of a part is held for, where its picture ends early.
 const HELD: f64 = 0.5;
 
@@ -223,7 +229,7 @@ const HELD: f64 = 0.5;
 /// first `needed` seconds of it: one that stops more than [`HELD`] before that is refused.
 pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64), (width, height): (u32, u32), fps: f64, dest: &Path) -> Result<()> {
     let format = demuxer(format).ok_or_else(|| unreadable("an unknown container"))?;
-    let fps = if fps > 1.0 && fps <= 60.5 { fps } else { 30.0 };
+    let fps = part_fps(fps);
     let (wide, high) = part_size(width, height);
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-f", format]);
@@ -274,10 +280,10 @@ pub struct Preview {
 
 /// Seconds `start` to `start + length` of `file`, a part of the video that was fetched, made small for the editor: the whole
 /// picture, at most 480 high, a key frame every second so that it can be moved about in. It is stopped after `limit`.
-pub fn preview(file: &Path, (start, length): (f64, f64), dest: &Path, limit: Duration) -> Result<Preview> {
+pub fn preview(source: &str, (start, length): (f64, f64), dest: &Path, limit: Duration) -> Result<Preview> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-y", "-v", "error"]).args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm"]);
-    command.args(["-ss", &format!("{:.3}", start.max(0.0)), "-t", &format!("{length:.3}"), "-i"]).arg(file);
+    command.args(["-y", "-v", "error", "-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm"]);
+    command.args(["-ss", &format!("{:.3}", start.max(0.0)), "-t", &format!("{length:.3}"), "-i", source]);
     command.args(["-map", "0:V:0", "-map", "0:a:0", "-vf", &format!("scale=-2:trunc(min({PREVIEW_HEIGHT}\\,ih)/2)*2")]);
     command.args(["-c:v", "libx264", "-preset", "veryfast", "-b:v", "600k", "-maxrate", "900k", "-bufsize", "1800k", "-pix_fmt", "yuv420p"]);
     command.args(["-force_key_frames", "expr:gte(t,n_forced)", "-c:a", "aac", "-ac", "1", "-b:a", "64k", "-movflags", "+faststart"]).arg(dest);

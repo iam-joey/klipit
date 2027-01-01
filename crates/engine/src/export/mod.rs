@@ -28,6 +28,7 @@ mod reveal;
 pub mod settings;
 pub mod size;
 pub mod source;
+pub mod split;
 pub mod stage;
 
 use std::path::Path;
@@ -172,8 +173,9 @@ pub struct Inputs<'a> {
     pub captions: Option<&'a Path>,
     /// The clip's matte, when its style draws with one and it has one (`crate::matte`).
     pub matte: Option<plan::Standing<'a>>,
-    /// The clip's finished sound track, made for [`aligned`] of the clip so that it is as long as the picture.
-    pub sound: &'a Path,
+    /// The clip's finished sound track, made for [`aligned`] of the clip so that it is as long as the picture. With none, the
+    /// video has no sound: a piece of a long clip, whose sound is laid on when the pieces are joined (see [`split`]).
+    pub sound: Option<&'a Path>,
     pub out: &'a Path,
     pub mode: Mode,
     pub size: Size,
@@ -225,7 +227,7 @@ pub fn render_with(
             captions: list.as_ref().map(|(folder, list)| (*folder, list)),
             assets,
             matte: inputs.matte,
-            sound: Some(inputs.sound),
+            sound: inputs.sound,
             window: None,
             stage: plan::Stage::Whole,
             base: None,
@@ -261,6 +263,7 @@ pub fn render_with(
                 // The video is made of whole frames: the lead's and the clip's are each rounded to them, so the length to expect is that of the clip moved
                 // onto its frames, which is what the job and the sound are made from, and not the lead's unframed seconds added to the clip's.
                 seconds: aligned(inputs.clip, inputs.picture).video_seconds() + job.extra_seconds,
+                sound: inputs.sound.is_some(),
             },
             &settings.checks,
         )
@@ -451,7 +454,7 @@ mod tests {
                     clip: &clip,
                     picture: &picture,
                     captions: Some(&captions), matte: None,
-                    sound: &sound,
+                    sound: Some(&sound),
                     out: &out,
                     mode,
                     size: Size::P1080,
@@ -516,7 +519,7 @@ mod tests {
         let out = folder.join("lead.mp4");
         let made = render(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: None, matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs { clip: &clip, picture: &picture, captions: None, matte: None, sound: Some(&sound), out: &out, mode: Mode::Preview, size: Size::P1080 },
             &Cancel::default(),
             &mut |_| {},
         )
@@ -554,7 +557,7 @@ mod tests {
         let out = folder.join("recipe.mp4");
         let made = render(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: Some(&sound), out: &out, mode: Mode::Preview, size: Size::P1080 },
             &Cancel::default(),
             &mut |_| {},
         )
@@ -602,7 +605,7 @@ mod tests {
         let out = folder.join("overlays.mp4");
         let made = render_with(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: Some(&sound), out: &out, mode: Mode::Preview, size: Size::P1080 },
             Some(&folder.join(overlays::FOLDER)),
             &Cancel::default(),
             &mut |_| {},
@@ -657,7 +660,7 @@ mod tests {
                     clip: &clip,
                     picture: &picture,
                     captions: Some(&captions), matte: None,
-                    sound: &sound,
+                    sound: Some(&sound),
                     out: &out,
                     mode: Mode::Final,
                     size: Size::P1080,
@@ -683,7 +686,7 @@ mod tests {
             let out = folder.join(name);
             let made = render(
                 &folder.join("home"),
-                &Inputs { clip, picture: &picture, captions: None, matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+                &Inputs { clip, picture: &picture, captions: None, matte: None, sound: Some(&sound), out: &out, mode: Mode::Preview, size: Size::P1080 },
                 &Cancel::default(),
                 &mut |_| {},
             )
@@ -748,7 +751,7 @@ mod tests {
                     clip: &clip,
                     picture: &picture,
                     captions: Some(&captions), matte: None,
-                    sound: &sound,
+                    sound: Some(&sound),
                     out: &out,
                     mode,
                     size: Size::P720,
@@ -769,7 +772,7 @@ mod tests {
                 clip: &clip,
                 picture: &picture,
                 captions: None, matte: None,
-                sound: &sound,
+                sound: Some(&sound),
                 out: &out,
                 mode: Mode::Preview,
                 size: Size::P1080,
@@ -796,7 +799,7 @@ mod tests {
                     clip: &clip,
                     picture: &picture,
                     captions: Some(&captions), matte: None,
-                    sound: &sound,
+                    sound: Some(&sound),
                     out: &out,
                     mode: Mode::Preview,
                     size,
@@ -828,7 +831,7 @@ mod tests {
                 clip: &clip,
                 picture: &picture,
                 captions: Some(&captions), matte: None,
-                sound: &sound,
+                sound: Some(&sound),
                 out: &out,
                 mode: Mode::Final,
                 size: Size::P1080,
@@ -856,7 +859,7 @@ mod tests {
                 clip: &clip,
                 picture: &picture,
                 captions: Some(&empty), matte: None,
-                sound: &sound,
+                sound: Some(&sound),
                 out: &folder.join("x.mp4"),
                 mode: Mode::Preview,
                 size: Size::P1080,

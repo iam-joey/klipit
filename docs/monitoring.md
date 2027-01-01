@@ -71,12 +71,12 @@ Each email alert comes at most once an hour (the cost cap: once a day per level)
 ### "jobs stopped answering" (`stuck_jobs`)
 
 Running jobs sent no event for `STUCK_JOB_MINUTES`. They are already failed and their held credits given back; delivered
-clips stay and stay charged.
+clips stay and stay charged. A job waiting for a machine is not one of them: the orchestrator sends a `heartbeat` every 5 minutes.
 1. Modal dashboard: did the functions crash, time out or run out of memory? Is the budget used up?
 2. Modal shows the step finished but we heard nothing: the events did not arrive. Look in the API's logs for
    `/internal/jobs/:id/events` with 400 or 401 (wrong `ENGINE_EVENTS_SECRET`, or a clock more than 5 minutes off), or a
    firewall rule blocking `/internal/*`.
-3. Only very long videos: raise `STUCK_JOB_MINUTES`.
+3. Heartbeats stop only when the orchestrator stops: look at `run_job` in Modal.
 
 ### "videos are waiting too long" (`queue_wait`)
 

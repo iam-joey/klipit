@@ -142,15 +142,29 @@ video 18 s short on this Mac's ffmpeg 9 and failed its check (the cloud image's 
 
 Left, the bigger ones:
 
-- An edit is rendered by one container: a 15 minute recording takes about 14 minutes with no queue at all. Render it in
-  pieces, or give `render_big` more cores. The upload is also encoded again first (about a fifth of the render), and the
-  editor's preview is another sixth.
-- A job waiting for a container says nothing, and one silent for 65 minutes is failed by the watchdog. A burst several
-  times this size reaches that.
-- A recording of 12 to 15 minutes is taken, then fails if more than 10 minutes are left after the cutting.
+- The upload is encoded again first (about a fifth of a render).
+- The cloud exports take the voice from the job's `audio`, which `fetch` writes as 16 kHz mono for the speech service
+  (read from the code, not listened to on a real recording).
 - `DAILY_COST_CAP_USD` is 100 by default and this one burst costs about $63, most of it the proxy.
-- The Starter plan's 250 containers leave 38 for renders.
-- `fetch` is now the longest short queue; 50 of it and 60 `render_big` would need about 440 containers.
+
+### A 15 minute edit, in pieces
+
+An edit used to be one container's work from start to end. It is now cut into pieces (`deploy/modal/README.md`), the caps
+go by the Modal plan, the orchestrator says every 5 minutes that a job is still at work, and the 10 minute limit on the
+finished video is said before the upload.
+
+Seconds from the job's start to the video, p50 / p95, through the real orchestrator over pretend containers, each job a
+15 minute recording; **nothing was measured on Modal**:
+
+| | Before | In pieces |
+|---|---|---|
+| 5 to 8 at once, no queue | 926 / 1,003 | 234 / 246 (the preview: 246 / 252) |
+| 60 at once, Starter plan | 5,305 / 9,359 | 531 / 844 |
+| 60 at once, Team plan | not run | 396 / 563 |
+
+On the Mac (8 cores, kept busy by other work), a 15 minute 1080p recording with 243 cuts: one render 1,220 s; in pieces,
+each picture 53 to 107 s, the sound 35 s, the join 11 s, the preview 242 s. CPU time for a 6 minute recording: 903 s as one
+render, 928 s in 3 pieces, so an edit costs what it did.
 
 ## Time per job
 

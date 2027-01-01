@@ -21,7 +21,7 @@ class Size:
 
 
 #: One entry for each Modal function that runs a step. `*_big` is where a step goes when it ran out of memory (and where
-#: a 4K source is rendered).
+#: a 4K source is rendered). `containers` is what the Team plan gets; the Starter plan's are in `STARTER`, below.
 SIZES = {
     "fetch": Size(cpu=1, memory=1024, limit=4096, timeout=1200, containers=30),
     "transcript": Size(cpu=1, memory=1024, limit=3072, timeout=900, containers=20),
@@ -49,9 +49,10 @@ SIZES = {
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
     "transcript_big": Size(cpu=2, memory=4096, limit=12288, timeout=1800, containers=2),
     "pick_big": Size(cpu=2, memory=4096, limit=8192, timeout=1800, containers=2),
-    # Also where every "Edit my video" is rendered, for ten minutes or so each: with 10 containers, 60 of them at once
-    # waited up to 45 minutes (docs/integration-notes.md, "Load").
-    "render_big": Size(cpu=4, memory=8192, limit=16384, timeout=1800, containers=40),
+    "render_big": Size(cpu=4, memory=8192, limit=16384, timeout=1800, containers=20),
+    # One piece of the picture of "Edit my video", which is rendered in pieces side by side: up to ten for one recording,
+    # a minute or two each (docs/integration-notes.md, "Load").
+    "segment": Size(cpu=4, memory=4096, limit=12288, timeout=1200, containers=120),
 }
 
 #: The orchestrator and the web endpoint only wait, so each container takes many jobs at once.
@@ -70,9 +71,29 @@ FACELESS = os.environ.get("CLIPKIT_FACELESS") == "1"
 #: Its functions. Their containers are a budget of their own, on top of the cap below: the renders give up none.
 FACELESS_FUNCTIONS = ("script", "say", "speak", "voice", "pictures")
 
-#: The most containers over the rest of the app: the sum of every other function's cap. `CLIPKIT_MAX_CONTAINERS` sets it at deploy
-#: time. 100 people at once need about 400; the Starter plan allows 250 in a workspace, the Team plan 10,000.
-GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or 400)
+#: What the workspace's Modal plan allows at once (https://modal.com/pricing): 250 containers on Starter, 10,000 on Team.
+PLAN_LIMITS = {"starter": 250, "team": 10_000}
+#: The cap of the whole app on each plan. Starter's is its limit. Team's is ours, to bound what a rush can spend: it is what
+#: 100 people at once used (docs/integration-notes.md, "Load").
+PLAN_CAPS = {"starter": 250, "team": 500}
+#: Which plan the workspace is on, said at deploy time with `CLIPKIT_MODAL_PLAN`. Starter when not said: its numbers work
+#: on both.
+PLAN = os.environ.get("CLIPKIT_MODAL_PLAN") or "starter"
+if PLAN not in PLAN_LIMITS:
+    raise ValueError("CLIPKIT_MODAL_PLAN is starter or team")
+#: The containers of each function that has fewer on the Starter plan.
+STARTER = {
+    "fetch": 20, "transcript": 15, "pick": 20, "clean": 10, "finish": 5, "aiedit": 5, "broll": 3, "hooks": 3, "probe_video": 15,
+    "render_big": 5, "segment": 70, "fetch_big": 1, "transcript_big": 1, "pick_big": 1,
+}
+if PLAN == "starter":
+    SIZES.update({name: replace(SIZES[name], containers=most) for name, most in STARTER.items()})
+
+#: The most containers over the rest of the app: the sum of every other function's cap, and the renders of clips get what
+#: is left of this. `CLIPKIT_MAX_CONTAINERS` sets it at deploy time, up to the plan's limit.
+GLOBAL_MAX_CONTAINERS = int(os.environ.get("CLIPKIT_MAX_CONTAINERS") or PLAN_CAPS[PLAN])
+if GLOBAL_MAX_CONTAINERS > PLAN_LIMITS[PLAN]:
+    raise ValueError(f"CLIPKIT_MAX_CONTAINERS is more than the {PLAN} plan's {PLAN_LIMITS[PLAN]}")
 
 _faceless = sum(SIZES[name].containers for name in FACELESS_FUNCTIONS)
 _others = sum(size.containers for size in SIZES.values()) - _faceless + ORCHESTRATOR_CONTAINERS + WEB_FUNCTIONS * WEB_CONTAINERS
@@ -104,6 +125,7 @@ SECRETS = {
     "transcript_big": ("clipkit-ai",),
     "pick_big": ("clipkit-ai",),
     "render_big": (),
+    "segment": (),
     "run_job": ("clipkit-api", "clipkit-store"),
     "start_job": ("clipkit-api",),
     "probe_video": (),
@@ -113,7 +135,7 @@ SECRETS = {
 #: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
 #: next: every one that reads something of theirs. Not `speak`, which runs only code of ours on a few lines of text, and
 #: whose model takes a minute to load.
-SINGLE_USE = ("fetch", "transcript", "pick", "clean", "render", "probe", "aiedit", "broll", "hooks", "script", "say", "voice", "pictures")
+SINGLE_USE = ("fetch", "transcript", "pick", "clean", "render", "segment", "probe", "aiedit", "broll", "hooks", "script", "say", "voice", "pictures")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131

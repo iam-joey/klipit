@@ -245,16 +245,29 @@ are lines of their own and are not in these. Replace the guesses with the `compu
      no job is taken).
 3. `modal deploy deploy/modal/app.py`. The `start_job` and `probe` URLs it prints are the API's `MODAL_START_URL` and
    `MODAL_PROBE_URL`. At deploy time,
-   `CLIPKIT_MAX_CONTAINERS` sets the cap on containers (default 400, which needs the Team plan; 250 on the Starter plan, which
-   leaves 38 for renders), and `CLIPKIT_PROXY_SECRET`
+   `CLIPKIT_MODAL_PLAN` (`starter`, the default, or `team`) sets the cap on containers and how many each function gets: 250
+   on Starter (70 for clips' renders, 70 for the pieces of edits) and 500 on Team (188 and 120). `CLIPKIT_MAX_CONTAINERS`
+   sets another cap, at most the plan's limit (Starter 250, Team 10,000: https://modal.com/pricing). `CLIPKIT_PROXY_SECRET`
    names a secret with `CLIPKIT_YTDLP_PROXY` (and any other `CLIPKIT_YTDLP_*` of `docs/integrations/youtube-fetch.md`) for
    what asks YouTube (the fetches, the renders and `probe_video`).
 4. Videos from a typed idea, only when wanted: make the secret `clipkit-fal` (`CLIPKIT_FAL_KEY`) and deploy with
    `CLIPKIT_FACELESS=1 modal deploy deploy/modal/app.py`, before turning on the API's `FACELESS_ENABLED`. That adds `script`,
    `say`, `speak` (with the voice's GPU image), `voice` and `pictures`. Their containers (23 at the most) are their own,
-   on top of `CLIPKIT_MAX_CONTAINERS`, so the renders keep theirs: where the plan's limit counts (250 on Starter), set the
-   cap 23 under it. Without `CLIPKIT_FACELESS=1` none of it is deployed, no `clipkit-fal` is needed, and `start_job`
+   on top of that cap, so the renders keep theirs: where the plan's limit counts (250 on Starter), set
+   `CLIPKIT_MAX_CONTAINERS=227`. Without `CLIPKIT_FACELESS=1` none of it is deployed, no `clipkit-fal` is needed, and `start_job`
    refuses those jobs. A later deploy without it takes them away again, so keep it in the deploy command.
+
+### A long edit is rendered in pieces
+
+A recording made tight whose video is about two minutes or more is cut into pieces of about 75 s (10 at most), where it
+is cut anyway or between two words (`crates/engine/src/export/split.rs`). The step `weigh` says how many; then the
+orchestrator runs, side by side, each piece's pictures on `segment`, the sound of the whole video and the editor's preview
+on `render`, and then a join that copies the pictures and the sound into one file and runs the export's checks. The sound
+is one mix from end to end, so a join of pictures is never heard. A link, a short video and a clip file with an opening, an
+end card, a fade or music are rendered whole, as before.
+
+While a job runs the orchestrator posts a `heartbeat` event every 5 minutes, so that one waiting for a container is not
+taken for dead (`STUCK_JOB_MINUTES`).
 
 The image is built from `Dockerfile` on Modal. If Modal's builder does not take its stages, build it elsewhere, push it to a
 registry and deploy with `CLIPKIT_ENGINE_IMAGE=<name>`.
@@ -317,8 +330,7 @@ uvx pip-audit --require-hashes --disable-pip -r deploy/modal/requirements-engine
 - The image builds on Modal and a job runs end to end there (done on this computer only, see "Building the image").
 - YouTube: it often refuses downloads from data centres. A proxy can be set (above); uploads are not affected.
 - Modal takes `Dockerfile.dockerignore`, and a step there can switch to user 10001.
-- The Starter plan allows 250 containers over the whole workspace, under the default cap of 300. 100 people at once need about
-  that; the Team plan allows it.
+- An edit in pieces (below) has never run on Modal: its times are from stand-ins.
 - How long a container takes to start, and the sizes in `sizes.py` against what the steps really use.
 - `probe` inside the API's 25 s: it may need two containers to start (`probe`, `probe_video`). If it is too slow, keep one of
   each warm (`min_containers=1`, which is paid for while idle).

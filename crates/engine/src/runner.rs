@@ -1472,6 +1472,7 @@ impl Runner {
             clip: None,
             only: ids,
             force: false,
+            picture_only: false,
         };
         batch::run(
             &paths::home(),

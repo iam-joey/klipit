@@ -119,9 +119,42 @@ CLIP_RENDER = (100.0, 130.0 * MODAL_SLOWER)
 EDIT_RENDER_PER_SECOND = (1.3, 3.0 * MODAL_SLOWER)
 
 
+#: An edit rendered in pieces (`export::split`), in seconds and CPU-seconds per second. The pictures keep the rate of the
+#: whole render above (with the CPU measured on a piece, 3.6 a second, doubled). The sound of the whole video took 38
+#: CPU-seconds on the Mac for 556 s, the preview 346 for a 900 s recording, and the join is mostly its check.
+PIECE_PICTURE_PER_SECOND = (1.3, 3.6 * MODAL_SLOWER)
+SOUND_PER_SECOND = 0.07 * MODAL_SLOWER
+PREVIEW_PER_SECOND = (0.15, 0.38 * MODAL_SLOWER)
+JOIN_PER_SECOND = (0.04, 0.03)
+
+
+def finished(seconds: float) -> float:
+    """The length of the edit of a recording of `seconds`."""
+    return min(seconds * KEPT, 600)
+
+
+def pieces_of(kind: str, seconds: float) -> int:
+    """In how many pieces the step `weigh` says an edit is rendered (`export::split::pieces`): 0 for one."""
+    count = min(round(finished(seconds) / 75), orchestrator.MOST_PIECES) if kind == "upload" else 0
+    return count if count >= 2 else 0
+
+
+def piece_model(piece: dict, seconds: float) -> tuple:
+    if piece["kind"] == "preview":
+        wall, cpu = (seconds * per for per in PREVIEW_PER_SECOND)
+    elif piece["kind"] == "sound":
+        # One thread does nearly all of it.
+        wall, cpu = 5 + finished(seconds) * SOUND_PER_SECOND, finished(seconds) * SOUND_PER_SECOND
+    elif piece["kind"] == "join":
+        wall, cpu = (finished(seconds) * per for per in JOIN_PER_SECOND)
+    else:
+        wall, cpu = (finished(seconds) / piece["of"] * per for per in PIECE_PICTURE_PER_SECOND)
+    return wall, cpu, []
+
+
 def render_model(kind: str, seconds: float) -> tuple:
     if kind == "upload":
-        wall, cpu = (min(seconds * KEPT, 600) * per for per in EDIT_RENDER_PER_SECOND)
+        wall, cpu = (finished(seconds) * per for per in EDIT_RENDER_PER_SECOND)
     else:
         wall, cpu = CLIP_RENDER
     return wall, cpu, []
@@ -143,6 +176,9 @@ class Sim:
 
     def trusted(self, step: str, payload: dict) -> dict:
         output = {"cache": {"hit": False}, "sweep": {"bytes": 200e6, "removed": []}}.get(step, {})
+        if step == "weigh" and payload["job"].get("kind") == "edit_full":
+            source = payload["job"]["source"]
+            output = {"pieces": pieces_of(source["type"], length(source["type"], source["key"]))}
         return {"ok": True, "output": output, "seconds": 0.1}
 
     def wait(self, seconds: float, stop: threading.Event) -> bool:
@@ -154,7 +190,9 @@ class Sim:
         source = payload["job"]["source"] if "job" in payload else payload["source"]
         kind = source["type"]
         video = length(kind, source.get("key") or source["url"])
-        if step == "render":
+        if payload.get("piece"):
+            seconds, cpu, usage = piece_model(payload["piece"], video)
+        elif step == "render":
             seconds, cpu, usage = render_model(kind, video)
         else:
             seconds, cpu, usage = step_model(step, kind, video)

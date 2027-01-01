@@ -9,8 +9,8 @@ use clipkit_engine::{broll as stock, cover, picks, speech};
 use serde_json::{json, Value};
 
 use crate::carry;
-use crate::job::{Input, Source, MOST_CLIPS};
-use crate::steps::{aiedit, broll, clean, faceless, hooks};
+use crate::job::{Input, Piece, Source, MOST_CLIPS};
+use crate::steps::{aiedit, broll, clean, faceless, hooks, pieces};
 use crate::store::Store;
 use crate::Step;
 
@@ -80,6 +80,38 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         Step::Clean => {
             reads.extend([own("video.json"), own(speech::TRANSCRIPT_FILE)]);
             writes.extend([own("clips/1.json"), own(clean::DOC_FILE)]);
+        }
+        // A whole recording rendered in pieces: each run is given what its piece reads and writes, and no more.
+        Step::Render if input.piece.is_some() => {
+            let piece = input.piece.ok_or_else(|| anyhow!("which piece was not said"))?;
+            piece.check()?;
+            if !job.whole() {
+                return Err(anyhow!("this job is not rendered in pieces"));
+            }
+            let Source::Upload { key, .. } = &job.source else {
+                return Err(anyhow!("only an upload is rendered in pieces"));
+            };
+            reads.extend([own("video.json"), own("audio"), own("clips/1.json")]);
+            match piece {
+                Piece::Picture { n, .. } => {
+                    reads.extend([key.clone(), own(speech::speakers::SPEAKERS_FILE), own(picks::PICKS_FILE)]);
+                    writes.extend(pieces::piece_files(n).map(|name| own(&name)));
+                    if n == 1 {
+                        writes.extend([own("clips/1.jpg"), own("thumbs/1.json")]);
+                        writes.extend((1..=cover::THUMBNAIL_FRAMES).map(|k| own(&format!("thumbs/1/{k}.jpg"))));
+                    }
+                }
+                Piece::Sound => writes.push(own(pieces::SOUND_FILE)),
+                Piece::Preview => {
+                    reads.extend([key.clone(), own(speech::TRANSCRIPT_FILE)]);
+                    writes.extend(["json", "mp4", "voice-light.m4a", "voice-strong.m4a"].map(|kind| own(&format!("preview/1.{kind}"))));
+                }
+                Piece::Join { of } => {
+                    let used: Vec<String> = (1..=of).flat_map(pieces::piece_files).chain([pieces::SOUND_FILE.to_string()]).map(|name| own(&name)).collect();
+                    reads.extend(used.iter().cloned().chain([own("clips/1.jpg"), own(clean::DOC_FILE)]));
+                    writes.extend(used.into_iter().chain([own("clips/1.mp4"), own("clips/1.json"), own(clean::DOC_FILE)]));
+                }
+            }
         }
         Step::Render => {
             let n = input.clip.filter(|n| (1..=MOST_CLIPS).contains(n)).ok_or_else(|| anyhow!("which clip was not said"))?;

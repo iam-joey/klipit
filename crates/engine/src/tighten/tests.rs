@@ -220,7 +220,7 @@ fn review_hundreds_of_cuts_render() {
     eprintln!("sound in {:?}", clock.elapsed());
     let rendered = crate::export::render(
         &folder.join("home"),
-        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: &voice, out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
+        &crate::export::Inputs { clip: &made.clip, picture: &picture, captions: None, matte: None, sound: Some(&voice), out: &out, mode: crate::export::Mode::Preview, size: crate::export::size::Size::Wide },
         &crate::export::Cancel::default(),
         &mut |_| {},
     )

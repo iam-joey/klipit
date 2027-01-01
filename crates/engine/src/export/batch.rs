@@ -62,6 +62,8 @@ pub struct Options<'a> {
     pub only: &'a [String],
     /// Render again even when nothing changed.
     pub force: bool,
+    /// Make the picture alone, with no sound: a piece of a long clip (see [`super::split`]).
+    pub picture_only: bool,
 }
 
 impl Options<'_> {
@@ -565,6 +567,9 @@ fn fingerprint(
     if clip.blurs_mature() {
         whole["mature"] = json!(clip.mature);
     }
+    if run.options.picture_only {
+        whole["picture_only"] = json!(true);
+    }
     // And for what is done to the voice.
     if let Some(voice) = clip.voice {
         whole["voice"] = json!(voice);
@@ -902,20 +907,22 @@ fn export_one(
     let (rendered, mix_took) = with_captions(run, clip, (&captions, &usual_list.0), |drawn_in| paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
-        mix_for_export(
-            &aligned(clip, &picture),
-            &run.library,
-            &run.audio,
-            &sound,
-            &censor,
-        )?;
+        if !options.picture_only {
+            mix_for_export(
+                &aligned(clip, &picture),
+                &run.library,
+                &run.audio,
+                &sound,
+                &censor,
+            )?;
+        }
         let mix_took = started.elapsed();
         let inputs = Inputs {
             clip,
             picture: &picture,
             captions: Some(drawn_in),
             matte: matte.map(crate::matte::Held::standing),
-            sound: &sound,
+            sound: (!options.picture_only).then_some(sound.as_path()),
             out: target,
             mode: options.mode,
             size: run.size,
@@ -1200,6 +1207,7 @@ mod tests {
                     clip: None,
                     only: &[],
                     force: true,
+                    picture_only: false,
                 },
                 &Cancel::default(),
                 &mut |_| {},
@@ -1527,7 +1535,7 @@ mod tests {
                 &home,
                 &folder,
                 &manifest,
-                &Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P720), out: Some(out), clip: None, only: &[], force },
+                &Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P720), out: Some(out), clip: None, only: &[], force, picture_only: false },
                 &Cancel::default(),
                 &mut |_| {},
             )
@@ -1626,7 +1634,7 @@ mod tests {
     #[test]
     fn the_big_caption_pictures_are_drawn_for_a_final_4k_export_and_are_gone_after_a_success_a_failed_draw_and_a_stop() {
         let (home, folder, clip, manifest) = big_export("big-pictures", "minimal");
-        let options = Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P2160), out: None, clip: None, only: &[], force: false };
+        let options = Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P2160), out: None, clip: None, only: &[], force: false, picture_only: false };
         let cancel = Cancel::default();
         let make = |size: Size| Run {
             home: &home,
@@ -1660,7 +1668,7 @@ mod tests {
         assert!(!big.exists(), "nothing is left after a stop");
         // A draw that fails after it began (a style that does not exist, so the program stops after the clip's file was written): nothing is left.
         let (home2, folder2, clip2, manifest2) = big_export("big-pictures-failing", "no-such-style");
-        let options2 = Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P2160), out: None, clip: None, only: &[], force: false };
+        let options2 = Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P2160), out: None, clip: None, only: &[], force: false, picture_only: false };
         let run2 = Run {
             home: &home2,
             folder: &folder2,
@@ -1692,7 +1700,7 @@ mod tests {
     #[test]
     fn an_export_is_made_again_for_a_lead_or_a_moved_one_and_never_for_a_moment_that_does_not_play() {
         let (home, folder, clip, manifest) = big_export("lead-print", "minimal");
-        let options = Options { mode: Mode::Final, songs: Songs::With, size: None, out: None, clip: None, only: &[], force: false };
+        let options = Options { mode: Mode::Final, songs: Songs::With, size: None, out: None, clip: None, only: &[], force: false, picture_only: false };
         let cancel = Cancel::default();
         let run = Run {
             home: &home,

@@ -265,7 +265,7 @@ function UploadCard() {
               </p>
             ) : null}
             <p className="muted small">
-              {whole ? "Up to 15 minutes. 120 credits for each 10 minutes of recording, at least 10. " : ""}You see the price before anything starts.
+              {whole ? "Up to 15 minutes of recording, and at most 10 minutes once it is cut: a longer video is not made, and you are not charged. 120 credits for each 10 minutes of recording, at least 10. " : ""}You see the price before anything starts.
             </p>
           </>
         )}

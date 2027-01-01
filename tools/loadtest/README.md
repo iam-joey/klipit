@@ -76,7 +76,8 @@ The API needs `EDITOR_ENABLED`, `MOTION_ENABLED` and `YOUTUBE_PROXY` true, and t
 
 Its step times are **not measured on Modal**: they come from real engine runs with the timed stand-ins on an Apple M-series
 core, the CPU doubled: a clip 260 CPU-seconds on Modal, an edit 6 for each second of the finished video, with motion
-graphics, and about 1.3 s of wall time.
+graphics, and about 1.3 s of wall time. An edit long enough to be rendered in pieces is put through its pieces, sound,
+preview and join (the rates are in `modal_sim.py`). `CLIPKIT_MODAL_PLAN` picks the plan's caps.
 
 ## Why a Node script and not k6 or autocannon
 

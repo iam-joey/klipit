@@ -228,14 +228,24 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
             to - from
         ));
     }
-    // Joined by short crossfades, which make no click where two parts meet (and are too short to hear a dip in).
-    let mut joined = "[k0]".to_string();
-    for index in 1..parts {
-        graph.push(format!(
-            "{joined}[k{index}]acrossfade=d={JOIN}:c1=tri:c2=tri[j{index}]"
-        ));
-        joined = format!("[j{index}]");
+    // Joined by short crossfades, which make no click where two parts meet (and are too short to hear a dip in). In pairs, then pairs of pairs: one
+    // after another, a recording with hundreds of cuts would pass its first words through hundreds of filters.
+    let mut names: Vec<String> = (0..parts).map(|index| format!("[k{index}]")).collect();
+    let mut made = 0;
+    while names.len() > 1 {
+        names = names
+            .chunks(2)
+            .map(|pair| match pair {
+                [first, second] => {
+                    made += 1;
+                    graph.push(format!("{first}{second}acrossfade=d={JOIN}:c1=tri:c2=tri[j{made}]"));
+                    format!("[j{made}]")
+                }
+                _ => pair[0].clone(),
+            })
+            .collect();
     }
+    let joined = names.concat();
     let named = if lead.is_some() { "clip" } else { "voice" };
     graph.push(format!(
         "{joined}aformat=channel_layouts=stereo,{}{cleaned}{level},aresample={RATE}[{named}]",
@@ -540,7 +550,7 @@ pub fn mix(
     out: &Path,
     censor: &Censor,
 ) -> Result<Mixed> {
-    Ok(mix_inner(clip, library, audio, out, censor, None)?.0)
+    Ok(mix_inner(clip, library, audio, out, censor, None, false)?.0)
 }
 
 /// What a quick look lets the mix leave out: the listening to the voice (`level` is the loudnorm filter an earlier mix of the same voice
@@ -557,6 +567,7 @@ fn mix_inner(
     out: &Path,
     censor: &Censor,
     quick: Option<Quick>,
+    by_gain: bool,
 ) -> Result<(Mixed, String)> {
     let encoder = encoder(out)?;
     let (voice_start, span) = voice_window(clip);
@@ -587,6 +598,7 @@ fn mix_inner(
         let cleaned = voice::filters(clip.voice, dir)?;
         let level = match quick.and_then(|quick| quick.level) {
             Some(known) => known.to_string(),
+            None if by_gain => "anull".to_string(),
             None => leveller(clip, audio, voice_start, span, &covered, &cleaned)?,
         };
         ffmpeg(&[
@@ -800,7 +812,23 @@ pub fn mix_for_look(
     if !each.sounds.on {
         each.sounds.cues.clear();
     }
-    Ok(mix_inner(&each, library, audio, out, censor, Some(quick))?.1)
+    Ok(mix_inner(&each, library, audio, out, censor, Some(quick), false)?.1)
+}
+
+/// [`mix_for_export`] for a long recording, in about a quarter of the time. The voice is gone through once and brought to -14 by a gain and a
+/// limiter, as the whole mix always ends: loudnorm, which listens to it all and then goes through it all again, is most of the other's time.
+pub fn mix_long(
+    clip: &ClipFile,
+    library: &Library,
+    audio: &Path,
+    out: &Path,
+    censor: &Censor,
+) -> Result<Mixed> {
+    let mut each = clip.clone();
+    if !each.sounds.on {
+        each.sounds.cues.clear();
+    }
+    Ok(mix_inner(&each, library, audio, out, censor, None, true)?.0)
 }
 
 #[cfg(test)]
@@ -986,6 +1014,30 @@ mod tests {
             around as f64 <= elsewhere as f64 * 1.15 + 2.0,
             "a click at the join: {around} against {elsewhere} (height {height})"
         );
+    }
+
+    #[test]
+    fn a_long_recordings_mix_is_as_long_and_as_loud_with_no_click_at_any_of_its_many_cuts() {
+        let folder = scratch("sounds-long");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:duration=20", "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.cues.clear();
+        // Eleven parts of 0.8 s, half a second apart.
+        clip.kept = (0..11).map(|n| Span { start: 1.0 + 1.3 * f64::from(n), end: 1.8 + 1.3 * f64::from(n) }).collect();
+        clip.parts[0].start = 1.0;
+        let out = folder.join("long.wav");
+        let mixed = mix_long(&clip, &library, &source, &out, &Censor::none()).unwrap();
+        assert!((mixed.lufs - TARGET_LUFS).abs() < 0.5, "{}", mixed.lufs);
+        let samples = samples_of(&out);
+        assert!((samples.len() as f64 / 48000.0 - 8.8).abs() < 0.01, "{}", samples.len());
+        let steepest = |from: f64, to: f64| {
+            samples[(from * 48000.0) as usize..(to * 48000.0) as usize].windows(2).map(|w| (i32::from(w[1]) - i32::from(w[0])).abs()).max().unwrap()
+        };
+        let (anywhere, within) = (steepest(0.1, 8.7), steepest(0.1, 0.7));
+        assert!(anywhere as f64 <= within as f64 * 1.15 + 2.0, "a click at a join: {anywhere} against {within}");
     }
 
     #[test]

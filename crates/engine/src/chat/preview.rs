@@ -107,6 +107,7 @@ impl Previewer for Standard {
                 clip: Some(&request.clip.id),
                 only: &[],
                 force: false,
+                picture_only: false,
             },
             &Cancel::default(),
             &mut |_| {},

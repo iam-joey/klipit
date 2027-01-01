@@ -86,6 +86,8 @@ describe("Edit my video on the Cloud website", { timeout: 60_000 }, () => {
   it("says why a recording cannot be edited, and offers clips from it instead", async () => {
     await open();
     await ready();
+    // The two limits are said before anything is uploaded.
+    expect(screen.getByText(/Up to 15 minutes of recording, and at most 10 minutes once it is cut/)).toBeTruthy();
     await userEvent.upload(screen.getByLabelText("Video file"), video("long.mp4"));
     expect((await screen.findByRole("alert", undefined, LONG)).textContent).toContain("over 15 minutes");
     await userEvent.click(screen.getByRole("button", { name: "Make clips from it instead" }));

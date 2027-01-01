@@ -13,6 +13,10 @@ fn run(root: &Path, name: &str, input: &Value) -> Value {
     let mut command = Command::new(env!("CARGO_BIN_EXE_clipkit-step"));
     command.arg(name).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", root).env("CLIPKIT_STEP_WORK", root.join("work"));
     command.env("CLIPKIT_STEP_STORE", format!("fs:{}", root.join("bucket").display())).env("CLIPKIT_FAKE_PICKER", "1");
+    // A build that does not look for the captions program beside the code is told where it is.
+    if let Some(captions) = std::env::var_os("CLIPKIT_CAPTIONS") {
+        command.env("CLIPKIT_CAPTIONS", captions);
+    }
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
     serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
@@ -171,4 +175,81 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// A recording long enough to be rendered in pieces, each step given only what `grant` gives it: the pieces' pictures and
+/// the one sound join into a video as long as the two say, with one clip file and document for the editor.
+#[test]
+fn a_long_recording_is_rendered_in_pieces_and_joined() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=150", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+
+    // 29 sentences of nine words, none said twice, 1.2 s apart: the pauses are cut.
+    let syllables = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "vu", "ze"];
+    let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.5_f64);
+    for sentence in 0..29 {
+        let (first, start) = (words.len(), at);
+        let mut said = Vec::new();
+        for word in 0..9 {
+            let n = sentence * 9 + word;
+            let mut text = format!("{}{}{}", syllables[n / 100], syllables[n / 10 % 10], syllables[n % 10]);
+            if word == 8 {
+                text.push('.');
+            }
+            words.push(json!({ "text": text, "start": at, "end": at + 0.4, "confidence": 0.95 }));
+            said.push(text);
+            at += 0.45;
+        }
+        sentences.push(json!({ "text": said.join(" "), "start": start, "end": at - 0.05, "first_word": first, "word_count": 9 }));
+        at += 1.2;
+    }
+    std::fs::write(folder.join("transcript.json"), json!({ "language": "en", "model": "test", "words": words, "sentences": sentences }).to_string()).unwrap();
+    let cleaned = granted(&root, "clean", &json!({ "job": job }));
+    assert!(cleaned["error"].is_null(), "{cleaned}");
+
+    let weighed = run(&root, "weigh", &json!({ "job": job }));
+    assert_eq!(weighed["pieces"], 2, "{weighed}");
+    let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+    let mut frames = 0;
+    for n in 1..=2 {
+        let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
+        assert!(picture["error"].is_null(), "{picture}");
+        frames += picture["frames"].as_i64().unwrap();
+    }
+    for step in [json!({ "kind": "sound" }), json!({ "kind": "preview" })] {
+        let done = granted(&root, "render", &piece(step));
+        assert!(done["error"].is_null(), "{done}");
+    }
+    let joined = granted(&root, "render", &piece(json!({ "kind": "join", "of": 2 })));
+    assert!(joined["error"].is_null(), "{joined}");
+    assert_eq!((joined["n"].as_i64(), joined["width"].as_i64(), joined["key"].as_str()), (Some(1), Some(1920), Some("u/u1/j/j1/clips/1.mp4")));
+    // The video is as long as the pieces' frames say, and it is what was kept of the recording.
+    let seconds = frames as f64 / 25.0;
+    assert!((joined["seconds"].as_f64().unwrap() - seconds).abs() < 0.06, "{joined} against {frames} frames");
+    assert!((115.0..135.0).contains(&seconds), "{seconds}");
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+    assert_eq!(clip["kept"].as_array().unwrap().len(), doc["video"]["order"].as_array().unwrap().len());
+    // The editor's preview is there, and the pieces are not kept.
+    assert!(std::fs::metadata(folder.join("preview/1.mp4")).unwrap().len() > 0);
+    for name in ["pieces/1.mp4", "pieces/2.mp4", "pieces/sound.m4a"] {
+        assert_eq!(std::fs::metadata(folder.join(name)).unwrap().len(), 0, "{name}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

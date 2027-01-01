@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::checked::{self, SPARE};
 use crate::job::{Edit, Job};
+use crate::steps::pieces;
 use crate::store::Store;
 use crate::work::{Video, Work};
 
@@ -50,6 +51,10 @@ fn bad(what: &str) -> anyhow::Error {
 /// What an edit's render has to do, for the orchestrator to choose its machine by: how much of the source is fetched, how
 /// often it goes back in it, how large its picture is and whether framing is left to plan. No media is opened.
 pub fn weigh(job: &Job, store: &Store, work: &Work) -> Result<Value> {
+    // A whole recording made tight: in how many pieces it is rendered.
+    if job.whole() {
+        return Ok(json!({ "pieces": pieces::count(job, store, work)? }));
+    }
     let edit = job.edit.as_ref().ok_or_else(|| bad("the job is not an edit"))?;
     let video = work.video(job, store)?;
     let file = work.scratch.join("edit.json");

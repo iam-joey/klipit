@@ -9,6 +9,7 @@ pub mod fetch;
 pub mod finish;
 pub mod hooks;
 pub mod pick;
+pub mod pieces;
 pub mod probe;
 pub mod render;
 pub mod transcript;

@@ -50,6 +50,8 @@ pub struct Expected {
     pub frames: i64,
     /// The clip's length by the clip file.
     pub seconds: f64,
+    /// Whether it is to have sound: a piece of a long clip has none.
+    pub sound: bool,
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -159,7 +161,7 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
                 Problem::of(&error).message
             )),
         }
-    } else {
+    } else if expected.sound {
         wrong("There is no sound.".into());
     }
     Ok(report)
@@ -214,6 +216,7 @@ mod tests {
                 fps: 30.0,
                 frames: 60,
                 seconds: 2.0,
+                sound: true,
             },
             &rules(),
         )
@@ -237,6 +240,7 @@ mod tests {
                 fps: 25.0,
                 frames: 50,
                 seconds: 2.0,
+                sound: true,
             },
             &rules(),
         )

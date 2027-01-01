@@ -512,7 +512,7 @@ fn the_look_joined_from_pieces_matches_the_same_clip_rendered_in_one_pass_and_a_
             picture: &picture,
             captions: Some(&folder.join("captions")),
             matte: None,
-            sound: &sound.file,
+            sound: Some(&sound.file),
             out: &one_pass,
             mode: Mode::Draft,
             size: Size::P540,
@@ -617,7 +617,7 @@ fn the_small_look_is_the_picture_the_final_export_makes_scaled_down() {
             picture: &picture,
             captions: Some(&big),
             matte: None,
-            sound: &sound.file,
+            sound: Some(&sound.file),
             out: &finished,
             mode: Mode::Final,
             size: Size::P1080,
@@ -975,7 +975,7 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
             picture: &picture,
             captions: Some(&captions_folder),
             matte: None,
-            sound: &with.file,
+            sound: Some(&with.file),
             out: &one_pass,
             mode: Mode::Draft,
             size: Size::P540,
@@ -1126,7 +1126,7 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     let one_pass = folder.join("one-pass.mp4");
     crate::export::render(
         Path::new("/no/such/home"),
-        &crate::export::Inputs { clip: &clip, picture: &picture, captions: Some(&captions_folder), matte: None, sound: &sound_file, out: &one_pass, mode: Mode::Draft, size: Size::P540 },
+        &crate::export::Inputs { clip: &clip, picture: &picture, captions: Some(&captions_folder), matte: None, sound: Some(&sound_file), out: &one_pass, mode: Mode::Draft, size: Size::P540 },
         &Cancel::default(),
         &mut |_| {},
     )
@@ -1145,7 +1145,7 @@ fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_render
     let plain = leading();
     crate::export::render(
         Path::new("/no/such/home"),
-        &crate::export::Inputs { clip: &plain, picture: &picture, captions: None, matte: None, sound: &sound_file, out: &bare, mode: Mode::Draft, size: Size::P540 },
+        &crate::export::Inputs { clip: &plain, picture: &picture, captions: None, matte: None, sound: Some(&sound_file), out: &bare, mode: Mode::Draft, size: Size::P540 },
         &Cancel::default(),
         &mut |_| {},
     )

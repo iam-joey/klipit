@@ -55,6 +55,9 @@ class Backend:
 
     def run(self, function, step, payload):
         which = payload.get("clip") or step
+        piece = payload.get("piece")
+        if piece:
+            which = f"{piece['kind']}{piece.get('n') or ''}"
         self.calls.append((function, which))
         self.payloads.append(payload)
         if (function, which) in self.fail:
@@ -348,6 +351,98 @@ class AutoEdits(unittest.TestCase):
         ):
             with self.assertRaises(ValueError, msg=str(bad)):
                 orchestrator.check_start({**body, **bad})
+
+
+class InPieces(unittest.TestCase):
+    """An `edit_full` job long enough to be rendered in pieces: `weigh` says how many."""
+
+    PICTURES = [("segment", "picture1"), ("segment", "picture2"), ("segment", "picture3")]
+
+    def backend(self, fail=None, pieces=3):
+        backend = Backend(fail)
+        backend.weighed = {"pieces": pieces}
+        return backend
+
+    def test_the_pictures_the_sound_and_the_preview_are_made_side_by_side_and_then_joined(self):
+        backend = self.backend()
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual((outcome["status"], outcome["clips"]), ("done", 1))
+        self.assertEqual(
+            backend.calls[3:],
+            [("render", "sound"), ("render", "preview"), *self.PICTURES, ("render", "join"), ("finish", "finish")],
+        )
+        self.assertEqual([p["piece"] for p in backend.payloads if p.get("piece", {}).get("kind") == "picture"][1], {"kind": "picture", "n": 2, "of": 3})
+        self.assertEqual(
+            told(events)[6:],
+            [("step_started", "render"), ("clip_ready", "render"), ("step_done", "render"), ("step_started", "finish"), ("step_done", "finish"), ("done", None)],
+        )
+        numbers = [e["seq"] for e in events]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        # Every run's machine is counted: sound, preview, three pictures and the join.
+        render = [line for e in events if e.get("step") == "render" for line in e.get("usage") or [] if line["kind"] == "compute"]
+        self.assertAlmostEqual(sum(line["units"] for line in render), 6 * backend.run("finish", "finish", {"job": {}})["seconds"], places=2)
+
+    def test_a_preview_that_fails_is_done_without(self):
+        backend = self.backend({("render", "preview"): no("unexpected")})
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls.count(("render", "preview")), 1)
+        self.assertIn(("clip_ready", "render"), told(events))
+
+    def test_a_piece_that_runs_out_of_memory_goes_to_the_big_machine_and_one_that_fails_twice_ends_the_job(self):
+        backend = self.backend({("segment", "picture2"): no("unexpected", oom=True)})
+        outcome, _ = run(backend, **auto_job())
+        self.assertEqual(outcome["status"], "done")
+        self.assertIn(("render_big", "picture2"), backend.calls)
+
+        backend = self.backend({("segment", "picture2"): no("service_down")})
+        outcome, events = run(backend, **auto_job())
+        self.assertEqual((outcome["status"], outcome["step"], outcome["error"]["code"]), ("failed", "render", "service_down"))
+        self.assertEqual(backend.calls.count(("segment", "picture2")), 2)
+        self.assertNotIn(("render", "join"), backend.calls)
+        self.assertTrue(backend.closed)
+        self.assertNotIn(("clip_ready", "render"), told(events))
+
+    def test_a_recording_not_worth_cutting_up_or_not_weighed_is_rendered_in_one(self):
+        for found in (0, 1, 99, "3", None):
+            backend = self.backend(pieces=found)
+            outcome, _ = run(backend, **auto_job())
+            self.assertEqual(outcome["status"], "done")
+            self.assertIn(("render_big", 1), backend.calls)
+            self.assertNotIn(("segment", "picture1"), backend.calls)
+
+
+class Heartbeats(unittest.TestCase):
+    def slow(self):
+        class Slow(Backend):
+            def run(self, function, step, payload):
+                if step == "transcript":
+                    time.sleep(0.5)
+                return super().run(function, step, payload)
+
+        return Slow()
+
+    def test_a_job_says_it_is_at_work_while_a_step_runs_and_says_no_more_when_it_ends(self):
+        with mock.patch.object(orchestrator, "HEARTBEAT_SECONDS", 0.1):
+            outcome, events = run(self.slow())
+            beats = [e for e in events if e["type"] == "heartbeat"]
+            time.sleep(0.3)
+        self.assertEqual(outcome["status"], "done")
+        self.assertGreaterEqual(len(beats), 2)
+        self.assertEqual(set(beats[0]), {"jobId", "ts", "seq", "type"})
+        self.assertEqual(len([e for e in events if e["type"] == "heartbeat"]), len(beats))
+
+    def test_a_job_told_to_stop_by_the_answer_to_a_heartbeat_starts_nothing_more(self):
+        def send(event):
+            if event["type"] == "heartbeat":
+                raise Cancelled()
+
+        backend = self.slow()
+        with mock.patch.object(orchestrator, "HEARTBEAT_SECONDS", 0.1):
+            outcome, _ = run(backend, send)
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertNotIn(("pick", "pick"), backend.calls)
+        self.assertEqual([step for _, step in backend.calls if isinstance(step, int)], [])
 
 
 class Broll(unittest.TestCase):
@@ -1169,20 +1264,28 @@ class Cap(unittest.TestCase):
     def test_every_function_together_stays_under_the_global_cap(self):
         self.assertEqual(sizes.total_containers(), sizes.GLOBAL_MAX_CONTAINERS)
 
-    def test_the_cap_is_400_unless_set(self):
-        def renders(cap, faceless=None):
-            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers, sizes.total_containers())"
-            env = {key: value for key, value in os.environ.items() if key not in ("CLIPKIT_MAX_CONTAINERS", "CLIPKIT_FACELESS")}
-            env.update({key: value for key, value in (("CLIPKIT_MAX_CONTAINERS", cap), ("CLIPKIT_FACELESS", faceless)) if value})
+    def test_the_caps_are_the_plans_and_starter_unless_said(self):
+        def renders(cap=None, faceless=None, plan=None):
+            code = "import sizes; print(sizes.GLOBAL_MAX_CONTAINERS, sizes.SIZES['render'].containers, sizes.SIZES['segment'].containers, sizes.total_containers())"
+            given = (("CLIPKIT_MAX_CONTAINERS", cap), ("CLIPKIT_FACELESS", faceless), ("CLIPKIT_MODAL_PLAN", plan))
+            env = {key: value for key, value in os.environ.items() if key not in dict(given)}
+            env.update({key: value for key, value in given if value})
             folder = os.path.dirname(sizes.__file__)
             return subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True).stdout.split()
 
-        self.assertEqual(renders(None), ["400", "188", "400"])
-        self.assertEqual(renders("250"), ["250", "38", "250"])
+        # Not said: Starter's, which also run on Team.
+        self.assertEqual(renders(), ["250", "70", "70", "250"])
+        self.assertEqual(renders(plan="starter"), renders())
+        self.assertEqual(renders(plan="team"), ["500", "188", "120", "500"])
+        self.assertEqual(renders("400", plan="team"), ["400", "88", "120", "400"])
         # A video from an idea has containers of its own: the renders keep theirs.
-        self.assertEqual(renders(None, "1"), ["400", "188", "423"])
-        self.assertEqual(renders("227", "1"), ["227", "15", "250"])
+        self.assertEqual(renders(faceless="1", plan="team"), ["500", "188", "120", "523"])
+        self.assertEqual(renders("227", faceless="1"), ["227", "47", "70", "250"])
+        # Never more than the plan has, never so few that nothing renders, and no plan that is not one.
+        self.assertEqual(renders("400"), [])
+        self.assertEqual(renders("20000", plan="team"), [])
         self.assertEqual(renders("50"), [])
+        self.assertEqual(renders(plan="enterprise"), [])
 
 
 if __name__ == "__main__":
