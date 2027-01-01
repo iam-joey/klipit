@@ -26,6 +26,7 @@ export default defineConfig({
           RESEND_API_KEY: "test-resend",
           EDITOR_ENABLED: "true",
           AI_EDIT_ENABLED: "true",
+          BROLL_ENABLED: "true",
         },
       },
     })),

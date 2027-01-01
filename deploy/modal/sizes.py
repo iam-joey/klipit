@@ -29,6 +29,8 @@ SIZES = {
     "finish": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
     # One change of an edit document by the model: it waits for the answer and opens no media.
     "aiedit": Size(cpu=0.25, memory=512, limit=1024, timeout=300, containers=10),
+    # Stock footage for an edit: the model's choice of moments, and up to eight downloads of 80 MB.
+    "broll": Size(cpu=0.5, memory=1024, limit=2048, timeout=600, containers=5),
     # Before a job: somebody is waiting for the price. The step is stopped 30 s under the timeout, so after 18 s.
     "probe_video": Size(cpu=0.5, memory=512, limit=2048, timeout=48, containers=20),
     "fetch_big": Size(cpu=2, memory=4096, limit=12288, timeout=2400, containers=2),
@@ -62,6 +64,8 @@ SECRETS = {
     "render": (),
     "finish": (),
     "aiedit": ("clipkit-ai",),
+    # `clipkit-stock` holds the stock video services' keys, which no other step is handed.
+    "broll": ("clipkit-ai", "clipkit-stock"),
     "fetch_big": (),
     "transcript_big": ("clipkit-ai",),
     "pick_big": ("clipkit-ai",),
@@ -74,7 +78,7 @@ SECRETS = {
 }
 #: The steps whose containers take one input and are then thrown away, so that nothing of one person's job is there for the
 #: next: every one that reads something of theirs.
-SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe", "aiedit")
+SINGLE_USE = ("fetch", "transcript", "pick", "render", "probe", "aiedit", "broll")
 
 # Modal list prices (see docs/integrations/modal.md), for the compute part of each event's usage.
 USD_PER_CORE_SECOND = 0.0000131

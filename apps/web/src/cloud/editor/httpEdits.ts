@@ -3,7 +3,7 @@
 
 import type { Patch } from "@editdoc/index.ts";
 import { CloudError, webAddress, type ApiRequest } from "../../bridge/cloudApi";
-import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
+import type { AiSuggestion, BrollApi, BrollClip, BrollFootage, BrollResult, BrollSuggestion, Edit, EditMedia, EditsApi } from "./edits";
 
 type Body = Record<string, unknown>;
 const isBody = (value: unknown): value is Body => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,7 +29,24 @@ const stopped = () => new CloudError(499, "stopped", "Stopped.", null);
 function readEdit(body: Body): Edit {
   const { id: edit, jobId, clip, rev, doc } = body;
   if (typeof edit !== "string" || typeof jobId !== "string" || !num(clip) || !num(rev) || !isBody(doc) || doc.format !== "clipkit.edit" || doc.version !== 1) throw unknownAnswer();
-  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true };
+  const files = Object.fromEntries(Object.entries(isBody(body.files) ? body.files : {}).flatMap(([asset, url]) => (webAddress(url) ? [[asset, String(url)]] : [])));
+  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true, ...(Object.keys(files).length > 0 && { files }) };
+}
+
+const string = (value: unknown) => (typeof value === "string" ? value : "");
+const list = (value: unknown): Body[] => (Array.isArray(value) ? value.filter(isBody) : []);
+
+/** Footage as the server says it; null for one with no link to look at. A page is a link only when it is https. */
+function readFootage(body: Body): BrollFootage | null {
+  if (!webAddress(body.previewUrl)) return null;
+  const page = string(body.page);
+  return { source: string(body.source), author: string(body.author), page: page.startsWith("https://") ? page : "", previewUrl: String(body.previewUrl) };
+}
+
+function readClip(body: Body): BrollClip {
+  const footage = readFootage(body);
+  if (!footage || typeof body.asset !== "string" || !num(body.duration)) throw unknownAnswer();
+  return { ...footage, asset: body.asset, duration: body.duration };
 }
 
 function readMedia(body: Body): EditMedia {
@@ -50,6 +67,7 @@ function explained(error: unknown): unknown {
 export function createHttpEdits(
   request: ApiRequest,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+  send: typeof fetch = (...sent) => fetch(...sent),
 ): EditsApi {
   const call = (method: string, path: string, body?: unknown, options?: Parameters<ApiRequest>[3]) =>
     request(method, path, body, options).catch((error) => {
@@ -59,7 +77,35 @@ export function createHttpEdits(
   const seen = new Map<string, number>();
   const one = (editId: string) => `/api/edits/${id(editId)}`;
   // With `keepalive`: a job is also stopped by a tab that is being closed.
-  const discardAi = async (editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/ai/${id(jobId)}`, undefined, { keepalive: true }));
+  const discardJob = async (kind: "ai" | "broll", editId: string, jobId: string) => void (await call("DELETE", `${one(editId)}/${kind}/${id(jobId)}`, undefined, { keepalive: true }));
+  const discardAi = (editId: string, jobId: string) => discardJob("ai", editId, jobId);
+
+  /** Waits for the job that answers, and reads its answer. */
+  async function awaited<T>(kind: "ai" | "broll", editId: string, jobId: string, stop: AbortSignal | undefined, read: (body: Body) => T): Promise<T> {
+    // Stop is acted on in the very turn it is said (a closing tab has no later one): the job is stopped, so that it costs no more and the next request is
+    // not refused.
+    const cancel = () => void discardJob(kind, editId, jobId).catch(() => {});
+    if (stop?.aborted) cancel();
+    else stop?.addEventListener("abort", cancel, { once: true });
+    const aborted = new Promise<void>((done) => stop?.addEventListener("abort", () => done(), { once: true }));
+    try {
+      for (let look = 0; look < AI_LOOKS; look++) {
+        if (!stop?.aborted) await Promise.race([wait(AI_EVERY_MS), aborted]);
+        if (stop?.aborted) throw stopped();
+        const body = await call("GET", `${one(editId)}/${kind}/${id(jobId)}`);
+        if (body.status === "ready") return read(body);
+        if (body.status === "working") continue;
+        const error = isBody(body.error) ? body.error : {};
+        if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
+        throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
+      }
+      await discardJob(kind, editId, jobId);
+      throw new CloudError(504, "took_too_long", "This took too long.", "Try again in a few minutes.");
+    } finally {
+      stop?.removeEventListener("abort", cancel);
+    }
+  }
+
   /** Asks the server, and waits for the job that answers. */
   async function aiEdit(editId: string, instruction: string, stop?: AbortSignal): Promise<AiSuggestion> {
     if (stop?.aborted) throw stopped();
@@ -69,29 +115,50 @@ export function createHttpEdits(
     if (started.patch !== undefined) return readSuggestion(started, rev, null);
     const { jobId } = started;
     if (typeof jobId !== "string" || !jobId) throw unknownAnswer();
-    // Stop is acted on in the very turn it is said (a closing tab has no later one): the job is stopped, so that it costs no more and the next request is
-    // not refused.
-    const cancel = () => void discardAi(editId, jobId).catch(() => {});
-    if (stop?.aborted) cancel();
-    else stop?.addEventListener("abort", cancel, { once: true });
-    const aborted = new Promise<void>((done) => stop?.addEventListener("abort", () => done(), { once: true }));
-    try {
-      for (let look = 0; look < AI_LOOKS; look++) {
-        if (!stop?.aborted) await Promise.race([wait(AI_EVERY_MS), aborted]);
-        if (stop?.aborted) throw stopped();
-        const body = await call("GET", `${one(editId)}/ai/${id(jobId)}`);
-        if (body.status === "ready") return readSuggestion(body, rev, jobId);
-        if (body.status === "working") continue;
-        const error = isBody(body.error) ? body.error : {};
-        if (body.status !== "failed" || typeof error.message !== "string") throw unknownAnswer();
-        throw new CloudError(422, typeof error.code === "string" ? error.code : "job_failed", error.message, typeof error.fix === "string" ? error.fix : null);
-      }
-      await discardAi(editId, jobId);
-      throw new CloudError(504, "took_too_long", "The AI took too long.", "Try again in a few minutes.");
-    } finally {
-      stop?.removeEventListener("abort", cancel);
-    }
+    return awaited("ai", editId, jobId, stop, (body) => readSuggestion(body, rev, jobId));
   }
+
+  const broll: BrollApi = {
+    search: async (query) =>
+      list((await call("GET", `/api/broll/search?q=${id(query)}`)).results).flatMap((body): BrollResult[] => {
+        const footage = readFootage(body);
+        return footage && num(body.id) && num(body.duration)
+          ? [{ ...footage, id: body.id, words: string(body.words), duration: body.duration, ...(typeof body.hash === "string" && { hash: body.hash }) }]
+          : [];
+      }),
+    clips: async () => list((await call("GET", "/api/broll/clips")).clips).map(readClip),
+    add: async (result, query) => readClip(await call("POST", "/api/broll/clips", result.hash ? { hash: result.hash } : { source: result.source, id: result.id, q: query })),
+    async upload(file) {
+      const link = await call("POST", "/api/broll/upload", { type: file.type, size: file.size });
+      if (!webAddress(link.url) || typeof link.asset !== "string") throw unknownAnswer();
+      let sent: Response;
+      try {
+        sent = await send(String(link.url), { method: "PUT", headers: link.headers as Record<string, string>, body: file, credentials: "omit" });
+      } catch {
+        throw new CloudError(0, "offline", "The video did not arrive.", "Check your connection and try again.");
+      }
+      if (!sent.ok) throw new CloudError(sent.status, "upload_incomplete", "The video did not arrive.", "Try again.");
+      return readClip(await call("POST", `/api/broll/upload/${id(link.asset)}/complete`, {}));
+    },
+    insert: (editId, rev, where) => edit("POST", `${one(editId)}/inserts`, { rev, ...where }),
+    async find(editId, stop) {
+      if (stop?.aborted) throw stopped();
+      const started = await call("POST", `${one(editId)}/broll`, { rev: seen.get(editId) });
+      const { jobId, rev } = started;
+      if (typeof jobId !== "string" || !jobId || !num(rev)) throw unknownAnswer();
+      return awaited("broll", editId, jobId, stop, (body): BrollSuggestion => ({
+        jobId,
+        rev,
+        summary: string(body.summary),
+        clips: list(body.clips).flatMap((clip) => {
+          const footage = readFootage(clip);
+          return footage && typeof clip.asset === "string" ? [{ ...footage, asset: clip.asset }] : [];
+        }),
+      }));
+    },
+    accept: (editId, jobId, rev) => edit("POST", `${one(editId)}/broll/${id(jobId)}/accept`, { rev }),
+    discard: (editId, jobId) => discardJob("broll", editId, jobId),
+  };
 
   const api: EditsApi = {
     open: (jobId, clip) => edit("POST", "/api/edits", { jobId, clip }),
@@ -107,8 +174,8 @@ export function createHttpEdits(
     },
     media: async (of) => readMedia(await call("GET", `${one(of.id)}/media`)),
   };
-  // The editor shows its box only where `aiEdit` is there: each answer says whether the server does it.
-  const edit = async (method: string, path: string, body?: unknown) => {
+  // The editor shows a box only where `aiEdit` or `broll` is there: each answer says whether the server does it.
+  async function edit(method: string, path: string, body?: unknown): Promise<Edit> {
     const raw = await call(method, path, body);
     const answer = readEdit(raw);
     seen.set(answer.id, answer.rev);
@@ -117,7 +184,9 @@ export function createHttpEdits(
       delete api.aiEdit;
       delete api.discardAi;
     }
+    if (raw.broll === true) api.broll = broll;
+    else delete api.broll;
     return answer;
-  };
+  }
   return api;
 }

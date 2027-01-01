@@ -1,9 +1,9 @@
 // The stand-in for the edit API, in this browser: the same rules (the document is checked, a stale rev is refused, what the source is cannot be changed,
 // an export refuses what cannot be drawn), with the documents kept in `storage`. Development and tests only; it is not part of a production build.
 
-import { commit, history, parseEditDoc, redo, toClipFile, undo, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
+import { commit, history, insertBrollPatch, layout, parseEditDoc, range, redo, swapBrollPatch, toClipFile, undo, type Asset, type EditDoc, type History, type Patch } from "@editdoc/index.ts";
 import { CloudError, type CloudApi } from "../../bridge/cloudApi";
-import type { Edit, EditMedia, EditsApi } from "./edits";
+import type { BrollApi, BrollClip, Edit, EditMedia, EditsApi } from "./edits";
 import { parts, remove, setTitle } from "./model";
 import { sampleDoc } from "./sample";
 
@@ -53,7 +53,9 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
   const seen = new Map<string, number>();
   const view = (id: string, { jobId, clip, history: h }: Stored): Edit => {
     seen.set(id, h.doc.rev);
-    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0 };
+    // Every piece of footage is the one stand-in video.
+    const files = Object.fromEntries(Object.values(h.doc.overlays ?? {}).flatMap((overlay) => (options.videoUrl ? [[overlay.asset, options.videoUrl]] : [])));
+    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files };
   };
 
   /** The stored edit, when it is still at the rev the caller saw. */
@@ -76,7 +78,62 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     return write(id, stored, next);
   }
 
+  // The stand-in's footage: made-up videos of six seconds, kept while the page is open.
+  const footage: Asset = { kind: "video", width: 1080, height: 1920, duration: 6, fps: 30 };
+  const mine = new Map<string, BrollClip>();
+  const shown = { source: "pixabay", author: "A stand-in", page: "https://pixabay.com/videos/", previewUrl: options.videoUrl ?? "" };
+  const kept = (asset: string, from: Partial<BrollClip> = {}): BrollClip => {
+    const clip = { ...shown, asset, duration: footage.duration!, ...from };
+    mine.set(asset, clip);
+    return clip;
+  };
+  let uploads = 0;
+
+  /** A change of the server's own: it may bring a new asset, which a `patch` from the browser may not. */
+  function made(id: string, rev: number, patch: Patch | null, label: string): Edit {
+    const stored = at(id, rev);
+    const changed = patch && commit(stored.history, patch, label);
+    if (!changed || !changed.ok) throw new CloudError(422, "no_room", "That video does not fit there.", "Choose another moment, or a longer video.");
+    return write(id, stored, changed.history);
+  }
+
+  const broll: BrollApi = {
+    async search(query) {
+      return [1, 2, 3].map((n) => ({ ...shown, id: n, words: query, duration: footage.duration! }));
+    },
+    async clips() {
+      return [...mine.values()];
+    },
+    async add(result) {
+      return kept(`broll_pixabay_${result.id}`);
+    },
+    async upload() {
+      return kept(`broll_up_${++uploads}`, { source: "upload", author: "", page: "" });
+    },
+    async insert(id, rev, where) {
+      const { doc } = at(id, rev).history;
+      if (where.overlay) {
+        const there = doc.overlays?.[where.overlay];
+        const on = there && range(layout(doc, { frames: false }), there.from, there.to);
+        return made(id, rev, on ? swapBrollPatch(doc, where.overlay, where.asset, footage, on.end - on.start) : null, "B-roll swapped");
+      }
+      return made(id, rev, insertBrollPatch(doc, where.asset, footage, where.at ?? 0, { corner: where.corner }), "B-roll added");
+    },
+    // One insert a second into the clip, whatever is said there.
+    async find(id, stop) {
+      const { rev } = load(id).history.doc;
+      await new Promise((done) => setTimeout(done, options.aiDelayMs ?? 0));
+      if (stop?.aborted) throw new CloudError(499, "stopped", "Stopped.");
+      return { jobId: `broll-${rev}`, rev, summary: "Found 1 b-roll insert.", clips: [{ ...shown, asset: "broll_pixabay_9" }] };
+    },
+    async accept(id, _jobId, rev) {
+      return made(id, rev, insertBrollPatch(at(id, rev).history.doc, "broll_pixabay_9", footage, 1), "B-roll");
+    },
+    async discard() {},
+  };
+
   return {
+    broll,
     async open(jobId, clip) {
       const id = `edit-${jobId}-${clip}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
       try {

@@ -41,7 +41,7 @@ pub(crate) fn most_bytes(key: &str) -> u64 {
         std::env::var("CLIPKIT_MAX_UPLOAD_BYTES").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(5 * 1024 * MIB)
     } else if key.contains("/brand/") {
         clipkit_engine::export::overlays::MOST_PICTURE_BYTES
-    } else if key.contains("/assets/") {
+    } else if key.contains("/broll/") {
         clipkit_engine::export::overlays::MOST_VIDEO_BYTES
     } else if key.ends_with(".mp4") {
         2048 * MIB

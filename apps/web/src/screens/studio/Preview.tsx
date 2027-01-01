@@ -24,6 +24,46 @@ export interface PreviewHandle {
   time(): number;
 }
 
+/** B-roll or a logo over the picture, from `start` to `end` seconds of the source, as the export lays it (`crates/engine/src/export/overlays.rs`). */
+export interface PreviewInsert {
+  kind: "video" | "image";
+  url: string;
+  start: number;
+  end: number;
+  /** Where in the video it starts. */
+  from?: number;
+  fit?: "cover" | "contain";
+  /** On the 1080-wide frame; the whole frame when left out. */
+  rect?: { x: number; y: number; width: number; height: number };
+  opacity?: number;
+}
+
+const NO_INSERTS: PreviewInsert[] = [];
+
+/** One insert's element, hidden until the drawing loop finds its moment. */
+function Insert({ one, n }: { one: PreviewInsert; n: number }) {
+  const style = { ...(one.rect ? { left: one.rect.x, top: one.rect.y, width: one.rect.width, height: one.rect.height } : { left: 0, top: 0, width: FRAME.width, height: "100%" }), objectFit: one.fit ?? "cover", opacity: one.opacity ?? 1, visibility: "hidden" as const };
+  return one.kind === "video" ? <video className="studio-insert" data-n={n} src={one.url} style={style} muted playsInline preload="auto" aria-hidden /> : <img className="studio-insert" data-n={n} src={one.url} style={style} alt="" />;
+}
+
+/** Shows the inserts of this moment of the source, and keeps each video at its place: playing with the clip, still when it is paused. */
+function placeInserts(frame: HTMLElement | null, inserts: PreviewInsert[], source: number | null, playing: boolean) {
+  for (const element of frame?.querySelectorAll<HTMLElement>(".studio-insert") ?? []) {
+    const one = inserts[Number(element.dataset.n)];
+    const on = !!one && source !== null && source >= one.start && source < one.end;
+    const visibility = on ? "visible" : "hidden";
+    if (element.style.visibility !== visibility) element.style.visibility = visibility;
+    if (!(element instanceof HTMLVideoElement)) continue;
+    if (!on || !playing) {
+      if (!element.paused) element.pause();
+    } else if (element.paused) void element.play()?.catch(() => {});
+    if (on) {
+      const at = (one.from ?? 0) + (source - one.start);
+      if (Math.abs(element.currentTime - at) > (playing ? 0.3 : 0.04)) element.currentTime = at;
+    }
+  }
+}
+
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
@@ -103,6 +143,8 @@ interface Latest {
   /** When the follow badge slides up (seconds into the clip), and whether the clip has the news ticker: what moves between two frames of the video. */
   badges: number[];
   ticker: boolean;
+  /** B-roll and the logo over the picture. */
+  inserts: PreviewInsert[];
 }
 
 /** What the loop is asked for: draw at the next chance (something changed), or draw because the video put up a new frame. */
@@ -121,7 +163,7 @@ const IDLE: Driver = { request() {}, frame() {} };
  * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
  * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null; /** Waits for Play instead of starting at once. */ startPaused?: boolean; /** Told where the player is each time it draws. */ onTime?: (seconds: number) => void; /** Another sound for the video's own times (the cleaned voice), heard in place of the video's while `on`. */ voice?: { url: string; on: boolean } | null; /** B-roll and the logo laid over the picture (the editor). */ inserts?: PreviewInsert[] }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl, startPaused, onTime, voice, inserts = NO_INSERTS }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -181,7 +223,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
   // `inLead`: the best moment is what the player is showing (the video element is at the moment, not at the clip's start).
   const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, unframed: false, heldFor: null as number | null });
-  const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
+  const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news", inserts };
   const latest = useRef(given);
   latest.current = given;
   live.current.playing = playing;
@@ -322,6 +364,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const t = player.cardFrom !== null ? length : Math.min(player.t, length);
       const source = toVideoSource(kept, first, t);
       tell.current?.(t);
+      // (None on the card after the clip.)
+      placeInserts(frame.current, latest.current.inserts, player.cardFrom !== null ? null : source, player.playing);
       if (slider.current && document.activeElement !== slider.current) slider.current.value = String(Math.round((t / length) * SLIDER_STEPS));
 
       const canvas = picture.current;
@@ -485,7 +529,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   useEffect(() => {
     live.current.sinceKey = "";
     driver.current.request();
-  }, [clip, scene, fontsReady, behind, frameHeight, blurPieces, width, look.clip.id]);
+  }, [clip, scene, fontsReady, behind, frameHeight, blurPieces, width, look.clip.id, inserts]);
   // A new clip starts from its beginning.
   useEffect(() => {
     seekTo(0);
@@ -504,7 +548,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           </div>
           <div ref={vignette} className="studio-vignette" />
           <div ref={flash} className="studio-flash" />
+          {inserts.map((one, n) => (one.kind === "video" ? <Insert key={`${one.url} ${one.start}`} one={one} n={n} /> : null))}
           <canvas ref={overlay} className="studio-captions" aria-hidden />
+          {inserts.map((one, n) => (one.kind === "image" ? <Insert key={`${one.url} ${one.start}`} one={one} n={n} /> : null))}
         </div>
         {!videoUrl ? <p className="studio-nopicture">{preparing ? "Getting the preview ready…" : broken ? "The window could not play this video, so the picture is drawn plain here. The finished clip is not affected." : look.picture ? "The preview of this video could not be made, so the picture is drawn plain here. The finished clip is not affected." : (look.picture_missing ?? "The picture of this video is not on the server.")}</p> : null}
         {problem ? <p className="studio-nopicture studio-nocaptions">{problem}</p> : null}

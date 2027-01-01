@@ -2,6 +2,7 @@
 // undo. A patch that adds an asset is applied by the server, which holds the asset's file (`PATCH` from a browser cannot add assets).
 
 import type { Patch } from './patch.ts';
+import { layout, segmentAt } from './timeline.ts';
 import type { Asset, EditDoc, Overlay, Rect } from './types.ts';
 
 /** B-roll inserts are the overlays of assets the engine named `broll_…` (`crates/engine/src/broll`). */
@@ -23,6 +24,38 @@ export function swapBrollPatch(doc: EditDoc, id: string, assetId: string, asset:
   const overlay = doc.overlays?.[id];
   if (!overlay || !isBroll(overlay) || !assetId.startsWith('broll_') || asset.kind !== 'video' || (asset.duration ?? 0) < seconds) return null;
   return { assets: { [assetId]: asset }, overlays: { [id]: { asset: assetId, in: 0 } } };
+}
+
+/** How long a b-roll insert added by hand is on, and the shortest one worth adding, in seconds. */
+export const INSERT_SECONDS = 2.5;
+const LEAST_SECONDS = 0.5;
+
+/**
+ * Adds a b-roll insert that starts at `t` of the finished video (the start of a word) and stays with those words. It ends with the video's shot at the latest.
+ * `corner`: a small picture in the top right over the speaker, not the whole frame. Null when there is no room, or the asset is not a b-roll video.
+ */
+export function insertBrollPatch(doc: EditDoc, assetId: string, asset: Asset, t: number, { corner = false, seconds = INSERT_SECONDS } = {}): Patch | null {
+  if (!assetId.startsWith('broll_') || asset.kind !== 'video' || !asset.width || !asset.height) return null;
+  const lay = layout(doc, { frames: false });
+  const segment = t >= 0 && t < lay.duration ? segmentAt(lay, t) : undefined;
+  if (!segment) return null;
+  const ms = (n: number) => Math.round(n * 1000) / 1000;
+  const src = ms(segment.in + Math.max(0, t - segment.start));
+  // (Down to the millisecond: never past the shot's end or the video's.)
+  const length = Math.floor(Math.min(seconds, segment.out - src, asset.duration ?? 0) * 1000) / 1000;
+  if (length < LEAST_SECONDS) return null;
+  let n = 1;
+  while (doc.overlays?.[`ins${n}`]) n += 1;
+  const anchor = (at: number) => ({ src: at, ...(segment.asset === lay.asset ? {} : { asset: segment.asset }), seg: segment.id });
+  const canvas = doc.canvas;
+  const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
+  const height = Math.min(even((canvas.width * 0.42 * asset.height) / asset.width), even(canvas.height * 0.4));
+  const width = even((height * asset.width) / asset.height);
+  const rect: Rect = { x: canvas.width - MARGIN - width, y: MARGIN * 3, width, height };
+  return {
+    assets: { [assetId]: asset },
+    overlays: { [`ins${n}`]: { asset: assetId, from: anchor(src), to: anchor(ms(src + length)), in: 0, fit: 'cover', volume: 0, ...(corner ? { rect } : {}) } },
+  };
 }
 
 export type LogoPlace = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right' | 'bottom_centre';

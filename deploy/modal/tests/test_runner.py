@@ -136,9 +136,11 @@ class Environment(unittest.TestCase):
         }
         ours = {name: "ours" for name in ("GROQ_API_KEY", "CLIPKIT_GROQ_API_KEY", "CLIPKIT_SECRET_DEEPGRAM", "CLIPKIT_OPENROUTER_API_KEY")}
         switches = {name: "on" for name in ("CLIPKIT_OPENROUTER_ZDR", "CLIPKIT_DEEPGRAM_MIP_OPT_OUT", "CLIPKIT_JOB_MAX_USD")}
-        for step in ("fetch", "probe", "transcript", "pick", "render", "finish", "grant", "cache", "spent", "sweep"):
-            given = set(runner.step_env(step, {**others, **ours, **switches})) - {"CLIPKIT_MODE"}
-            self.assertEqual(given, set(ours) | set(switches) if step in ("transcript", "pick") else set(), step)
+        stock = {"CLIPKIT_PEXELS_KEY": "stock", "CLIPKIT_PIXABAY_KEY": "stock"}
+        for step in ("fetch", "probe", "transcript", "pick", "aiedit", "broll", "render", "finish", "grant", "cache", "spent", "sweep"):
+            given = set(runner.step_env(step, {**others, **ours, **switches, **stock})) - {"CLIPKIT_MODE"}
+            wanted = set(ours) | set(switches) if step in ("transcript", "pick", "aiedit", "broll") else set()
+            self.assertEqual(given, wanted | set(stock) if step == "broll" else wanted, step)
 
     def test_the_step_that_is_started_sees_nothing_else(self):
         with mock.patch.dict(os.environ, self.OURS):
