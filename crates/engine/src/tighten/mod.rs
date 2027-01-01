@@ -380,7 +380,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         hesitations = sound.hesitations(&mut words);
     }
     let rules = clips::Rules::load(home, &transcript.language, "podcast")?;
-    let mut found = rules::candidates(&words, &transcript.sentences, duration, &rules, sound);
+    let mut found = rules::candidates(&words, &transcript.sentences, duration, &transcript.language, &rules, sound);
     // It is quiet on both sides, where the cut's edges go; never into a word's time.
     found.extend(hesitations.into_iter().map(|(from, to)| {
         let middle = (from + to) / 2.0;

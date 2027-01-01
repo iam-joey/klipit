@@ -257,6 +257,10 @@ const LOANWORDS: &[(&str, &str)] = &[
     ("जॉब", "job"),
     ("रिलेशनशिप", "relationship"),
     ("कंपनी", "company"),
+    // Sounds of hesitation, spelled as the filler list has them.
+    ("हम्म", "hmm"),
+    ("हम्म्म", "hmm"),
+    ("अम्म", "umm"),
 ];
 
 /// The letters of a Devanagari word in Roman ones, with the short "a" left out where a person would not say it
@@ -812,6 +816,13 @@ mod tests {
             .iter()
             .map(|word| word.text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn sounds_of_hesitation_are_spelled_as_the_filler_list_has_them() {
+        for (heard, written) in [("हम्म", "hmm"), ("ह्म्म,", "hmm,"), ("अम्म", "umm"), ("उम्म", "umm"), ("उम", "um"), ("हम", "hum"), ("आ", "aa")] {
+            assert_eq!(transliterate(heard), written, "{heard}");
+        }
     }
 
     #[test]

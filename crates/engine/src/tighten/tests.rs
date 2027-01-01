@@ -75,6 +75,44 @@ fn at(strength: Strength) -> Settings {
     Settings { strength, ..Settings::default() }
 }
 
+/// The same talk, heard as Hindi: what is kept of it.
+fn hinglish(sentences: &[(f64, &str)]) -> String {
+    let (mut transcript, info) = talk(sentences);
+    transcript.language = "hi".into();
+    static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let folder = scratch(&format!("tighten-hi-{}", TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    said(&run(&folder, &folder, &info, &transcript, None, at(Strength::Strong), None).unwrap())
+}
+
+#[test]
+fn hindi_words_that_are_meant_are_all_kept() {
+    for meant in [
+        "Haan haan, toh matlab kya kya hua.",
+        "Haan haan haan haan, na na.",
+        "Dheere dheere, baar baar, alag alag.",
+        "Jo jo chahiye, ek ek karke lo.",
+        "Woh ghar aa gaya, mhm.",
+        "Yeh ee commerce hai na.",
+    ] {
+        assert_eq!(hinglish(&[(0.0, meant)]), meant);
+    }
+    // A hum that answers a question is the answer.
+    assert_eq!(hinglish(&[(0.0, "Aap samjhe?"), (0.2, "Hmm.")]), "Aap samjhe? Hmm.");
+}
+
+#[test]
+fn hindi_hesitations_and_stumbles_go() {
+    assert_eq!(hinglish(&[(0.0, "Umm, toh toh hum hmm shuru karte hain.")]), "toh hum shuru karte hain.");
+    assert_eq!(hinglish(&[(0.0, "Matlab matlab ki ki aaa yeh ehh sahi hai.")]), "matlab ki yeh sahi hai.");
+    assert_eq!(hinglish(&[(0.0, "Main main main wahan tha.")]), "main wahan tha.");
+}
+
+#[test]
+fn one_english_word_over_and_over_is_a_stumble_only_when_it_is_one_of_the_stumble_words() {
+    let made = made(&[(0.0, "It was very very very very good."), (0.2, "I I I I saw toh toh there.")], at(Strength::Strong), None);
+    assert_eq!(said(&made), "It was very very very very good. I saw toh toh there.");
+}
+
 /// No record that is in force at the chosen strength shows in any part that is kept.
 fn consistent(made: &Made) {
     let strength: Strength = serde_json::from_value(made.doc["cutStrength"].clone()).unwrap();
