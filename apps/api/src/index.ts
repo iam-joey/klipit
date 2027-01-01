@@ -23,6 +23,7 @@ import { accountOptions, callback, connect, disconnect, listAccounts } from "./p
 import { answerPost, createPost, deletePost, listPosts, retryPost } from "./posting/posts";
 import { postDue } from "./posting/worker";
 import { adminAction } from "./adminActions";
+import { adminGrant, adminLookup, adminOverview, adminUnpaid } from "./adminWeb";
 import { errorInfo } from "./scrub";
 import { report, type About } from "./sentry";
 import { createTemplate, deleteTemplate, listTemplates, updateTemplate } from "./templates";
@@ -109,6 +110,10 @@ export const router = new Router()
   .on("POST", "/api/posts/:id/answer", answerPost)
   .on("POST", "/internal/jobs/:id/events", jobEvent)
   .on("GET", "/api/admin/metrics", metrics)
+  .on("GET", "/api/admin/overview", adminOverview)
+  .on("POST", "/api/admin/lookup", adminLookup)
+  .on("POST", "/api/admin/grant", adminGrant)
+  .on("POST", "/api/admin/unpaid", adminUnpaid)
   .on("GET", "/__test/outbox", outbox)
   .on("POST", "/__test/credits", setCredits);
 

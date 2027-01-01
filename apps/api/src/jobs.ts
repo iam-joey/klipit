@@ -468,9 +468,9 @@ export async function getJob(context: Context): Promise<Response> {
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
   // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
-  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds, reason FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
     .bind(job.id, user.id)
-    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null }>();
+    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null; reason: string | null }>();
   // "Edit my video" ended where the recording's picture stops: how much of it the video is of, and how much there was.
   const kept = clips[0]?.recording_seconds;
   const of = (JSON.parse(job.source_json) as Source).seconds;
@@ -488,6 +488,7 @@ export async function getJob(context: Context): Promise<Response> {
         previewUrl: await downloadUrl(env, clip.video_key),
         downloadUrl: await downloadUrl(env, clip.video_key, job.kind === "edit_full" || job.kind === "faceless" ? "my-video.mp4" : `clip-${clip.n}.mp4`),
         thumbnailUrl: await downloadUrl(env, clip.thumb_key),
+        ...(clip.reason && { reason: clip.reason }),
       })),
     ),
     error: failure(job),

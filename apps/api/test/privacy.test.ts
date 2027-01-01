@@ -36,7 +36,7 @@ const ERASED: Record<string, string> = {
  * hashed limits gone within a day (rate_events), and tables about nobody (the gallery of stock footage and the stock
  * searches, which hold a few words and no account, and go within a day).
  */
-const KEPT = ["checkouts", "payments", "payment_disputes", "payment_events", "payment_notices", "credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks", "gallery", "stock_searches"];
+const KEPT = ["checkouts", "payments", "payment_disputes", "payment_events", "payment_notices", "credit_ledger", "job_events", "audit", "purges", "rate_events", "invites", "probes", "alerts", "checks", "gallery", "stock_searches", "admin_list"];
 
 async function tables(): Promise<string[]> {
   const { results } = await env.DB.prepare(

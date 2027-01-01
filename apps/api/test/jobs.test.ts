@@ -90,13 +90,14 @@ describe("jobs", () => {
     expect((await send(id, { seq: 1, type: "step_started", step: "fetch" })).status).toBe(200);
     await send(id, { seq: 2, type: "step_done", step: "fetch", usage: cost(0.011) });
     expect((await job(who, id)).steps.map((step: { state: string }) => step.state)).toEqual(["done", "waiting", "waiting", "waiting", "waiting"]);
-    await send(id, { seq: 3, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 41.5 } });
+    await send(id, { seq: 3, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 41.5, reason: "Opens on a surprise.\u202e\nThen answers it." } });
 
     let now = await job(who, id);
     expect(now.status).toBe("running");
     expect(now.steps[3]).toEqual({ name: "render", state: "running" });
     const [clip] = now.clips;
-    expect(clip).toMatchObject({ n: 1, title: "A clip", seconds: 41.5 });
+    // Why it was picked comes through as one plain line.
+    expect(clip).toMatchObject({ n: 1, title: "A clip", seconds: 41.5, reason: "Opens on a surprise. Then answers it." });
     const url = new URL(clip.previewUrl);
     expect(url.pathname).toBe(`/clipkit-files/u/${who.id}/j/${id}/clips/1.mp4`);
     expect(Number(url.searchParams.get("X-Amz-Expires"))).toBeLessThanOrEqual(3600);
@@ -122,6 +123,15 @@ describe("jobs", () => {
       { kind: "charge", delta: -30 },
       { kind: "release", delta: 53 },
     ]);
+  });
+
+  it("does not keep why a clip was picked when it holds a phone number", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 30, reason: "Ring +1 (555) 010-9999 to hear more." } });
+    const [clip] = (await job(who, id)).clips;
+    expect(clip).toMatchObject({ n: 1, title: "A clip" });
+    expect(clip).not.toHaveProperty("reason");
   });
 
   it("counts a repeated event once", async () => {

@@ -436,7 +436,7 @@ fn ms(seconds: f64) -> f64 {
 
 /// Whether the text holds something that could be followed to a place: a link, a path, a host name with any ending, or a
 /// machine's address.
-pub(crate) fn address(text: &str) -> bool {
+pub fn address(text: &str) -> bool {
     // The other dots, colons and slashes a link can be written with.
     let plain: String = text
         .chars()

@@ -43,7 +43,7 @@ export async function exportMe(context: Context): Promise<Response> {
       "SELECT id, name, size, type, status, duration_seconds, created_at FROM uploads WHERE user_id = ?1 ORDER BY created_at",
       `SELECT id, kind, status, source_json, options_json, error_json, estimate_credits, created_at, started_at, finished_at, purged_at
        FROM jobs WHERE user_id = ?1 ORDER BY created_at, rowid`,
-      "SELECT job_id, n, title, seconds FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
+      "SELECT job_id, n, title, seconds, reason FROM clips WHERE user_id = ?1 ORDER BY job_id, n",
       "SELECT at, action FROM audit WHERE user_id = ?1 ORDER BY id",
       "SELECT video, at FROM probe_failures WHERE user_id = ?1 ORDER BY at",
       "SELECT credits, price_cents, currency, created_at FROM checkouts WHERE user_id = ?1 ORDER BY created_at",

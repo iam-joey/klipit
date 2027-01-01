@@ -2,7 +2,7 @@
 import { admit } from "./admission";
 import { dropFiles, keepSuggestion } from "./aiedit";
 import { dropBrollFiles, keepBroll } from "./broll";
-import { keepFaceless } from "./faceless";
+import { hasContact, keepFaceless } from "./faceless";
 import { keepWhole } from "./edits";
 import { dropHooksFiles, keepHooks } from "./hooks";
 import { EDIT_KINDS } from "./jobs";
@@ -19,8 +19,8 @@ interface Event {
   seq: number;
   type: (typeof TYPES)[number];
   step: string | null;
-  /** `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). */
-  clip: { n: number; title: string; seconds: number; recordingSeconds?: number } | null;
+  /** `reason`: why the moment was picked, where it was. `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). */
+  clip: { n: number; title: string; seconds: number; recordingSeconds?: number; reason: string | null } | null;
   clipNumber: number | null;
   usage: unknown[];
   costMicroUsd: number;
@@ -47,7 +47,10 @@ function readEvent(body: Record<string, unknown>): Event {
     if (typeof given.title !== "string" || given.title.length > 500 || !amount(given.seconds, 3600)) throw bad("clip");
     const recording = given.recordingSeconds ?? undefined;
     if (recording !== undefined && !amount(recording, 3600)) throw bad("clip");
-    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording };
+    // Words to show, nothing more: a clip is not refused for want of them.
+    const reason = typeof given.reason === "string" ? given.reason.replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, " ").trim().slice(0, 300) : "";
+    // (A model that read a stranger's video wrote them: none that gives a number to ring or an address is kept.)
+    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording, reason: reason && !hasContact(reason) ? reason : null };
     clipNumber = given.n;
   } else if (given !== null) {
     const n = isObject(given) ? given.n : given;
@@ -128,10 +131,10 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     const recording = job.kind === "edit_full" ? event.clip.recordingSeconds : undefined;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
-         ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds`,
-      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null),
+        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds, reason)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
+         ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds, reason = excluded.reason`,
+      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null, event.clip.reason),
       // A clip is paid for as it is delivered, with everything the job has cost up to it.
       ...chargeStatements(
         env,

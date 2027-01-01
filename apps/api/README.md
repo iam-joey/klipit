@@ -118,6 +118,22 @@ while the secret is not set, without a secret (not counted), with a wrong one (t
 minutes) and from an address outside `ADMIN_ALLOWED_IPS` (comma-separated) when that is set. Every action and every
 refused secret is in the `audit` table. A grant is capped per call, not per day.
 
+### The admin page (`/admin` on the website)
+
+`GET /api/admin/overview` and `POST /api/admin/{lookup,grant,unpaid}` (`src/adminWeb.ts`): today's and the week's numbers,
+one account looked up by address, and the same `grant` and `unpaid reset` as the tool, each with a reason. It is for a
+signed-in, confirmed account whose address is in `ADMIN_EMAILS`; everyone else, and everyone while that is empty, gets a
+404. No secret opens it and `ADMIN_ALLOWED_IPS` does not apply to it, so a session is not enough by itself:
+
+- the session must have begun since `ADMIN_EMAILS` last changed (a change is noted by the next request or the minute's
+  cron, so sign in again after one);
+- one account's details and any change need a session of the last 15 minutes; the page asks for the password again;
+- it adds at most 20,000 credits in 24 hours, all admins together (`WEB_GRANTS_A_DAY`; the tool has no such limit), and
+  every addition is emailed to `ALERT_EMAIL`.
+
+Lookups and changes are in `audit` with the admin's account id (`by_account`); rows of admins cannot be changed or
+deleted.
+
 ## Settings
 
 Variables (`wrangler.toml`, `[vars]`; the values there are for this machine):
@@ -159,6 +175,7 @@ Secrets (`npx wrangler secret put NAME`):
 | `TURNSTILE_SECRET_KEY` | from the Turnstile widget |
 | `RESEND_API_KEY` | sending key |
 | `ADMIN_SECRET` | optional, another `openssl rand -hex 32`; opens the metrics and the detailed health answer (after 10 wrong ones in 15 minutes an address is refused) |
+| `ADMIN_EMAILS` | optional; comma-separated account addresses that see the website's admin page (a secret so that they are in no file of the repository) |
 | `SENTRY_DSN` | optional; unexpected errors go to this Sentry project, personal data taken out |
 
 ## Putting it on Cloudflare (needs the founder's account)

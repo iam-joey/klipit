@@ -1,4 +1,5 @@
 // Once a minute: what was left behind is put right.
+import { adminListSince } from "./adminWeb";
 import { admit } from "./admission";
 import { raise } from "./alerts";
 import { sweepLogoUploads } from "./brand";
@@ -67,6 +68,9 @@ export async function maintain(env: Env): Promise<void> {
       failures.push(error);
     }
   };
+  // Who is an admin is noted when it changes (adminWeb.ts).
+  await step("admin list", () => adminListSince(env));
+
   await step("requeue", () =>
     env.DB.prepare("UPDATE jobs SET status = 'queued' WHERE status = 'starting' AND admitted_at < ?1").bind(at - STARTING_SECONDS).run(),
   );
