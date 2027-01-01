@@ -123,8 +123,8 @@ export default {
     return new Response(text, answer);
   },
   queue: api.queue,
-  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+  scheduled: (controller: ScheduledController, env: Env) => {
     appUrl = env.APP_URL;
-    return api.scheduled(controller as never, env, ctx as never);
+    return api.scheduled(controller as never, env);
   },
 };
