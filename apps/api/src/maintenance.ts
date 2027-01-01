@@ -26,6 +26,9 @@ const UNCONFIRMED_DAYS = 30;
 /** How long a checkout nobody paid, and the ids of payment messages, are kept. */
 const PAYMENT_NOISE_DAYS = 30;
 const FAILED_SIGNIN_DAYS = 365;
+/** How long a finished post stays in the list, and a connected account the platform no longer takes. */
+const POST_DAYS = 30;
+const BROKEN_ACCOUNT_DAYS = 14;
 
 /** The founder is told when a daily limit of the whole service is near (emails) or reached (welcome credits). */
 async function alertOnLimits(env: Env): Promise<void> {
@@ -160,6 +163,13 @@ export async function maintain(env: Env): Promise<void> {
       env.DB.prepare("DELETE FROM probes WHERE at <= ?1").bind(at - PROBE_CACHE_SECONDS),
       env.DB.prepare("DELETE FROM probe_failures WHERE at <= ?1").bind(at - PROBE_FAILURE_SECONDS),
       env.DB.prepare("DELETE FROM audit WHERE action = 'signin_failed' AND at <= ?1").bind(at - FAILED_SIGNIN_DAYS * DAY),
+      env.DB.prepare("DELETE FROM social_states WHERE expires_at <= ?1").bind(at),
+      env.DB.prepare("DELETE FROM social_uploads WHERE at <= ?1").bind(at - DAY),
+      env.DB.prepare("DELETE FROM social_posts WHERE finished_at <= ?1").bind(at - POST_DAYS * DAY),
+      env.DB.prepare("DELETE FROM social_posts WHERE account_id IN (SELECT id FROM social_accounts WHERE broken = 1 AND checked_at <= ?1)").bind(
+        at - BROKEN_ACCOUNT_DAYS * DAY,
+      ),
+      env.DB.prepare("DELETE FROM social_accounts WHERE broken = 1 AND checked_at <= ?1").bind(at - BROKEN_ACCOUNT_DAYS * DAY),
       env.DB.prepare("DELETE FROM payment_events WHERE at <= ?1").bind(at - PAYMENT_NOISE_DAYS * DAY),
       // Checkouts nobody paid: a session is open for a day, and a payment begun in it may take some more.
       env.DB.prepare("DELETE FROM checkouts WHERE created_at <= ?1 AND session_id NOT IN (SELECT session_id FROM payments)").bind(

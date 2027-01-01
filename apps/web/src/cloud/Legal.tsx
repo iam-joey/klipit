@@ -21,6 +21,9 @@ export const COMPANY = {
 /** Something that must be checked or done before the page is published. */
 export const Confirm = ({ children }: { children: ReactNode }) => <span className="to-confirm">[To confirm before publishing: {children}]</span>;
 
+/** Marks wording added since the drafts were first written, for the lawyer to find. */
+export const NewDraft = () => <span className="to-confirm">[Draft — lawyer to check]</span>;
+
 export function LegalPage({ title, children }: { title: string; children: ReactNode }) {
   useEffect(() => {
     const before = document.title;

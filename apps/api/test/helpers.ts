@@ -38,8 +38,11 @@ export const outside = {
   resendStatus: 200,
   /** The stock video services and their file hosts; null: a test that reaches them fails. */
   stock: null as null | ((request: Request) => Response),
+  /** The platforms clips are posted to (test/platforms.ts); null: a test that reaches them fails. */
+  platforms: null as null | ((request: Request) => Promise<Response>),
   reset() {
     this.stock = null;
+    this.platforms = null;
     this.mails.length = 0;
     this.started.length = 0;
     this.modalStatus = 200;
@@ -76,6 +79,7 @@ export function fakeOutside(): void {
       return new Response("{}", { status: outside.sentryStatus });
     }
     if (outside.stock && ["pixabay.com", "api.pexels.com", "cdn.pixabay.com", "videos.pexels.com"].includes(url.host)) return outside.stock(request);
+    if (outside.platforms && /(^|\.)(googleapis\.com|tiktokapis\.com|facebook\.com)$/.test(url.host)) return outside.platforms(request);
     if (url.host === "turnstile.test") return Response.json({ success: outside.turnstileOk });
     if (url.host === "resend.test" && outside.resendStatus !== 200) return new Response("{}", { status: outside.resendStatus });
     if (url.host === "resend.test") {

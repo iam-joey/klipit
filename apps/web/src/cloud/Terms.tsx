@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { APP_NAME } from "../lib/steps";
-import { COMPANY, Confirm, LegalPage } from "./Legal";
+import { COMPANY, Confirm, LegalPage, NewDraft } from "./Legal";
 import { paths } from "./paths";
 
 export function Terms() {
@@ -39,6 +39,33 @@ export function Terms() {
         you publish. Files are kept for a limited time only (clips for 30 days), so download what you want to keep: we are not a backup.
       </p>
 
+      <h2>Videos made from an idea</h2>
+      <p>
+        <NewDraft /> <Confirm>whether videos from an idea are switched on</Confirm>
+      </p>
+      <p>
+        You can type an idea, approve the script written from it, and have a video made. Its voice and pictures are made by AI, and it is marked "Made with AI". Do not remove or
+        hide that mark, and when you post such a video, turn on the platform's own label for AI-made content.
+      </p>
+      <p>
+        What you type is your content, and the permission above covers it too. The idea and script are checked automatically and may be refused, for example for naming real people
+        or brands or giving advice or news. The check can miss things: read the script and watch the video before you publish it. You answer for what you post.
+      </p>
+
+      <h2>Posting to YouTube, TikTok and Facebook</h2>
+      <p>
+        <NewDraft /> <Confirm>whether posting is switched on, and for which platforms</Confirm>
+      </p>
+      <p>
+        You can connect your own accounts and post clips to them. We post only what you choose, when you press the button or at the time you set. By using YouTube posting you agree
+        to the{" "}
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">
+          YouTube Terms of Service
+        </a>
+        . Each platform's own terms and rules apply to what you post there, including those on music, paid partnerships, content for children and AI-made content. A platform can
+        refuse, delay, limit or remove a post, and we cannot promise that a planned post goes up on time. Check the platform to see what is there.
+      </p>
+
       <h2>Acceptable use</h2>
       <p>Do not use {APP_NAME} to:</p>
       <ul>
@@ -62,8 +89,8 @@ export function Terms() {
         <li>When a job starts, the estimated number of credits is set aside. You are charged as clips are delivered, and what was set aside and not used is returned when the job ends.</li>
         <li>The number of credits shown when you start a job is the most you are charged for it.</li>
         <li>
-          A job that fails or that you cancel costs no more than the clips it delivered to you. The exception is a change you ask the AI for: if it fails after the AI model has
-          worked on it, you are charged what that work cost.
+          A job that fails or that you cancel costs no more than the clips it delivered to you. The exception is a change you ask the AI for, or a script for a video from an idea: if it
+          fails after the AI model has worked on it, not through our fault, you are charged what that work cost. <NewDraft />
         </li>
         <li>If jobs of yours are often cancelled or cannot be made, we may take no new ones until you buy credits or write to us.</li>
         <li>

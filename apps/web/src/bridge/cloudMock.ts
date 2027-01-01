@@ -21,6 +21,8 @@ export interface MockOptions {
   editable?: boolean;
   /** Make videos from an idea, as the API does with FACELESS_ENABLED. On unless said otherwise. */
   faceless?: boolean;
+  /** Post clips to YouTube, TikTok and Facebook, as the API does with its *_POST_ENABLED flags. Off unless said otherwise. */
+  posting?: boolean;
 }
 
 export interface MockRequest {
@@ -53,6 +55,29 @@ interface User {
   verified: boolean;
   balance: number;
 }
+interface MockAccount {
+  id: string;
+  userId: string;
+  platform: string;
+  name: string;
+  reconnect: boolean;
+}
+
+interface MockPost {
+  id: string;
+  userId: string;
+  accountId: string;
+  platform: string;
+  jobId: string;
+  clip: number;
+  title: string;
+  postAt: string;
+  fails: boolean;
+  lost: boolean;
+  /** What the person said of an unsure post. */
+  answered: string | null;
+}
+
 interface Upload {
   id: string;
   userId: string;
@@ -129,6 +154,8 @@ export function createMockCloud(options: MockOptions = {}) {
   const uploads = new Map<string, Upload>();
   const jobs = new Map<string, MockJob>();
   const mail: MockMail[] = [];
+  const accounts: MockAccount[] = [];
+  const posts: MockPost[] = [];
   const addUser = (email: string, password: string, verified: boolean) => {
     const user = { id: nextId("u"), email, password, verified, balance: settings.credits };
     users.set(email, user);
@@ -188,6 +215,83 @@ export function createMockCloud(options: MockOptions = {}) {
       return add(job.faceless.script.title, length.credits, 1, { seconds: length.seconds }, null);
     }
     return fail(404, "not_found", "There is nothing here.", "");
+  }
+
+  /**
+   * The routes of posting; null for any other. Connecting goes straight back, connected. A post for now is uploading, then posted two
+   * steps later; one whose text says "fail" fails, one that says "lost" is unsure.
+   */
+  function posting(route: string, data: Record<string, unknown>, user: User): MockResponse | null {
+    if (!/ \/api\/(social|posts)\b/.test(route)) return null;
+    const notOpen = fail(503, "not_yet", "Posting there is not open yet.", "");
+    const missing = fail(404, "not_found", "There is nothing here.", "");
+    const mine = accounts.filter((account) => account.userId === user.id);
+    const platforms = options.posting ? ["youtube", "tiktok", "facebook"] : [];
+    if (route === "GET /api/social") return ok({ platforms, accounts: mine.map(({ id, platform, name, reconnect }) => ({ id, platform, name, reconnect })) });
+    const connecting = /^POST \/api\/social\/(youtube|tiktok|facebook)\/connect$/.exec(route);
+    if (connecting) {
+      if (!options.posting) return notOpen;
+      const platform = connecting[1];
+      const name = platform === "youtube" ? "My Channel" : platform === "tiktok" ? "Tik Person" : "Podcast Page";
+      if (!mine.some((account) => account.platform === platform)) accounts.push({ id: nextId("acc"), userId: user.id, platform, name, reconnect: false });
+      return ok({ url: "/account?social=connected" });
+    }
+    const accountRoute = /^(DELETE|GET) \/api\/social\/accounts\/([^/]+?)(\/options)?$/.exec(route);
+    if (accountRoute) {
+      const account = mine.find((one) => one.id === decodeURIComponent(accountRoute[2]));
+      if (!account) return missing;
+      if (accountRoute[1] === "DELETE") {
+        accounts.splice(accounts.indexOf(account), 1);
+        for (let at = posts.length - 1; at >= 0; at--) if (posts[at].accountId === account.id) posts.splice(at, 1);
+        return ok();
+      }
+      if (account.platform === "tiktok") return ok({ nickname: account.name, privacy: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], commentOff: false, duetOff: true, stitchOff: false, maxSeconds: 180 });
+      return ok({ privacy: account.platform === "youtube" ? ["public", "unlisted", "private"] : ["public"], cover: account.platform === "youtube" });
+    }
+    /** Where a post stands, from the clock. */
+    const shown = (post: MockPost) => {
+      const since = now() - Date.parse(post.postAt);
+      const state = post.answered ?? (since < 0 ? "waiting" : since < settings.stepMs ? "sending" : since < 2 * settings.stepMs ? "processing" : post.fails ? "failed" : post.lost ? "unsure" : "posted");
+      return {
+        id: post.id,
+        accountId: post.accountId,
+        account: accounts.find((account) => account.id === post.accountId)?.name ?? "",
+        platform: post.platform,
+        jobId: post.jobId,
+        clip: post.clip,
+        title: post.title,
+        state,
+        postAt: post.postAt,
+        note: state === "failed" ? "The platform refused it." : state === "unsure" ? "Look there whether it is there." : null,
+        url: state === "posted" ? `https://example.com/${post.platform}/${post.id}` : null,
+      };
+    };
+    const own = posts.filter((post) => post.userId === user.id);
+    if (route.startsWith("GET /api/posts")) {
+      const jobId = new URLSearchParams(route.split("?")[1]).get("jobId");
+      return ok({ posts: own.filter((post) => !jobId || post.jobId === jobId).map(shown).reverse() });
+    }
+    if (route === "POST /api/posts") {
+      const account = mine.find((one) => one.id === data.accountId);
+      if (!account) return missing;
+      if (own.some((post) => post.accountId === account.id && post.jobId === data.jobId && post.clip === data.clip && shown(post).state !== "failed")) {
+        return fail(409, "bad_input", "This clip is already posted, or waiting to be, on that account.", "");
+      }
+      const words = `${String(data.title)} ${String(data.text)}`;
+      const post: MockPost = { id: nextId("post"), userId: user.id, accountId: account.id, platform: account.platform, jobId: String(data.jobId), clip: Number(data.clip), title: String(data.title), postAt: String(data.at ?? new Date(now()).toISOString()), fails: words.includes("fail"), lost: words.includes("lost"), answered: null };
+      posts.push(post);
+      return ok(shown(post));
+    }
+    const postRoute = /^(DELETE|POST) \/api\/posts\/([^/]+?)(\/retry|\/answer)?$/.exec(route);
+    if (postRoute) {
+      const post = own.find((one) => one.id === decodeURIComponent(postRoute[2]));
+      if (!post) return missing;
+      if (postRoute[1] === "DELETE") posts.splice(posts.indexOf(post), 1);
+      else if (postRoute[3] === "/answer" && data.posted === true) post.answered = "posted";
+      else Object.assign(post, { postAt: new Date(now()).toISOString(), fails: false, lost: false, answered: null });
+      return ok();
+    }
+    return missing;
   }
 
   /** Where a job stands right now, from the clock: in line, then the steps one by one, clips appearing during `render`. */
@@ -336,7 +440,9 @@ export function createMockCloud(options: MockOptions = {}) {
 
     const user = userOf(session);
     if (!user) return fail(401, "not_signed_in", "You are not signed in.", "Sign in and try again.");
-    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true });
+    if (route === "GET /api/me") return ok({ ...who(user), editor: options.editable ?? true, faceless: options.faceless ?? true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
+    const social = posting(route, data, user);
+    if (social) return social;
     const idea = faceless(route, data, user);
     if (idea) return idea;
     if (route === "POST /api/me/export") {
@@ -444,7 +550,8 @@ export function createMockCloud(options: MockOptions = {}) {
   let jar: string | null = null;
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://mock");
-    const answer = handle({ method: init?.method ?? "GET", path: url.pathname, session: jar, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    // The one list that is asked for one video's.
+    const answer = handle({ method: init?.method ?? "GET", path: url.pathname === "/api/posts" ? url.pathname + url.search : url.pathname, session: jar, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (answer.session !== undefined) jar = answer.session || null;
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
