@@ -5,6 +5,7 @@ import { creditsText } from "../lib/credits";
 import { APP_NAME } from "../lib/steps";
 import { Brand } from "./Brand";
 import { useCreditBalance } from "./credits";
+import { PageBoundary } from "./lazyPage";
 import { LegalLinks } from "./LegalLinks";
 import { paths } from "./paths";
 import { useServices } from "./services";
@@ -44,15 +45,17 @@ export function Shell() {
       </nav>
       <main className="main">
         {/* A page whose code is on its way: the way around stays. */}
-        <Suspense
-          fallback={
-            <div className="cloud-centre">
-              <Spinner />
-            </div>
-          }
-        >
-          <Outlet />
-        </Suspense>
+        <PageBoundary at={pathname}>
+          <Suspense
+            fallback={
+              <div className="cloud-centre">
+                <Spinner />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
+        </PageBoundary>
         <LegalLinks />
       </main>
     </div>

@@ -1,6 +1,6 @@
 // Every page of the Cloud website, by address (paths.ts). It has to be inside a router and the services and session providers.
 
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Button, ErrorNotice, PageHeader, Spinner } from "../ui";
 import { AnalyticsBanner } from "./AnalyticsBanner";
@@ -8,6 +8,7 @@ import { CheckEmail } from "./CheckEmail";
 import { Forgot } from "./Forgot";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
+import { lazyPage } from "./lazyPage";
 import { paths } from "./paths";
 import { Reset } from "./Reset";
 import { useSession, useUser } from "./session";
@@ -25,16 +26,16 @@ const Waiting = () => (
 );
 
 // Home, a video's page and signing in are what most visits are for: the rest is fetched when somebody opens it.
-const Account = lazy(() => import("./Account").then((made) => ({ default: made.Account })));
-const BrandPage = lazy(() => import("./brand/BrandPage").then((made) => ({ default: made.BrandPage })));
-const IdeaPage = lazy(() => import("./Faceless").then((made) => ({ default: made.IdeaPage })));
-const ScriptPage = lazy(() => import("./Faceless").then((made) => ({ default: made.ScriptPage })));
-const Privacy = lazy(() => import("./Privacy").then((made) => ({ default: made.Privacy })));
-const Terms = lazy(() => import("./Terms").then((made) => ({ default: made.Terms })));
+const Account = lazyPage(() => import("./Account").then((made) => made.Account));
+const BrandPage = lazyPage(() => import("./brand/BrandPage").then((made) => made.BrandPage));
+const IdeaPage = lazyPage(() => import("./Faceless").then((made) => made.IdeaPage));
+const ScriptPage = lazyPage(() => import("./Faceless").then((made) => made.ScriptPage));
+const Privacy = lazyPage(() => import("./Privacy").then((made) => made.Privacy));
+const Terms = lazyPage(() => import("./Terms").then((made) => made.Terms));
 
 // The editor brings the caption fonts, styles and stickers with it.
 const editorCode = () => import("./editor/EditorPage");
-const EditorPage = lazy(() => editorCode().then((made) => ({ default: made.EditorPage })));
+const EditorPage = lazyPage(() => editorCode().then((made) => made.EditorPage));
 // Opened straight at the editor, its code is fetched beside the sign-in check and not after it.
 if (window.location.pathname.startsWith("/edit/")) void editorCode().catch(() => {});
 

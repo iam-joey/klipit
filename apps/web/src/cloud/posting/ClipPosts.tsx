@@ -1,16 +1,17 @@
 // Posting from a job's page: a button on each clip, and under it where that clip went or is going.
 
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import type { Clip } from "../../bridge/cloudApi";
 import type { Problem } from "../../bridge/types";
 import { toProblem } from "../../lib/problem";
 import { Button } from "../../ui";
 import { FormError } from "../form";
+import { lazyPage } from "../lazyPage";
 import { useServices } from "../services";
 import { useUser } from "../session";
 import { PLATFORM_NAMES, type SocialAccount, type SocialPost } from "./api";
 
-const PostDialog = lazy(() => import("./PostDialog").then((made) => ({ default: made.PostDialog })));
+const PostDialog = lazyPage(() => import("./PostDialog").then((made) => made.PostDialog));
 
 /** How often posts on their way are asked about. */
 const POLL_MS = 10_000;
