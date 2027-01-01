@@ -8,9 +8,22 @@ real render saved the three frames; editdoc 44 and `check` pass; captions 243 of
 with the machine at load 40 to 60 (the 40 s timing test and the Chrome comparison, run twice); API 362 and `npm run
 check` pass; web 779 and `tsc` pass; Modal 99, 8 skipped. No outside or paid service was called.
 
-Merge gate: **FAIL**. One medium (M1), with a failing test. The fix is small.
+Merge gate: **PASS** at 31e996b (re-check below). The first pass, at 312cbaa, failed on M1.
 
-## Medium
+## Re-check at 31e996b
+
+- **M1 is closed** (2804c1c). `offered` (`crates/engine/src/hooks/mod.rs`) drops opening words, titles and thumbnail
+  words that `address` matches, looking at the whole text before it is cut to length; a reply with nothing left is asked
+  again. `review_no_web_address_is_suggested_for_the_video` passes, unchanged. The quote of what is said is not filtered;
+  it is shown in the panel only. The API does not filter again, so the engine is the one guard.
+- **The merge of main 11ee31a loses nothing.** Every line of main that the branch changes is replaced by the same line
+  with hooks added. `hooks` is in `EDIT_KINDS`, `PAID_AI_EDIT_SQL`, `DOC_KINDS`, `MODEL_STEPS`, `AI_STEPS`,
+  `SINGLE_USE` and `env::unwanted`, beside main's `clean` and `edit_full`. A hooks job on an edited video carries its
+  `auto` settings, which change nothing: admission goes by the job's kind.
+- Run: engine `hooks` tests and the address tests pass; step unit tests and `tests/hooks.rs` pass; API 374 and `npm run
+  check` pass; web 816 and `tsc` pass; editdoc 47 and `check` pass; Modal 102, 8 skipped. No outside or paid service.
+
+## Medium (fixed)
 
 ### M1. Suggestions for the video may hold web addresses
 
@@ -31,12 +44,8 @@ put on the video and may stay.
 
 Test: `hooks::tests::review_no_web_address_is_suggested_for_the_video`.
 
-## Notes (no change needed to merge)
+## Notes (no change needed to merge, from the first pass)
 
-- **Merging with main conflicts in 16 files** (admission, events, jobs, seed, env, grant, render, orchestrator, runner,
-  sizes among them). After resolving, check that `"hooks"` is still in `EDIT_KINDS` (jobs.ts), `PAID_AI_EDIT_SQL`,
-  `DOC_KINDS` and `MODEL_STEPS` (orchestrator.py, beside main's `clean`; without it the cost goes uncounted), `AI_STEPS`
-  and `env::unwanted`, and run the tests again. The container cap numbers in `test_orchestrator.py` change.
 - `HOOKS_ENABLED` is not in `deploy/cloudflare` (`wrangler.api.toml`, `env.example`, `lib/config.mjs`), so production
   stays off. Add it there, with an `ENGINE_DOES` mark, before it goes on.
 - Model text for the screen is not passed through `speech::roman::transliterate_text`, as picked titles are. Only the
