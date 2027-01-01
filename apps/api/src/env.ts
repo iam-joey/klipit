@@ -72,6 +72,8 @@ export interface Env {
   AI_EDIT_ENABLED?: string;
   /** "true": the editor offers b-roll. Only once the engine does docs/phase2-editing.md, "B-roll". */
   BROLL_ENABLED?: string;
+  /** "true": videos can be made from an idea. Only once the engine does docs/phase3-faceless.md. */
+  FACELESS_ENABLED?: string;
   /** "true": credit packs are sold (docs/integrations/dodo.md). Anything else: nothing is offered. */
   PAYMENTS_ENABLED?: string;
   /** `https://test.dodopayments.com` or `https://live.dodopayments.com`. */

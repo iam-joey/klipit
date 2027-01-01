@@ -146,6 +146,8 @@ export async function exportMe(context: Context): Promise<Response> {
         },
         // What the AI was asked to change (a job of the editor).
         instruction: (source.ai as { instruction?: unknown } | undefined)?.instruction,
+        // What was typed for a faceless video's script.
+        idea: (source.faceless as { idea?: unknown } | undefined)?.idea,
         // "Edit my video": how it was asked to be cut.
         kind: row.kind,
         autoEdit: source.auto,

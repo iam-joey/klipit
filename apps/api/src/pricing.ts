@@ -108,6 +108,26 @@ export function brollPrice(env: Env): { credits: number; runSeconds: number } {
   return { credits: creditsFor(env, BROLL_USD), runSeconds: 90 };
 }
 
+// "Type an idea, get a faceless video" (docs/phase3-faceless.md, "Price"). By the video's length: the most it may cost us
+// (the engine spends no more than `usd`), and what its script may hold.
+export const FACELESS_LENGTHS = {
+  30: { usd: 0.12, lines: 8, words: 85 },
+  45: { usd: 0.15, lines: 12, words: 125 },
+  60: { usd: 0.17, lines: 15, words: 170 },
+} as const;
+export type FacelessSeconds = keyof typeof FACELESS_LENGTHS;
+export const FACELESS_SCRIPT_USD = 0.03;
+
+/** The hold of a faceless video: the most the person pays. What is charged is what it cost, times the margin. */
+export function facelessPrice(env: Env, seconds: FacelessSeconds): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, FACELESS_LENGTHS[seconds].usd), runSeconds: 120 + 2 * seconds };
+}
+
+/** The same for writing its script. */
+export function scriptPrice(env: Env): { credits: number; runSeconds: number } {
+  return { credits: creditsFor(env, FACELESS_SCRIPT_USD), runSeconds: 45 };
+}
+
 /** The longest video these credits pay for, with a tenth to spare. The engine refuses a longer one (`maxSeconds`). */
 export function paidSeconds(env: Env, credits: number, linkClips?: number): number {
   const usd = credits / (limits(env).margin * 100);

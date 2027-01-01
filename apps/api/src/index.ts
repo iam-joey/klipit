@@ -12,6 +12,7 @@ import { addLogo, completeLogo, getBrand, removeLogo, setBrand, uploadLogo } fro
 import { createEdit, deleteEdit, editMedia, getEdit, patchEdit, redoEdit, renderEdit, undoEdit } from "./edits";
 import { jobEvent } from "./events";
 import { exportMe } from "./export";
+import { askScript, facelessOptions, getScript, makeVideo } from "./faceless";
 import { health } from "./health";
 import { notFound, Problem, Router } from "./http";
 import { cancelJob, createJob, estimate, getJob, listJobs } from "./jobs";
@@ -49,6 +50,10 @@ export const router = new Router()
   .on("GET", "/api/jobs", listJobs)
   .on("GET", "/api/jobs/:id", getJob)
   .on("DELETE", "/api/jobs/:id", cancelJob)
+  .on("GET", "/api/faceless", facelessOptions)
+  .on("POST", "/api/faceless/scripts", askScript)
+  .on("GET", "/api/faceless/scripts/:jobId", getScript)
+  .on("POST", "/api/faceless/videos", makeVideo)
   .on("POST", "/api/edits", createEdit)
   .on("GET", "/api/edits/:id", getEdit)
   .on("GET", "/api/edits/:id/media", editMedia)

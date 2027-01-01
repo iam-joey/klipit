@@ -43,6 +43,7 @@ EDIT_RENDERS = "false"                      # rendering an edited clip: only onc
 EDITOR_ENABLED = "false"                    # the website's editor: only once the engine makes its previews (the same document)
 AI_EDIT_ENABLED = "false"                   # changes by instruction in the editor: only once the engine does them (the same document)
 BROLL_ENABLED = "false"                      # stock and own b-roll in the editor: only once the engine does it (docs/phase2-editing.md)
+FACELESS_ENABLED = "false"                   # a video from a typed idea: only once the engine does it (docs/phase3-faceless.md)
 PAYMENTS_ENABLED = "false"                  # credit packs through Dodo Payments (docs/integrations/dodo.md)
 DODO_API_URL = ""                           # https://test.dodopayments.com or https://live.dodopayments.com
 DODO_PRODUCT_SMALL = ""                     # the Dodo product of each pack (src/payments.ts)

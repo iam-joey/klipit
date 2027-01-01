@@ -17,6 +17,8 @@ import { defaultTemplate } from "./templates";
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 /** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
 const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
+/** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. */
+const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
 /** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, and the shape of the video made. */
 export interface AutoEdit {
@@ -25,7 +27,7 @@ export interface AutoEdit {
 }
 
 interface Source {
-  type: "youtube" | "upload";
+  type: "youtube" | "upload" | "faceless";
   url?: string;
   videoId?: string;
   key?: string;
@@ -177,9 +179,12 @@ const LANE_SQL = `MAX(
  */
 const UNPAID_A_DAY = 5;
 const UNPAID_AI_EDITS_A_DAY = 10;
-/** The kinds of job that change one clip's edit document (aiedit.ts, broll.ts). */
-export const EDIT_KINDS = ["ai_edit", "broll"];
+/** The small one-step jobs, which make no clip: a change to one clip's edit document (aiedit.ts, broll.ts), a script (faceless.ts). */
+export const EDIT_KINDS = ["ai_edit", "broll", "faceless_script"];
 export const EDIT_KINDS_SQL = `('${EDIT_KINDS.join("', '")}')`;
+/** The kinds a person has only one of at work at a time. */
+const ONE_AT_A_TIME = [...EDIT_KINDS, "faceless"];
+const ONE_AT_A_TIME_SQL = `('${ONE_AT_A_TIME.join("', '")}')`;
 /** `?3` is 1 to count the AI edits and b-roll, 0 to count everything else. */
 const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.status IN ('failed', 'cancelled') AND j.finished_at > ?2
   AND (j.kind IN ${EDIT_KINDS_SQL}) = ?3
@@ -250,7 +255,7 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
   const ai = EDIT_KINDS.includes(kind);
   const unpaid = await env.DB.prepare(UNPAID_SQL).bind(userId, now() - 24 * 60 * 60, ai ? 1 : 0).first<{ n: number }>();
   if (unpaid!.n >= (ai ? UNPAID_AI_EDITS_A_DAY : UNPAID_A_DAY)) {
-    const what = ai ? "Several AI edits today were cancelled or could not be made." : "Several of your videos today were cancelled or could not be made into clips.";
+    const what = ai ? "Several AI edits or scripts today were cancelled or could not be made." : "Several of your videos today were cancelled or could not be made.";
     throw new Problem(429, "busy", what, "Try again tomorrow.");
   }
   if (await userAtCap(env, userId)) throw new Problem(429, "busy", "You have used today's limit of video work.", "Try again tomorrow.");
@@ -266,8 +271,11 @@ export async function mayStartJob(env: Env, userId: string, kind: NewJob["kind"]
 
 export interface NewJob {
   id: string;
-  kind: "clips" | "edit_full" | "edit" | "ai_edit" | "broll";
-  /** An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts), b-roll in `source.broll`. */
+  kind: "clips" | "edit_full" | "edit" | "ai_edit" | "broll" | "faceless" | "faceless_script";
+  /**
+   * An edit's render says which edit and rev it is of in `source.edit` (edits.ts), an AI edit in `source.ai` (aiedit.ts),
+   * b-roll in `source.broll`, a faceless video and its script in `source.faceless` (faceless.ts).
+   */
   source: object;
   options: object;
   credits: number;
@@ -292,7 +300,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
          WHERE (SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND status = 'queued') < ?8
            AND (?9 IS NULL OR ${todaySql("?5 - 86400")} + ?6 <= ?9)
            AND NOT EXISTS (${sameRenderSql("?3")})
-           AND (?10 NOT IN ${EDIT_KINDS_SQL} OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?10 AND status IN ${ACTIVE}))`,
+           AND (?10 NOT IN ${ONE_AT_A_TIME_SQL} OR NOT EXISTS (SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?10 AND status IN ${ACTIVE}))`,
       ).bind(userId, id, source, JSON.stringify(job.options), at, credits, runSeconds, maxQueuedPerUser, dailyCap, job.kind),
       env.DB.prepare(
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
@@ -305,7 +313,7 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
   }
   if (made.meta.changes) return true;
   if (await sameRender(env, userId, job.source)) return false;
-  if (EDIT_KINDS.includes(job.kind) && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?2 AND status IN ${ACTIVE}`).bind(userId, job.kind).first())) return false;
+  if (ONE_AT_A_TIME.includes(job.kind) && (await env.DB.prepare(`SELECT 1 FROM jobs WHERE user_id = ?1 AND kind = ?2 AND status IN ${ACTIVE}`).bind(userId, job.kind).first())) return false;
   const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE user_id = ?1 AND status = 'queued'").bind(userId).first<{ n: number }>();
   if (queued!.n >= maxQueuedPerUser) throw new Problem(429, "busy", "You have several videos waiting already.", "Wait for one to finish, or cancel one.");
   throw new Problem(402, "daily_cap", "The daily limit of credits is used up.", "Try again tomorrow.");
@@ -391,7 +399,7 @@ async function summary(env: Env, job: JobRow) {
   return {
     jobId: job.id,
     // An export of a whole recording's edit is that video again, and is told of as one.
-    kind: job.kind === "edit_full" || (job.kind === "edit" && source.auto) ? "edit_full" : "clips",
+    kind: job.kind === "edit_full" || (job.kind === "edit" && source.auto) ? "edit_full" : job.kind.startsWith("faceless") ? job.kind : "clips",
     // For the website, admitted and not yet answered is already running.
     status: job.status === "starting" ? "running" : job.status,
     title: source.title,
@@ -411,7 +419,7 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
     // One clip rendered is not the render step done.
     if (event.type === "step_done" && !(step === "render" && event.clip !== null)) finished.add(step);
   }
-  const steps = job.kind === "edit_full" ? WHOLE_STEPS : STEPS;
+  const steps = KIND_STEPS[job.kind] ?? STEPS;
   const reached = Math.max(-1, ...steps.map((name, at) => (started.has(name) ? at : -1)));
   return steps.map((name, at) => {
     let state: "waiting" | "running" | "done" | "failed" = "waiting";
@@ -434,7 +442,7 @@ function failure(job: JobRow) {
 /** `GET /api/jobs`: the newest 50. */
 export async function listJobs(context: Context): Promise<Response> {
   const user = await requireUser(context);
-  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
+  const { results } = await context.env.DB.prepare(`SELECT ${JOB_COLUMNS} FROM jobs WHERE user_id = ?1 AND kind IN ('clips', 'edit_full', 'faceless') ORDER BY created_at DESC, rowid DESC LIMIT 50`)
     .bind(user.id)
     .all<JobRow>();
   return json({ jobs: await Promise.all(results.map((job) => summary(context.env, job))) });
@@ -463,7 +471,7 @@ export async function getJob(context: Context): Promise<Response> {
         title: clip.title,
         seconds: clip.seconds,
         previewUrl: await downloadUrl(env, clip.video_key),
-        downloadUrl: await downloadUrl(env, clip.video_key, job.kind === "edit_full" ? "my-video.mp4" : `clip-${clip.n}.mp4`),
+        downloadUrl: await downloadUrl(env, clip.video_key, job.kind === "edit_full" || job.kind === "faceless" ? "my-video.mp4" : `clip-${clip.n}.mp4`),
         thumbnailUrl: await downloadUrl(env, clip.thumb_key),
       })),
     ),
