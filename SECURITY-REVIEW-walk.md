@@ -1,5 +1,22 @@
 # Security review: six fixes from the full walk, and dev-stack --all-on (p2-walk)
 
+## Re-check at df98676 (main a96388e merged)
+
+Merge gate: **FAIL**, on the typecheck only; no security finding.
+
+- `npm run check` in apps/api fails: `scripts/dev-stack/all_on_worker.ts:128` passes three arguments to
+  `api.scheduled`, which takes two. The new `test/devstack.test.ts` brings the file into the typecheck. Fix:
+  `return api.scheduled(controller as never, env);` (tried here: the check passes; not committed).
+- Tests pass: API 437, web 869 (tsc passes), editdoc 54 (check passes), orchestrator 74. Rust not run.
+- `atStart`: optional, true or false only (`validate.ts`; a temporary test showed other values and misspelt keys are
+  refused, and the server validates with the same function). Records stay capped by `MOST_CUTS` and the document's size
+  limit. The engine ignores the field.
+- The four lows are fixed: a name in another script becomes "video"; the comment says where the name goes; the
+  stand-in worker serves nothing unless `APP_URL` and `API_URL` are this computer; "here" during the best moment is the
+  picture on screen.
+
+## First review (b54f36f)
+
 Reviewed: df61528, e6f0e1e, b54f36f (merge base cfda633) against main d629caf. API: 434 tests pass, typecheck passes.
 Web: 852 tests pass, tsc passes. Modal orchestrator: 73 tests pass. Rust tests were not run (another Rust build was
 running on this machine); the Rust changes were read only. Nothing real was called.
