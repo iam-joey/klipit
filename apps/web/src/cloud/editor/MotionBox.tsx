@@ -104,8 +104,10 @@ function Moment({ id, moment, onChange }: { id: string; moment: MotionMoment; on
   }
 }
 
-export function MotionBox({ doc, at, onChange, onSeek, onSuggest, inert }: {
+export function MotionBox({ doc, crowded = [], at, onChange, onSeek, onSuggest, inert }: {
   doc: EditDoc;
+  /** The moments the preview (and so the export) does not draw, for want of room. */
+  crowded?: string[];
   /** Where the player is, in seconds of the video. */
   at: number;
   onChange: Change;
@@ -147,6 +149,12 @@ export function MotionBox({ doc, at, onChange, onSeek, onSuggest, inert }: {
                 </div>
                 <Choice label="Kind" value={moment.kind} options={MOTION_KINDS.map((kind) => [kind, KINDS[kind]])} onChange={(kind) => onChange("Kind of motion graphic", (now) => motionKindPatch(now, id, kind as MotionKind))} />
                 <Moment id={id} moment={moment} onChange={onChange} />
+                {crowded.includes(id) ? (
+                  <p className="notice small" role="status">
+                    Not shown: there is no room for it beside the captions and title. Try another kind (the emoji pop and the counting number need the least), or
+                    another caption style.
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -61,6 +61,8 @@ export interface Scene {
   keyAt(t: number, layer?: Layer): string;
   /** Clears `ctx` and draws what is on screen at `t` (seconds of the clip). Not the ticker, if the clip has one: it is drawn apart, so that this picture does not change with it. */
   draw(ctx: Canvas2D, t: number, layer?: Layer): void;
+  /** The motion moments (their places in the clip's `motion`) that are not drawn: there is no room to read them in. */
+  crowded: number[];
   /** Whether anything of the clip goes behind the speaker (and so is drawn as a layer of its own for the export). */
   layered: boolean;
   /** What moves on its own along the bottom of the frame (the news card's ticker), under what `draw` draws; undefined when the clip has none. */
@@ -737,9 +739,9 @@ const round = (rects: Rect[]): Rect => {
 
 /**
  * The motion moments of the clip, each placed clear of what Instagram draws over a reel, of the captions and titles as they are drawn while it is on
- * (`written`), and of the faces in every part it runs over. One with no room to be read in is left out.
+ * (`written`), and of the faces in every part it runs over. One with no room to be read in is left out, and its place in the list noted in `crowded`.
  */
-function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap, stickers: Stickers | undefined, written: Item[]): Item[] {
+function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Snap, stickers: Stickers | undefined, written: Item[], crowded: number[]): Item[] {
   return (clip.motion ?? []).flatMap((motion, index): Item[] => {
     const kept = time.keptSpan(motion.start, motion.end);
     if (!kept) return [];
@@ -767,7 +769,10 @@ function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Sna
       },
       end - start,
     );
-    if (!drawing) return [];
+    if (!drawing) {
+      crowded.push(index);
+      return [];
+    }
     const text = [motion.text, motion.sub].filter(Boolean).join(' ');
     return [
       {
@@ -976,12 +981,13 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   }
   const words = captions.filter((item) => item.shown.end - item.shown.start > EPS);
   const titles = [...hookItems(clip, style.title, parts, time.duration, snap), ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers))];
+  const crowded: number[] = [];
   const made = [
     ...card.items,
     ...stickers,
     ...leakItems(clip, time, parts, snap),
     // Under the captions and the title, so that a moment's dimming never darkens them.
-    ...motionItems(clip, time, parts, snap, options.stickers, [...words, ...titles]),
+    ...motionItems(clip, time, parts, snap, options.stickers, [...words, ...titles], crowded),
     ...words,
     ...titles,
   ];
@@ -995,6 +1001,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     duration: time.duration,
     shown: items.map((item) => item.shown),
     ...(card.ticker ? { ticker: card.ticker } : {}),
+    crowded,
     layered: items.some((item) => item.shown.behind),
     keyAt: (t, layer) =>
       visible(t, layer)

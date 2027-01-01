@@ -1,5 +1,18 @@
 # Security review: posting to YouTube, TikTok and Facebook (p6-posting)
 
+## p6-lows at 0c9cbf0
+
+Merge gate: **FAIL** (1 medium). API: 432 pass, 1 new test fails, typecheck passes. Web: 847, editdoc: 52, captions: 253
+pass (1 skipped). Nothing real was called.
+
+- **M2 (medium): the YouTube day limit can be emptied again.** apps/api/src/posting/youtube.ts:31 and :111: a start refused
+  with `uploadLimitExceeded` is uncounted. That is a 400 for the channel's own daily limit, which the person can reach at
+  will, and Google charges every request, invalid ones too, against the project's 100 uploads a day. Creating, refusing and
+  removing posts (60 writes an hour) uses the shared quota for everybody in under 2 hours. Fix: throw a plain `Later` for
+  `uploadLimitExceeded`, so that it stays counted; uncount `quotaExceeded` and a dead login as now.
+  Test: apps/api/test/review/posting.test.ts, last case (12 starts where 10 are allowed).
+- The Account page with posting off and the editor's no-room note: no finding.
+
 ## Re-check at fb37079 (includes 308eabf)
 
 Merge gate: **PASS**. M1 is fixed and the three tests pass unchanged. API: 430 tests pass, typecheck passes. Web: 842

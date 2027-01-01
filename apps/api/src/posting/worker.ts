@@ -84,11 +84,12 @@ async function advance(env: Env, post: Row): Promise<void> {
   const begin = async () => {
     const counted = await env.DB.prepare(
       `INSERT INTO social_uploads (platform, external_id, user_id, at)
-       SELECT ?1, ?2, ?3, ?4 WHERE ${uploadsSql("?1", "?2", "?3", "?4")} < ?5`,
+       SELECT ?1, ?2, ?3, ?4 WHERE ${uploadsSql("?1", "?2", "?3", "?4")} < ?5 RETURNING rowid AS id`,
     )
       .bind(post.platform, account.external_id, post.user_id, now(), A_DAY[post.platform])
-      .run();
-    if (!counted.meta.changes) throw new Later("The day's uploads for this account are used up.", 6 * 60 * 60);
+      .first<{ id: number }>();
+    if (!counted) throw new Later("The day's uploads for this account are used up.", 6 * 60 * 60);
+    return async () => void (await env.DB.prepare("DELETE FROM social_uploads WHERE rowid = ?1").bind(counted.id).run());
   };
   if (post.state === "waiting" && !post.progress && now() - post.post_at > LATE_SECONDS) {
     return set(env, post, finished("failed", "It could not be posted in time."));

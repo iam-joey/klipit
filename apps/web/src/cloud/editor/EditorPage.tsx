@@ -25,7 +25,7 @@ import { CutList } from "./CutList";
 import { TemplateBox } from "./TemplateBox";
 import { useAi } from "./useAi";
 import type { AiSuggestion, Edit, EditMedia, EditsApi } from "./edits";
-import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, previewClip, remove, setTitle, setWord, split, trim, wordAt } from "./model";
+import { clock, hideWords, limitSaid, momentAt, move, partAt, partOf, parts as partsOf, lowerForPreview, remove, setTitle, setWord, split, trim, wordAt } from "./model";
 import { Timeline } from "./Timeline";
 import { Transcript } from "./Transcript";
 import { usePhone } from "./useMediaQuery";
@@ -312,7 +312,10 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
   const doc = reviewing ? ai.preview! : edit?.doc;
   const shown = useRef(doc);
   shown.current = doc;
-  const drawn = useMemo(() => (doc ? previewClip(doc) : null), [doc]);
+  const lowered = useMemo(() => (doc ? lowerForPreview(doc) : null), [doc]);
+  const drawn = lowered?.clip ?? null;
+  /** The places in the clip's motion list that the preview found no room for. */
+  const [crowded, setCrowded] = useState<number[]>([]);
   const look = useMemo<StudioLook | null>(
     () =>
       drawn && media
@@ -505,7 +508,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     <>
       {/* (On a phone the panel with the suggestion says it, and the picture is too small to write over.) */}
       {reviewing && !phone ? <p className="notice small">Showing the suggestion. Nothing changes until you press Apply.</p> : null}
-      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} inserts={inserts} voice={cleaned ? { url: cleaned, on: heard === "after" } : null} />
+      <StudioPreview ref={preview} look={look} clip={drawn} videoUrl={media.videoUrl} frameHeight={doc.canvas.height} behind={null} startPaused onTime={told} onCrowded={setCrowded} inserts={inserts} voice={cleaned ? { url: cleaned, on: heard === "after" } : null} />
     </>
   );
   const words = (
@@ -614,7 +617,7 @@ function Editor({ api, jobId, clip }: { api: EditsApi; jobId: string; clip: numb
     </div>
   );
   const voice = <VoiceBox doc={doc} media={media} heard={heard} onHear={hear} onChange={change} inert={reviewing} />;
-  const motion = edit.motion ? <MotionBox doc={doc} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
+  const motion = edit.motion ? <MotionBox doc={doc} crowded={crowded.flatMap((place) => lowered?.motion[place] ?? [])} at={time} onChange={change} onSeek={seek} onSuggest={api.aiEdit ? () => void ai.ask(SUGGEST_MOTION) : undefined} inert={reviewing} /> : null;
   const templates = brand ? <TemplateBox api={brand} doc={edit.doc} inert={reviewing} onApply={change} /> : null;
   const broll = api.broll ? (
     <BrollBox

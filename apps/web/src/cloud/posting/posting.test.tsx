@@ -56,6 +56,20 @@ describe("posting clips", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("with posting switched off, shows only what is connected, so that it can be disconnected", async () => {
+    const options: MockOptions = { posting: true };
+    const mock = createMockCloud(options);
+    await createCloudApi({ fetch: mock.fetch }).signin(MOCK_USER.email, MOCK_USER.password);
+    await mock.fetch("/api/social/youtube/connect", { method: "POST" });
+    options.posting = false;
+    await renderCloud("/account", { mock, signedIn: true });
+    await screen.findByText("Posting is switched off for now. You can still disconnect an account.");
+    expect(screen.queryByRole("button", { name: /^Connect / })).toBeNull();
+    await userEvent.click(button("Disconnect My Channel"));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Posting" })).toBeNull());
+  });
+
   it("uploads to YouTube only once the person chose who sees it and whether it is for kids", async () => {
     const { create, jobId } = await jobPage(["youtube"]);
     const dialog = await openDialog("My Channel");

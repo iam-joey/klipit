@@ -69,3 +69,14 @@ test('the words of a moment come one after another, and one cut out of the clip 
   const gone = createScene(changed(clip, (copy) => { copy.motion = [{ ...MOMENTS[0]!, start: clip.kept[0]!.start - 20, end: clip.kept[0]!.start - 18 }]; }), styles);
   assert.equal(gone.shown.some((item) => item.kind === 'motion'), false);
 });
+
+test('a moment with no room is named, by its place in the list', () => {
+  assert.deepEqual(sceneOf(MOMENTS).crowded, []);
+  const scene = createScene(changed(fixture('hinglish'), (copy) => {
+    copy.recipe = { name: 'x', captions: { place: 'over' } };
+    const at = copy.kept[0]!.start + 0.2;
+    copy.motion = [{ ...MOMENTS[4]!, start: at, end: at + 2 }, { ...MOMENTS[3]!, start: at, end: at + 3 }];
+  }), styles, { stickers: art });
+  assert.deepEqual(scene.crowded, [1]);
+  assert.equal(scene.shown.filter((item) => item.kind === 'motion').length, 1);
+});

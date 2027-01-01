@@ -121,8 +121,12 @@ async function upload(run: Run): Promise<void> {
   // The address stopped working before everything was there, so nothing can have been published: begin again.
   if (progress.publishId && run.now - (progress.started ?? 0) >= UPLOAD_SECONDS) progress.publishId = undefined;
   if (!progress.publishId) {
-    await run.begin();
-    await init(run, size, chunk, count);
+    const uncount = await run.begin();
+    await init(run, size, chunk, count).catch(async (error: unknown) => {
+      // TikTok did not take the post on: nothing of the account's day is spent.
+      if (!progress.publishId) await uncount();
+      throw error;
+    });
   }
   for (let at = progress.chunk ?? 0; at < count; at++) {
     const offset = at * chunk;
