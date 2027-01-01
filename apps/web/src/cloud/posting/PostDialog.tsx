@@ -108,8 +108,9 @@ export function PostDialog({ jobId, clip, aiMade, accounts, onClose, onPosted }:
     !tooLong &&
     (platform === "facebook" || !!privacy) &&
     (!youtube || (!!title.trim() && !!kids)) &&
-    (!commercial || yourBrand || branded) &&
-    !(branded && privacy === "SELF_ONLY") &&
+    // What only TikTok asks stops only a TikTok post, whatever was ticked before another account was picked.
+    (!tiktok || !commercial || yourBrand || branded) &&
+    !(tiktok && branded && privacy === "SELF_ONLY") &&
     (!later || !!at);
 
   const send = useSubmit(async () => {
@@ -201,6 +202,7 @@ export function PostDialog({ jobId, clip, aiMade, accounts, onClose, onPosted }:
                       <legend>Whose</legend>
                       <Check label="Your brand (your own business)" checked={yourBrand} onChange={setYourBrand} />
                       <Check label="Branded content (someone else's, paid partnership; cannot be private)" checked={branded} onChange={(on) => (setBranded(on), on && privacy === "SELF_ONLY" && setPrivacy(""))} />
+                      {!yourBrand && !branded ? <p className="muted small">Choose one or both to go on.</p> : null}
                     </fieldset>
                   ) : null}
                   <Field label="Cover: second of the video" type="number" min={0} max={Math.floor(clip.seconds)} value={coverSecond} onChange={(event) => setCoverSecond(event.target.value)} />

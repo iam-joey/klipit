@@ -18,7 +18,8 @@ Before submitting any of them:
    https://myaccount.google.com/permissions); what is kept of a connected account (its name and id, its tokens,
    encrypted) and of posts (title, text, link) and for how long (posts 30 days after they finish; all of it at once on
    disconnect); how to ask for deletion. Add to the terms: using YouTube posting means agreeing to
-   https://www.youtube.com/t/terms. (The legal pages are not changed by this work.)
+   https://www.youtube.com/t/terms. (Both pages now say this, marked "Draft — lawyer to check". Meta's data deletion
+   instructions address is `/privacy#connected-accounts`.)
 2. Set the secrets with `wrangler secret put`: `POSTING_TOKEN_KEY` (`openssl rand -hex 32`),
    `YOUTUBE_CLIENT_SECRET`, `TIKTOK_CLIENT_SECRET`, `FACEBOOK_APP_SECRET`.
 3. Put the ids in `wrangler.toml`: `YOUTUBE_CLIENT_ID`, `TIKTOK_CLIENT_KEY`, `FACEBOOK_APP_ID`.
@@ -114,6 +115,6 @@ data export lists accounts and posts. Finished posts go after 30 days.
 
 ## Not verified
 
-Nothing was sent to any platform, and the screens were not looked at in a real browser. TikTok's facts are from search
-excerpts. To confirm with real accounts: that each upload request is accepted as built (streamed from storage), the
+Nothing was sent to any platform; the screens were looked at in a browser on the mock only (desktop and 390 px).
+TikTok's facts are from search excerpts. To confirm with real accounts: that each upload request is accepted as built (streamed from storage), the
 error reasons, custom covers on Shorts and Reels, and revoking.

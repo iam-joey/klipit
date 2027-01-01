@@ -100,6 +100,19 @@ describe("posting clips", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ title: "", privacy: "PUBLIC_TO_EVERYONE", comment: true, duet: false, branded: true, yourBrand: false, coverSecond: 0 });
   });
 
+  it("does not let a box ticked for TikTok hold back a post to another account", async () => {
+    await jobPage(["tiktok", "youtube"]);
+    const dialog = await openDialog("Tik Person");
+    await choose("Account", "TikTok: Tik Person");
+    await userEvent.click(await within(dialog).findByRole("checkbox", { name: "This post promotes a brand, product or service" }));
+    within(dialog).getByText("Choose one or both to go on.");
+    await choose("Account", "YouTube: My Channel");
+    await within(dialog).findByRole("combobox", { name: "Is it made for kids?" });
+    await choose("Who can see it", "public");
+    await choose("Is it made for kids?", "no");
+    expect(button("Upload to YouTube").disabled).toBe(false);
+  });
+
   it("schedules, and a scheduled post can be taken back", async () => {
     const { create } = await jobPage(["facebook"]);
     const dialog = await openDialog("Podcast Page");

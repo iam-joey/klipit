@@ -130,4 +130,4 @@ others. Never offers the pictures or the voice on their own.
 - The "Made with AI" mark: always on (as written here), or the person's choice where a platform does not ask for it?
 - A choice of voice and of drawing style, or one of each to start?
 - fal.ai account, and asking fal about selling the pictures. Listening to Veena before launch.
-- Before turning on: name fal.ai on the privacy page (the script's picture descriptions go to it).
+- Before turning on: have the lawyer check the privacy page and terms (they name fal.ai and the AI voice, marked "Draft").

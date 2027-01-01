@@ -326,6 +326,10 @@ a.btn {
   flex-wrap: wrap;
 }
 
+.post-connect + p {
+  margin-top: 10px;
+}
+
 .post-preview {
   align-self: center;
   max-width: 100%;
