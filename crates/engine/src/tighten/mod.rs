@@ -299,6 +299,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, kept: Vec<Span>, found: 
         captions: clips::Captions { style: clips::default_style("podcast").into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
         zooms,
         effects: Vec::new(),
+        overlays: Vec::new(),
         recipe: Some(serde_json::from_value(recipe)?),
         sounds: clips::Sounds { on: false, volume: 1.0, auto: false, cues: Vec::new() },
         music: None,

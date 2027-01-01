@@ -19,6 +19,8 @@ use super::mature;
 use super::reveal;
 use super::settings::Settings;
 use super::size::{draws_own_captions, Size};
+use super::overlays;
+use crate::clips::OverlayKind;
 use super::source::{frame_spans, lead_span, total_frames, Colour, FrameSpan, Picture};
 use super::stage::{self, Blur, Piece};
 use super::Mode;
@@ -176,6 +178,8 @@ pub struct Wanted<'a> {
     pub clip: &'a ClipFile,
     pub picture: &'a Picture,
     pub captions: Option<(&'a Path, &'a CaptionList)>,
+    /// The folder of the checked assets of the clip's overlays (`overlays.rs`), when it may have any.
+    pub assets: Option<&'a Path>,
     /// The clip's matte, when its style draws with one and it has one.
     pub matte: Option<Standing<'a>>,
     /// The clip's sound track; with none, the video has no sound (a piece of a draft, which is given its sound when joined).
@@ -1219,16 +1223,41 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             lead_frames as f64 / fps,
         )?
     };
+    // The overlays, whose inputs come after all the others: the videos under the captions, the pictures over them and the progress bar.
+    let layers = if stage == Stage::Base {
+        Vec::new()
+    } else {
+        overlays::layers(
+            clip,
+            wanted.assets,
+            &overlays::Stage {
+                width: wanted.size.width(),
+                height: wanted.size.frame_height(clip.shape()),
+                fps,
+                fps_text: &fps_text,
+                matrix: matrix(&picture.colour),
+                clock: &effects::Clock::new(&spans, fps),
+                lead: lead_frames as f64 / fps,
+                from: offset as f64 / fps,
+                seconds,
+            },
+        )?
+    };
+    let layer_input = again_input + if stage == Stage::Finish { 0 } else { parted.len() - 1 };
+    let of_kind = |kind: OverlayKind| -> Vec<(usize, &overlays::Layer)> { layers.iter().enumerate().filter(|(_, layer)| layer.kind == kind).map(|(n, layer)| (layer_input + n, layer)).collect() };
+    let (below, above) = (of_kind(OverlayKind::Video), of_kind(OverlayKind::Image));
     // The progress bar goes over the captions, so it comes last of the picture's own; the fades and the end card go over all of it.
     let last = if tail.is_some() { "comp" } else { "vout" };
-    let finished = if fx.bar.is_some() { "plain" } else { last };
+    let marked = if above.is_empty() { last } else { "unmarked" };
+    let finished = if fx.bar.is_some() { "plain" } else { marked };
     let opened = if captions.is_some() { "base" } else { finished };
+    let bare = if below.is_empty() { opened } else { "bare" };
     // An opening that uncovers the picture works on the picture before the captions are laid over it.
     let opens = opening
         .as_ref()
         .filter(|_| stage != Stage::Base)
-        .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
-    let joined_into = if opens.is_some() { "raw" } else { opened };
+        .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", bare));
+    let joined_into = if opens.is_some() { "raw" } else { bare };
     // The moves at the cuts are drawn on the picture after its effects, before it is opened and the captions go over it; the dip goes over the captions too.
     let cut_frame = cuts::Frame {
         fps,
@@ -1278,6 +1307,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     ));
     graph.extend(cut_graph.into_iter().flatten());
     graph.extend(opens.into_iter().flatten());
+    lay_over(&mut graph, &below, "bare", opened);
+    lay_over(&mut graph, &above, "unmarked", last);
     let mut listing = None;
     let mut behind_text = None;
     let mut ticker_file: Option<PathBuf> = None;
@@ -1311,7 +1342,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let Some(bar) = &fx.bar {
         graph.push(format!("[{finished}]{}[track]", bar.track));
         graph.push(bar.source.clone());
-        graph.push(format!("[track][bar]{},format=yuv420p[{last}]", bar.overlay));
+        graph.push(format!("[track][bar]{},format=yuv420p[{marked}]", bar.overlay));
     }
     if composed {
         let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
@@ -1415,6 +1446,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             args.extend(picture_input(reading, *last_frame, picture, fps));
         }
     }
+    for layer in &layers {
+        args.extend(layer.input.iter().cloned());
+    }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
@@ -1445,6 +1479,17 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             .as_ref()
             .map_or(0.0, |tail| tail.card_frames() as f64 / fps),
     })
+}
+
+/// Lays each overlay on the picture labelled `from`, and labels the result `to`.
+fn lay_over(graph: &mut Vec<String>, layers: &[(usize, &overlays::Layer)], from: &str, to: &str) {
+    let mut under = from.to_string();
+    for (n, (input, layer)) in layers.iter().enumerate() {
+        let next = if n + 1 == layers.len() { to.to_string() } else { format!("laid{input}") };
+        graph.push(format!("[{input}:v]{}[over{input}]", layer.chain));
+        graph.push(format!("[{under}][over{input}]{}[{next}]", layer.lay));
+        under = next;
+    }
 }
 
 /// How wide the line round a cut-out speaker is, in pixels of the 1080-wide frame.
@@ -1903,6 +1948,7 @@ mod tests {
             clip,
             picture,
             captions: None,
+            assets: None,
             matte: None,
             sound: Some(Path::new("/tmp/sound.wav")),
             window: None,

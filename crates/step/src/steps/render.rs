@@ -2,19 +2,20 @@
 //! its captions and exports it, exactly as `clipkit make` does with saved picks: no model is asked. An edit's render
 //! (`edit.rs`) is the same with the edited clip file; a new clip's also leaves the editor's preview (`preview.rs`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use clipkit_engine::clips::{self, ClipFile, Shape};
-use clipkit_engine::export::{Cancel, Mode, Size};
+use clipkit_engine::clips::{self, ClipFile, OverlayKind, Shape};
+use clipkit_engine::export::{overlays, Cancel, Mode, Size};
 use clipkit_engine::intake::{self, Kind, Section, SECTION_PADDING};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, make, picks, speech, tighten};
 use serde_json::{json, Value};
 
-use crate::job::{Input, Job, Source};
+use crate::job::{Edit, Input, Job, Source};
 use crate::steps::clean;
 use crate::store::Store;
 use crate::work::{Video, Work};
@@ -43,7 +44,10 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     let fetched = work.scratch.join("clip.json");
     let clip = match &job.edit {
         Some(edit) => {
-            let clip = edit::clip(job, edit, store, work, &video)?;
+            let mut clip = edit::clip(job, edit, store, work, &video)?;
+            if !clip.overlays.is_empty() {
+                work.time("download_assets", || assets(edit, store, work, &folder, &mut clip))?;
+            }
             clips::save(&fetched, &clip)?;
             clip
         }
@@ -202,6 +206,27 @@ pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
     clip["video"]["origin"] = json!(video.info.origin);
     checked::no_paths(&clip)?;
     std::fs::write(file, clip.to_string())?;
+    Ok(())
+}
+
+/// Brings the files of the clip's overlays and has the engine check them and put them where the export reads. A picture
+/// (the logo) that cannot be had is left off; a video stops the render.
+fn assets(edit: &Edit, store: &Store, work: &Work, folder: &Path, clip: &mut ClipFile) -> Result<()> {
+    let mut files = BTreeMap::new();
+    for overlay in &clip.overlays {
+        let Some(key) = edit.assets.get(&overlay.asset).filter(|_| !files.contains_key(&overlay.asset)) else {
+            continue;
+        };
+        let file = work.scratch.join("assets").join(&overlay.asset);
+        match store.get(key, &file) {
+            Ok(_) => {
+                files.insert(overlay.asset.clone(), file);
+            }
+            Err(error) if overlay.kind == OverlayKind::Video => return Err(error),
+            Err(error) => tracing::warn!("a picture of the clip could not be had: {error:#}"),
+        }
+    }
+    overlays::prepare(folder, clip, &files)?;
     Ok(())
 }
 

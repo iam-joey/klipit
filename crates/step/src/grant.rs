@@ -67,6 +67,8 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
                         return Err(anyhow!("an edit is one clip"));
                     }
                     reads.extend([made(&format!("clips/{}.json", edit.clip)), edit.clip_key.clone()]);
+                    // The files of its overlays (`check_edit` has held each to this user's own).
+                    reads.extend(edit.assets.values().cloned());
                 }
                 // A new clip also gets the editor's small preview and the words round it.
                 None => {
@@ -163,6 +165,12 @@ mod tests {
             ["u/u1/j/j0/audio", "u/u1/j/j0/clips/3.json", "u/u1/j/j0/picks.json", "u/u1/j/j0/speakers.json", "u/u1/j/j0/video.json", "u/u1/j/j1/edit.json", "u/u1/uploads/a1/talk.mp4"]
         );
         assert_eq!(writes, ["u/u1/j/j1/clips/1.json", "u/u1/j/j1/clips/1.mp4", "u/u1/j/j1/clips/1.jpg"]);
+        // The files of its overlays are read, and only by the render.
+        let mut with_logo = edit.clone();
+        with_logo.job.edit.as_mut().unwrap().assets.insert("brand_logo".into(), "u/u1/brand/logo-0123456789abcdef.png".into());
+        with_logo.job.check().unwrap();
+        assert!(files(Step::Render, &with_logo).unwrap().0.contains(&"u/u1/brand/logo-0123456789abcdef.png".to_string()));
+        assert!(!files(Step::Finish, &with_logo).unwrap().0.iter().any(|key| key.contains("/brand/")));
         let (reads, writes) = files(Step::Finish, &edit).unwrap();
         assert_eq!((reads, writes), (vec!["u/u1/j/j0/video.json".to_string(), "u/u1/j/j1/clips/1.mp4".into()], vec!["u/u1/j/j1/result.json".to_string()]));
         for step in [Step::Fetch, Step::Transcript, Step::Pick, Step::AiEdit] {

@@ -519,6 +519,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         cuts: preset.cuts,
         cutout: preset.cutout.clone(),
         template: preset.template.clone(),
+        brand: None,
         best_first: preset.best_first,
     })
 }

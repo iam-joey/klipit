@@ -151,6 +151,15 @@ export function sourceSpans(lay: Layout, pieces: Span[]): Span[] {
   return spans;
 }
 
+/**
+ * The stretches of the source an overlay lies over, one for each file the export reads: as `sourceSpans` when the video plays in the source's order, and
+ * part by part when segments were moved (each then carries on in the asset where the one before stopped).
+ */
+export function overlaySpans(lay: Layout, run: Run): Span[] {
+  const ordered = lay.segments.every((segment, i) => i === 0 || segment.in >= lay.segments[i - 1]!.out - 1e-6);
+  return ordered ? sourceSpans(lay, run.source) : run.source;
+}
+
 /** A zoom's scale `seconds` after its start: the same formulas the export must use. */
 export function zoomScale(keys: { at: number; scale: number; ease?: string }[], seconds: number): number {
   let previous = keys[0]!;

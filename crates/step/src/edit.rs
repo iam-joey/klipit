@@ -212,6 +212,7 @@ fn style(original: Option<&Recipe>, edited: Option<&Recipe>) -> Result<Recipe> {
     recipe.captions.off = edited.captions.off;
     recipe.captions.anim = edited.captions.anim;
     recipe.captions.place = edited.captions.place;
+    recipe.brand.clone_from(&edited.brand);
     // A document only says whether there is a title: one that was off and now is not is the caption style's own.
     if matches!(edited.title, Some(Title::Off)) {
         recipe.title = Some(Title::Off);

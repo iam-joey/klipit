@@ -71,7 +71,8 @@ link and the words; `videoUrl: null` when either file is missing.
   - `render`: the clip file is `clipKey` (already lowered and validated; still through `trusted_clip`). From the original
     `clips/<clip>.json` take what a document cannot say: `patches`, `mature`, `blur_mature`, `post`, `scorecard`,
     `best_moment` (only if it is still inside `kept`), and of `recipe` everything except `name`, `captions.{off,anim,place}`,
-    `title.mode`, `ending`, `size` and `cuts`, which are the edit's.
+    `title.mode`, `ending`, `size`, `cuts` and `brand`, which are the edit's. `overlays` are the edit's too (next
+    section).
   - Set `planned_for` (this version, the look of the merged recipe) so the person's framing is not planned over; only parts
     whose layout is `auto` are the engine's to choose.
   - Fetch only the needed stretch, as now, and report the proxy's bytes in `usage`. `kept` may not be in source order; the
@@ -249,7 +250,41 @@ not keep the `Secure` session cookie over http on localhost. Gaps found joining 
 - Web: the strength radio jumped back until the server had answered.
 - API: the export of a whole recording's edit was told of as `clips`, and its page offered "Open in editor" again.
 
-## Templates and brand kit (API and website built; the engine does not draw the logo, colours or font yet)
+## Engine: overlays and the brand in an export (built; nothing sends them yet)
+
+- The clip file has `overlays: [{ asset, kind: "video" | "image", start, end, from?, fit, rect?, opacity? }]`: source
+  seconds, as the effects; `rect` in the 1080-wide frame, none is the whole frame. `toClipFile` writes them only for
+  assets `Source.file(asset)` says the server holds; without it they stay `unsupported` and the export is refused.
+- It names no file. The step takes each from `edit.assets: { "<asset>": "<key>" }`, whose keys must be this user's:
+  `u/<userId>/j/<job>/assets/<asset>.mp4`, or `u/<userId>/brand/logo-<hex>.<png|jpg|webp>` for `brand_logo`. Never an
+  address. The grant reads only those.
+- Video (MP4, at most 80 MB): drawn under the captions, silent (`volume` above 0 is unsupported), fades 0.15 s in and
+  out. A missing or odd one fails the render.
+- Picture (PNG, JPEG or WebP, at most 2 MB, 16 to 4096 a side): read as that format only, written again as a fresh PNG,
+  drawn over the captions without a fade. One that fails these is left off and the clip is still made.
+- Limits, checked in `packages/editdoc` and again in Rust: 40 stretches, 4 at once, 600 s of playing overlay in all,
+  inside the frame.
+- `doc.brand: { font?, text?, accent? }`: a bundled font (`packages/captions/fonts/fonts.json`) and `#` colours, drawn
+  by the captions and title. A title in a box keeps its own colours, so that it stays readable.
+
+## API: b-roll and logo jobs (to build)
+
+1. `POST .../edits/:id/broll` (rev), a job like `ai_edit`: `{ kind: "broll", edit: {...}, r2Prefix }`. A new
+   `clipkit-step broll` reads `edit.json`, calls `broll::add` (stock keys on that machine only), uploads each file as
+   `<r2Prefix>assets/<asset>.mp4` and writes `<r2Prefix>patch.json` `{ patch, summary, credits }`. No asset or nothing
+   fitting is not a failure. Hold and charge as `ai_edit`; the spend is under $0.10.
+2. The Worker checks the patch (only new `broll_…` video assets and overlays of them), applies it itself (a person's
+   `PATCH` may not add assets), records the step and keeps `{ asset, key, credit }` for the edit. The files are kept as
+   long as the edit is.
+3. Logo: `logoPatch(doc, logo, { place, size, opacity })`, applied the same way, the asset's key being the brand kit's.
+   Font and colours are an ordinary `PATCH` of `brand`.
+4. Swap: search the credit's query again, upload, `swapBrollPatch`. Remove: `removeOverlayPatch` through `PATCH`.
+5. Export (`renderEdit`): pass `file` to `toClipFile` and send `edit.assets` with the key of every asset an overlay
+   shows. `deploy/modal` `check_edit` must check those keys and pass `assets` on (today it drops them, and the render
+   fails on the missing file).
+6. The web preview does not draw overlays or the brand yet; it must before this is offered.
+
+## Templates and brand kit (API and website built)
 
 Behind `EDITOR_ENABLED`, each person's own only. Migration `0012_brand.sql` (`brand_kits`, `templates`); both are in
 the data export and go with the account.
@@ -277,23 +312,13 @@ the data export and go with the account.
   when the clip is first opened in the editor. The first render, and so the clips as delivered, do not have it: that
   needs the engine.
 
-### The logo: what is checked, and what the engine must do
+### The logo: what is checked
 
 The browser uploads to one place per person (`u/<userId>/brand/upload`, size and type signed into the link).
 `complete` reads it, checks size and type and the file's structure (`apps/api/src/picture.ts`: header, dimensions, no
 animation, nothing after the end of a PNG), and writes those very bytes as `u/<userId>/brand/logo-<hex>.<ext>`, which
 no upload link reaches. An upload not completed is removed after a day. The Worker does not decode the pixels, so the
-file is still untrusted. Before the engine draws it, it must:
-
-1. Be given the key by the API in `start_job` (not built), and a grant to read that one object; fetch it with a 2 MB cap.
-2. Probe it itself: a single still picture whose real format is PNG, JPEG or WebP, 16 to 4096 a side. Name the input
-   format to ffmpeg (no guessing from content, no playlists or URLs: `-protocol_whitelist file`), with a time limit.
-3. Re-encode it to a new PNG (RGBA, no metadata, scaled down to what is drawn) and use only that file, as
-   `recipe.ending.logo.image`. Never pass the person's file to the renderer, and never accept SVG.
-4. A logo that fails these is left out of the clip; the clip is still made.
-
-Colours and font need the engine (and the caption styles) to take them; until then the website says they are only kept,
-and the colours are offered for a template's end card.
+file is still untrusted: the engine checks and redraws it (above).
 
 ## Open (founder)
 
