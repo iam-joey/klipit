@@ -58,7 +58,8 @@ fn too_large(key: &str) -> anyhow::Error {
 
 /// Reads `address` into `dest`, no further than `most` bytes. Returns how many, and the file's ETag when one is said.
 fn download(address: &str, key: &str, dest: &Path, most: u64) -> Result<(u64, Option<String>)> {
-    let response = send("download", || agent().get(address).call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
+    // As the file is stored: a compressed answer has a weak ETag, which `If-Match` never matches, and no length to check.
+    let response = send("download", || agent().get(address).set("Accept-Encoding", "identity").call())?.ok_or_else(|| anyhow!("download: {key} is not there"))?;
     let expected = response.header("Content-Length").and_then(|value| value.parse::<u64>().ok());
     let tag = response.header("ETag").map(str::to_string);
     if expected.is_some_and(|length| length > most) {
@@ -478,6 +479,52 @@ mod tests {
         assert!(refused.contains("403") && !refused.contains("secret-signature"), "{refused}");
         let seen = seen.join().unwrap();
         assert!(seen[0].contains("Range: bytes=0-0") && seen[2].starts_with("PUT ") && seen[2].contains("Content-Type: video/mp4"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_service_would_compress_can_still_be_written_back() {
+        const PLAIN: &[u8] = b"{\"post\":null}";
+        const GZIPPED: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\x56\x2a\xc8\x2f\x2e\x51\xb2\xca\x2b\xcd\xc9\xa9\x05\x00\x24\x23\xa8\xb8\x0d\x00\x00\x00";
+        // As R2 may: compressed, under a weak ETag, unless asked for the file as it is; a weak ETag matches no `If-Match`.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/b/clip.json", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut reader = BufReader::new(stream.unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let line = line.to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push_str(&line);
+                }
+                reader.by_ref().take(length).read_to_end(&mut Vec::new()).unwrap();
+                let (status, headers, body) = if head.starts_with("put") {
+                    (if head.contains("if-match: \"v1\"\r\n") { "200 OK" } else { "412 Precondition Failed" }, "", &b""[..])
+                } else if head.contains("accept-encoding: identity\r\n") {
+                    ("200 OK", "ETag: \"v1\"\r\n", PLAIN)
+                } else {
+                    ("200 OK", "ETag: W/\"v1\"\r\nContent-Encoding: gzip\r\n", GZIPPED)
+                };
+                let out = reader.get_mut();
+                write!(out, "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                out.write_all(body).unwrap();
+            }
+        });
+        let root = folder("compressed");
+        let file = root.join("scratch/clip.json");
+        let store = Store::Granted(BTreeMap::from([("u/a/1.json".to_string(), Access { get: Some(address.clone()), put: Some(address) })]));
+        let version = store.get_versioned("u/a/1.json", &file).unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), PLAIN);
+        assert!(store.put_if("u/a/1.json", &file, &version).unwrap(), "written over {version}");
+        served.join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }
