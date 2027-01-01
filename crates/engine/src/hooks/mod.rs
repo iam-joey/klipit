@@ -243,4 +243,17 @@ mod tests {
         let error = run(vec![wrong.clone(), wrong]).unwrap_err();
         assert_eq!(Problem::of(&error).code, Code::BadReply);
     }
+
+    #[test]
+    fn review_no_web_address_is_suggested_for_the_video() {
+        let made = run(vec![json!({
+            "openings": [{"from": 1, "to": 3, "words": "Get it at free-prizes.example"}, {"from": 2, "to": 3, "words": "A plain opening"}],
+            "titles": ["Claim yours on www.evil.example", "t.me/freecoins now", "A plain title"],
+            "thumbnails": ["visit evil.com", "plain words"],
+        })])
+        .unwrap();
+        let shown = made.openings.iter().map(|one| &one.words).chain(&made.titles).chain(&made.thumbnails);
+        let linked: Vec<&String> = shown.filter(|text| [".example", ".com", "t.me/", "www."].iter().any(|part| text.contains(part))).collect();
+        assert!(linked.is_empty(), "suggested for the video: {linked:?}");
+    }
 }
