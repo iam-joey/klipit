@@ -58,7 +58,7 @@ function Progress({ job, reconnecting, onCancel }: { job: Job; reconnecting: boo
 function cutShortNote({ kept, of }: { kept: number; of: number }): string {
   const seconds = Math.round(kept);
   const [part, it] = seconds === 1 ? ["that 1 second", "it"] : seconds < 60 ? [`those ${seconds} seconds`, "them"] : ["that part", "it"];
-  return `Your recording had picture for only ${clipLength(kept)} of ${clipLength(of)}, so we edited ${part} and charged for ${it}.`;
+  return `Your recording had picture for only ${clipLength(kept)} of ${clipLength(of)}, so we edited ${part}. You paid for ${it}, plus at least what turning the whole recording into text cost.`;
 }
 
 function JobView({ jobId }: { jobId: string }) {

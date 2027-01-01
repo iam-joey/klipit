@@ -26,9 +26,9 @@ describe("the page of a recording that was edited only as far as it has a pictur
   const done = { ...EXPORT, kind: "edit_full", exported: false, status: "done", steps: [], clips: [{ n: 1, title: "talk", seconds: 4, previewUrl: "/v.mp4", downloadUrl: "/v.mp4", thumbnailUrl: null }] };
 
   it.each([
-    [{ kept: 5, of: 60 }, "Your recording had picture for only 0:05 of 1:00, so we edited those 5 seconds and charged for them."],
-    [{ kept: 1.1, of: 900 }, "Your recording had picture for only 0:01 of 15:00, so we edited that 1 second and charged for it."],
-    [{ kept: 451, of: 900 }, "Your recording had picture for only 7:31 of 15:00, so we edited that part and charged for it."],
+    [{ kept: 5, of: 60 }, "Your recording had picture for only 0:05 of 1:00, so we edited those 5 seconds. You paid for them, plus at least what turning the whole recording into text cost."],
+    [{ kept: 1.1, of: 900 }, "Your recording had picture for only 0:01 of 15:00, so we edited that 1 second. You paid for it, plus at least what turning the whole recording into text cost."],
+    [{ kept: 451, of: 900 }, "Your recording had picture for only 7:31 of 15:00, so we edited that part. You paid for it, plus at least what turning the whole recording into text cost."],
   ])("says so: %o", async (cutShort, said) => {
     const { services } = await renderCloud("/jobs/cut", { signedIn: true });
     vi.spyOn(services.api, "job").mockResolvedValue(readJob({ ...done, cutShort }));
