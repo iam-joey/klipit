@@ -26,8 +26,8 @@ const LIGHT_MIX: f64 = 0.85;
 /// "Strong" also turns down what is left between words, to a quarter.
 const GATE: &str = "agate=threshold=0.006:ratio=2:range=0.25:attack=5:release=250,";
 /// Brings quiet stretches up (by at most 6 times) and loud ones down, slowly enough that words keep their shape; what is below
-/// the threshold is a pause and is not brought up.
-const EVEN: &str = "dynaudnorm=f=300:g=11:p=0.9:m=6:r=0.15:t=0.015,";
+/// the edges are treated like the middle (`b=1`), so the opening and the words before a pause are not turned down.
+const EVEN: &str = "dynaudnorm=f=300:g=11:p=0.9:m=6:r=0.15:b=1,";
 
 /// The filters that do what `voice` asks, each followed by a comma (none when it asks for nothing). The network is written into
 /// `dir`, which has to last as long as the filters are used.
