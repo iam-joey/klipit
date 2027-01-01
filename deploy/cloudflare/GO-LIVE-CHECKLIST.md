@@ -33,7 +33,8 @@ node scripts/golive.mjs             # goes live; 10 to 20 minutes the first time
 
 - A key already in the shell is used as it is. For Groq, Deepgram and OpenRouter, pressing enter uses the key the app on
   this Mac already saved. The dry run says where each came from.
-- Check: every smoke line says `ok:`. It ends with the address (`https://macmini.tail793269.ts.net:8443`) and an invite code.
+- Check: every smoke line says `ok:`. It ends with the address (`https://macmini.tail793269.ts.net:8443`) and an invite code (a rerun gives the same one
+  until it is used up or 14 days old).
 - Then by hand (costs cents): sign up with that code and the address of step 7, upload a 3 minute video, make the clips,
   open one in the editor.
 - A failed line: run `node scripts/golive.mjs` again; it makes nothing twice.

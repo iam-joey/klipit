@@ -1,13 +1,13 @@
 // The test server (scripts/golive.mjs and its front) against stand-ins: no account, no network but this machine.
 //   node --test deploy/cloudflare/test/testserver.test.mjs
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { front } from '../../../scripts/golive-serve.mjs';
 import { KEYS, tailnetConfig } from '../../../scripts/golive.mjs';
@@ -19,6 +19,7 @@ const dir = mkdtempSync(join(tmpdir(), 'clipkit-golive-test-'));
 const account = 'a'.repeat(32);
 const asked = [];
 let refuse = null;
+const invites = [];
 let server;
 let base;
 
@@ -31,7 +32,8 @@ before(async () => {
   writeFileSync(join(dir, 'dist/index.html'), '<div id="root"></div>');
   // Every service at once: the first part of the path says which one was meant.
   server = createServer(async (request, response) => {
-    for await (const chunk of request) void chunk;
+    let sent = '';
+    for await (const chunk of request) sent += chunk;
     const [, host, ...rest] = new URL(request.url, 'http://x').pathname.split('/');
     const path = `/${rest.join('/')}`;
     asked.push({ host, path, method: request.method, headers: request.headers });
@@ -54,7 +56,12 @@ before(async () => {
       return send(401, {});
     }
     if (host === 'clipkit-api-test.acme.workers.dev') {
-      return path === '/internal/admin/invite' && request.headers.authorization ? send(200, { code: 'clip-made-for-tests' }) : send(404, {});
+      if (!request.headers.authorization) return send(404, {});
+      if (path === '/internal/admin/invites') return send(200, { invites });
+      if (path !== '/internal/admin/invite') return send(404, {});
+      const { code } = JSON.parse(sent);
+      invites.push({ code, uses: 0, max_uses: 5, expires_at: Math.floor(Date.now() / 1000) + 86400 });
+      return send(200, { code });
     }
     if (host.endsWith('.modal.run')) return request.headers.authorization ? send(200, { durationSeconds: 3 }) : send(401, {});
     if (host === `${account}.r2.cloudflarestorage.com`) {
@@ -187,7 +194,8 @@ test('it goes live, on the tailnet only, and again without making anything twice
   const { code, out } = await golive([], given);
   assert.equal(code, 0, out);
   assert.match(out, /Live, on your tailnet only: https:\/\/macmini\.fake\.ts\.net:8443/);
-  assert.match(out, /clip-made-for-tests/);
+  assert.equal(invites.length, 1);
+  assert.ok(out.includes(`Invite code: ${invites[0].code} (5 sign-ups, 14 days)`), out);
   assert.match(out, /no credit limit/);
   assert.doesNotMatch(out, /NOT OK/);
 
@@ -237,7 +245,8 @@ test('it goes live, on the tailnet only, and again without making anything twice
   assert.ok(at('wrangler deploy') < at('tailscale serve --bg'));
 
   const served = JSON.parse(readFileSync(join(dir, 'home/config.json'), 'utf8'));
-  assert.deepEqual([served.host, served.api, served.secret], ['macmini.fake.ts.net:8443', 'https://clipkit-api-test.acme.workers.dev', made.FRONT_SECRET]);
+  assert.deepEqual([served.host, served.api, served.keychain], ['macmini.fake.ts.net:8443', 'https://clipkit-api-test.acme.workers.dev', 'clipkit-golive']);
+  assert.ok(!JSON.stringify(served).includes(made.FRONT_SECRET), 'the front secret is in no file');
   assert.equal(statSync(join(dir, 'home/config.json')).mode & 0o777, 0o600);
   assert.ok(existsSync(join(dir, 'home/web/index.html')) && existsSync(join(dir, 'home/serve.mjs')));
   assert.match(readFileSync(join(dir, 'agents/com.clipkit.test.plist'), 'utf8'), /home\/serve\.mjs<\/string>/);
@@ -247,13 +256,80 @@ test('it goes live, on the tailnet only, and again without making anything twice
   assert.ok(!readFileSync(join(dir, 'home/state.json'), 'utf8').includes('made-up'), 'the state file holds no key');
   forget();
 
-  const again = await golive([], given);
+  // A secret left in the shell does not take the Keychain's place.
+  const again = await golive([], { ...given, FRONT_SECRET: 'x'.repeat(64) });
   assert.equal(again.code, 0, again.out);
   assert.equal(ran('wrangler', 'd1', 'create').length + ran('wrangler', 'queues', 'create').length + ran('wrangler', 'r2', 'bucket', 'create').length, 0);
   assert.equal(ran('launchctl', 'kickstart').length, 1);
   assert.equal(keychain()['clipkit-golive/SIGNUP_HASH_SECRET'], made.SIGNUP_HASH_SECRET);
   noSecretIn(again.out);
+  assert.equal(Object.values(ran('wrangler', 'deploy')[0].files)[0].FRONT_SECRET, made.FRONT_SECRET);
+  assert.equal(invites.length, 1, 'no second code');
+  assert.ok(again.out.includes(`Invite code: ${invites[0].code} (5 of 5 sign-ups left)`), again.out);
   forget();
+
+  invites[0].uses = 5;
+  const usedUp = await golive([], given);
+  assert.equal(usedUp.code, 0, usedUp.out);
+  assert.equal(invites.length, 2);
+  assert.ok(usedUp.out.includes(invites[1].code));
+  assert.equal(keychain()['clipkit-golive/INVITE_CODE'], invites[1].code);
+  forget();
+});
+
+test('the installed front reads its secret from the Keychain', async () => {
+  let header;
+  const api = createServer((request, response) => {
+    header = request.headers['x-clipkit-front'];
+    response.end('{}');
+  });
+  const apiPort = await listen(api);
+  const probe = createServer();
+  const port = await listen(probe);
+  probe.close();
+  mkdirSync(join(dir, 'installed'));
+  writeFileSync(join(dir, 'installed/config.json'), JSON.stringify({ port, host: 'x:8443', api: `http://127.0.0.1:${apiPort}`, web: join(dir, 'dist'), keychain: 'clipkit-golive' }));
+  const child = execFile(process.execPath, [join(ROOT, 'scripts/golive-serve.mjs'), join(dir, 'installed/config.json')], { env: { PATH: process.env.PATH, SECURITY_BIN: join(dir, 'fake-security') } });
+  try {
+    await new Promise((done, failed) => {
+      child.stdout.once('data', done);
+      child.once('exit', (code) => failed(new Error(`the front ended with ${code}`)));
+    });
+    await (await fetch(`http://127.0.0.1:${port}/api/health`)).text();
+    assert.equal(header, keychain()['clipkit-golive/FRONT_SECRET']);
+  } finally {
+    child.removeAllListeners('exit');
+    child.kill();
+    api.close();
+    api.closeAllConnections();
+  }
+  forget();
+});
+
+test('Ctrl-C or kill while a program reads the secrets file leaves no file', async () => {
+  // The program writes the file's name, then waits in another program, as a deploy does.
+  const script = `
+    import { spawnSync } from 'node:child_process';
+    import { writeSync } from 'node:fs';
+    import { withSecretFile } from ${JSON.stringify(pathToFileURL(join(ROOT, 'deploy/cloudflare/lib/deploy.mjs')).href)};
+    withSecretFile(true, { A: 'b' }, (file) => {
+      writeSync(1, file);
+      spawnSync('sleep', [process.env.HOLD], { stdio: 'ignore' });
+    });`;
+  // Ctrl-C reaches the program and the one it waits for; `kill` the program alone, which then ends after the other.
+  for (const [signal, group, seconds] of [['SIGINT', true, '30'], ['SIGHUP', true, '30'], ['SIGTERM', false, '2']]) {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { detached: true, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, HOLD: seconds } });
+    const closed = new Promise((done) => child.once('close', (code) => done(code)));
+    const file = await new Promise((done, failed) => {
+      child.stdout.once('data', (chunk) => done(String(chunk)));
+      child.once('close', (code) => failed(new Error(`ended with ${code} before writing the file`)));
+    });
+    assert.ok(existsSync(file));
+    await new Promise((done) => setTimeout(done, 300));
+    process.kill(group ? -child.pid : child.pid, signal);
+    assert.notEqual(await closed, 0, signal);
+    assert.ok(!existsSync(file), `${signal} left ${file}`);
+  }
 });
 
 test('the front: the site with its headers, /api passed on with the secret, nothing else', async () => {

@@ -8,16 +8,44 @@ import { join, resolve } from 'node:path';
 import { API_SECRETS, arguments_, check, isMain, load, names, PREVIOUS, renderAll, ROOT, save } from './config.mjs';
 import { main, report, runner, Stop } from './run.mjs';
 
+/** The folders of secrets files that are there now. */
+const secretFolders = new Set();
+let guarded = false;
+const removeFolder = (folder) => {
+  rmSync(folder, { recursive: true, force: true });
+  secretFolders.delete(folder);
+};
+
+/**
+ * Ctrl-C, a closed terminal or `kill` end the script without its `finally`: with a listener they do not end it at once.
+ * The program that was stopped returns (this script waits for it with nothing else running), the file is removed, and then
+ * the listener ends the script.
+ */
+function removeOnSignals() {
+  if (guarded) return;
+  guarded = true;
+  for (const [signal, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]]) {
+    process.on(signal, () => {
+      secretFolders.forEach(removeFolder);
+      process.exit(128 + number);
+    });
+  }
+}
+
 /** Secret values go to programs in a file only this user can read, gone right after. A dry run writes nothing. */
 export function withSecretFile(apply, values, work) {
   if (!apply) return work('<secrets file>');
+  removeOnSignals();
   const folder = mkdtempSync(join(tmpdir(), 'clipkit-deploy-'));
+  secretFolders.add(folder);
   const file = join(folder, 'secrets.json');
   try {
     writeFileSync(file, JSON.stringify(values), { mode: 0o600 });
     return work(file);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    removeFolder(folder);
+    // A signal that came to this script alone is still unread: one more turn of the event loop, and its listener runs.
+    setImmediate(() => {});
   }
 }
 
