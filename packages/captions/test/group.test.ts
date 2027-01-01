@@ -102,6 +102,14 @@ test('in pairs no word is left by itself where its sentence can keep it company'
   assert.ok(joined!.end >= jump[1]!.end);
 });
 
+test('in pairs of two at a time a long word may stand alone, and a short one may not', () => {
+  const two = (line: string) => texts(groupWords(line.split(' ').map((text) => word(text)), { words: 2, chars: 16, pause: 0.5, pairs: true }, bounds, snap));
+  clock = 0;
+  assert.deepEqual(two('the wrong audience'), ['the wrong', 'audience']);
+  clock = 0;
+  assert.deepEqual(two('tell them now'), ['tell them now']);
+});
+
 test('the word a line is about is a number, else its longest word that says something', () => {
   assert.equal(pointOf(['I', 'studied', '9', 'years']), 2);
   assert.equal(pointOf(['three', 'big', 'exams']), 0);

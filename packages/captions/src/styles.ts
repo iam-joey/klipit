@@ -50,6 +50,8 @@ export interface Keyword {
   size: number | null;
   /** The keyword goes on a line of its own. */
   ownLine: boolean;
+  /** Its letters are only outlined, in `colour`, over a little shade. Only the words chosen for the clip are, never one found by rule. */
+  hollow?: boolean;
 }
 
 /**
@@ -112,6 +114,8 @@ export interface TitleStyle extends Text {
   sub?: SubLine;
   /** Another size for the title in a part of the clip with that layout (the seam title of a gaming clip, `facecam_above_gameplay`). */
   sizeIn?: Record<string, number>;
+  /** The opening words are on a band across the whole frame, under the captions, shaded from the first colour (top) to the second. */
+  band?: [string, string];
   /** The most lines the title has: a longer one is written smaller, on as many (the title box of a gaming clip). As many as it takes when not given. */
   lines?: number;
 }
@@ -205,7 +209,7 @@ const rules = shape({
     {
       ...text,
       speakerColours: orNull(colours),
-      keyword: orNull(shape({ colour, font: orNull(str), size: orNull(num(1)), ownLine: bool })),
+      keyword: orNull(shape({ colour, font: orNull(str), size: orNull(num(1)), ownLine: bool }, { hollow: bool })),
       words: num(1),
       chars: num(1),
       pause: num(0),
@@ -222,7 +226,7 @@ const rules = shape({
       align: oneOf('left'),
     },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes, lines: num(1, 6) }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes, lines: num(1, 6), band: pair }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */

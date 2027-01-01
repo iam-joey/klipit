@@ -8,7 +8,7 @@ use crate::clips::{self, Span};
 use crate::speech::{ms, Sentence, Word};
 
 /// How close a punch-in comes.
-pub const PUNCH: f64 = 1.12;
+pub const PUNCH: f64 = 1.15;
 /// A punch in, or back out, no sooner and no later than this after the last one (seconds of the finished video).
 const LEAST: f64 = 4.0;
 const MOST: f64 = 8.0;

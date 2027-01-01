@@ -1449,15 +1449,24 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
     zoom.zooms
 }
 
-/// A face this share of the picture's height, or more, is close enough as it is: no punch-in on it.
+/// A face this share of the picture's height, or more, is close already: a punch-in on it is only a small push.
 const CLOSE: f64 = 0.4;
+/// How close that push comes.
+const SOFT: f64 = 1.08;
 
 /// The punch-ins a clip of the clean look brings with it, left on only where the picture can take them: one person in the
-/// speaker's frame, not already close, and still whole in it when it comes closer.
+/// speaker's frame. One who is close already comes only a little closer.
 fn punched(clip: &ClipFile, stretches: &[Stretch]) -> Vec<Zoom> {
-    let takes = |stretch: &Stretch| {
-        let (Some(face), Some(crop)) = (stretch.view.focus, stretch.fit.crops.get("picture")) else { return false };
-        stretch.layout.name() == SpeakerFocus.name() && face.height < CLOSE * crop.height
+    // A frame holds its face with room to spare (`face_fit`), more than the small push takes.
+    let most = |stretch: &Stretch| {
+        let (Some(face), Some(crop)) = (stretch.view.focus, stretch.fit.crops.get("picture")) else { return 1.0 };
+        if stretch.layout.name() != SpeakerFocus.name() {
+            1.0
+        } else if face.height < CLOSE * crop.height {
+            f64::INFINITY
+        } else {
+            SOFT
+        }
     };
     let mut edges: Vec<f64> = clip.zooms.iter().map(|step| step.at).chain(stretches.iter().map(|stretch| stretch.start)).collect();
     edges.sort_by(f64::total_cmp);
@@ -1465,7 +1474,7 @@ fn punched(clip: &ClipFile, stretches: &[Stretch]) -> Vec<Zoom> {
     for at in edges {
         let asked = clip.zooms.iter().rfind(|step| step.at <= at + 1e-6).map_or(1.0, |step| step.zoom);
         let here = stretches.iter().rfind(|stretch| stretch.start <= at + 1e-6);
-        zoom.to(at, if here.is_some_and(takes) { asked } else { 1.0 });
+        zoom.to(at, asked.min(here.map_or(1.0, most)));
     }
     zoom.zooms
 }
@@ -1907,7 +1916,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_video_keeps_its_own_punch_ins_unless_the_face_is_already_close() {
+    fn a_clean_video_keeps_its_own_punch_ins_and_comes_only_a_little_closer_to_a_face_that_is_close_already() {
         let settings = settings();
         let mut clean = clip();
         clean.recipe = Some(serde_json::from_value(json!({"name": "edit"})).unwrap());
@@ -1916,9 +1925,13 @@ mod tests {
         // Jump cuts bring no zoom of their own, and the camera cut at 11.5 does not let the punch go: the face is still in its place.
         let far = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
         assert_eq!(plan(&clean, &inputs(&far, &settings, "podcast")).zooms, clean.zooms);
-        // A face that fills much of the picture is not brought closer.
+        // A face that fills much of the picture gets a small push in place of the punch.
         let close = scan(Vec::new(), |_| vec![Face { width: 520.0, height: 660.0, ..face(700.0, 200.0, 0.5) }]);
-        assert!(plan(&clean, &inputs(&close, &settings, "podcast")).zooms.is_empty());
+        let pushed = plan(&clean, &inputs(&close, &settings, "podcast")).zooms;
+        assert_eq!(pushed.iter().map(|step| (step.at, step.zoom)).collect::<Vec<_>>(), [(11.0, SOFT), (15.5, 1.0)]);
+        // A shot with nobody to come closer to has none.
+        let empty = scan(Vec::new(), |_| Vec::new());
+        assert!(plan(&clean, &inputs(&empty, &settings, "podcast")).zooms.is_empty());
     }
 
     #[test]

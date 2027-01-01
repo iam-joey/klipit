@@ -13,8 +13,8 @@ use crate::model::untrusted;
 use crate::problem::{Code, Problem};
 
 /// The caption styles (`packages/captions/styles`), each with the size of its text.
-pub(super) const STYLES: [(&str, u32); 33] = [
-    ("big_word", 230), ("bold", 112), ("box", 76), ("cream_side", 150), ("floating", 118), ("gaming", 112), ("gaming_box", 76),
+pub(super) const STYLES: [(&str, u32); 35] = [
+    ("big_word", 230), ("bold", 112), ("box", 76), ("clean", 102), ("clean_plain", 56), ("cream_side", 150), ("floating", 118), ("gaming", 112), ("gaming_box", 76),
     ("gaming_plain", 62), ("giant_caps", 300), ("glow", 52), ("glow_caps", 40), ("glow_phrase", 56), ("glow_slant", 44),
     ("glow_word", 62), ("minimal", 46), ("neon_phrase", 44), ("neon_word", 62), ("one_word", 92), ("plain", 62), ("red_wall", 230),
     ("scatter", 72), ("script_accent", 150), ("serif", 72), ("serif_glow", 82), ("small_caps", 66), ("soft", 58), ("soft_yellow", 58),

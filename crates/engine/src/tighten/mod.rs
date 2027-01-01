@@ -320,8 +320,16 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         recipe["size"] = json!("16:9");
     }
     let design = settings.style.map(Style::design);
-    if let Some(style) = design {
-        recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent});
+    match design {
+        // The clean look's words have their own font and colour, over a picture that fills the frame (a video too small for
+        // that keeps the room under it: `layouts::plan`).
+        Some(_) if settings.style == Some(Style::Clean) => {
+            if settings.format != Format::Wide {
+                recipe["captions"] = json!({"place": clips::CaptionPlace::Chest});
+            }
+        }
+        Some(style) => recipe["brand"] = json!({"font": style.fonts.display(), "accent": style.accent}),
+        None => {}
     }
     let start = kept.first().map_or(0.0, |span| span.start);
     let mut clip = ClipFile {
@@ -338,7 +346,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         layout_settings: BTreeMap::new(),
         planned_for: None,
         studio_choice: None,
-        captions: clips::Captions { style: if settings.style == Some(Style::Clean) { "bold" } else { clips::default_style("podcast") }.into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
+        captions: clips::Captions { style: if settings.style == Some(Style::Clean) { "clean" } else { clips::default_style("podcast") }.into(), keywords: Vec::new(), swears: clips::SwearMode::Show },
         zooms,
         effects: Vec::new(),
         overlays: Vec::new(),
