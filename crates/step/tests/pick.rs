@@ -100,13 +100,19 @@ fn said(asked: &str) -> Value {
 
 /// An OpenRouter of our own: answers every request, and counts them.
 fn model() -> (String, Arc<AtomicUsize>) {
+    model_but(|_| None)
+}
+
+/// [`model`], where `instead` may give the answer to a question itself.
+fn model_but(instead: impl Fn(&str) -> Option<Value> + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
+    let instead = Arc::new(instead);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let count = count.clone();
+            let (count, instead) = (count.clone(), instead.clone());
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream);
                 let mut length = 0;
@@ -125,7 +131,7 @@ fn model() -> (String, Arc<AtomicUsize>) {
                 let content = &body["messages"].as_array().unwrap().last().unwrap()["content"];
                 let text = content.as_str().or_else(|| content.as_array()?.last()?["text"].as_str()).unwrap();
                 count.fetch_add(1, Ordering::SeqCst);
-                let reply = json!({"choices": [{"message": {"content": said(text).to_string()}}], "usage": {"prompt_tokens": 100, "completion_tokens": 100, "cost": 0.001}}).to_string();
+                let reply = json!({"choices": [{"message": {"content": instead(text).unwrap_or_else(|| said(text)).to_string()}}], "usage": {"prompt_tokens": 100, "completion_tokens": 100, "cost": 0.001}}).to_string();
                 let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
             });
         }
@@ -282,5 +288,37 @@ fn a_caption_written_while_its_clip_renders_is_still_on_the_clip_afterwards() {
     let rendered = step(&root, "render", json!({ "job": job(), "clip": 1 }), &[("CLIPKIT_FFMPEG", &ffmpeg.display().to_string())]);
     assert!(rendered.last().unwrap()["key"].is_string(), "the clip rendered: {rendered:?}");
     assert_eq!(read(&root, key)["post"], post, "the caption is gone from the clip's file");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// A render that starts early may end before its clip's caption is written: the caption is added to what it wrote. And a
+// Hindi caption is shown in Roman letters, whatever the model wrote.
+#[test]
+fn a_caption_written_after_its_clip_was_rendered_keeps_what_the_render_wrote_and_is_shown_in_roman_letters() {
+    let root = folder("caption-after");
+    ready(&root);
+    let file = root.join("bucket/u/u1/j/j1/clips/1.json");
+    let (address, _) = model_but(move |asked| {
+        let (prompt, schema) = asked.split_once("It must match this JSON schema:\n")?;
+        serde_json::from_str::<Value>(schema).ok()?["properties"]["posts"].as_object()?;
+        // What the render of the first clip leaves, just as its caption is asked for.
+        if let Ok(mut clip) = serde_json::from_slice::<Value>(&std::fs::read(&file).ok()?) {
+            if clip["post"].is_null() {
+                clip["rendered"] = json!(true);
+                std::fs::write(&file, clip.to_string()).unwrap();
+            }
+        }
+        let posts: Vec<Value> = prompt.lines().filter_map(|line| line.strip_prefix("id ")).map(|id| json!({"id": id, "post": "नमस्ते दोस्तों, यह एक अच्छा क्लिप है। #podcastclips"})).collect();
+        Some(json!({"posts": posts}))
+    });
+    let vars = [("CLIPKIT_OPENROUTER_BASE_URL", address.as_str()), ("CLIPKIT_OPENROUTER_API_KEY", "test"), ("CLIPKIT_AI_BACKOFF_MS", "1")];
+    let lines = step(&root, "pick", json!({ "job": job() }), &vars);
+    let clip = read(&root, "u/u1/j/j1/clips/1.json");
+    assert_eq!(clip["rendered"], true, "{clip}");
+    assert!(clip["post"].is_string(), "{clip}");
+    let roman = |post: &Value| post.as_str().is_some_and(|post| post.contains("#podcastclips") && !post.chars().any(|letter| ('\u{0900}'..='\u{097F}').contains(&letter)));
+    let listed = &lines.last().unwrap()["clips"];
+    assert!(listed.as_array().unwrap().iter().all(|clip| roman(&clip["post"])), "{listed}");
+    assert!(lines.iter().filter_map(|line| line["told"].get("post")).filter(|post| !post.is_null()).all(roman), "{lines:?}");
     std::fs::remove_dir_all(root).unwrap();
 }

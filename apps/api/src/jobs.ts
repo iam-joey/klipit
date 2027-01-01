@@ -132,6 +132,8 @@ const LANE_SQL = `MAX(
  * A job that fails or is cancelled before its first clip costs us and not the person, so one person gets only so many of
  * those a day. Failures that are our own fault do not count. What they cost counts towards the person's daily cap too.
  * A mitigation: what to do about many accounts is the founder's decision (SECURITY-REVIEW-lane3.md, N1).
+ * One cancelled while its clips were still being picked counts too: its first clips can be there, and paid for, before the
+ * picking's AI has been reported, so it is never charged for (SECURITY-REVIEW-faster.md).
  * AI edits cost far less and are counted by themselves, charged or not: those that fail stop no video work
  * (SECURITY-REVIEW-aiapi.md, L1).
  */
@@ -142,7 +144,8 @@ const UNPAID_SQL = `SELECT COUNT(*) AS n FROM jobs j WHERE j.user_id = ?1 AND j.
   AND (j.kind = 'ai_edit') = ?3
   AND COALESCE(json_extract(j.error_json, '$.code'), '') NOT IN (${OURS_ALONE.map((code) => `'${code}'`).join(", ")})
   AND EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.cost_microusd > 0)
-  AND (j.kind = 'ai_edit' OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge'))`;
+  AND (j.kind = 'ai_edit' OR NOT EXISTS (SELECT 1 FROM credit_ledger l WHERE l.job_id = j.id AND l.kind = 'charge')
+    OR (j.kind = 'clips' AND j.status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM job_events e WHERE e.job_id = j.id AND e.type = 'step_done' AND e.step = 'pick')))`;
 
 /** The credits this person has used or set aside in the day since `since` (SQL). `?1` is the user. */
 const todaySql = (since: string) => `(${HELD_SQL} +

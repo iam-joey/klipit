@@ -63,7 +63,8 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         })?;
         let content_type = done.picks.content_type().to_string();
         let mut best = done.picks.best();
-        best = &best[..most.min(best.len())];
+        // A clip handed on that the final ranking left out of the places comes on top of them.
+        best = &best[..(most + told.len()).min(MOST_CLIPS).min(best.len())];
         if best.is_empty() {
             return Err(Problem::new(Code::NoPicks, "No moment worth a clip was found in this video.").into());
         }
@@ -103,17 +104,34 @@ fn tell(job: &Job, store: &Store, work: &Work, info: &VideoInfo, folder: &Path, 
     println!("{}", json!({ "told": clip }));
     // The caption does not hold up the render: it is written once the render can start, and follows.
     post::fill_quietly(folder, info);
-    match upload(job, store, summary, n) {
-        Ok(captioned) => {
-            if !captioned["post"].is_null() {
-                println!("{}", json!({ "told": { "n": n, "post": captioned["post"] } }));
-            }
-            clip = captioned;
+    match caption(job, store, work, summary, n) {
+        Ok(Some(post)) => {
+            println!("{}", json!({ "told": { "n": n, "post": post } }));
+            clip["post"] = json!(post);
         }
+        Ok(None) => {}
         // The clip is out; only its caption is missing.
         Err(error) => tracing::warn!("the caption of clip {n} was not saved: {error:#}"),
     }
     Ok(clip)
+}
+
+/// Adds the caption of clip `n` to its file in the store, and gives it as it is shown. The file there may be the one its
+/// render has written meanwhile: only the caption is put in it.
+fn caption(job: &Job, store: &Store, work: &Work, summary: &Summary, n: usize) -> Result<Option<String>> {
+    let Some(post) = clips::load(&summary.file)?.post else { return Ok(None) };
+    let (key, copy) = (job.key(&format!("clips/{n}.json")), work.scratch.join(format!("caption-{n}.json")));
+    store.get(&key, &copy)?;
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&copy)?)?;
+    stored.as_object_mut().ok_or_else(|| anyhow!("the clip's file is not one"))?.insert("post".into(), json!(post));
+    std::fs::write(&copy, stored.to_string())?;
+    store.put(&key, &copy)?;
+    Ok(Some(shown(&post)))
+}
+
+/// The words drawn on the video are in Roman letters; what is shown beside it is too, whatever the model wrote.
+fn shown(text: &str) -> String {
+    speech::roman::transliterate_text(text)
 }
 
 /// Uploads the clip file of clip `n` and gives what the step says of it.
@@ -123,10 +141,10 @@ fn upload(job: &Job, store: &Store, summary: &Summary, n: usize) -> Result<Value
     let card = clip.scorecard.as_ref().ok_or_else(|| anyhow!("a clip without its scores"))?;
     Ok(json!({
         "n": n,
-        "title": summary.title,
+        "title": shown(&summary.title),
         "seconds": (summary.after * 10.0).round() / 10.0,
         "score": (card.total * 10.0).round() / 10.0,
         "reason": card.reason,
-        "post": clip.post,
+        "post": clip.post.as_deref().map(shown),
     }))
 }

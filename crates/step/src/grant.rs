@@ -32,6 +32,8 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             reads.extend([own("video.json"), own("audio"), own(speech::TRANSCRIPT_FILE)]);
             // The clips an earlier try told, which only this step may write.
             reads.push(own(picks::ANSWERS_FILE));
+            // A clip it handed on may have been rendered by the time its caption is added to its file.
+            reads.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
             writes.extend([own(picks::PICKS_FILE), own(picks::ANSWERS_FILE)]);
             writes.extend((1..=MOST_CLIPS).map(|n| own(&format!("clips/{n}.json"))));
         }
