@@ -206,3 +206,21 @@ test("parts are moved, and the preview plays them in the new order", async ({ pa
   await expect(parts.first()).toHaveAccessibleName("Part 1, 9.4 seconds");
   expect(errors).toEqual([]);
 });
+
+// Security review (SECURITY-REVIEW-reorder-phone.md, L1). States what must hold; it fails until fixed.
+// Android's on-screen keyboard makes the page itself lower (`interactive-widget=resizes-content`), which is what the change of height here stands for.
+test.describe("review: on a tablet held sideways, with a finger", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+
+  test("what is being typed stays when the keyboard opens", async ({ page, browserName }) => {
+    await openEditor(page, browserName);
+    const box = page.getByLabel("What should the AI change?");
+    await box.click();
+    await page.keyboard.type("Cut the pauses");
+    await page.setViewportSize({ width: 1180, height: 430 });
+    // (Time for the layout to be chosen again.)
+    await page.waitForTimeout(1000);
+    await expect(box).toHaveValue("Cut the pauses", { timeout: 2000 });
+    await expect(box).toBeFocused({ timeout: 2000 });
+  });
+});
