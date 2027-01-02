@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use super::{ClipFile, Fix, VERSION};
 use crate::export::plan::readings;
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Problem, OWN_FILE};
 
 /// How far the kept parts may be moved about: each step back in the video is a join the export cannot read straight through, and each reading of the
 /// picture file it must have open at once is a decoder of its own (about 28 MB at 1080p). The editor's document is held to the same two numbers
@@ -32,6 +32,7 @@ pub(super) fn broken_problem(file: Option<&Path>, reason: &str) -> Problem {
     });
     Problem::new(Code::BadFile, format!("{which} is broken: {reason}."))
         .fix("Make the clip again, or put back an earlier copy of the file.")
+        .about(OWN_FILE)
 }
 
 /// What is wrong with `clip`, as the end of the sentence "This clip file is broken: ...", if anything.
@@ -442,7 +443,7 @@ mod tests {
         let mut clip = made();
         clip.kept.clear();
         let problem = Problem::of(&check(&clip).unwrap_err());
-        assert_eq!(problem.code, Code::BadFile);
+        assert_eq!((problem.code, problem.subject.as_deref()), (Code::BadFile, Some(OWN_FILE)));
         assert_eq!(
             problem.message,
             "This clip file is broken: it keeps nothing of the video."

@@ -175,6 +175,29 @@ describe("jobs", () => {
     expect(await credits(who)).toMatchObject({ balance: 100 });
   });
 
+  it("says our own broken file is our fault, charges nothing and lets it be tried again", async () => {
+    const who = await account();
+    // More than the five jobs a day that may fail on a video before an account has to wait.
+    for (let n = 0; n < 7; n++) {
+      const id = await create(who);
+      await send(id, { seq: 1, type: "step_started", step: "pick" });
+      expect((await send(id, { seq: 2, type: "failed", step: "pick", usage: cost(0.01), error: { code: "our_fault" } })).status).toBe(200);
+      expect((await job(who, id)).error).toEqual({ code: "our_fault", message: "Something went wrong on our side.", fix: "You were not charged. Try it again." });
+    }
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 30 }, usage: cost(0.01) });
+    await send(id, { seq: 2, type: "failed", error: { code: "our_fault" } });
+    expect((await job(who, id)).error.fix).toBe("You paid only for the clips you got.");
+    // The charge is in the ledger for good, the clips only for 30 days.
+    await env.DB.prepare("UPDATE jobs SET finished_at = finished_at - 40 * 86400 WHERE id = ?1").bind(id).run();
+    await maintain(env);
+    const later = await job(who, id);
+    expect(later.clips).toEqual([]);
+    expect(later.error.fix).toBe("You paid only for the clips you got.");
+  });
+
   it("keeps the charge for delivered clips when the job fails or is cancelled, and charges nothing after", async () => {
     for (const how of ["failed", "cancel"]) {
       const who = await account();
@@ -421,6 +444,82 @@ describe("jobs", () => {
     expect((await call("DELETE", "/api/me", {}, { cookie: who.cookie })).status).toBe(200);
     expect((await env.FILES.list({ prefix: `u/${who.id}/` })).objects).toEqual([]);
     expect(await read(await send(id, { seq: 2, type: "done" }))).toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("how long is left", () => {
+  /** A done clips job of `who`: guessed at 100 s, it took `took` s, with `render` s of them from the first clip's start. */
+  async function past(who: Account, id: string, took: number, render: number) {
+    const start = Math.floor(Date.now() / 1000) - 100_000;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, started_at, finished_at, updated_at, estimate_credits, estimate_seconds, kind)
+         VALUES (?1, ?2, '{"title":"Before"}', '{}', 'done', 0, ?3, ?3, ?4, ?4, 1, 100, 'clips')`,
+      ).bind(id, who.id, start, start + took),
+      env.DB.prepare("INSERT INTO job_events (job_id, seq, type, step, created_at) VALUES (?1, 1, 'step_started', 'render', ?2)").bind(id, start + took - render),
+    ]);
+  }
+  /** As if job `id` had begun its steps `seconds` longer ago. */
+  const later = (id: string, seconds: number) =>
+    env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET started_at = started_at - ?2 WHERE id = ?1").bind(id, seconds),
+      env.DB.prepare("UPDATE job_events SET created_at = created_at - ?2 WHERE job_id = ?1").bind(id, seconds),
+    ]);
+  const left = async (who: Account, id: string): Promise<number> => (await job(who, id)).etaSeconds;
+  const about = (seconds: number, expected: number) => {
+    expect(seconds).toBeLessThanOrEqual(expected);
+    expect(seconds).toBeGreaterThan(expected - 5);
+  };
+
+  it("is never under a minute until the last step is at work", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    about(await left(who, id), 135);
+    await later(id, 600);
+    expect(await left(who, id)).toBe(60);
+    await send(id, { seq: 2, type: "step_started", step: "render" });
+    expect(await left(who, id)).toBe(60);
+    await send(id, { seq: 3, type: "step_started", step: "finish" });
+    await later(id, 600);
+    expect(await left(who, id)).toBe(15);
+  });
+
+  it("goes by how long the last jobs took, from where this one is", async () => {
+    const who = await account();
+    const estimate = async () => (await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }))).etaSeconds as number;
+    for (let n = 0; n < 3; n++) await past(who, `once${n}`, 100, 50);
+    for (let n = 0; n < 3; n++) await past(who, `twice${n}`, 200, 100);
+    for (let n = 0; n < 3; n++) await past(who, `thrice${n}`, 300, 200);
+    // Nine jobs say nothing yet: the price's own guess.
+    expect(await estimate()).toBe(135);
+    await past(who, "tenth", 300, 200);
+    // Three quarters of the last jobs took no more than three times their guess.
+    expect(await estimate()).toBe(405);
+
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    about(await left(who, id), 405);
+    await send(id, { seq: 2, type: "step_started", step: "render" });
+    // They had twice their guess still to run when their first clip was begun.
+    about(await left(who, id), 270);
+    await later(id, 100);
+    about(await left(who, id), 170);
+    await later(id, 500);
+    expect(await left(who, id)).toBe(60);
+  });
+
+  it("is not stretched by a few jobs that hung", async () => {
+    const who = await account();
+    const estimate = async () => (await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }))).etaSeconds as number;
+    // One 10-hour job among a few is not believed at all...
+    await past(who, "hung0", 36_000, 35_000);
+    for (let n = 0; n < 2; n++) await past(who, `quick${n}`, 100, 50);
+    expect(await estimate()).toBe(135);
+    // ...and with enough of them, three in ten count for three times the middle one and no more.
+    for (let n = 1; n < 3; n++) await past(who, `hung${n}`, 36_000, 35_000);
+    for (let n = 2; n < 7; n++) await past(who, `quick${n}`, 100, 50);
+    expect(await estimate()).toBe(405);
   });
 });
 

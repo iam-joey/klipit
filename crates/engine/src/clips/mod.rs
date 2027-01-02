@@ -40,7 +40,7 @@ use crate::intake::VideoInfo;
 use crate::music::Mood;
 use crate::paths;
 use crate::picks::{Category, HookType, LengthKind, Pick, Punchline, Scores};
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Problem, OWN_FILE};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use best_first::{choose as choose_best_moment, BestMoment, MomentBy, NoLead};
 pub use check::{check, is_plain_name, POST_MOST};
@@ -575,6 +575,7 @@ pub fn load(path: &Path) -> Result<ClipFile> {
             format!("The clip file {} could not be read.", path.display()),
         )
         .detail(error.to_string())
+        .about(OWN_FILE)
     })?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| broken(format!("it is not valid JSON ({error})")))?;

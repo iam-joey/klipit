@@ -172,3 +172,31 @@ test('where the faces are on the frame goes with its framing, so that the previe
   });
   assert.equal(parseEditDoc(off, { reorder: true }).ok, false);
 });
+
+test('what a person typed, wherever it lands in the clip file, is in a field the render takes as words and not as a path', () => {
+  const checked = readFileSync(new URL('../../../crates/step/src/checked.rs', import.meta.url), 'utf8');
+  const words = [...checked.match(/PROSE: \[&str; \d+\] = \[([^\]]*)\]/)![1]!.matchAll(/"(\w+)"/g)].map((found) => found[1]!);
+  for (const typed of ['~2x faster', '/etc/passwd']) {
+    // Every field of a document that takes any text.
+    const doc = changed(example('podcast-clip'), (d) => {
+      const [from, to] = [{ t: 1 }, { t: 3 }];
+      d.motion = { m1: { kind: 'side_text', from, to, text: typed, sub: typed } };
+      for (const framing of Object.values(d.framing)) framing.speaker = typed;
+      const [first, second] = Object.values(d.captions.words);
+      first!.text = typed;
+      second!.show = typed;
+      d.captions.keywords = [typed];
+      d.title = { lines: [typed], highlight: [], short: typed };
+      d.texts = { hook: { kind: 'text', from: { t: 0 }, to: { t: 2 }, x: 0.5, y: 0.2, text: typed } };
+      d.ending = { card: { seconds: 2, text: typed }, follow: { text: typed }, logo: { text: typed } };
+    });
+    const found = new Set<string>();
+    const walk = (value: unknown, field: string) => {
+      if (value === typed) found.add(field);
+      else if (value && typeof value === 'object') for (const [name, item] of Object.entries(value)) walk(item, Array.isArray(value) ? field : name);
+    };
+    walk(lower(doc).clip, '');
+    assert.deepEqual([...found].sort(), ['keywords', 'lines', 'short', 'speaker', 'sub', 'text']);
+    assert.deepEqual([...found].filter((field) => !words.includes(field)), []);
+  }
+});

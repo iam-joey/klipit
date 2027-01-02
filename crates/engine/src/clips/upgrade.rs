@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::{prototype, VERSION};
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Problem, OWN_FILE};
 
 /// How a file of version `from` becomes one of version `from + 1`.
 pub struct Upgrade {
@@ -65,14 +65,15 @@ fn upgrade_with(mut file: Value, steps: &[Upgrade], current: u32) -> Result<Valu
                 "This is not a clip file: it does not say which version of the format it is.",
             )
             .fix("Make the clip again.")
+            .about(OWN_FILE)
         })?;
         if version == u64::from(current) {
             return Ok(file);
         }
         if version > u64::from(current) {
-            return Err(Problem::new(Code::BadFile, format!("This clip file was made by a newer Clipkit (format version {version}; this one reads up to {current}).")).fix("Update Clipkit to open it.").into());
+            return Err(Problem::new(Code::BadFile, format!("This clip file was made by a newer Clipkit (format version {version}; this one reads up to {current}).")).fix("Update Clipkit to open it.").about(OWN_FILE).into());
         }
-        let step = steps.iter().find(|step| u64::from(step.from) == version).ok_or_else(|| Problem::new(Code::BadFile, format!("This clip file is from format version {version}, which Clipkit can no longer upgrade.")).fix("Make the clip again."))?;
+        let step = steps.iter().find(|step| u64::from(step.from) == version).ok_or_else(|| Problem::new(Code::BadFile, format!("This clip file is from format version {version}, which Clipkit can no longer upgrade.")).fix("Make the clip again.").about(OWN_FILE))?;
         file = (step.run)(file)?;
         // A step that does not move the file on by exactly one version would loop for ever or skip one.
         if file.get("version").and_then(Value::as_u64) != Some(u64::from(step.from) + 1) {

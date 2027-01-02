@@ -2505,23 +2505,20 @@ mod tests {
             std::env::set_var("CLIPKIT_SIMULATE_DOWNLOAD", "blocked");
             let (seen, sink) = collect();
             let runner = Runner::start(sink).unwrap();
-            let view = runner
+            // What `submit` says of the job is not looked at: on a busy machine it may have run, and failed, by then.
+            runner
                 .submit(find("https://www.youtube.com/watch?v=abc"))
                 .unwrap();
-            assert_eq!(view.state, JobState::Queued);
-            let ended = (0..200).find_map(|_| {
-                std::thread::sleep(Duration::from_millis(50));
-                seen.lock()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .find_map(|event| match event {
-                        Event::Job { job } if job.state.is_finished() => Some(job.clone()),
-                        _ => None,
-                    })
+            let mut over = None;
+            wait_until("the job to end", || {
+                over = seen.lock().unwrap().iter().rev().find_map(|event| match event {
+                    Event::Job { job } if job.state.is_finished() => Some(job.clone()),
+                    _ => None,
+                });
+                over.is_some()
             });
             std::env::remove_var("CLIPKIT_SIMULATE_DOWNLOAD");
-            let ended = ended.expect("the job ends");
+            let ended = over.expect("the job ends");
             assert_eq!(ended.state, JobState::Failed);
             assert_eq!(
                 ended.problem.as_ref().map(|problem| problem.code),
@@ -2555,11 +2552,11 @@ mod tests {
             let (seen, sink) = collect();
             let runner = Runner::start(sink).unwrap();
             // It is the current job as soon as the runner starts (or already over: the file is not there, so it fails at once).
-            let ended = (0..200).find_map(|_| {
-                std::thread::sleep(Duration::from_millis(50));
+            let mut ended = None;
+            wait_until("it to be run again", || {
                 runner.job_for("none");
-                let after = Library::open().unwrap().job(id).unwrap().unwrap();
-                after.state.is_finished().then_some(after)
+                ended = Some(Library::open().unwrap().job(id).unwrap().unwrap()).filter(|after| after.state.is_finished());
+                ended.is_some()
             });
             let ended = ended.expect("it was run again");
             assert_eq!(
@@ -2918,9 +2915,7 @@ mod tests {
 
     use crate::machine::VideosAtOnce;
     use std::sync::atomic::{AtomicBool, Ordering};
-
-    /// What a fake job did: its number, the line, when it began and ended (milliseconds since the test began).
-    type Log = Arc<Mutex<Vec<(i64, Stage, u128, u128)>>>;
+    use std::sync::Condvar;
 
     fn at_once(setting: VideosAtOnce) {
         crate::settings::save(&crate::settings::Settings {
@@ -2930,93 +2925,120 @@ mod tests {
         .unwrap();
     }
 
-    /// Runners whose jobs take `lasts` in each line, and record when.
-    fn timed(lasts: [u64; 3]) -> (Runner, Log, Arc<Mutex<Vec<Event>>>) {
-        let (seen, sink) = collect();
-        let log: Log = Arc::default();
-        let began = Instant::now();
-        let record = log.clone();
-        let runner = Runner::start_with(
-            sink,
-            Arc::new(move |id, _, stage, cancel| {
-                let start = began.elapsed().as_millis();
-                let end_at = Instant::now() + Duration::from_millis(lasts[stage as usize]);
-                while Instant::now() < end_at {
-                    cancel.check()?;
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                record
-                    .lock()
-                    .unwrap()
-                    .push((id, stage, start, began.elapsed().as_millis()));
-                Ok(())
-            }),
-        )
-        .unwrap();
-        (runner, log, seen)
+    /// Stands in for the work and holds each job in its line until the test lets it go, so that what runs together is for the
+    /// test to say and not for the clock.
+    #[derive(Default)]
+    struct Gate {
+        seen: Mutex<Seen>,
+        moved: Condvar,
     }
 
-    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-        for _ in 0..600 {
-            if done() {
-                return;
+    #[derive(Default)]
+    struct Seen {
+        /// The jobs in a line now, and every time one came into a line, in order.
+        inside: Vec<(i64, Stage)>,
+        came: Vec<(i64, Stage)>,
+        /// The most that were in each line at once.
+        most: [usize; 3],
+        let_go: Vec<(i64, Stage)>,
+        open: bool,
+    }
+
+    impl Gate {
+        fn work(&self, id: i64, stage: Stage, cancel: &Cancel) -> Result<()> {
+            let mut seen = self.seen.lock().unwrap();
+            seen.inside.push((id, stage));
+            seen.came.push((id, stage));
+            let here = seen.inside.iter().filter(|job| job.1 == stage).count();
+            seen.most[stage as usize] = seen.most[stage as usize].max(here);
+            while !seen.open && !seen.let_go.contains(&(id, stage)) {
+                cancel.check()?;
+                // Woken when a job is let go; the timeout is only to hear of a cancel.
+                seen = self.moved.wait_timeout(seen, Duration::from_millis(5)).unwrap().0;
             }
-            std::thread::sleep(Duration::from_millis(25));
+            seen.inside.retain(|job| *job != (id, stage));
+            Ok(())
         }
-        panic!("timed out waiting for {what}");
+
+        fn let_go(&self, id: i64, stage: Stage) {
+            self.seen.lock().unwrap().let_go.push((id, stage));
+            self.moved.notify_all();
+        }
+
+        /// Lets every job through from here on.
+        fn open(&self) {
+            self.seen.lock().unwrap().open = true;
+            self.moved.notify_all();
+        }
+
+        fn wait_inside(&self, id: i64, stage: Stage) {
+            wait_until(&format!("job {id} to be in the {} line", stage.name()), || self.seen.lock().unwrap().inside.contains(&(id, stage)));
+        }
+
+        fn wait_full(&self, stage: Stage, jobs: usize) {
+            wait_until(&format!("{jobs} in the {} line", stage.name()), || self.seen.lock().unwrap().inside.iter().filter(|job| job.1 == stage).count() >= jobs);
+        }
+
+        fn came(&self) -> Vec<(i64, Stage)> {
+            self.seen.lock().unwrap().came.clone()
+        }
+
+        fn most(&self, stage: Stage) -> usize {
+            self.seen.lock().unwrap().most[stage as usize]
+        }
+    }
+
+    /// A runner whose work is held at a [`Gate`].
+    fn gated() -> (Runner, Arc<Gate>) {
+        let (_, sink) = collect();
+        let gate: Arc<Gate> = Arc::default();
+        let held = gate.clone();
+        let runner = Runner::start_with(sink, Arc::new(move |id, _, stage, cancel| held.work(id, stage, cancel))).unwrap();
+        (runner, gate)
+    }
+
+    /// Waits for `done`. The limit is only so that a broken test ends: a busy machine must not reach it.
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < Duration::from_secs(300), "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn ended(runner: &Runner, id: i64) -> bool {
         runner.job(id).is_some_and(|view| view.state.is_finished())
     }
 
-    /// The most jobs that were in one line at once.
-    fn most_together(log: &Log, stage: Stage) -> usize {
-        let log = log.lock().unwrap();
-        let spans: Vec<(u128, u128)> = log
-            .iter()
-            .filter(|entry| entry.1 == stage)
-            .map(|entry| (entry.2, entry.3))
-            .collect();
-        spans
-            .iter()
-            .map(|(start, _)| spans.iter().filter(|(s, e)| s <= start && start < e).count())
-            .max()
-            .unwrap_or(0)
-    }
-
-    fn span_of(log: &Log, id: i64, stage: Stage) -> (u128, u128) {
-        let log = log.lock().unwrap();
-        let entry = log
-            .iter()
-            .find(|entry| entry.0 == id && entry.1 == stage)
-            .expect("the job ran in that line");
-        (entry.2, entry.3)
+    /// Whether the job has picked its clips and waits for the make line.
+    fn waits_to_make(runner: &Runner, id: i64) -> bool {
+        runner.job(id).is_some_and(|view| view.steps[2].state == StepState::Done && view.waiting.is_some())
     }
 
     #[test]
     fn the_next_video_is_fetched_and_picked_while_the_one_before_is_made_and_goes_straight_on_when_it_is_done() {
         with_home("runner-overlap", || {
             at_once(VideosAtOnce::One);
-            let (runner, log, _) = timed([100, 100, 500]);
+            let (runner, gate) = gated();
             let first = runner.submit(find("https://a.example/1")).unwrap().id;
             let second = runner.submit(find("https://a.example/2")).unwrap().id;
+            gate.let_go(first, Stage::Fetch);
+            gate.let_go(first, Stage::Pick);
+            gate.wait_inside(first, Stage::Make);
+            // The second is fetched and picked while the first is being made, and then waits: one is made at a time.
+            gate.let_go(second, Stage::Fetch);
+            gate.let_go(second, Stage::Pick);
+            wait_until("the second to wait for the make line", || waits_to_make(&runner, second));
+            assert!(!gate.came().contains(&(second, Stage::Make)));
+            // Its making begins when the first one's ends, with nothing else to set it off.
+            gate.let_go(first, Stage::Make);
+            gate.wait_inside(second, Stage::Make);
+            gate.let_go(second, Stage::Make);
             wait_until("both to end", || ended(&runner, first) && ended(&runner, second));
             for id in [first, second] {
                 assert_eq!(runner.job(id).unwrap().state, JobState::Done);
             }
-            let (first_made_from, first_made_to) = span_of(&log, first, Stage::Make);
-            let (_, second_fetched_to) = span_of(&log, second, Stage::Fetch);
-            let (_, second_picked_to) = span_of(&log, second, Stage::Pick);
-            let (second_made_from, _) = span_of(&log, second, Stage::Make);
-            // The second was fetched and picked while the first was being made...
-            assert!(second_fetched_to <= first_made_to, "{:?}", log.lock().unwrap());
-            assert!(second_picked_to <= first_made_to + 20, "{:?}", log.lock().unwrap());
-            assert!(second_fetched_to > first_made_from || second_picked_to > first_made_from);
-            // ...and its making begins when the first one's ends, not before and not much after.
-            assert!(second_made_from >= first_made_to, "{:?}", log.lock().unwrap());
-            assert!(second_made_from < first_made_to + 150, "{:?}", log.lock().unwrap());
-            assert_eq!(most_together(&log, Stage::Make), 1);
+            assert_eq!(gate.most(Stage::Make), 1);
         });
     }
 
@@ -3024,23 +3046,46 @@ mod tests {
     fn at_most_one_fetch_two_picks_and_the_chosen_number_of_makes_run_together() {
         with_home("runner-caps", || {
             at_once(VideosAtOnce::Two);
-            let (runner, log, _) = timed([120, 200, 300]);
+            let (runner, gate) = gated();
             let ids: Vec<i64> = (1..=5)
                 .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
                 .collect();
+            for &id in &ids {
+                gate.wait_inside(id, Stage::Fetch);
+                gate.let_go(id, Stage::Fetch);
+            }
+            gate.wait_full(Stage::Pick, 2);
+            // The first two go on to be made, and the next two are picked meanwhile.
+            for &id in &ids[..2] {
+                gate.let_go(id, Stage::Pick);
+            }
+            gate.wait_full(Stage::Make, 2);
+            gate.wait_full(Stage::Pick, 2);
+            for &id in &ids[2..4] {
+                gate.let_go(id, Stage::Pick);
+            }
+            wait_until("two to wait for the make line", || ids[2..4].iter().all(|&id| waits_to_make(&runner, id)));
+            gate.open();
             wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
-            assert_eq!(most_together(&log, Stage::Fetch), 1);
-            assert_eq!(most_together(&log, Stage::Pick), 2);
-            assert_eq!(most_together(&log, Stage::Make), 2, "two at once was chosen");
+            assert_eq!(gate.most(Stage::Fetch), 1);
+            assert_eq!(gate.most(Stage::Pick), 2);
+            assert_eq!(gate.most(Stage::Make), 2, "two at once was chosen");
         });
         with_home("runner-caps-one", || {
             at_once(VideosAtOnce::One);
-            let (runner, log, _) = timed([20, 20, 150]);
+            let (runner, gate) = gated();
             let ids: Vec<i64> = (1..=3)
                 .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
                 .collect();
+            for &id in &ids {
+                gate.let_go(id, Stage::Fetch);
+                gate.let_go(id, Stage::Pick);
+            }
+            gate.wait_full(Stage::Make, 1);
+            wait_until("the others to wait for the make line", || ids.iter().filter(|&&id| waits_to_make(&runner, id)).count() == 2);
+            gate.open();
             wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
-            assert_eq!(most_together(&log, Stage::Make), 1);
+            assert_eq!(gate.most(Stage::Make), 1);
         });
     }
 
@@ -3201,13 +3246,8 @@ mod tests {
             let b = runner.submit(find("https://a.example/2")).unwrap();
             // Two videos pick at once, so whichever is picked first takes the make line and the other waits for it: it is not always
             // the one asked for first.
-            let waits = |id: i64| {
-                runner
-                    .job(id)
-                    .is_some_and(|view| view.steps[2].state == StepState::Done && view.waiting.is_some())
-            };
-            wait_until("one of them to wait for the make line", || waits(a.id) || waits(b.id));
-            let (waiter, holder) = if waits(a.id) { (a.id, b.id) } else { (b.id, a.id) };
+            wait_until("one of them to wait for the make line", || waits_to_make(&runner, a.id) || waits_to_make(&runner, b.id));
+            let (waiter, holder) = if waits_to_make(&runner, a.id) { (a.id, b.id) } else { (b.id, a.id) };
             let waiting = runner.job(waiter).unwrap();
             assert_eq!(waiting.state, JobState::Running, "it has begun: only its last steps wait");
             let states: Vec<StepState> = waiting.steps.iter().map(|step| step.state).collect();
@@ -3254,7 +3294,9 @@ mod tests {
             let first = waits.iter().position(|wait| *wait == Some(2)).expect("the place in line was shown");
             assert!(waits[first..].iter().any(Option::is_none), "and it went away when the slot came");
             assert_eq!(runner.job(job.id).unwrap().slot_wait, None);
-            // Only the make line asks: one slot, given back once.
+            // Only the make line asks: one slot, given back once. It is given back just after the job says it ended, so that is waited for.
+            let given_back = || gateway.seen.lock().unwrap().iter().any(|call| call.starts_with("/internal/slot/release"));
+            wait_until("the slot to be given back", given_back);
             let asked = gateway.seen.lock().unwrap().clone();
             assert_eq!(asked.iter().filter(|call| call.starts_with("/internal/slot/release")).count(), 1, "{asked:?}");
             assert!(asked.iter().all(|call| call.contains(&format!("\"job_id\":{}", job.id))));
@@ -3370,18 +3412,29 @@ mod tests {
             );
             drop(library);
             // Starting the runner is the restart: it takes the jobs up again.
-            let (runner, log, _) = timed([30, 30, 60]);
+            let (runner, gate) = gated();
+            // The first find is let through ahead of the second, so that their order in the make line is not left to which picks
+            // faster.
+            gate.let_go(making, Stage::Fetch);
+            gate.let_go(waiting, Stage::Fetch);
+            gate.let_go(restyle, Stage::Make);
+            gate.let_go(making, Stage::Pick);
+            gate.wait_inside(making, Stage::Make);
+            gate.open();
             wait_until("all to end", || [making, waiting, restyle].iter().all(|id| ended(&runner, *id)));
             for id in [making, waiting, restyle] {
-                assert_eq!(runner.job(id).unwrap().state, JobState::Done, "{id}");
+                let view = runner.job(id).unwrap();
+                assert_eq!(view.state, JobState::Done, "{id}: {:?}", view.problem);
                 assert_eq!(Library::open().unwrap().job(id).unwrap().unwrap().state, JobState::Done);
             }
             assert_eq!(Library::open().unwrap().job(done).unwrap().unwrap().state, JobState::Done);
             // The finds went through the fetch line, then picking, then making, in the order they were asked for; the new look only made.
-            assert!(span_of(&log, making, Stage::Fetch).0 < span_of(&log, waiting, Stage::Fetch).0);
-            assert!(span_of(&log, making, Stage::Make).0 < span_of(&log, waiting, Stage::Make).0);
-            assert!(log.lock().unwrap().iter().all(|entry| entry.0 != restyle || entry.1 == Stage::Make));
-            assert!(log.lock().unwrap().iter().all(|entry| entry.0 != done));
+            let came = gate.came();
+            let at = |job: (i64, Stage)| came.iter().position(|had| *had == job).expect("the job came into that line");
+            assert!(at((making, Stage::Fetch)) < at((waiting, Stage::Fetch)));
+            assert!(at((making, Stage::Make)) < at((waiting, Stage::Make)));
+            assert!(came.iter().all(|entry| entry.0 != restyle || entry.1 == Stage::Make));
+            assert!(came.iter().all(|entry| entry.0 != done));
             assert!(Library::open().unwrap().unfinished_jobs().unwrap().is_empty());
         });
     }

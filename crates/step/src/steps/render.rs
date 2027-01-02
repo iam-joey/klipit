@@ -334,6 +334,7 @@ pub fn trusted_clip(file: &Path, video: &Video) -> Result<()> {
             Code::BadFile,
             "A clip of this job is not what the picker writes.",
         )
+        .about(clipkit_engine::problem::OWN_FILE)
     };
     if !clip["id"].as_str().is_some_and(checked::plain_name)
         || clip["video"]["key"].as_str() != Some(video.info.key.as_str())

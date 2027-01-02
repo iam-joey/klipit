@@ -312,6 +312,19 @@ fn a_recording_too_long_or_with_nothing_said_is_refused() {
     assert_eq!(Problem::of(&silent).code, Code::NoSpeech);
 }
 
+#[test]
+fn word_times_that_cannot_be_used_are_our_fault_and_not_the_recordings() {
+    let folder = scratch("tighten-broken-times");
+    // A time that is no number, and a word before the one said before it.
+    for broken in [f64::NAN, 0.0] {
+        let (mut transcript, info) = talk(&SPOKEN);
+        transcript.words[3].start = broken;
+        let error = run(&folder, &folder, &info, &transcript, None, Settings::default(), None).unwrap_err();
+        let problem = Problem::of(&error);
+        assert_eq!((problem.code, problem.subject.as_deref()), (Code::BadFile, Some(crate::problem::OWN_FILE)), "{error:#}");
+    }
+}
+
 /// Security review (passes on Linux ffmpeg 7.1 with 6 filter threads; on a Mac with ffmpeg 9 and 8 cores it FAILS from about 260 parts:
 /// one scale filter per part, each with its own threads, passes the 2048 threads a process may have and frames are lost).
 /// The most cut recording an `edit_full` job can make (about 450 kept parts over 10 minutes) really renders with the
