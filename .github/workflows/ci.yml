@@ -184,7 +184,7 @@ jobs:
     # Ubuntu's own is 6.1, which lacks what the engine uses. The image is the one that Dockerfile builds the engine in.
     container:
       image: rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
