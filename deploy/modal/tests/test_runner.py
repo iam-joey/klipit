@@ -1,6 +1,7 @@
 """The runner, the local runner and (when the `modal` package is installed) the Modal fan-out, with a fake
 `clipkit-step`."""
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -34,6 +35,29 @@ def step(job_id, **more):
     return runner.run_step("fetch", {"job": common.job(job_id)}, **more)
 
 
+@contextlib.contextmanager
+def weighed(job_id, mb):
+    """Runs the step `job_id` with the process it writes down weighed at `mb` in the process table: how much of a test's
+    memory a busy machine keeps resident, and when it is looked at, are not the test's to say."""
+    real = runner._processes
+    with tempfile.TemporaryDirectory() as folder:
+        note = os.path.join(folder, "pid")
+
+        def processes():
+            rows = real()
+            if not os.path.exists(note):
+                return rows
+            with open(note) as file:
+                heavy = int(file.read())
+            if any(pid == heavy for pid, _, _ in rows):
+                open(note + ".weighed", "w").close()
+            return [(pid, parent, mb * 1024 if pid == heavy else rss) for pid, parent, rss in rows]
+
+        with mock.patch.dict(os.environ, {"CLIPKIT_STEP_WORK": note}), mock.patch.object(runner, "_processes", processes):
+            # The time is only so that a broken test ends.
+            yield lambda **more: step(job_id, timeout=300, **more)
+
+
 class Runner(unittest.TestCase):
     def test_an_answer_an_error_and_a_crash(self):
         self.assertTrue(step("j1")["ok"])
@@ -41,14 +65,21 @@ class Runner(unittest.TestCase):
         self.assertEqual(step("crash")["error"]["code"], "crashed")
 
     def test_the_cpu_and_memory_of_a_step_and_what_it_starts_are_measured(self):
-        result = step("busy", timeout=60)
+        with weighed("busy", 700) as run:
+            result = run()
         self.assertTrue(result["ok"])
         self.assertGreaterEqual(result["cpuSeconds"], 0.6)
-        self.assertGreaterEqual(result["peakMemoryMb"], 80)
+        # What the step's child holds is counted with the step's own.
+        self.assertGreaterEqual(result["peakMemoryMb"], 700)
         # A step that is stopped is paid for too.
         stopped = step("slow", timeout=1)
         self.assertGreaterEqual(stopped["seconds"], 1)
         self.assertIn("cpuSeconds", stopped)
+
+    def test_the_process_table_says_what_each_holds(self):
+        rows = {pid: (parent, kib) for pid, parent, kib in runner._processes()}
+        self.assertEqual(rows[os.getpid()][0], os.getppid())
+        self.assertGreater(rows[os.getpid()][1], 1024)
 
     def test_what_a_failed_or_stopped_link_step_took_through_the_proxy_is_seen(self):
         link = {"type": "youtube", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
@@ -74,7 +105,8 @@ class Runner(unittest.TestCase):
         self.assertFalse(said["proxied"])
 
     def test_a_step_over_its_memory_is_stopped(self):
-        result = step("hog", memory_limit_mb=200, timeout=20)
+        with weighed("hog", 300) as run:
+            result = run(memory_limit_mb=200)
         self.assertEqual((result["oom"], result["error"]["code"]), (True, "out_of_memory"))
 
     def test_a_step_over_its_time_or_cancelled_is_stopped(self):
@@ -270,7 +302,7 @@ print(json.dumps({
         self.assertEqual(found["gpus"], ["speak"])
         self.assertEqual({name for name, secrets in found["secrets"].items() if "clipkit-fal" in secrets}, {"pictures"})
         self.assertTrue(found["restricted"])
-        self.assertEqual([found["single"][name] for name in ("fetch", "render_big", "finish", "script", "pictures", "speak")], [True, True, False, True, True, False])
+        self.assertEqual([found["single"][name] for name in ("fetch", "render_big", "segment", "finish", "script", "pictures", "speak")], [True, True, True, False, True, True, False])
         self.assertEqual(set(found["steps"]), set(sizes.SIZES))
         # A container reads the module again: the images carry what was chosen.
         self.assertEqual(found["chosen"], {"CLIPKIT_FACELESS": "1"})

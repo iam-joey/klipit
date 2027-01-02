@@ -68,6 +68,9 @@ SEQ = {
     ("done", None): 9000,
     ("failed", None): 9999,
 }
+#: A recording joined from several files is fetched on the big machine when it is longer than this, or when joining it is
+#: more work than this many seconds of 1080p would be (`takesLoad`: the API adds up more for bigger pictures and for HDR).
+BIG_JOIN_SECONDS = 300
 #: A clip's `clip_ready` is this plus its number.
 CLIP_SEQ = 1000
 
@@ -268,7 +271,10 @@ def machine_usage(function: str, result: dict) -> dict:
 
 class Job:
     def __init__(self, job: dict, backend, send: Callable[[dict], object]):
-        self.job, self.backend, self.send = job, backend, send
+        # How much work joining the takes is only picks a machine: no step is told it.
+        self.takes_load = number(job.get("takesLoad")) or 0.0
+        self.job = {name: value for name, value in job.items() if name != "takesLoad"}
+        self.backend, self.send = backend, send
         #: Each step's time and result, for the report printed at the end.
         self.timings: dict = {}
         self.proxy_gb = 0.0
@@ -484,11 +490,17 @@ class Job:
         if told and told["ok"]:
             self.unsaid += model_usage(told)
 
-    def simple(self, step: str) -> dict:
+    def simple(self, step: str, function: Optional[str] = None) -> dict:
         self.emit("step_started", step)
-        result = self.step(step, self.payload(step))
+        result = self.step(step, self.payload(step), function)
         self.emit("step_done", step, usage=self.told())
         return result["output"]
+
+    def fetch_machine(self) -> str:
+        """A recording joined from several files is encoded again in `fetch`: a long or heavy one takes a bigger machine."""
+        takes = (self.job.get("source") or {}).get("takes")
+        work = max(number(self.job.get("maxSeconds")) or 0, self.takes_load)
+        return "fetch_big" if takes and work > BIG_JOIN_SECONDS else "fetch"
 
     def skip(self, step: str) -> None:
         """A step that was done for an earlier job: told of, with nothing to pay."""
@@ -898,7 +910,7 @@ class Job:
                 self.skip("fetch")
                 fetched = shared
             else:
-                fetched = self.simple("fetch")
+                fetched = self.simple("fetch", self.fetch_machine())
             step = "transcript"
             # A transcript shared from an earlier job needs no machine of its own.
             if shared and shared.get("transcriptCached") is True:
@@ -1046,6 +1058,9 @@ def check_probe(authorization: str, raw: bytes, token: str) -> tuple:
         if not isinstance(source[field], str) or not source[field]:
             raise ValueError
         asked = {"source": {"type": source["type"], field: source[field]}}
+        # One of several files to be joined may have no sound.
+        if body.get("silentOk") is True and field == "key":
+            asked["silentOk"] = True
         # When the API says who asks, an upload must be theirs.
         user = body.get("userId")
         if user is not None:
@@ -1077,6 +1092,9 @@ def probe_answer(asked: dict, result: dict) -> tuple:
         if not seconds:
             return 503, {"code": "service_down"}
         answer = {"durationSeconds": seconds}
+        for told in ("sound", "hdr"):
+            if isinstance(output.get(told), bool):
+                answer[told] = output[told]
         if isinstance(output.get("title"), str):
             answer["title"] = output["title"][:300]
         for side in ("width", "height"):
@@ -1172,15 +1190,32 @@ def check_ai(body: dict) -> dict:
 
 
 @functools.cache
-def longest_recording() -> float:
-    """The longest recording that is taken, in seconds, from the file the API and the engine read too
-    (`crates/engine/limits.json`). In a container it lies beside this module (`app.py` puts it there)."""
+def limits() -> dict:
+    """The numbers the API and the engine read too (`crates/engine/limits.json`). In a container the file lies beside this
+    module (`app.py` puts it there)."""
     here = Path(__file__).resolve().parent
     found = here / "limits.json"
     if not found.exists():
         found = here.parents[1] / "crates/engine/limits.json"
-    limits = json.loads(found.read_text())
-    return limits["mostRecordingSeconds"] + limits["recordingSpareSeconds"]
+    return json.loads(found.read_text())
+
+
+def longest_recording() -> float:
+    """The longest recording that is taken, in seconds."""
+    return limits()["mostRecordingSeconds"] + limits()["recordingSpareSeconds"]
+
+
+def check_takes(body: dict, source: dict) -> None:
+    """The files a recording is joined from: several, each once, each this user's, and only for `edit_full`."""
+    takes = source.get("takes")
+    if takes is None:
+        return
+    mine = f"u/{body['userId']}/uploads/"
+    good = lambda key: isinstance(key, str) and key.startswith(mine) and ".." not in key.split("/") and key != source.get("key")
+    if source["type"] != "upload" or body.get("kind") != "edit_full" or not isinstance(takes, list) or not 2 <= len(takes) <= limits()["mostTakes"]:
+        raise ValueError("takes are the files of one edit_full job")
+    if not all(good(key) for key in takes) or len(set(takes)) != len(takes):
+        raise ValueError("a file to join is not this user's, or is there twice")
 
 
 def check_auto_edit(body: dict) -> dict:
@@ -1251,6 +1286,10 @@ def check_start(body, need_max: bool = True) -> tuple:
             raise ValueError("the upload is not this user's")
     elif source["type"] == "youtube" and not isinstance(source.get("url"), str):
         raise ValueError("a link is missing")
+    check_takes(body, source)
+    load = body.get("takesLoad")
+    if load is not None and (source.get("takes") is None or number(load, 0, 1e9) is None):
+        raise ValueError("takesLoad is a number, of a job that joins files")
     most = body.get("maxSeconds")
     if (need_max or most is not None) and not number(most, 1e-9, 1e9):
         raise ValueError("maxSeconds is a number of seconds")
@@ -1258,8 +1297,10 @@ def check_start(body, need_max: bool = True) -> tuple:
     # Kept with the job up to the runner, which takes it out before a step reads the job.
     if body.get("proxy") is not None:
         job["proxy"] = check_proxy(body["proxy"])
-    job["source"] = {name: source[name] for name in ("type", "url", "key", "name") if name in source}
+    job["source"] = {name: source[name] for name in ("type", "url", "key", "name", "takes") if source.get(name) is not None}
     job["options"] = options
+    if load is not None:
+        job["takesLoad"] = load
     if faceless:
         job["source"] = {"type": "faceless"}
         job.update(check_faceless(body))

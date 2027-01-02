@@ -21,7 +21,7 @@ const SECRETS: [&str; 7] = [
 ];
 
 fn folder(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("clipkit-step-sandbox-{name}-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-sandbox-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     root

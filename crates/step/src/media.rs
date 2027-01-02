@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::Result;
+use clipkit_engine::export::looks::escaped;
 use clipkit_engine::intake::media::{tool, upright, OPEN_ONLY};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::process::run;
@@ -100,6 +101,8 @@ pub struct Look {
     pub height: u32,
     pub has_video: bool,
     pub has_audio: bool,
+    /// Filmed in HDR, whose colours take more work to bring to the usual ones.
+    pub hdr: bool,
 }
 
 fn parse_look(json: &str) -> Option<Look> {
@@ -119,6 +122,7 @@ fn parse_look(json: &str) -> Option<Look> {
         height,
         has_video: picture.is_some(),
         has_audio: of("audio").next().is_some(),
+        hdr: picture.is_some_and(|picture| picture["color_primaries"] == "bt2020" || matches!(picture["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67"))),
     })
 }
 
@@ -230,7 +234,7 @@ fn picture_ends(lines: &str) -> Option<f64> {
 pub fn look(source: &str) -> Result<Look> {
     let mut command = Command::new(tool("ffprobe")?);
     command.args(["-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-of", "json"]);
-    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic:stream_side_data=rotation"]).arg(source);
+    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height,color_primaries,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation"]).arg(source);
     let out = run(&mut command, None, Duration::from_secs(15))?;
     // A file that could not be got is not a bad file: the API throws a bad file away.
     if !out.success && out_of_reach(&out.stderr, source) {
@@ -297,6 +301,102 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
         seconds if seconds > 0.0 => Ok(Some(seconds)),
         _ => Err(no_picture()),
     }
+}
+
+/// How a file's picture is shown.
+pub struct Shown {
+    /// Its stored size, widened by the shape of its pixels, and turned as a phone's note says.
+    pub size: (u32, u32),
+    pub colours: Colours,
+}
+
+/// What a picture's colours are, by what it takes to bring them to the usual ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Colours {
+    Usual,
+    /// Of the wide range (BT.2020), as a phone films HDR of the HLG kind: made to be read as an ordinary curve too.
+    Wide,
+    /// HDR of the PQ kind (SMPTE 2084), which has to be mapped (`crate::hdr`).
+    Pq,
+}
+
+pub fn shown(file: &Path) -> Result<Shown> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-select_streams", "V:0", "-of", "json"]);
+    command.args(["-show_entries", "stream=width,height,sample_aspect_ratio,color_primaries,color_transfer:stream_side_data=rotation"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    let said: Value = serde_json::from_str(&out.stdout).map_err(|_| unreadable("ffprobe could not read it"))?;
+    let mut stream = said["streams"][0].clone();
+    let pixel = stream["sample_aspect_ratio"].as_str().and_then(|text| text.split_once(':')).and_then(|(wide, high)| Some(wide.parse::<f64>().ok()? / high.parse::<f64>().ok()?));
+    let width = stream["width"].as_u64().ok_or_else(|| unreadable("no picture"))?;
+    stream["width"] = ((width as f64 * pixel.filter(|pixel| (0.25..=4.0).contains(pixel)).unwrap_or(1.0)).round() as u64).into();
+    let colours = if stream["color_transfer"] == "smpte2084" {
+        Colours::Pq
+    } else if stream["color_primaries"] == "bt2020" {
+        Colours::Wide
+    } else {
+        Colours::Usual
+    };
+    Ok(Shown { size: upright(&stream), colours })
+}
+
+/// The sound rate of a joined recording.
+const JOIN_RATE: u32 = 48_000;
+
+/// One of the files a recording is joined from, written as all of them are, so that they can be put end to end with nothing
+/// between and nothing out of step: `frames` pictures of `size` at `fps` frames a second (a smaller or other shape has black
+/// round it, never cut), and exactly as long a stretch of stereo sound (silence where it has none or stops early). Turned
+/// upright, as ffmpeg reads it. A take filmed in HDR (`colours`) is brought to the usual colours, so that takes of both kinds
+/// can stand side by side.
+pub fn take(file: &Path, (demuxer, has_audio, colours): (&str, bool, Colours), (wide, high): (u32, u32), fps: f64, frames: u64, dest: &Path) -> Result<()> {
+    let samples = (frames as f64 * f64::from(JOIN_RATE) / fps).round() as u64;
+    let colours = match colours {
+        Colours::Usual => String::new(),
+        // (Read as the picture an ordinary screen makes of it, which the HLG kind is made to allow.)
+        Colours::Wide => "colorspace=all=bt709:iprimaries=bt2020:ispace=bt2020ncl:itrc=bt2020-10:irange=tv:format=yuv420p,".to_string(),
+        // Through the table, in ten bits; and what the file said of its light is not carried into the usual picture.
+        Colours::Pq => {
+            let table = dest.with_file_name("pq.cube");
+            std::fs::write(&table, crate::hdr::table())?;
+            format!(
+                "scale=in_color_matrix=bt2020:in_range=tv,format=gbrp10le,lut3d=file={}:interp=tetrahedral,\
+                 scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,sidedata=mode=delete,",
+                escaped(&table.to_string_lossy())
+            )
+        }
+    };
+    let picture = format!(
+        "scale='trunc(iw*if(gt(sar,0),sar,1)/2)*2':ih,setsar=1,scale={wide}:{high}:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,\
+         pad={wide}:{high}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.3}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},{colours}format=yuv420p,\
+         setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    );
+    let sound = format!("aresample={JOIN_RATE}:async=1:first_pts=0,aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=end_sample={samples}");
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-f", demuxer, "-y", "-v", "error", "-i"]).arg(file);
+    if !has_audio {
+        command.args(["-f", "lavfi", "-i", &format!("anullsrc=r={JOIN_RATE}:cl=stereo")]);
+    }
+    command.args(["-map", "0:V:0", "-map", if has_audio { "0:a:0" } else { "1:a:0" }, "-map_metadata", "-1", "-map_chapters", "-1", "-vf", &picture, "-af", &sound]);
+    // No B frames, so that a copy of the pictures starts where its sound does.
+    command.args(["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-bf", "0", "-c:a", "pcm_s16le"]).arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    if !out.success {
+        return Err(if undecodable(&out.stderr, &file.to_string_lossy()) { unknown_codec() } else { unreadable(out.last_error_line()) });
+    }
+    Ok(())
+}
+
+/// The files `take` made, named in `list` (beside them), end to end as one MP4. The pictures are copied; the sound is encoded
+/// once over the whole, so no gap comes of the encoder at a join.
+pub fn join(list: &Path, dest: &Path) -> Result<()> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(OPEN_ONLY).args(["-f", "concat", "-y", "-v", "error", "-i"]).arg(list);
+    command.args(["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    if !out.success {
+        return Err(Problem::new(Code::Unexpected, "The files could not be joined.").detail(out.last_error_line()).into());
+    }
+    Ok(())
 }
 
 /// Runs the ffmpeg that reads part of the upload at `source`.
@@ -380,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_video_written_sideways_is_looked_at_as_it_is_shown() {
-        let folder = std::env::temp_dir().join(format!("clipkit-step-turned-{}", std::process::id()));
+        let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-turned-{}", std::process::id())));
         std::fs::create_dir_all(&folder).unwrap();
         let (flat, turned) = (folder.join("flat.mp4"), folder.join("turned.mp4"));
         let ffmpeg = |args: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).status().is_ok_and(|status| status.success());
@@ -410,6 +510,10 @@ mod tests {
         let look = parse_look(said).unwrap();
         assert_eq!(look, Look { duration: 61.5, streams: 2, has_audio: true, ..Look::default() });
         assert_eq!(parse_look(&said.replace("mov,mp4,m4a,3gp,3g2,mj2", "hls")), None);
+        // HDR of either kind is told, as joining it takes more work.
+        let film = |colours: &str| parse_look(&said.replace(r#""disposition":{"attached_pic":1}"#, colours)).unwrap().hdr;
+        assert!(film(r#""color_transfer":"smpte2084""#) && film(r#""color_transfer":"arib-std-b67""#) && film(r#""color_primaries":"bt2020""#));
+        assert!(!film(r#""color_transfer":"bt709""#));
     }
 
     #[test]

@@ -27,6 +27,9 @@ pub struct Video {
     /// that are there. None when that was not looked for or could not be told: such a recording is rendered in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_end: Option<f64>,
+    /// For a recording joined from several files: where each of them starts, in seconds of the video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<f64>,
 }
 
 /// One cost of a step, in the shape the API's events carry.
@@ -215,7 +218,7 @@ mod tests {
 
     #[test]
     fn what_was_said_or_asked_for_is_not_read_as_a_path() {
-        let root = std::env::temp_dir().join(format!("clipkit-step-words-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-words-{}", std::process::id())));
         let (bucket, folder) = (root.join("bucket"), root.join("folder"));
         let job: Job = serde_json::from_value(json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" } })).unwrap();
         let store = Store::Folder(bucket.clone());

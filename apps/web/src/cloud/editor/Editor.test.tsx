@@ -648,6 +648,8 @@ describe("the editor", () => {
     expect((await stored()).doc.overlays!.ins1).toMatchObject({ asset: "broll_pixabay_1", volume: 0, fit: "cover" });
     // Nothing before its word; at its start the preview shows it.
     const list = await screen.findByRole("list", { name: "B-roll in this clip" });
+    // Who made it is said beside it, with the link.
+    expect((await within(list).findByRole("link", { name: "Video by A stand-in on Pixabay" })).getAttribute("href")).toBe("https://pixabay.com/videos/");
     await user.click(within(list).getByRole("button", { name: / to / }));
     const video = await waitFor(() => {
       const found = container.querySelector<HTMLVideoElement>("video.studio-insert");

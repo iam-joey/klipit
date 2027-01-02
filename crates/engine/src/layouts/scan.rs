@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn saved_titles_are_used_again_and_a_read_that_cannot_be_made_leaves_the_scan_as_it_was() {
-        let folder = std::env::temp_dir().join(format!("clipkit-titles-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-titles-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join(SCANS_FOLDER)).unwrap();
         let line = TextBox { x: 10.0, y: 20.0, width: 900.0, height: 200.0, words: 1 };

@@ -65,8 +65,14 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
         }
         Step::Fetch => {
             writes.extend([own("video.json"), own("audio")]);
-            if let Source::Upload { key, .. } = &job.source {
-                reads.push(key.clone());
+            if let Source::Upload { key, takes, .. } = &job.source {
+                if takes.is_empty() {
+                    reads.push(key.clone());
+                } else {
+                    // The recording is made here, from the files it is joined from.
+                    reads.extend(takes.iter().cloned());
+                    writes.push(key.clone());
+                }
             }
         }
         Step::Transcript => {

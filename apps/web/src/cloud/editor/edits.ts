@@ -14,6 +14,8 @@ export interface Edit {
   canRedo: boolean;
   /** Links to the b-roll and logo the overlays show, by asset, for the preview. */
   files?: Record<string, string>;
+  /** Who made each stock video among them, by asset; `page` is empty where there is no link. */
+  credits?: Record<string, { source: string; author: string; page: string }>;
   /** The style of the clip as it was made: what of it a document cannot say is exported, and so is drawn. */
   recipe?: NonNullable<PreviewClip["recipe"]>;
   /** Motion graphics may be added (`MOTION_ENABLED`): the editor shows their box only then. */

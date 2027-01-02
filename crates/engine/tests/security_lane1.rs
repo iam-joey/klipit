@@ -109,7 +109,7 @@ fn speech_service(language: &'static str) -> String {
 #[test]
 fn l1_a_language_outside_the_short_list_is_still_given_as_its_code() {
     let _alone = alone();
-    let folder = std::env::temp_dir().join(format!("clipkit-review-{}", std::process::id()));
+    let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-review-{}", std::process::id())));
     std::fs::create_dir_all(&folder).unwrap();
     // No keychain, no real key, and no address but this computer's.
     std::env::set_var("CLIPKIT_HOME", folder.join("home"));
@@ -249,7 +249,7 @@ impl ModelProvider for Reader {
 
 /// An empty folder of this test's own.
 fn scratch(tag: &str) -> std::path::PathBuf {
-    let folder = std::env::temp_dir().join(format!("clipkit-recheck-{tag}-{}", std::process::id()));
+    let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-recheck-{tag}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     folder

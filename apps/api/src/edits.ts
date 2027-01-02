@@ -6,11 +6,11 @@
 // - Undo and redo apply the stored inverses and patches, as new revs.
 // - A render lowers the document here (`toClipFile`) and queues a job like any other: a hold, fair share, the caps,
 //   and the clip charged when it is delivered.
-import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
+import { layout, merge, range, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
-import { assetKeys, brollOn, keepInserts } from "./broll";
+import { assetCredits, assetKeys, brollOn, keepInserts } from "./broll";
 import { hooksOn } from "./hooks";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
@@ -106,6 +106,7 @@ async function view(env: Env, userId: string, edit: EditRow, opened = false): Pr
       hooks: hooksOn(env),
       motion: motionOn(env),
       files: Object.fromEntries(files),
+      credits: await assetCredits(env, userId, doc),
       ...(opened && { recipe: await madeAs(env, userId, edit) }),
     },
     200,
@@ -374,7 +375,7 @@ export function addsMotion(patch: unknown): boolean {
 export function forbidden(patch: unknown): boolean {
   const asked = (typeof patch === "object" && patch !== null ? patch : {}) as Record<string, unknown>;
   const canvas = asked.canvas;
-  return Object.hasOwn(asked, "assets") || canvas === null || (typeof canvas === "object" && Object.hasOwn(canvas, "fps"));
+  return Object.hasOwn(asked, "assets") || Object.hasOwn(asked, "takes") || canvas === null || (typeof canvas === "object" && Object.hasOwn(canvas, "fps"));
 }
 
 /** `PATCH /api/edits/:id {rev, patch, label?}` */
@@ -457,9 +458,10 @@ export async function renderEdit(context: Context): Promise<Response> {
     .bind(edit.job_id, userId)
     .first<{ source_json: string; options_json: string }>();
   if (!from) throw notFound();
-  const original = JSON.parse(from.source_json) as { type: "youtube" | "upload"; url?: string; videoId?: string; key?: string; title: string };
+  const original = JSON.parse(from.source_json) as { type: "youtube" | "upload"; url?: string; videoId?: string; key?: string; takes?: string[]; title: string };
   // Asked again (a second click, an answer that was lost): the same job, and nothing more is held.
-  const marker = { ...original, edit: { id: edit.id, rev, from: edit.job_id, clip: edit.clip } };
+  // (Of a video joined from several files, the joined one is what is rendered again: they are not carried on.)
+  const marker = { ...original, takes: undefined, takesLoad: undefined, edit: { id: edit.id, rev, from: edit.job_id, clip: edit.clip } };
   const already = await sameRender(env, userId, marker);
   if (already) return json({ jobId: already, credits: 0 });
   // Asking is limited too: a refused render has still read the clip's files and checked the document.
@@ -476,9 +478,16 @@ export async function renderEdit(context: Context): Promise<Response> {
   const about = (file.video ?? {}) as Record<string, unknown>;
   // The files of its overlays, by this person's own keys; an overlay whose file is not there cannot be exported.
   const keys = await assetKeys(env, userId, parsed.doc);
+  // An insert whose footage is not there stops the export, unless the words it was over are cut: then it is not in the video.
+  const lay = layout(parsed.doc, { frames: false });
+  const overlays = Object.entries(parsed.doc.overlays ?? {});
+  const lost = new Set(overlays.filter(([, { asset }]) => asset.startsWith("broll_") && !Object.hasOwn(keys, asset)).map(([id]) => id));
+  if (overlays.some(([id, { from, to }]) => lost.has(id) && range(lay, from, to))) {
+    throw new Problem(422, "unsupported", "Some b-roll footage in this edit is missing.", "Under B-roll, change it or remove it.");
+  }
   let lowered;
   try {
-    lowered = toClipFile(parsed.doc, {
+    lowered = toClipFile({ ...parsed.doc, overlays: Object.fromEntries(overlays.filter(([id]) => !lost.has(id))) }, {
       key: text(about.key),
       origin: text(about.origin),
       title: text(about.title),
@@ -492,9 +501,6 @@ export async function renderEdit(context: Context): Promise<Response> {
   } catch (error) {
     if (error instanceof SourceMismatch) throw badEdit(error.issues);
     throw error;
-  }
-  if (Object.values(parsed.doc.overlays ?? {}).some(({ asset }) => asset.startsWith("broll_") && !Object.hasOwn(keys, asset))) {
-    throw new Problem(422, "unsupported", "Some b-roll footage in this edit is missing.", "Under B-roll, change it or remove it.");
   }
   // Never an export that silently leaves out what was asked for.
   if (lowered.unsupported.length) {

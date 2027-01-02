@@ -23,7 +23,7 @@ fn ai_usd(answer: &Value) -> f64 {
 
 #[test]
 fn what_the_model_cost_is_told_also_when_the_patch_cannot_be_saved() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-aiedit-cost-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-aiedit-cost-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let job_folder = root.join("bucket/u/u1/j/j1");
     std::fs::create_dir_all(root.join("work")).unwrap();

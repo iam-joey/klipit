@@ -165,6 +165,8 @@ export async function exportMe(context: Context): Promise<Response> {
           type: source.type,
           url: source.url,
           file: typeof source.key === "string" ? source.key.slice(prefix.length) : undefined,
+          // A video joined from several uploads: which.
+          files: Array.isArray(source.takes) ? source.takes.map((key) => String(key).slice(prefix.length)) : undefined,
           title: source.title,
         },
         // What the AI was asked to change (a job of the editor).

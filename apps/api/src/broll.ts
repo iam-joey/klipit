@@ -189,13 +189,15 @@ async function room(env: Env, userId: string, more: number): Promise<void> {
 /** Copies a gallery video into the person's own, unless it is there. `unlisted`: only for the inserts of a one-shot edit. */
 async function keep(env: Env, userId: string, asset: string, from: Held, unlisted = 0): Promise<void> {
   await used(env, from.hash);
-  const there = await env.DB.prepare("SELECT unlisted FROM broll_clips WHERE user_id = ?1 AND asset = ?2 AND status = 'ready'")
-    .bind(userId, asset)
-    .first<{ unlisted: number }>();
-  if (there) {
-    // Asked for by the person, it is of their library from now on.
-    if (there.unlisted && !unlisted) await room(env, userId, from.bytes);
-    await env.DB.prepare("UPDATE broll_clips SET created_at = ?3, unlisted = MIN(unlisted, ?4) WHERE user_id = ?1 AND asset = ?2").bind(userId, asset, now(), unlisted).run();
+  if (await readyClip(env, userId, asset)) {
+    // Asked for by the person, it is of their library from now on, and needs room there: looked for inside the statement,
+    // like that of a new one.
+    const taken = await env.DB.prepare(
+      `UPDATE broll_clips SET created_at = ?3, unlisted = MIN(unlisted, ?4) WHERE user_id = ?1 AND asset = ?2 AND (unlisted = 0 OR ?4 = 1 OR (${hasRoom("bytes")}))`,
+    )
+      .bind(userId, asset, now(), unlisted)
+      .run();
+    if (!taken.meta.changes) throw full();
     return;
   }
   if (!unlisted) await room(env, userId, from.bytes);
@@ -241,6 +243,17 @@ export async function assetKeys(env: Env, userId: string, doc: EditDoc): Promise
     if (kit?.logo_key) keys.brand_logo = kit.logo_key;
   }
   return keys;
+}
+
+/** Who made each stock video the document's overlays show: shown where the inserts are listed (docs/integrations/broll.md). */
+export async function assetCredits(env: Env, userId: string, doc: EditDoc): Promise<Record<string, Pick<ClipRow, "source" | "page" | "author">>> {
+  const shown = [...new Set(Object.values(doc.overlays ?? {}).map((overlay) => overlay.asset))];
+  const { results } = await env.DB.prepare(
+    "SELECT asset, source, page, author FROM broll_clips WHERE user_id = ?1 AND status = 'ready' AND source <> 'upload' AND asset IN (SELECT value FROM json_each(?2))",
+  )
+    .bind(userId, JSON.stringify(shown))
+    .all<Pick<ClipRow, "asset" | "source" | "page" | "author">>();
+  return Object.fromEntries(results.map(({ asset, ...credit }) => [asset, credit]));
 }
 
 // Search, and a person's own videos.

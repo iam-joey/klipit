@@ -23,7 +23,9 @@ export interface Me {
 
 export type JobSource =
   | { type: "youtube"; url: string }
-  | { type: "upload"; key: string };
+  | { type: "upload"; key: string }
+  /** "Edit my video" of several files, joined in this order. */
+  | { type: "upload"; keys: string[] };
 
 export interface JobOptions {
   contentType: "auto";
@@ -95,6 +97,8 @@ export interface Script {
 export interface Estimate {
   credits: number;
   etaSeconds: number;
+  /** For several files joined: their length together. */
+  seconds?: number;
 }
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "canceled";
@@ -225,7 +229,8 @@ export interface CloudApi {
   unsubscribe(token: string): Promise<void>;
   /** The account's data and the list of its files, as the API puts it together. */
   exportData(): Promise<Record<string, unknown>>;
-  createUpload(file: { name: string; size: number; type: string }): Promise<UploadPlan>;
+  /** `take`: one of several files to be joined. `silentOk`: kept even with no sound, as more files may be joined to it. */
+  createUpload(file: { name: string; size: number; type: string; take?: boolean; silentOk?: boolean }): Promise<UploadPlan>;
   /** The same upload with fresh part links, when the first ones have run out. */
   refreshUpload(uploadId: string): Promise<UploadPlan>;
   /** Asking again about a finished upload gives the same answer. */
@@ -412,7 +417,8 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
     abortUpload: (uploadId) => nothing(request("DELETE", `/api/uploads/${id(uploadId)}`)),
     async estimate(job) {
       const body = await request("POST", "/api/jobs/estimate", job);
-      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0 };
+      const seconds = num(body.seconds);
+      return { credits: num(body.credits) ?? 0, etaSeconds: num(body.etaSeconds) ?? 0, ...(seconds != null && { seconds }) };
     },
     createJob: (job) => started(request("POST", "/api/jobs", job)),
     async jobs() {

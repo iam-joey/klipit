@@ -411,7 +411,9 @@ fn finish_filter((left, top, width, height): (f64, f64, f64, f64), light: f32, s
 /// The cover of a whole recording made tight, whose title is only its file's name: a frame of the finished video, a second
 /// in (the middle of one shorter than two), with its opening words and captions as they are.
 pub fn from_video(video: &Path, seconds: f64, out: &Path) -> Result<()> {
-    crate::gaming::cover::take(video, (seconds / 2.0).min(1.0), "null", "2", out)
+    let take = |second| crate::gaming::cover::take(video, second, "null", "2", out);
+    // A video of only a frame or two has none that far in: its first then.
+    take((seconds / 2.0).min(1.0)).or_else(|_| take(0.0))
 }
 
 /// Makes the cover of `clip` from `part` and writes it as `out`.
@@ -496,6 +498,23 @@ mod tests {
         let at = |at: f64| Moment { at, across: None, top: None };
         let kept = best_apart(vec![(1.0, at(30.0)), (9.0, at(10.0)), (8.0, at(11.0)), (5.0, at(20.0)), (0.5, at(40.0))]);
         assert_eq!(kept.iter().map(|one| one.at).collect::<Vec<_>>(), [10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn a_video_of_only_a_frame_or_two_has_its_cover_from_the_first() {
+        let folder = crate::process::scratch("cover-short");
+        for (frames, rate) in [(1, 30), (2, 30), (2, 60), (1, 1)] {
+            let video = folder.join(format!("{frames}-{rate}.mp4"));
+            let made_video = Command::new(media::tool("ffmpeg").unwrap())
+                .args(["-v", "error", "-f", "lavfi", "-i", &format!("testsrc=size=320x180:rate={rate}"), "-frames:v", &frames.to_string(), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+                .arg(&video)
+                .status()
+                .unwrap();
+            assert!(made_video.success());
+            let cover = video.with_extension("jpg");
+            from_video(&video, f64::from(frames) / f64::from(rate), &cover).unwrap();
+            assert_eq!(crate::gaming::cover::image_size(&cover), (320, 180), "{frames} frames at {rate}");
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ fn video(key: &str, link: &str) -> PathBuf {
 /// The prototype's hand-made clip files of one set, copied so that the originals are never written to.
 fn hand_made(folder: &Path, set: &str) -> (Vec<ClipFile>, Vec<PathBuf>) {
     let from = folder.join("clips/prototype").join(set);
-    let to = std::env::temp_dir().join(format!("clipkit-truth-{set}-{}", std::process::id()));
+    let to = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-truth-{set}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&to);
     std::fs::create_dir_all(&to).unwrap();
     let mut names: Vec<PathBuf> = std::fs::read_dir(&from)

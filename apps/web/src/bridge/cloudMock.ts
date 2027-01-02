@@ -381,7 +381,7 @@ export function createMockCloud(options: MockOptions = {}) {
    * "silent" and "overrun" fail later.
    */
   function price(source: unknown, user: User): { credits: number; etaSeconds: number; title: string; fails: Failure } | MockResponse {
-    const from = source as { type?: string; url?: string; key?: string };
+    const from = source as { type?: string; url?: string; key?: string; keys?: string[] };
     const failure = (text: string): Failure => (text.includes("silent") ? "no_speech" : text.includes("overrun") ? "too_long_for_credits" : null);
     if (from?.type === "youtube" && from.url) {
       const refused = Object.entries(REFUSED_LINKS).find(([mark]) => from.url!.includes(mark))?.[1];
@@ -389,10 +389,16 @@ export function createMockCloud(options: MockOptions = {}) {
       return { credits: from.url.includes("long") ? 500 : 12, etaSeconds: 180, title: from.url, fails: failure(from.url) };
     }
     if (from?.type === "upload") {
-      const upload = [...uploads.values()].find((u) => u.key === from.key && u.userId === user.id && u.completed);
-      if (!upload) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
-      const name = upload.key.split("/").pop() ?? "video";
-      return { credits: 8, etaSeconds: 150, title: name, fails: failure(name) };
+      // Several files to be joined cost and last as much as all of them.
+      const names: string[] = [];
+      for (const key of from.keys ?? [from.key]) {
+        const upload = [...uploads.values()].find((u) => u.key === key && u.userId === user.id && u.completed);
+        if (!upload) return fail(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
+        names.push(upload.key.split("/").pop() ?? "video");
+      }
+      // (A file named "long" anywhere among them makes the whole too long; the title is the first one's.)
+      const title = names.find((name) => name.includes("long")) ?? names[0];
+      return { credits: 8 * names.length, etaSeconds: 150, title, fails: failure(names.join(" ")) };
     }
     return fail(400, "bad_source", "Nothing to make clips from.", "Paste a link or upload a video.");
   }
@@ -542,8 +548,12 @@ export function createMockCloud(options: MockOptions = {}) {
       if (broll) priced.credits += MOCK_BROLL_CREDITS;
       // A file named "long" is a recording of over 15 minutes.
       if (whole && (data.source as { type?: string }).type !== "upload") return fail(400, "bad_input", "Only a video you upload can be edited for now.", "Upload the file.");
+      if (whole && (data.source as { keys?: string[] }).keys && priced.title.includes("long")) return fail(400, "too_long", "Together those files are over 15 minutes long, which is more than can be edited for now.", "Remove some of them, or edit them in two goes.");
       if (whole && priced.title.includes("long")) return fail(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
-      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds });
+      const keys = (data.source as { keys?: string[] }).keys;
+      if (keys && !whole) return fail(400, "bad_input", "Only \"Edit my video\" joins several files.", "Choose one file to make clips from.");
+      // (Every file is taken to be a minute long.)
+      if (route.endsWith("estimate")) return ok({ credits: priced.credits, etaSeconds: priced.etaSeconds, ...(keys && { seconds: 60 * keys.length }) });
       if (priced.credits > user.balance) return fail(402, "out_of_credits", "Out of credits.", `This video needs about ${priced.credits} credits; you have ${user.balance}.`);
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");

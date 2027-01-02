@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn the_secret_is_in_a_file_only_this_user_reads_and_not_on_the_command_line() {
         use std::os::unix::fs::PermissionsExt;
-        let folder = std::env::temp_dir().join(format!("clipkit-secret-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-secret-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&folder);
         let secret = "s3cr3t-value-0123456789abcdef";
         let value = json!({"mcpServers": {"clipkit": {"type": "http", "url": "http://127.0.0.1:1/mcp",

@@ -402,7 +402,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("clipkit-step-{name}-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-{name}-{}", std::process::id())));
         std::fs::create_dir_all(root.join("scratch")).unwrap();
         root
     }

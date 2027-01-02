@@ -61,7 +61,7 @@ describe("the edit API's adapter", () => {
       clip,
       { asset: "broll_up_1", url: "https://files.example/put", headers: { "content-type": "video/mp4" } },
       clip,
-      { ...EDIT, broll: true, rev: 1, files: { broll_up_1: "https://files.example/b.mp4", other: "javascript:alert(1)" } },
+      { ...EDIT, broll: true, rev: 1, files: { broll_up_1: "https://files.example/b.mp4", other: "javascript:alert(1)" }, credits: { broll_pexels_7: { source: "pexels", author: "Bo", page: "javascript:alert(1)" }, odd: "x" } },
       { jobId: "j9", credits: 12, rev: 1 },
       { jobId: "j9", status: "ready", summary: "Found 0 b-roll inserts.", clips: [] },
       {},
@@ -84,7 +84,9 @@ describe("the edit API's adapter", () => {
     const file = new File(["x"], "a.mp4", { type: "video/mp4" });
     await broll.upload(file);
     expect(put).toHaveBeenCalledWith("https://files.example/put", { method: "PUT", headers: { "content-type": "video/mp4" }, body: file, credentials: "omit" });
-    expect((await broll.insert("e1", 0, { asset: "broll_up_1", at: 2, corner: false })).files).toEqual({ broll_up_1: "https://files.example/b.mp4" });
+    const made = await broll.insert("e1", 0, { asset: "broll_up_1", at: 2, corner: false });
+    expect(made.files).toEqual({ broll_up_1: "https://files.example/b.mp4" });
+    expect(made.credits).toEqual({ broll_pexels_7: { source: "pexels", author: "Bo", page: "" } });
     expect(await broll.find("e1")).toEqual({ jobId: "j9", rev: 1, summary: "Found 0 b-roll inserts.", clips: [] });
     await broll.discard("e1", "j9");
     expect(asked).toEqual([

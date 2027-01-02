@@ -77,6 +77,27 @@ describe("b-roll: storage an account holds", () => {
   });
 });
 
+describe("b-roll: footage of a one-shot edit taken into the library", () => {
+  it("is not taken past the limit by requests made together", async () => {
+    const who = await account();
+    const hashes = Array.from({ length: 8 }, (_, n) => `${who.id.slice(0, 8)}${n}`.padEnd(64, "a"));
+    const row = "INSERT INTO broll_clips (user_id, asset, status, source, bytes, width, height, duration, fps, created_at, unlisted) VALUES (?1, ?2, 'ready', 'pexels', 1, 1080, 1920, 5, 30, unixepoch(), ?3)";
+    await env.DB.batch([
+      ...Array.from({ length: 99 }, (_, n) => env.DB.prepare(row).bind(who.id, `broll_pexels_${9000 + n}`, 0)),
+      ...hashes.map((hash, n) => env.DB.prepare(row).bind(who.id, `broll_pexels_${8000 + n}`, 1)),
+      ...hashes.map((hash, n) =>
+        env.DB.prepare(
+          "INSERT INTO gallery (hash, source, source_id, licence, page, author, words, bytes, width, height, duration, fps, created_at) VALUES (?1, 'pexels', ?2, 'Pexels License', '', '', 'lion', 1, 1080, 1920, 5, 30, unixepoch())",
+        ).bind(hash, 8000 + n),
+      ),
+    ]);
+    const answers = await Promise.all(hashes.map((hash) => call("POST", "/api/broll/clips", { hash }, as(who))));
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+    const { n } = (await env.DB.prepare("SELECT COUNT(*) AS n FROM broll_clips WHERE user_id = ?1 AND unlisted = 0").bind(who.id).first<{ n: number }>())!;
+    expect(n).toBe(100);
+  });
+});
+
 describe("b-roll: uploads that are not videos", () => {
   it("an MP4 with an empty or lying `moov` is refused, not an error of ours", async () => {
     const who = await account();
