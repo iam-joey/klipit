@@ -462,7 +462,9 @@ pub fn more_available(folder: &Path, shown: usize) -> usize {
     let Ok(found) = picks::saved(folder, &transcript) else {
         return 0;
     };
-    found.picks.len().saturating_sub(shown)
+    let duration = crate::intake::open(folder).map_or(f64::INFINITY, |manifest| manifest.info.duration);
+    let can_be_made = found.picks.iter().filter(|pick| clips::in_video(pick, &transcript, duration)).count();
+    can_be_made.saturating_sub(shown)
 }
 
 /// The ids of the clips whose files are there and that are not shown (`shown` holds the ids of the clip cards): they were
@@ -500,9 +502,11 @@ pub fn more(
     let manifest = crate::intake::open(folder)?;
     let transcript = speech::saved(folder)?;
     let found = picks::saved(folder, &transcript)?;
+    // Only the picks that can be made are counted: the others have no clip file.
     let next: Vec<picks::Pick> = found
         .picks
         .iter()
+        .filter(|pick| clips::in_video(pick, &transcript, manifest.info.duration))
         .skip(made)
         .take(MORE_CLIPS)
         .cloned()
