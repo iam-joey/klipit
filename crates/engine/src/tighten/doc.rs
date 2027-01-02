@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::clips::{ClipFile, Motion};
+use crate::clips::{ClipFile, Motion, Rect};
 use crate::intake::VideoInfo;
 
 use super::{Candidate, Strength};
 
 /// The most a document records (`packages/editdoc`, `MOST_CUTS`).
 pub(super) const MOST_CUTS: usize = 2000;
+/// The most close-ups a document takes (`packages/editdoc`, `zooms`).
+pub(super) const MOST_ZOOMS: usize = 500;
 /// The id the engine gives: the API gives the document its own.
 const ID: &str = "edit";
 
@@ -50,8 +52,15 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
             framed["speaker"] = json!(speaker);
         }
         // Where the faces are on the frame, so that the editor's preview keeps off them as the export does.
-        let tall = u64::from(clip.shape().height());
-        let faces: Vec<_> = part.faces.iter().filter(|face| face.width > 0 && face.height > 0 && u64::from(face.x) + u64::from(face.width) <= 1080 && u64::from(face.y) + u64::from(face.height) <= tall).take(8).collect();
+        let tall = clip.shape().height();
+        // (One over the edge of the frame is cut back to it; one outside it is left out.)
+        let faces: Vec<Rect> = part
+            .faces
+            .iter()
+            .map(|face| Rect { width: face.width.min(1080_u32.saturating_sub(face.x)), height: face.height.min(tall.saturating_sub(face.y)), ..*face })
+            .filter(|face| face.width > 0 && face.height > 0)
+            .take(8)
+            .collect();
         if !faces.is_empty() {
             framed["faces"] = json!(faces);
         }
@@ -61,16 +70,25 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
     (Value::Object(parts), json!(layouts))
 }
 
-/// The clip file's steps of zoom as the document holds them: each close-up from where it starts to the next step.
+/// The clip file's steps of zoom as the document holds them: each close-up from where it starts to the next step. Of more
+/// than a document takes, the longest are kept.
 pub fn punched_zooms(clip: &ClipFile) -> Value {
     let end = clip.kept.iter().map(|span| span.end).fold(0.0, f64::max);
-    Value::Object(by_number(
-        "z",
-        clip.zooms.iter().enumerate().filter_map(|(index, step)| {
+    let mut held: Vec<(f64, f64, f64)> = clip
+        .zooms
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
             let to = clip.zooms.get(index + 1).map_or(end, |next| next.at);
-            (step.zoom > 1.0 && to > step.at).then(|| json!({"from": {"src": step.at}, "to": {"src": to}, "keys": [{"at": 0, "scale": step.zoom}]}))
-        }),
-    ))
+            (step.zoom > 1.0 && to > step.at).then_some((step.at, to, step.zoom))
+        })
+        .collect();
+    if held.len() > MOST_ZOOMS {
+        held.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+        held.truncate(MOST_ZOOMS);
+        held.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    Value::Object(by_number("z", held.into_iter().map(|(from, to, scale)| json!({"from": {"src": from}, "to": {"src": to}, "keys": [{"at": 0, "scale": scale}]}))))
 }
 
 /// A motion moment of the clip file as the document holds it: pinned to the words of the recording it is over.

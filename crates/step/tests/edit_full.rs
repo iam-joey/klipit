@@ -127,6 +127,47 @@ fn cover_likeness(folder: &Path) -> Option<f64> {
     String::from_utf8_lossy(&done.stderr).split("All:").nth(1)?.split_whitespace().next()?.parse().ok()
 }
 
+/// An API from before the faces refuses a document that has them, so they are written only for one that says it reads them.
+#[test]
+fn the_document_says_where_the_faces_are_only_when_the_api_asks() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-faces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    for (id, asks) in [("j1", false), ("j2", true)] {
+        let mut job = json!({ "jobId": id, "userId": "u1", "r2Prefix": format!("u/u1/j/{id}/"), "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                              "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 60 });
+        if asks {
+            job["docFaces"] = json!(true);
+        }
+        let job_folder = root.join("bucket/u/u1/j").join(id);
+        let has_faces = || {
+            let doc: Value = serde_json::from_slice(&std::fs::read(job_folder.join("doc.json")).unwrap()).unwrap();
+            doc["framing"]["f1"].get("faces").is_some()
+        };
+        let fetched = granted(&root, "fetch", &json!({ "job": job }));
+        assert!(fetched["error"].is_null(), "{fetched}");
+        std::fs::write(job_folder.join("transcript.json"), transcript().to_string()).unwrap();
+        let cleaned = granted(&root, "clean", &json!({ "job": job }));
+        assert!(cleaned["error"].is_null(), "{cleaned}");
+        assert_eq!(has_faces(), asks, "as cleaned");
+        // `render` writes the framing anew.
+        let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+        assert!(rendered["error"].is_null(), "{rendered}");
+        assert_eq!(has_faces(), asks, "as rendered");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The clean look: the step reads the sound as well, the video opens with a few words, and its punch-ins are drawn where
 /// there is someone to come closer to (a 16:9 video is taken to have one; this 9:16 one shows no face).
 #[test]

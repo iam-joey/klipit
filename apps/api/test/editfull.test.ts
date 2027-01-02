@@ -128,6 +128,8 @@ describe("asking for an edit of a video", () => {
       jobId: job,
       kind: "edit_full",
       autoEdit: { strength: "normal", format: "9:16" },
+      // The engine writes where the faces are into the document only for an API that says it reads them.
+      docFaces: true,
       // With the person's name for the file: the video is titled by it.
       source: { type: "upload", key, name: "talk.mp4" },
       options: { contentType: "auto", language: "hi", maxClips: 1 },
@@ -298,6 +300,18 @@ describe("a finished edit of a video", () => {
     const data = await read(await call("POST", "/api/me/export", undefined, as(who)));
     expect(data.jobs[0]).toMatchObject({ kind: "edit_full", autoEdit: { strength: "normal", format: "16:9" } });
     expect(data.edits[0].document.cuts).toMatchObject(DOC.cuts);
+  });
+
+  it("keeps where the faces are in its document, through a change and its undoing", async () => {
+    const faces = [{ x: 432, y: 121, width: 216, height: 212 }];
+    const who = await person();
+    const job = await started(who);
+    await finished(who, job, { ...DOC, framing: { f1: { ...DOC.framing.f1, faces } } });
+    const edit = await read(await open(who, job));
+    expect(edit.doc.framing.f1.faces).toEqual(faces);
+    expect((await call("PATCH", `/api/edits/${edit.id}`, { rev: 0, patch: { cuts: { c1: { keep: true } } } }, as(who))).status).toBe(200);
+    expect((await call("POST", `/api/edits/${edit.id}/undo`, { rev: 1 }, as(who))).status).toBe(200);
+    expect((await read(await open(who, job))).doc.framing.f1.faces).toEqual(faces);
   });
 
   it("takes the default template as a step that can be undone, like any clip", async () => {

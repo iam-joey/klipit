@@ -249,6 +249,37 @@ fn a_wide_video_made_wide_takes_the_face_to_be_in_the_middle() {
 }
 
 #[test]
+fn a_face_over_the_edge_of_the_frame_is_cut_back_to_it_and_one_outside_is_left_out() {
+    let mut clip = filmed(1920, 1080, Format::Wide).clip;
+    // The frame is 1080 by 608.
+    clip.parts[0].faces = vec![
+        Rect { x: 1000, y: 500, width: 200, height: 200 },
+        Rect { x: 1080, y: 0, width: 50, height: 50 },
+        Rect { x: 0, y: 700, width: 50, height: 50 },
+    ];
+    assert_eq!(framing(&clip).0["f1"]["faces"], json!([Rect { x: 1000, y: 500, width: 80, height: 108 }]));
+}
+
+#[test]
+fn a_document_never_holds_more_close_ups_than_it_takes() {
+    let mut clip = filmed(1920, 1080, Format::Wide).clip;
+    // 700 close-ups, one a second, of which every seventh is a short one.
+    clip.kept = vec![Span { start: 0.0, end: 700.0 }];
+    clip.zooms = (0..700)
+        .flat_map(|n| {
+            let from = f64::from(n);
+            let long = if n % 7 == 0 { 0.1 } else { 0.5 };
+            [clips::Zoom { at: from, zoom: 1.2 }, clips::Zoom { at: from + long, zoom: 1.0 }]
+        })
+        .collect();
+    let zooms = punched_zooms(&clip);
+    let from: Vec<f64> = (1..=zooms.as_object().unwrap().len()).map(|n| zooms[format!("z{n}")]["from"]["src"].as_f64().unwrap()).collect();
+    assert_eq!(from.len(), 500);
+    // The short ones go first, and the rest stay in the order they play.
+    assert!(from.iter().all(|at| *at as u32 % 7 != 0) && from.windows(2).all(|pair| pair[0] < pair[1]), "{from:?}");
+}
+
+#[test]
 fn a_tall_video_made_tall_fills_the_frame() {
     for (width, height, fills) in [(1080, 1920, true), (720, 1280, true), (1080, 1440, false), (1920, 1080, false)] {
         let made = filmed(width, height, Format::Tall);

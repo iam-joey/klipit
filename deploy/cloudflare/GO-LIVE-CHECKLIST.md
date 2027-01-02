@@ -235,6 +235,9 @@ flag the engine in the checkout cannot serve. For each: set it in the env file, 
   new generated secrets (leave them empty). `ALERT_EMAIL` is required. Set the chosen `DAILY_COST_CAP_USD`. Separate
   provider keys from staging's. Resource names have no `-staging`; Modal's environment is `main`.
 - Deploy only from a clean checkout of `main`. Write down the commit.
+- Every later release: **deploy the API before the engine**, so that the API that reads the engine's files is never the
+  older of the two: `deploy.sh production --apply --skip-modal`, then `deploy.sh production --apply`. (The first deploy of
+  all needs the engine first, for its addresses: `go-live.sh` as above.)
 - Smoke test: one short video, under $1.
 - Then: `node tools/admin/admin.mjs production invite create --uses 5`. `SIGNUPS=open` only after a quiet week.
 

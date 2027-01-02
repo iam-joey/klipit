@@ -37,10 +37,23 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         let file = work.scratch.join("clip.json");
         clips::save(&file, &made.clip)?;
         store.put(&job.key("clips/1.json"), &file)?;
+        for_editor(job, &mut made.doc);
         store.put_json(&job.key(DOC_FILE), &made.doc, &work.scratch)?;
         Ok(made.summary)
     })?;
     let mut output = serde_json::to_value(summary)?;
     output["clips"] = json!(1);
     Ok(output)
+}
+
+/// Leaves out of the document what the API that asked for it does not read.
+pub fn for_editor(job: &Job, doc: &mut Value) {
+    if job.doc_faces {
+        return;
+    }
+    for framed in doc.get_mut("framing").and_then(Value::as_object_mut).into_iter().flat_map(|all| all.values_mut()) {
+        if let Some(framed) = framed.as_object_mut() {
+            framed.remove("faces");
+        }
+    }
 }
