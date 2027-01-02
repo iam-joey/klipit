@@ -6,6 +6,7 @@ import { admit } from "../src/admission";
 import { hmacHex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { account, call, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
+import { mp4, sha256 } from "./mp4";
 
 beforeAll(fakeOutside);
 beforeEach(async () => {
@@ -374,6 +375,122 @@ describe("a finished edit of a video", () => {
     const who = await person();
     expect(await read(await call("GET", "/api/me", undefined, as(who)))).toMatchObject({ editor: true });
     expect(await read(await call("GET", "/api/me", undefined, as(who, { EDITOR_ENABLED: "false" })))).toMatchObject({ editor: false });
+  });
+});
+
+describe("b-roll in the same go as the edit of a video", () => {
+  const BROLL = { BROLL_ENABLED: "true" };
+  // (The tests' own settings have it on.)
+  const NONE = { BROLL_ENABLED: "false" };
+  const WITH = { autoEdit: { format: "16:9", broll: true } };
+  type Sent = { body: Record<string, any> };
+
+  const withBroll = async (who: Account, more: object = WITH) => {
+    const response = await call("POST", "/api/jobs", request(await upload(who), more), as(who, BROLL));
+    expect(response.status).toBe(200);
+    return (await read(response)).jobId as string;
+  };
+  const delivered = (job: string, clip: object) => event(job, { type: "clip_ready", step: "render", clip: { n: 1, title: "talk", seconds: 57, ...clip }, usage: ai(0.02) });
+  const charged = async (who: Account) => 1100 - (await balance(who)).balance;
+
+  it("is off unless asked for, and not there while it is switched off", async () => {
+    const who = await person(5000);
+    for (const [autoEdit, more] of [[{}, BROLL], [{ broll: false }, BROLL], [{ broll: true }, NONE]] as const) {
+      outside.started.length = 0;
+      const key = await upload(who);
+      expect(await read(await call("POST", "/api/jobs/estimate", request(key, { autoEdit }), as(who, more)))).toMatchObject({ credits: 120 });
+      const job = (await read(await call("POST", "/api/jobs", request(key, { autoEdit }), as(who, { ...more, MAX_RUNNING_PER_USER: "99", MAX_RUNNING_GLOBAL: "99" })))).jobId as string;
+      expect((outside.started[0] as unknown as Sent).body.autoEdit, JSON.stringify(autoEdit)).toEqual({ strength: "normal", format: "9:16" });
+      expect(await env.FILES.head(`u/${who.id}/j/${job}/gallery.json`)).toBeNull();
+    }
+    for (const broll of ["on", 1, null]) {
+      expect((await call("POST", "/api/jobs", request(await upload(who), { autoEdit: { broll } }), as(who, BROLL))).status, String(broll)).toBe(400);
+    }
+    expect(await read(await call("GET", "/api/me", undefined, as(who, BROLL)))).toMatchObject({ broll: true });
+    expect(await read(await call("GET", "/api/me", undefined, as(who, NONE)))).toMatchObject({ broll: false });
+  });
+
+  it("is in the price shown, the hold and the steps, and the recording's length paid for is not stretched by it", async () => {
+    const who = await person();
+    const key = await upload(who);
+    expect(await read(await call("POST", "/api/jobs/estimate", request(key, WITH), as(who, BROLL)))).toMatchObject({ credits: 132, etaSeconds: 810 });
+    outside.started.length = 0;
+    const job = await withBroll(who);
+    expect(await balance(who)).toMatchObject({ held: 132 });
+    const [sent] = outside.started as unknown as Sent[];
+    expect(sent!.body.autoEdit).toEqual({ strength: "normal", format: "16:9", broll: true });
+    // 120 credits' worth of recording, with the tenth to spare.
+    expect(sent!.body.maxSeconds).toBe(660);
+    expect(await (await env.FILES.get(`u/${who.id}/j/${job}/gallery.json`))!.json()).toEqual([]);
+    const view = await read(await call("GET", `/api/jobs/${job}`, undefined, as(who)));
+    expect(view.steps.map((step: { name: string }) => step.name)).toEqual(["fetch", "transcript", "clean", "broll", "render", "finish"]);
+
+    const poor = await person(25);
+    const dear = await call("POST", "/api/jobs", request(await upload(poor), WITH), as(poor, BROLL));
+    expect(dear.status).toBe(402);
+    expect((await env.FILES.list({ prefix: `u/${poor.id}/j/` })).objects).toHaveLength(0);
+  });
+
+  it("is refused before anything is held when there is no room for its videos", async () => {
+    const who = await person();
+    await env.DB.prepare("INSERT INTO broll_clips (user_id, asset, status, source, bytes, created_at) VALUES (?1, 'broll_up_0000000000000000', 'ready', 'upload', ?2, unixepoch())")
+      .bind(who.id, 2 * 1024 ** 3 - 1000)
+      .run();
+    const response = await call("POST", "/api/jobs", request(await upload(who), WITH), as(who, BROLL));
+    expect(await read(response)).toMatchObject({ code: "broll_full" });
+    expect(await balance(who)).toMatchObject({ held: 0 });
+  });
+
+  it("is paid for only when the video has it", async () => {
+    for (const [clip, price] of [[{ broll: 2 }, 132], [{ broll: 0 }, 120], [{}, 120], [{ broll: 1, recordingSeconds: 5 }, 22], [{ broll: 0, recordingSeconds: 5 }, 10]] as const) {
+      const who = await person();
+      const job = await withBroll(who);
+      expect((await delivered(job, clip)).status).toBe(200);
+      expect((await event(job, { type: "done" })).status).toBe(200);
+      expect(await charged(who), JSON.stringify(clip)).toBe(price);
+      expect(await balance(who)).toMatchObject({ held: 0 });
+    }
+    const who = await person();
+    const job = await withBroll(who);
+    for (const broll of [9, -1, 1.5, "2"]) expect((await delivered(job, { broll })).status, String(broll)).toBe(400);
+    await event(job, { type: "failed", step: "render", error: { code: "internal" } });
+    expect(await charged(who)).toBe(0);
+    // Switched off while it waited in line: not asked of the engine, and so never in the video.
+    outside.started.length = 0;
+    const late = await person();
+    expect((await call("POST", "/api/jobs", request(await upload(late), WITH), as(late, { ...BROLL, MAX_RUNNING_PER_USER: "0" }))).status).toBe(200);
+    await admit({ ...env, ...ON, ...NONE });
+    const [sent] = outside.started as unknown as Sent[];
+    expect(sent!.body.autoEdit).toEqual({ strength: "normal", format: "16:9" });
+    expect(sent!.body.maxSeconds).toBe(660);
+  });
+
+  it("opens in the editor as inserts of the person's own, and one whose video cannot be kept is left out", async () => {
+    const who = await person();
+    const job = await withBroll(who);
+    const prefix = `u/${who.id}/j/${job}/`;
+    const bytes = mp4({ width: 1920, height: 1080, seconds: 5 });
+    await env.FILES.put(`${prefix}broll/slot-1.mp4`, bytes);
+    const clip = { asset: "broll_pexels_7", source: "pexels", id: 7, page: "https://www.pexels.com/video/a-lion-7/", author: "Bo", words: "lion", slot: 1, hash: await sha256(bytes) };
+    const lost = { ...clip, asset: "broll_pexels_8", id: 8, slot: 2, hash: "0".repeat(64) };
+    await env.FILES.put(`${prefix}patch.json`, JSON.stringify({ patch: {}, summary: "", clips: [clip, lost] }));
+    const footage = { kind: "video", width: 99, height: 99, duration: 99, fps: 99 };
+    const insert = (asset: string, from: number) => ({ asset, from: { src: from, seg: "s2" }, to: { src: from + 2, seg: "s2" }, in: 0, fit: "cover", volume: 0 });
+    const doc = { ...DOC, assets: { ...DOC.assets, broll_pexels_7: footage, broll_pexels_8: footage }, overlays: { broll1: insert("broll_pexels_7", 30), broll2: insert("broll_pexels_8", 40) } };
+    await env.FILES.put(`${prefix}doc.json`, JSON.stringify(doc));
+    expect((await delivered(job, { broll: 2 })).status).toBe(200);
+    expect((await event(job, { type: "done" })).status).toBe(200);
+
+    const edit = await read(await call("POST", "/api/edits", { jobId: job, clip: 1 }, as(who, BROLL)));
+    expect(Object.keys(edit.doc.overlays)).toEqual(["broll1"]);
+    // The video as it was looked at here, not as the step said it is.
+    expect(edit.doc.assets.broll_pexels_7).toEqual({ kind: "video", width: 1920, height: 1080, duration: 5, fps: 30 });
+    expect(edit.doc.assets.broll_pexels_8).toBeUndefined();
+    expect(Object.keys(edit.files)).toContain("broll_pexels_7");
+    expect(await count("SELECT COUNT(*) AS n FROM broll_clips WHERE user_id = ?1 AND status = 'ready'", who.id)).toBe(1);
+    // It can be taken off like any other insert.
+    expect((await call("PATCH", `/api/edits/${edit.id}`, { rev: 0, patch: { overlays: { broll1: null } } }, as(who, BROLL))).status).toBe(200);
+    for (const name of ["gallery.json", "patch.json", "broll/slot-1.mp4"]) expect(await env.FILES.head(`${prefix}${name}`), name).toBeNull();
   });
 });
 

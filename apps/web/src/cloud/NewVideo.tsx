@@ -163,12 +163,14 @@ const Clips = ({ value, onChange }: { value: number; onChange: (value: number) =
 /** A file from the computer or the phone. */
 function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind: JobKind) => void; chooser: RefObject<HTMLInputElement | null> }) {
   const { edits } = useServices();
-  const { editor, motion, clean } = useUser();
+  const { editor, motion, clean, broll } = useUser();
   const { upload, start, used } = useUploads();
   const [maxClips, setMaxClips] = useState(10);
   const [autoEdit, setAutoEdit] = useState<AutoEdit>({ strength: "normal", format: "9:16" });
   // Motion graphics are off until the person turns them on (founder, 2027-01-01: the looks wait for reels they pick).
   const [graphics, setGraphics] = useState(false);
+  // Stock b-roll costs extra: off until the person turns it on.
+  const [footage, setFootage] = useState(false);
   // Where the clean look is offered it is what is chosen to begin with. It has no motion graphics.
   const [simple, setSimple] = useState(true);
   const [over, setOver] = useState(false);
@@ -177,12 +179,14 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
   const whole = offered && kind === "edit_full";
   const styled = clean === true && simple;
   const graphicsOffered = motion === true && !styled;
+  const withBroll = broll === true && footage;
+  const added = [graphicsOffered ? "motion graphics" : "", withBroll ? "b-roll" : ""].filter(Boolean).join(" and ");
   // With the file taken away the box is as it was: it offers to edit the next one.
   useEffect(() => {
     if (!upload) setKind("edit_full");
   }, [upload, setKind]);
   const request: JobRequest | null = upload?.key
-    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: { ...autoEdit, ...(motion ? { motion: graphicsOffered && graphics } : {}), ...(styled ? { style: "clean" as const } : {}) } } : {}) }
+    ? { source: { type: "upload", key: upload.key }, options: { contentType: "auto", language: "auto", maxClips: whole ? 1 : maxClips }, ...(whole ? { kind: "edit_full" as const, autoEdit: { ...autoEdit, ...(motion ? { motion: graphicsOffered && graphics } : {}), ...(withBroll ? { broll: true } : {}), ...(styled ? { style: "clean" as const } : {}) } } : {}) }
     : null;
   const job = useNewJob(request, used);
 
@@ -210,7 +214,7 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
         <div>
           <h2>Upload a video</h2>
           <p className="muted">
-            {whole ? `We cut the filler words and long pauses${graphicsOffered ? " and add motion graphics" : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
+            {whole ? `We cut the filler words and long pauses${added ? ` and add ${added}` : ""}. You get one finished video.` : "We pick the best moments and make short clips from it."}
           </p>
         </div>
         {upload ? (
@@ -246,6 +250,12 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
           <>
             {clean ? <StyleChoice simple={simple} onChange={setSimple} /> : null}
             {graphicsOffered ? <Segmented label="Motion graphics" value={graphics ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setGraphics(chosen === "on")} /> : null}
+            {broll === true ? (
+              <>
+                <Segmented label="B-roll" value={footage ? "on" : "off"} options={ON_OFF} onChange={(chosen) => setFootage(chosen === "on")} />
+                <p className="muted small">Short stock videos over the words they show. Costs a little extra; you do not pay for it if none can be added.</p>
+              </>
+            ) : null}
             <details className="more-choices">
               <summary>More choices</summary>
               <div className="stack">

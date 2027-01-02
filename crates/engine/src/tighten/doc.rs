@@ -71,7 +71,7 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
 }
 
 /// The clip file's steps of zoom as the document holds them: each close-up from where it starts to the next step. Of more
-/// than a document takes, the longest are kept.
+/// than a document takes, those kept are spread evenly over the video, so that its end has them as its start does.
 pub fn punched_zooms(clip: &ClipFile) -> Value {
     let end = clip.kept.iter().map(|span| span.end).fold(0.0, f64::max);
     let mut held: Vec<(f64, f64, f64)> = clip
@@ -84,9 +84,7 @@ pub fn punched_zooms(clip: &ClipFile) -> Value {
         })
         .collect();
     if held.len() > MOST_ZOOMS {
-        held.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
-        held.truncate(MOST_ZOOMS);
-        held.sort_by(|a, b| a.0.total_cmp(&b.0));
+        held = (0..MOST_ZOOMS).map(|n| held[n * held.len() / MOST_ZOOMS]).collect();
     }
     Value::Object(by_number("z", held.into_iter().map(|(from, to, scale)| json!({"from": {"src": from}, "to": {"src": to}, "keys": [{"at": 0, "scale": scale}]}))))
 }

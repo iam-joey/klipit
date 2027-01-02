@@ -7,12 +7,13 @@ import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
-import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, price, wholePrice } from "./pricing";
+import { brollPrice, MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
 import { defaultTemplate } from "./templates";
+import { brollOn, mayAddBroll, putGallery } from "./broll";
 
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 /** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
@@ -20,12 +21,14 @@ const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
 /** The steps of the kinds that are not made into clips; docs/phase3-faceless.md names the faceless ones. An export of an edit only renders. */
 const KIND_STEPS: Record<string, string[]> = { edit_full: WHOLE_STEPS, edit: ["render", "finish"], faceless: ["voice", "pictures", "render"], faceless_script: ["script"] };
 
-/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, whether motion graphics are added to it, and its look. */
+/** What an `edit_full` job's `source_json.auto` says: how hard the talk is cut, the shape of the video made, whether motion graphics and b-roll are added to it, and its look. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
   /** Only ever `true`: left out, there are none. */
   motion?: true;
+  /** Stock footage laid over it (the engine's `broll` step, after `clean`). Only ever `true`: left out, there is none. */
+  broll?: true;
   /** The clean look: opening words, captions with one word highlighted, punch-ins. Left out, the video is only cut tight. */
   style?: "clean";
 }
@@ -39,6 +42,8 @@ interface Source {
   key?: string;
   title: string;
   auto?: AutoEdit;
+  /** What of the hold is for b-roll: paid only when the video has it (events.ts). */
+  brollCredits?: number;
 }
 
 /** Only a link to one YouTube video, rebuilt from its id: the person's own text never reaches the engine. */
@@ -62,16 +67,16 @@ export function youtubeUrl(input: string): string | null {
 
 /**
  * `autoEdit` of the request, each choice in its words; what is left out is the default. Motion graphics are on unless turned
- * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked. A style is refused while
- * the clean look is switched off (`CLEAN_ENABLED`).
+ * off, and b-roll is off unless asked for; there is neither while it is switched off here (`MOTION_ENABLED`,
+ * `BROLL_ENABLED`), whatever is asked. A style is refused while the clean look is switched off (`CLEAN_ENABLED`).
  */
-function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean): AutoEdit {
+function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean, brollOpen: boolean): AutoEdit {
   const asked = value ?? {};
-  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, motion graphics on or off, and the style clean or left out.");
-  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion", "style"].includes(key))) throw bad();
-  const { strength = "normal", format = "9:16", motion = true, style } = asked as Record<string, unknown>;
-  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean" || (style !== undefined && (style !== "clean" || !cleanOpen))) throw bad();
-  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(style && { style }) } as AutoEdit;
+  const bad = () => badInput("The cut is light, normal or strong, the shape 9:16 or 16:9, motion graphics and b-roll on or off, and the style clean or left out.");
+  if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion", "broll", "style"].includes(key))) throw bad();
+  const { strength = "normal", format = "9:16", motion = true, broll = false, style } = asked as Record<string, unknown>;
+  if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean" || typeof broll !== "boolean" || (style !== undefined && (style !== "clean" || !cleanOpen))) throw bad();
+  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(broll && brollOpen && { broll: true }), ...(style && { style }) } as AutoEdit;
 }
 
 /**
@@ -84,7 +89,7 @@ async function readRequest(env: Env, userId: string, request: Request) {
   const asked = (body.options ?? {}) as Record<string, unknown>;
   const kind = body.kind === undefined ? "clips" : body.kind;
   if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
-  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true", env.CLEAN_ENABLED === "true") : null;
+  const whole = kind === "edit_full" ? autoEdit(body.autoEdit, env.MOTION_ENABLED === "true", env.CLEAN_ENABLED === "true", brollOn(env)) : null;
   if (whole) {
     if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
     if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");
@@ -133,7 +138,14 @@ async function readRequest(env: Env, userId: string, request: Request) {
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
     source.seconds = seconds;
-    return { kind, source, options, quote: wholePrice(seconds) } as const;
+    const quote = wholePrice(seconds);
+    if (whole.broll) {
+      const extra = brollPrice(env);
+      source.brollCredits = extra.credits;
+      quote.credits += extra.credits;
+      quote.runSeconds += extra.runSeconds;
+    }
+    return { kind, source, options, quote } as const;
   }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
   const linkClips = source.type === "youtube" ? options.maxClips : undefined;
@@ -358,11 +370,20 @@ export async function createJob(context: Context): Promise<Response> {
   // Cancelling gives the hold back, so the holds do not limit how often a job can be made.
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
+  const broll = asked.source.auto?.broll === true;
+  if (broll) await mayAddBroll(env, user.id);
   const id = randomHex(16);
   // Kept with the job: a template changed later does not change videos already made.
   const template = env.EDITOR_ENABLED === "true" ? await defaultTemplate(env, user.id) : null;
   const source = template ? { ...asked.source, template } : asked.source;
-  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds });
+  // There before the job is, so that no engine can be started without it.
+  const gallery = broll ? await putGallery(env, `u/${user.id}/j/${id}/`) : null;
+  try {
+    await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds });
+  } catch (error) {
+    if (gallery) await env.FILES.delete(gallery);
+    throw error;
+  }
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }
@@ -431,7 +452,9 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
     // One clip rendered is not the render step done.
     if (event.type === "step_done" && !(step === "render" && event.clip !== null)) finished.add(step);
   }
-  const steps = KIND_STEPS[job.kind] ?? STEPS;
+  let steps = KIND_STEPS[job.kind] ?? STEPS;
+  // B-roll is found between the cutting and the render.
+  if (job.kind === "edit_full" && (JSON.parse(job.source_json) as Source).auto?.broll) steps = steps.flatMap((name) => (name === "clean" ? [name, "broll"] : [name]));
   const reached = Math.max(-1, ...steps.map((name, at) => (started.has(name) ? at : -1)));
   return steps.map((name, at) => {
     let state: "waiting" | "running" | "done" | "failed" = "waiting";

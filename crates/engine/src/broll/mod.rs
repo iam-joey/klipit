@@ -34,12 +34,12 @@ const MOST_ASKED: usize = 40_000;
 const MOST_TOKENS: u32 = 3000;
 const MODEL: &str = "anthropic/claude-sonnet-5.5";
 /// The first words of the question.
-const ASKS: &str = "Find b-roll moments.";
+pub(crate) const ASKS: &str = "Find b-roll moments.";
 
 // The rules of placing, from the reference reels (`docs/integrations/broll.md`), in seconds.
 const SHORTEST: f64 = 1.2;
 const LONGEST: f64 = 3.0;
-/// The speaker is seen first, and last.
+/// The speaker is seen first, and last: for at least so long, and never less than the opening words are on.
 const HOOK: f64 = 1.5;
 const TAIL: f64 = 1.5;
 /// The least of the speaker between two inserts.
@@ -158,7 +158,7 @@ fn query(asked: &str) -> Option<String> {
 }
 
 /// The moments that keep the rules, from those the model chose. An insert starts on a word and ends on one.
-fn place(words: &[Spoken], duration: f64, covered: &[(f64, f64)], picks: &[Pick]) -> Vec<Moment> {
+fn place(words: &[Spoken], opening: f64, duration: f64, covered: &[(f64, f64)], picks: &[Pick]) -> Vec<Moment> {
     let mut picks = picks.to_vec();
     picks.sort_by_key(|pick| pick.from);
     let most = ((duration / SECONDS_EACH) as usize).clamp(1, MOST_INSERTS);
@@ -172,7 +172,7 @@ fn place(words: &[Spoken], duration: f64, covered: &[(f64, f64)], picks: &[Pick]
         let (first, Some(query)) = (&words[pick.from - 1], query(&pick.query)) else { continue };
         let start = first.at;
         let room = (start + LONGEST).min(duration - TAIL).min(first.segment_end);
-        if start < HOOK || room - start < SHORTEST {
+        if start < opening || room - start < SHORTEST {
             continue;
         }
         // To the end of the last word named, held to the shortest and longest; else the last word end that fits.
@@ -229,6 +229,11 @@ pub struct Sources<'a> {
     pub gallery: &'a [Held],
     pub allowed: &'a Allowed,
     pub cancel: &'a Cancel,
+    /// The speaker is seen at least this long before the first insert, in seconds.
+    pub opening: f64,
+    /// Whether a service's video is taken only when it says it shows what was searched for, as one of the gallery is: for
+    /// inserts that go into the video without the person seeing them first.
+    pub strict: bool,
 }
 
 /// Finds moments of the clip that stock footage could show, downloads one video for each, and gives the change to the
@@ -241,7 +246,11 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
     }
     let words = read.spoken();
     let (duration, covered) = read.covered();
-    if words.is_empty() || duration < HOOK + SHORTEST + TAIL {
+    let opening = sources.opening.max(read.hook_end()).max(HOOK);
+    // The frame the footage has to fill.
+    let (width, height) = read.canvas();
+    let frame = if width > height * 1.1 { (1920, 1080) } else { (1080, (1080.0 * height / width).round().clamp(2.0, 4096.0) as u32) };
+    if words.is_empty() || duration < opening + SHORTEST + TAIL {
         return none("This clip is too short for b-roll.", 0);
     }
     let provider = provider()?;
@@ -254,7 +263,7 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
     let picks = choose(&read, sources.folder, &meter, provider.as_ref(), &mut asked);
     meter.save(sources.folder)?;
     crate::costs::record(sources.folder);
-    let moments = place(&words, duration, &covered, &picks?);
+    let moments = place(&words, opening, duration, &covered, &picks?);
     if moments.is_empty() {
         return none("There was nothing in this clip that stock footage could show.", asked);
     }
@@ -266,7 +275,7 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
     let mut number = 0;
     let ms = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
     for moment in &moments {
-        let mut clip = match held(sources.gallery, &moment.query, moment.seconds, &used) {
+        let mut clip = match held(sources.gallery, &moment.query, moment.seconds, &used, frame) {
             Some(held) => Clip {
                 asset: String::new(),
                 overlay: String::new(),
@@ -283,7 +292,7 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
                 footage: Footage::Gallery(held.hash.clone()),
             },
             None => {
-                let Some((found, file, probe)) = fetch_one(sources, moment, &used, &mut failed)? else { continue };
+                let Some((found, file, probe)) = fetch_one(sources, moment, frame, &used, &mut failed)? else { continue };
                 Clip {
                     asset: String::new(),
                     overlay: String::new(),
@@ -325,10 +334,23 @@ pub fn add(sources: &Sources, doc: &Value, language: Option<&str>, provider: imp
     Ok(Added { patch: json!({"assets": assets, "overlays": overlays}), summary, clips, asked })
 }
 
-/// The video of the gallery that shows `query` best: at least half of its telling words are said of it, it is long enough
-/// and not used yet. A tall one goes before a wide one.
-fn held<'a>(gallery: &'a [Held], query: &str, seconds: f64, used: &BTreeSet<(String, u64)>) -> Option<&'a Held> {
+/// The telling words of a query, and how many of them `said` has; whether that is at least half, and at least one.
+fn shows(query: &str, said: &str) -> (usize, bool) {
     let wanted: BTreeSet<&str> = query.split_whitespace().filter(|word| word.chars().count() > 2).collect();
+    let said = said.to_lowercase();
+    let said: BTreeSet<&str> = said.split(|c: char| !c.is_alphanumeric()).collect();
+    let matched = wanted.intersection(&said).count();
+    (matched, matched > 0 && matched * 2 >= wanted.len())
+}
+
+/// Whether a video of `width` by `height` is turned as the `frame` is: tall, wide or square.
+fn turned(width: u32, height: u32, frame: (u32, u32)) -> bool {
+    width.cmp(&height) == frame.0.cmp(&frame.1)
+}
+
+/// The video of the gallery that shows `query` best: at least half of its telling words are said of it, it is long enough
+/// and not used yet. One turned as the frame is goes before one that is not.
+fn held<'a>(gallery: &'a [Held], query: &str, seconds: f64, used: &BTreeSet<(String, u64)>, frame: (u32, u32)) -> Option<&'a Held> {
     let usable = |one: &&Held| {
         matches!(one.source.as_str(), "pexels" | "pixabay")
             && one.hash.len() == 64
@@ -336,27 +358,24 @@ fn held<'a>(gallery: &'a [Held], query: &str, seconds: f64, used: &BTreeSet<(Str
             && one.duration >= seconds
             && !used.contains(&(one.source.clone(), one.id))
     };
-    let score = |one: &Held| {
-        let said = one.words.to_lowercase();
-        let said: BTreeSet<&str> = said.split(|c: char| !c.is_alphanumeric()).collect();
-        wanted.intersection(&said).count()
-    };
     gallery
         .iter()
         .filter(usable)
-        .map(|one| (score(one), one.height > one.width, one))
-        .filter(|(matched, _, _)| *matched > 0 && matched * 2 >= wanted.len())
+        .filter_map(|one| {
+            let (matched, enough) = shows(query, &one.words);
+            enough.then(|| (matched, turned(one.width, one.height, frame), one))
+        })
         // `max_by_key` takes the last of equals: reversed, the newest.
         .rev()
-        .max_by_key(|(matched, tall, _)| (*matched, *tall))
+        .max_by_key(|(matched, fits, _)| (*matched, *fits))
         .map(|(_, _, one)| one)
 }
 
 /// One video for a moment: each service in turn, its best few. A service or a file that fails is passed over, and the
 /// last failure is left in `failed`.
-fn fetch_one(sources: &Sources, moment: &Moment, used: &BTreeSet<(String, u64)>, failed: &mut Option<anyhow::Error>) -> Result<Option<(Found, PathBuf, crate::intake::media::Probe)>> {
+fn fetch_one(sources: &Sources, moment: &Moment, frame: (u32, u32), used: &BTreeSet<(String, u64)>, failed: &mut Option<anyhow::Error>) -> Result<Option<(Found, PathBuf, crate::intake::media::Probe)>> {
     for service in sources.stocks {
-        let found = match stock::search(service.as_ref(), &moment.query, sources.cache) {
+        let found = match stock::search(service.as_ref(), &moment.query, frame, sources.cache) {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!("b-roll search failed: {error}");
@@ -364,7 +383,8 @@ fn fetch_one(sources: &Sources, moment: &Moment, used: &BTreeSet<(String, u64)>,
                 continue;
             }
         };
-        for (one, file) in stock::rank(&found, &moment.query, moment.seconds, used, sources.allowed).into_iter().take(TRIES) {
+        let ranked = stock::rank(&found, &moment.query, moment.seconds, frame, used, sources.allowed);
+        for (one, file) in ranked.into_iter().filter(|(one, _)| !sources.strict || shows(&moment.query, &one.words).1).take(TRIES) {
             if sources.cancel.is_cancelled() {
                 return Err(Problem::cancelled().into());
             }

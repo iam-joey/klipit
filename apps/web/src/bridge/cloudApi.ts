@@ -13,6 +13,8 @@ export interface Me {
   motion?: boolean;
   /** The API makes the clean look (`CLEAN_ENABLED`): "Edit my video" offers a style. */
   clean?: boolean;
+  /** The API has b-roll on (`BROLL_ENABLED`): "Edit my video" offers it. */
+  broll?: boolean;
   /** Where clips can be posted to (`*_POST_ENABLED`). */
   posting?: string[];
   /** Whether they are emailed when a video is ready. Left out by an API that sends no such email. */
@@ -35,12 +37,14 @@ export interface JobOptions {
  */
 export type JobKind = "clips" | "edit_full" | "faceless" | "faceless_script";
 
-/** The choices of "Edit my video": how hard the talk is cut, the shape of the video made, and whether motion graphics are added. */
+/** The choices of "Edit my video": how hard the talk is cut, the shape of the video made, and whether motion graphics and b-roll are added. */
 export interface AutoEdit {
   strength: "light" | "normal" | "strong";
   format: "9:16" | "16:9";
   /** Only sent where the API offers them. */
   motion?: boolean;
+  /** Stock footage over the video. Only sent when asked for, where the API offers it. */
+  broll?: boolean;
   /** The clean look: opening words, captions with one word highlighted, punch-ins. Only sent where the API offers it. */
   style?: "clean";
 }
@@ -382,7 +386,7 @@ export function createCloudApi(config: CloudApiConfig = {}): CloudApi {
         const email = text(user.email);
         // Anything else answering here (a static host's page for an unknown path) is not an account.
         if (!email) throw fallback(502);
-        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(user.clean === true ? { clean: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}), ...(typeof user.emailReady === "boolean" ? { emailReady: user.emailReady } : {}) };
+        return { id: String(user.id ?? email), email, ...(user.editor === true ? { editor: true } : {}), ...(user.faceless === true ? { faceless: true } : {}), ...(user.motion === true ? { motion: true } : {}), ...(user.clean === true ? { clean: true } : {}), ...(user.broll === true ? { broll: true } : {}), ...(Array.isArray(user.posting) ? { posting: user.posting.map(String) } : {}), ...(typeof user.emailReady === "boolean" ? { emailReady: user.emailReady } : {}) };
       } catch (thrown) {
         if (thrown instanceof CloudError && thrown.status === 401) return null;
         throw thrown;

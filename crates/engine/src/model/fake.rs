@@ -42,6 +42,11 @@ impl ModelProvider for FakePicker {
         if prompt.starts_with(crate::aiedit::ASKS) {
             return Ok(json!({"edits": [{"op": "zoom", "from": 1, "to": 3}, {"op": "title", "lines": ["A test title"]}], "note": ""}));
         }
+        // B-roll: a few words now and then, from the seventh on, all asking for the same test footage.
+        if prompt.starts_with(crate::broll::ASKS) {
+            let moments: Vec<Value> = (0..16).map(|n| json!({"from": 7 + n * 16, "to": 8 + n * 16, "query": "test footage"})).collect();
+            return Ok(json!({ "moments": moments }));
+        }
         // Hooks and titles: the first words of the clip, and made-up lines.
         if prompt.starts_with(crate::hooks::ASKS) {
             return Ok(json!({

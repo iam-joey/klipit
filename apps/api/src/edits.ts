@@ -10,7 +10,7 @@ import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, st
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
-import { assetKeys, brollOn } from "./broll";
+import { assetKeys, brollOn, keepInserts } from "./broll";
 import { hooksOn } from "./hooks";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
@@ -153,7 +153,7 @@ async function wholeDoc(env: Env, userId: string, jobId: string, id: string): Pr
   const made = await stored(env, `u/${userId}/j/${jobId}/doc.json`);
   if (!made) return undefined;
   const parsed = parseEditDoc({ ...made, id, rev: 0 }, OPTIONS);
-  return parsed.ok ? parsed.doc : null;
+  return parsed.ok ? keepInserts(env, userId, jobId, parsed.doc) : null;
 }
 
 /**

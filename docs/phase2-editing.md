@@ -228,7 +228,7 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 ```
 { ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, style?: "clean" },
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, broll?: true, style?: "clean" },
   docFaces: true }
 ```
 
@@ -325,6 +325,25 @@ then keeps a punch-in only where one person is on screen and not already close, 
 - They are written to the clip file (`motion`) and to `doc.json` (`motion.m1`, ... pinned to the source), so the render
   draws them and the editor shows each to change or remove. The renderer keeps them off captions and Instagram's areas as
   for any motion graphic, and leaves out one with no room.
+
+#### B-roll in the same job (`autoEdit.broll`)
+
+Off unless asked for, and only with `BROLL_ENABLED`. It reuses the b-roll job's step (below), with these differences:
+
+- `clipkit-step broll` runs after `clean` (step `broll`, seq 70, 71). It reads `doc.json` and `gallery.json`, writes the
+  inserts into `doc.json` and `clips/1.json`, and `patch.json` as usual. A step that fails is passed over: the video is
+  made without b-roll.
+- Nobody sees the inserts before the video is made, so none is over the first 3 s or the opening words, and a stock
+  service's video is taken only when what the service says of it matches half of the search words.
+- `render` brings the footage (`broll/slot-N.mp4` or `gallery/<hash>.mp4`) and draws it under the captions, in one run or
+  in pieces (no join falls within an insert). Footage that cannot be had or drawn is left out, never the video. The clip
+  says `broll`, how many inserts it has.
+- Price: the b-roll job's (12 credits at the default margin) on top of the recording's, in the estimate and the hold.
+  It is charged only when `clip_ready` says `broll` above 0; else it is given back.
+- On `done` the Worker keeps each video in the gallery and the person's b-roll, and the edit shows ordinary inserts. One
+  that cannot be kept is taken off the document. The person's own uploads are not used here: the step has no words for
+  them to match by.
+- **Deploy the engine image and the Modal app before the API**: an older engine refuses `autoEdit.broll`.
 
 ### Outputs, under `u/<userId>/j/<jobId>/`
 

@@ -25,6 +25,8 @@ export interface MockOptions {
   motion?: boolean;
   /** Offer the clean look, as the API does with CLEAN_ENABLED. Off unless said otherwise. */
   clean?: boolean;
+  /** Offer b-roll with "Edit my video", as the API does with BROLL_ENABLED. Off unless said otherwise. */
+  broll?: boolean;
   /** Post clips to YouTube, TikTok and Facebook, as the API does with its *_POST_ENABLED flags. Off unless said otherwise. */
   posting?: boolean;
 }
@@ -101,6 +103,8 @@ interface MockJob {
   clips: number;
   /** An "Edit my video" job. */
   whole: boolean;
+  /** A whole recording asked for with b-roll. */
+  broll?: boolean;
   /** A video from an idea, or (`script`) the job that writes its script. */
   faceless?: { seconds: number; script?: { title: string; lines: { text: string; say?: string; picture?: string }[] } };
   credits: number;
@@ -119,6 +123,8 @@ const MOCK_PACKS = [
 ];
 const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 const WHOLE_STEPS = ["fetch", "transcript", "clean", "render", "finish"];
+/** What the API adds for b-roll at the usual margin (`brollPrice`). */
+const MOCK_BROLL_CREDITS = 12;
 const CLIP_TITLES = ["The part nobody tells you", "Why it took ten years", "He said it on air", "The one rule I keep", "What changed my mind", "Start before you are ready"];
 const CLIP_REASONS = ["Opens on a surprise and answers it before the end.", "A short story with a clear turn people will want to finish.", "A bold line that people are likely to argue about.", "One piece of advice, said simply, that is easy to send to a friend.", "A change of mind, told honestly, with the reason for it.", "A strong first line that stops the scroll."];
 /** A link with one of these in it is a video YouTube will not give, with the API's words (apps/api/src/failures.ts). */
@@ -314,7 +320,7 @@ export function createMockCloud(options: MockOptions = {}) {
     const { queueMs, stepMs } = settings;
     const elapsed = now() - job.createdAt;
     // The render step lasts one stepMs for each clip.
-    const names = job.faceless ? (job.faceless.script ? ["script"] : ["voice", "pictures", "render"]) : job.whole ? WHOLE_STEPS : STEPS;
+    const names = job.faceless ? (job.faceless.script ? ["script"] : ["voice", "pictures", "render"]) : job.whole ? (job.broll ? WHOLE_STEPS.flatMap((step) => (step === "clean" ? [step, "broll"] : [step])) : WHOLE_STEPS) : STEPS;
     const lengths = names.map((name) => (name === "render" ? stepMs * job.clips : stepMs));
     const total = queueMs + lengths.reduce((a, b) => a + b, 0);
     let start = queueMs;
@@ -468,7 +474,7 @@ export function createMockCloud(options: MockOptions = {}) {
       user.emailReady = data.emailReady === true;
       return ok({ emailReady: user.emailReady });
     }
-    if (route === "GET /api/me") return ok({ ...who(user), emailReady: user.emailReady !== false, editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, clean: options.clean === true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
+    if (route === "GET /api/me") return ok({ ...who(user), emailReady: user.emailReady !== false, editor: options.editable ?? true, faceless: options.faceless ?? true, motion: options.motion ?? true, clean: options.clean === true, broll: options.broll === true, posting: options.posting ? ["youtube", "tiktok", "facebook"] : [] });
     const social = posting(route, data, user);
     if (social) return social;
     const idea = faceless(route, data, user);
@@ -531,6 +537,9 @@ export function createMockCloud(options: MockOptions = {}) {
       const whole = (data as { kind?: string }).kind === "edit_full";
       const priced = price(data.source, user);
       if ("status" in priced) return priced;
+      // B-roll asked for with the edit is paid for with it.
+      const broll = whole && options.broll === true && (data as { autoEdit?: { broll?: boolean } }).autoEdit?.broll === true;
+      if (broll) priced.credits += MOCK_BROLL_CREDITS;
       // A file named "long" is a recording of over 15 minutes.
       if (whole && (data.source as { type?: string }).type !== "upload") return fail(400, "bad_input", "Only a video you upload can be edited for now.", "Upload the file.");
       if (whole && priced.title.includes("long")) return fail(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
@@ -538,7 +547,7 @@ export function createMockCloud(options: MockOptions = {}) {
       if (priced.credits > user.balance) return fail(402, "out_of_credits", "Out of credits.", `This video needs about ${priced.credits} credits; you have ${user.balance}.`);
       const max = Number((data.options as unknown as { maxClips?: number })?.maxClips) || 10;
       const id = nextId("job");
-      jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: whole ? 1 : Math.min(3, max), whole, credits: priced.credits, canceled: false, fails: priced.fails, settled: false });
+      jobs.set(id, { id, userId: user.id, title: priced.title, createdAt: now(), clips: whole ? 1 : Math.min(3, max), whole, broll, credits: priced.credits, canceled: false, fails: priced.fails, settled: false });
       user.balance -= priced.credits;
       return ok({ jobId: id });
     }

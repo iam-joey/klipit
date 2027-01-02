@@ -207,7 +207,7 @@ fn a_reply_that_cannot_be_used_leaves_the_rules_own_cuts() {
 
 #[test]
 fn a_wide_video_is_framed_whole_and_needs_no_planning() {
-    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide, motion: false, style: None }, None);
+    let made = made(&SPOKEN, Settings { strength: Strength::Normal, format: Format::Wide, motion: false, broll: false, style: None }, None);
     assert_eq!(made.clip.shape(), crate::clips::Shape::Wide);
     assert_eq!(made.clip.parts[0].layout, "speaker_focus");
     assert_eq!(made.clip.parts[0].crop["picture"], Rect { x: 0, y: 0, width: 1920, height: 1080 });
@@ -263,20 +263,14 @@ fn a_face_over_the_edge_of_the_frame_is_cut_back_to_it_and_one_outside_is_left_o
 #[test]
 fn a_document_never_holds_more_close_ups_than_it_takes() {
     let mut clip = filmed(1920, 1080, Format::Wide).clip;
-    // 700 close-ups, one a second, of which every seventh is a short one.
-    clip.kept = vec![Span { start: 0.0, end: 700.0 }];
-    clip.zooms = (0..700)
-        .flat_map(|n| {
-            let from = f64::from(n);
-            let long = if n % 7 == 0 { 0.1 } else { 0.5 };
-            [clips::Zoom { at: from, zoom: 1.2 }, clips::Zoom { at: from + long, zoom: 1.0 }]
-        })
-        .collect();
+    // 1200 close-ups, one a second, all as long as each other.
+    clip.kept = vec![Span { start: 0.0, end: 1200.0 }];
+    clip.zooms = (0..1200).flat_map(|n| [clips::Zoom { at: f64::from(n), zoom: 1.2 }, clips::Zoom { at: f64::from(n) + 0.5, zoom: 1.0 }]).collect();
     let zooms = punched_zooms(&clip);
     let from: Vec<f64> = (1..=zooms.as_object().unwrap().len()).map(|n| zooms[format!("z{n}")]["from"]["src"].as_f64().unwrap()).collect();
     assert_eq!(from.len(), 500);
-    // The short ones go first, and the rest stay in the order they play.
-    assert!(from.iter().all(|at| *at as u32 % 7 != 0) && from.windows(2).all(|pair| pair[0] < pair[1]), "{from:?}");
+    // Spread over all of the video, in the order they play: no stretch is left without, the end included.
+    assert!(from[0] == 0.0 && from.windows(2).all(|pair| pair[0] < pair[1] && pair[1] - pair[0] <= 3.0) && from[499] >= 1197.0, "{from:?}");
 }
 
 #[test]
@@ -331,7 +325,7 @@ fn review_hundreds_of_cuts_render() {
     let run_ffmpeg = |args: &[&str]| assert!(Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
     run_ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", &length, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video.to_str().unwrap()]);
     run_ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000", "-t", &length, "-af", "volume=0.3", audio.to_str().unwrap()]);
-    let made = run(&folder, &folder, &facts, &transcript, None, Settings { strength: Strength::Strong, format: Format::Wide, motion: false, style: None }, None).unwrap();
+    let made = run(&folder, &folder, &facts, &transcript, None, Settings { strength: Strength::Strong, format: Format::Wide, motion: false, broll: false, style: None }, None).unwrap();
     eprintln!("kept parts {}, output {:.1} s of {length} s", made.clip.kept.len(), made.summary.seconds);
     let clock = std::time::Instant::now();
     let picture = crate::export::source::probe(&video, 0.0).unwrap();

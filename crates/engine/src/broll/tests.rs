@@ -36,7 +36,7 @@ impl Stock for Shelf {
     fn name(&self) -> &'static str {
         "pixabay"
     }
-    fn search(&self, query: &str) -> Result<Vec<Found>> {
+    fn search(&self, query: &str, _frame: (u32, u32)) -> Result<Vec<Found>> {
         self.1.lock().unwrap().push(query.to_string());
         Ok(self.0.clone())
     }
@@ -52,6 +52,8 @@ fn found(id: u64, words: &str, duration: f64, files: &[(&str, u32, u32)]) -> Fou
     Found { source: "pixabay".into(), id, page: format!("https://pixabay.com/videos/id-{id}/"), author: "someone".into(), duration, words: words.into(), files }
 }
 
+const TALL: (u32, u32) = (1080, 1920);
+
 /// A word every half second for `seconds`, the video one segment.
 fn said(seconds: f64) -> Vec<Spoken<'static>> {
     (0..(seconds * 2.0) as usize).map(|n| Spoken { text: "word", at: n as f64 * 0.5, end: n as f64 * 0.5 + 0.4, src: 100.0 + n as f64 * 0.5, asset: "main", segment: "s1", segment_end: seconds }).collect()
@@ -65,16 +67,16 @@ fn pick(from: usize, to: usize) -> Pick {
 fn inserts_keep_the_speaker_at_both_ends_and_between_them_and_start_and_end_on_words() {
     let words = said(30.0);
     // Word 1 is the hook, word 9 starts at 4.0 s, word 12 is too near it, word 21 runs long, word 59 is in the tail.
-    let moments = place(&words, 30.0, &[], &[pick(21, 40), pick(1, 2), pick(9, 10), pick(12, 13), pick(59, 60)]);
+    let moments = place(&words, HOOK, 30.0, &[], &[pick(21, 40), pick(1, 2), pick(9, 10), pick(12, 13), pick(59, 60)]);
     let shown: Vec<(f64, f64)> = moments.iter().map(|moment| (moment.at, (moment.seconds * 10.0).round() / 10.0)).collect();
     assert_eq!(shown, [(4.0, 1.2), (10.0, 2.9)]);
     assert_eq!((moments[0].src, moments[0].query.as_str()), (104.0, "a lion"));
     // Never more than a third of the video, nor one for less than every five seconds, nor over what is there already.
     let many: Vec<Pick> = (0..12).map(|n| pick(5 + n * 9, 10 + n * 9)).collect();
-    let moments = place(&said(60.0), 60.0, &[], &many);
+    let moments = place(&said(60.0), HOOK, 60.0, &[], &many);
     assert!(moments.len() <= 8 && moments.iter().map(|moment| moment.seconds).sum::<f64>() <= 21.0, "{moments:?}");
-    assert!(place(&words, 30.0, &[(3.0, 6.0)], &[pick(9, 10)]).is_empty());
-    assert!(place(&words, 30.0, &[], &[pick(0, 3), pick(7, 3), pick(9, 999), Pick { from: 9, to: 10, query: " .:/ ".into() }]).is_empty());
+    assert!(place(&words, HOOK, 30.0, &[(3.0, 6.0)], &[pick(9, 10)]).is_empty());
+    assert!(place(&words, HOOK, 30.0, &[], &[pick(0, 3), pick(7, 3), pick(9, 999), Pick { from: 9, to: 10, query: " .:/ ".into() }]).is_empty());
 }
 
 #[test]
@@ -177,10 +179,10 @@ fn the_tall_video_that_says_what_was_asked_comes_first_and_a_size_is_taken_that_
         found(6, "lion", 20.0, &[(cdn, 1080, 1920), (cdn, 2160, 3840), (cdn, 540, 960)]),
     ];
     let used = BTreeSet::new();
-    let ranked: Vec<(u64, u32)> = stock::rank(&shelf, "lion", 2.0, &used, &allowed).iter().map(|(one, file)| (one.id, file.height)).collect();
+    let ranked: Vec<(u64, u32)> = stock::rank(&shelf, "lion", 2.0, TALL, &used, &allowed).iter().map(|(one, file)| (one.id, file.height)).collect();
     // Too short, on another host and too small are left out.
     assert_eq!(ranked, [(6, 1920), (2, 2160), (1, 2160)]);
-    assert!(stock::rank(&shelf, "lion", 2.0, &BTreeSet::from([("pixabay".to_string(), 6)]), &allowed).iter().all(|(one, _)| one.id != 6));
+    assert!(stock::rank(&shelf, "lion", 2.0, TALL, &BTreeSet::from([("pixabay".to_string(), 6)]), &allowed).iter().all(|(one, _)| one.id != 6));
 }
 
 #[test]
@@ -192,18 +194,18 @@ fn the_services_answers_are_read_and_a_key_is_never_said_back() {
     let serve = |status: &'static str, body: String| serve_once(move |_| reply(status, &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()), body.as_bytes()));
 
     let (base, server) = serve("200 OK", pexels.to_string());
-    let one = Pexels { key: "pexels-secret".into(), base }.search("lion walking").unwrap().remove(0);
+    let one = Pexels { key: "pexels-secret".into(), base }.search("lion walking", TALL).unwrap().remove(0);
     assert!(server.join().unwrap().contains("Authorization: pexels-secret"));
     assert_eq!((one.id, one.author.as_str(), one.files.len(), one.words.trim()), (7, "Ann", 1, "a lion walking 7"));
 
     let (base, server) = serve("200 OK", pixabay.to_string());
-    let one = Pixabay { key: "pixabay-secret".into(), base }.search("lion").unwrap().remove(0);
+    let one = Pixabay { key: "pixabay-secret".into(), base }.search("lion", TALL).unwrap().remove(0);
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /api/videos/?key=pixabay-secret&q=lion&safesearch=true"), "{request}");
     assert_eq!((one.id, one.page.as_str(), one.files.len()), (8, "", 1));
 
     let (base, server) = serve("429 Too Many Requests", String::new());
-    let error = Pixabay { key: "pixabay-secret".into(), base }.search("lion").unwrap_err();
+    let error = Pixabay { key: "pixabay-secret".into(), base }.search("lion", TALL).unwrap_err();
     server.join().unwrap();
     assert_eq!(Problem::of(&error).code, Code::Busy);
     assert!(!format!("{error:?} {:?}", Problem::of(&error).detail).contains("secret"));
@@ -215,7 +217,7 @@ fn a_search_is_asked_once_a_day() {
     let shelf = Shelf(vec![found(1, "lion", 9.0, &[])], asked.clone());
     let cache = work();
     for _ in 0..2 {
-        assert_eq!(stock::search(&shelf, "lion", &cache).unwrap()[0].id, 1);
+        assert_eq!(stock::search(&shelf, "lion", TALL, &cache).unwrap()[0].id, 1);
     }
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
@@ -249,7 +251,7 @@ fn talk() -> Value {
 }
 
 fn sources<'a>(folder: &'a Path, cache: &'a Path, stocks: &'a [Box<dyn Stock>], allowed: &'a Allowed, cancel: &'a Cancel) -> Sources<'a> {
-    Sources { folder, cache, stocks, gallery: &[], allowed, cancel }
+    Sources { folder, cache, stocks, gallery: &[], allowed, cancel, opening: HOOK, strict: false }
 }
 
 fn kept(id: u64, words: &str, duration: f64, (width, height): (u32, u32)) -> Held {
@@ -310,7 +312,7 @@ fn a_video_the_gallery_holds_is_used_without_asking_a_service() {
         Held { hash: "../../u/other".into(), ..kept(6, "lion walking", 9.0, (1080, 1920)) },
     ];
     let none = BTreeSet::new();
-    let chosen = |query: &str, used: &BTreeSet<(String, u64)>| held(&newest_first, query, 2.0, used).map(|one| one.id);
+    let chosen = |query: &str, used: &BTreeSet<(String, u64)>| held(&newest_first, query, 2.0, used, TALL).map(|one| one.id);
     // Tall before wide, the newest of equals; too short, a hash that is not one and another subject are left out.
     assert_eq!(chosen("lion walking", &none), Some(4));
     assert_eq!(chosen("lion walking", &BTreeSet::from([("pixabay".to_string(), 4), ("pixabay".to_string(), 5)])), Some(3));
@@ -330,4 +332,40 @@ fn a_video_the_gallery_holds_is_used_without_asking_a_service() {
     assert_eq!(added.clips[0].footage, Footage::Gallery(format!("{:064x}", 4)));
     assert_eq!(added.patch["overlays"]["broll1"]["asset"], json!("broll_pixabay_4"));
     assert_eq!(accepted(&doc, &added.patch), json!(["overlays.broll1"]));
+}
+
+#[test]
+fn a_video_nobody_looks_at_first_keeps_its_opening_and_takes_only_footage_that_says_it_shows_the_thing() {
+    let doc = talk();
+    let read = Doc::read(&doc, None).unwrap();
+    let words = read.spoken();
+    let (duration, _) = read.covered();
+    let first = 1 + words.iter().position(|word| word.at >= 10.5 && word.at + 3.0 < (duration - TAIL).min(word.segment_end)).unwrap();
+    let at = words[first - 1].at;
+    let (address, server) = serve_once(|_| mp4(&footage()));
+    let stocks: Vec<Box<dyn Stock>> = vec![Box::new(Shelf(vec![found(42, "city street", 5.0, &[(&format!("{address}/42.mp4"), 1080, 1920)])], Default::default()))];
+    let (folder, cache, allowed, cancel) = (work(), work(), Allowed::test(&address), Cancel::default());
+    let added = |doc: &Value, opening: f64, strict: bool| {
+        let model = Model(json!({"moments": [{"from": first, "to": first + 1, "query": "lion walking"}]}));
+        add(&Sources { opening, strict, ..sources(&folder, &cache, &stocks, &allowed, &cancel) }, doc, Some("en"), || Ok(Box::new(model))).unwrap()
+    };
+    // The service's video says nothing of a lion.
+    assert_eq!(added(&doc, 0.0, true).patch, json!({}));
+    // Not before the asked opening has passed, nor while the opening words are on.
+    assert_eq!(added(&doc, at + 0.5, false).patch, json!({}));
+    let mut hooked = doc.clone();
+    hooked["texts"] = json!({"hook": {"kind": "text", "text": "Hear this", "from": {"t": 0}, "to": {"t": at + 0.5}, "x": 0.5, "y": 0.2}});
+    assert_eq!(added(&hooked, 0.0, false).patch, json!({}));
+    // Where the person looks at it before it goes in, the service is believed as before.
+    assert_eq!(added(&doc, 0.0, false).clips.len(), 1);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_gallery_video_turned_as_the_frame_is_goes_first() {
+    let one = |id: u64, width: u32, height: u32| Held { source: "pexels".into(), id, hash: format!("{id:064}"), page: String::new(), author: String::new(), words: "a lion".into(), duration: 5.0, width, height, fps: 30.0 };
+    let gallery = [one(1, 1080, 1920), one(2, 1920, 1080), one(3, 1080, 1080)];
+    for (frame, id) in [((1080, 1920), 1), ((1920, 1080), 2), ((1080, 1080), 3)] {
+        assert_eq!(held(&gallery, "lion", 2.0, &BTreeSet::new(), frame).unwrap().id, id, "{frame:?}");
+    }
 }

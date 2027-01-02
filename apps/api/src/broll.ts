@@ -176,12 +176,12 @@ const hasRoom = (more: string) =>
   `(SELECT COUNT(*) FROM broll_clips WHERE user_id = ?1) < ${MOST_KEPT}
      AND (SELECT COALESCE(SUM(bytes), 0) FROM broll_clips WHERE user_id = ?1) + ${more} <= ${MOST_KEPT_BYTES}`;
 
-/** Room for `more` bytes of one more clip: asked before the work of making one. */
-async function room(env: Env, userId: string, more: number): Promise<void> {
+/** Room for `clips` more of `more` bytes in all: asked before the work of making one. */
+async function room(env: Env, userId: string, more: number, clips = 1): Promise<void> {
   const used = (await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM broll_clips WHERE user_id = ?1")
     .bind(userId)
     .first<{ n: number; bytes: number }>())!;
-  if (used.n >= MOST_KEPT || used.bytes + more > MOST_KEPT_BYTES) throw full();
+  if (used.n + clips > MOST_KEPT || used.bytes + more > MOST_KEPT_BYTES) throw full();
 }
 
 /** Copies a gallery video into the person's own, unless it is there. */
@@ -446,6 +446,65 @@ export async function removeClip(context: Context): Promise<Response> {
   return json({ ok: true });
 }
 
+// With "Edit my video" (jobs.ts), in the same go as the cutting.
+
+/** What the videos of one whole recording's inserts may be taken to weigh, for the room asked ahead. */
+const USUAL_INSERT_BYTES = 25 * 1024 ** 2;
+
+/** Before such a job is made: room for what it may bring, and the same limits as finding b-roll in the editor. */
+export async function mayAddBroll(env: Env, userId: string): Promise<void> {
+  await room(env, userId, MOST_INSERTS * USUAL_INSERT_BYTES, MOST_INSERTS);
+  await findLimit(env, userId);
+}
+
+/** The newest of our gallery, which the `broll` step looks in first, under a job's `prefix`; returns the key. */
+export async function putGallery(env: Env, prefix: string): Promise<string> {
+  const { results } = await env.DB.prepare(`SELECT ${GALLERY_COLUMNS} FROM gallery ORDER BY created_at DESC LIMIT ${MOST_GIVEN}`).all<GalleryRow>();
+  const key = `${prefix}gallery.json`;
+  await env.FILES.put(key, JSON.stringify(results.map(held).map(({ bytes: _, ...one }) => one)));
+  return key;
+}
+
+const findLimit = async (env: Env, userId: string) => {
+  await limit(env.DB, `broll:hour:${userId}`, 10, 60 * 60);
+  await limit(env.DB, `broll:day:${userId}`, 30, 24 * 60 * 60);
+};
+
+/**
+ * The document of a whole recording made with b-roll, its footage made the person's own like that of any insert: what the
+ * `broll` step brought goes into the gallery and their library. An insert whose video cannot be kept is taken off.
+ */
+export async function keepInserts(env: Env, userId: string, jobId: string, doc: EditDoc): Promise<EditDoc> {
+  const stockAssets = Object.keys(doc.assets).filter((asset) => asset.startsWith("broll_"));
+  if (!stockAssets.length) return doc;
+  const prefix = `u/${userId}/j/${jobId}/`;
+  const clips = (await stored(env, `${prefix}patch.json`, 2 * MOST_PATCH_BYTES))?.clips;
+  const told = Array.isArray(clips) ? (clips as unknown[]).slice(0, MOST_INSERTS) : [];
+  const assets = { ...doc.assets };
+  const gone = new Set<string>();
+  for (const asset of stockAssets) {
+    let row: ClipRow | null = null;
+    try {
+      row = await readyClip(env, userId, asset);
+      const one = row ? undefined : told.find((clip) => record(clip).asset === asset);
+      const found = one === undefined ? null : await brought(env, prefix, one);
+      if (found) {
+        await keep(env, userId, asset, found.row);
+        row = await readyClip(env, userId, asset);
+      }
+    } catch (error) {
+      console.warn("a b-roll video was not kept", (error as Error).name);
+    }
+    if (row) assets[asset] = spec(row);
+    else {
+      delete assets[asset];
+      gone.add(asset);
+    }
+  }
+  const overlays = Object.fromEntries(Object.entries(doc.overlays ?? {}).filter(([, overlay]) => !gone.has(overlay.asset)));
+  return { ...doc, assets, overlays };
+}
+
 // In an edit.
 
 /**
@@ -506,15 +565,13 @@ export async function findBroll(context: Context): Promise<Response> {
     .first<{ source_json: string; options_json: string }>();
   if (!from) throw notFound();
   const { credits, runSeconds } = brollPrice(env);
-  await limit(env.DB, `broll:hour:${userId}`, 10, 60 * 60);
-  await limit(env.DB, `broll:day:${userId}`, 30, 24 * 60 * 60);
+  await findLimit(env, userId);
 
   const id = randomHex(16);
   const prefix = `u/${userId}/j/${id}/`;
-  const { results: gallery } = await env.DB.prepare(`SELECT ${GALLERY_COLUMNS} FROM gallery ORDER BY created_at DESC LIMIT ${MOST_GIVEN}`).all<GalleryRow>();
   // There before the job is, so that no engine can be started without them. They hold no key, link or account.
   await env.FILES.put(`${prefix}edit.json`, edit.doc_json);
-  await env.FILES.put(`${prefix}gallery.json`, JSON.stringify(gallery.map(held).map(({ bytes: _, ...one }) => one)));
+  await putGallery(env, prefix);
   const language = text(((await stored(env, `u/${userId}/j/${edit.job_id}/clips/${edit.clip}.json`))?.video as Record<string, unknown> | undefined)?.language).slice(0, 10);
   const seconds = Math.ceil(layout(doc, { frames: false }).duration) + 1;
   const broll: Finding = { id: edit.id, rev: edit.rev, from: edit.job_id, clip: edit.clip, seconds };

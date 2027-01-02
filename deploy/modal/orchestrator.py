@@ -91,6 +91,8 @@ LONG_EDIT, LONG_PLAN = 180, 90
 
 # A step that reads a stranger's media may have been taken over by it: what a step says is taken only as far as these.
 MOST_CLIPS = 60
+#: The most b-roll inserts of one video (`MOST_INSERTS` in the engine's `broll`).
+MOST_INSERTS = 8
 #: The most clips `pick` hands on early (`early::MOST` in the engine): so many may come on top of those asked for.
 MOST_EARLY = 3
 #: A look at the job's files that cannot be had is tried this many times, a little longer apart (seconds) each time.
@@ -518,8 +520,11 @@ class Job:
         post = output.get("post")
         # Said of a whole recording that had to be ended early: it is paid for only so far.
         recorded = number(output.get("recordingSeconds"), 0, 3600)
+        # How many b-roll inserts a whole recording's video was made with: they are paid for only when it has them.
+        broll = output.get("broll")
         return {
             **({} if recorded is None else {"recordingSeconds": recorded}),
+            **({"broll": broll} if type(broll) is int and 0 <= broll <= MOST_INSERTS else {}),
             "n": n,
             "title": text(output.get("title"), 200),
             "seconds": number(output.get("seconds"), 0, 3600) or 0,
@@ -848,6 +853,16 @@ class Job:
         self.emit("step_done", "render", usage=self.told())
         return self.finish([clip], [])
 
+    def add_broll(self) -> None:
+        """Stock footage for a whole recording made tight, laid over it before it is rendered. The video is not lost for
+        it: a step that fails leaves it as it is, and what was paid for is still told."""
+        self.emit("step_started", "broll")
+        try:
+            self.step("broll", self.payload("broll"))
+        except StepFailed as error:
+            log.warning("the video is made without b-roll: %s", error.error.get("message"))
+        self.emit("step_done", "broll", usage=self.told())
+
     def export(self, machine: str) -> dict:
         """One render, of clip 1, and the result: an edit of an earlier job's clip, for which nothing is fetched whole,
         listened to, picked or shared, or a whole recording made tight."""
@@ -893,6 +908,9 @@ class Job:
                 # The recording is made tight into one clip: nothing is picked, and its long render has the big machine.
                 step = "clean"
                 self.simple("clean")
+                if (self.job.get("autoEdit") or {}).get("broll") is True:
+                    step = "broll"
+                    self.add_broll()
                 step = "render"
                 of = self.pieces()
                 return self.in_pieces(of) if of else self.export("render_big")
@@ -1175,10 +1193,10 @@ def check_auto_edit(body: dict) -> dict:
     if asked is None:
         return job
     allowed = {"strength": ("light", "normal", "strong"), "format": ("9:16", "16:9"), "style": ("clean",)}
-    # Whether motion graphics are added, true or false; the API asks for them only where they are switched on.
-    good = lambda name, value: isinstance(value, bool) if name == "motion" else name in allowed and value in allowed[name]
+    # Whether motion graphics and b-roll are added, true or false; the API asks for them only where they are switched on.
+    good = lambda name, value: isinstance(value, bool) if name in ("motion", "broll") else name in allowed and value in allowed[name]
     if not isinstance(asked, dict) or not all(good(name, value) for name, value in asked.items()):
-        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9), motion (true or false) and style (clean)")
+        raise ValueError("autoEdit is strength (light, normal or strong), format (9:16 or 16:9), motion and broll (true or false) and style (clean)")
     return {**job, "autoEdit": dict(asked)}
 
 

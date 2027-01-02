@@ -52,6 +52,8 @@ test('everything wrong is refused, and says where', () => {
     ['video.segments.s1.asset: "nothing" is not an asset', (d) => (d.video.segments.s1.asset = 'nothing')],
     ['framing.f1.layout: "gone" is not a layout', (d) => (d.framing.f1.layout = 'gone')],
     ['framing.f1.crop: reaches outside', (d) => (d.framing.f1.crop.picture.x = 1900)],
+    ['framing.f1.faces.1: reaches outside the frame', (d) => (d.framing.f1.faces = [{ x: 0, y: 0, width: 200, height: 100 }, { x: 1000, y: 0, width: 200, height: 100 }])],
+    ['framing.f1.faces.0: reaches outside the frame', (d) => (d.framing.f1.faces = [{ x: 0, y: d.canvas.height - 50, width: 200, height: 100 }])],
     ['framing.f1.crop.picture.x: must be a whole number', (d) => (d.framing.f1.crop.picture.x = 1.5)],
     ['framing.f2.at: another framing starts', (d) => (d.framing.f2.at = 0)],
     ['framing: must have at least 1', (d) => (d.framing = {})],

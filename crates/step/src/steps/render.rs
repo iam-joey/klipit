@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::job::{Edit, Input, Job, Source};
-use crate::steps::{clean, pieces};
+use crate::steps::{broll, clean, pieces};
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{checked, edit, media, parts, preview};
@@ -103,7 +103,12 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
         work.time("framing", || edit::frame(&file, work, &folder, content_type.as_deref().unwrap_or("podcast")))?;
     }
     let id = clip.id.clone();
-    let exported = make_one(work, &video, &clip, content_type.as_deref(), false)?;
+    // A whole recording's b-roll gets its footage on the way.
+    let exported = if job.whole() {
+        broll::export(job, store, work, &video, &folder, &file, content_type.as_deref(), false)?
+    } else {
+        make_one(work, &video, &clip, content_type.as_deref(), false)?
+    };
     let (key, thumb) = (
         job.key(&format!("clips/{n}.mp4")),
         job.key(&format!("clips/{n}.jpg")),
@@ -141,8 +146,9 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
             }
         }
     }
+    let mut inserts = 0;
     if job.whole() {
-        work.time("upload", || framed(job, store, work, &file, picture_end.is_some()))?;
+        inserts = work.time("upload", || framed(job, store, work, &file, picture_end.is_some()))?;
     }
     // The clip file as it was rendered (its layout, its post caption) is what a later change would start from. Written
     // last: a render that is stopped and run again reads the clip file the picker wrote.
@@ -176,6 +182,10 @@ pub fn run(input: &Input, store: &Store, work: &Work) -> Result<Value> {
     // A whole recording that was ended where its picture stops is paid for only up to there.
     if let Some(end) = picture_end.filter(|_| job.whole()) {
         result["recordingSeconds"] = json!(end);
+    }
+    // B-roll is paid for only when the video has it.
+    if broll::asked(job) {
+        result["broll"] = json!(inserts);
     }
     Ok(result)
 }
@@ -275,8 +285,9 @@ pub(super) fn keep_all(file: &Path, kept: Vec<Span>, cuts: Vec<Cut>) -> Result<(
 }
 
 /// Puts the framing the render planned into the whole recording's edit document (`clean` wrote it without), and its
-/// new end where the render had to bring that in.
-pub(super) fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -> Result<()> {
+/// new end where the render had to bring that in. The document keeps the b-roll the video was made with; returns how many
+/// inserts that is.
+pub(super) fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shortened: bool) -> Result<usize> {
     let key = job.key(clean::DOC_FILE);
     let mut doc: Value = store.get_json(&key, &work.scratch)?;
     let clip = clips::load(file)?;
@@ -288,7 +299,14 @@ pub(super) fn framed(job: &Job, store: &Store, work: &Work, file: &Path, shorten
     if shortened {
         doc["video"] = tighten::video(&clip);
     }
-    store.put_json(&key, &doc, &work.scratch)
+    let mut inserts = 0;
+    if broll::asked(job) {
+        let shown: Vec<_> = clip.overlays.iter().filter(|overlay| clip.kept.iter().any(|span| span.start <= overlay.start && overlay.start < span.end)).collect();
+        inserts = shown.len();
+        broll::unlay(&mut doc, |laid| shown.iter().any(|one| laid["asset"] == one.asset && laid["from"]["src"].as_f64().is_some_and(|start| (start - one.start).abs() < 0.002)));
+    }
+    store.put_json(&key, &doc, &work.scratch)?;
+    Ok(inserts)
 }
 
 /// Puts the rendered clip file back over the picker's, only while that is still of the cut `read`, which this render was

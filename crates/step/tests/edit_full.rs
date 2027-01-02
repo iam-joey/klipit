@@ -580,3 +580,164 @@ fn pieces_of_a_recording_whose_picture_stops_early_end_there() {
     assert!(read("preview/1.json")["end"].as_f64().unwrap() <= paid + 0.1);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A plain green video in the test gallery, listed under `ids` as showing "test footage"; returns the list and where it is.
+fn green_gallery(root: &Path, (width, height): (u32, u32), ids: std::ops::Range<u64>) -> Option<(Value, std::path::PathBuf)> {
+    let gallery = root.join("bucket/gallery");
+    std::fs::create_dir_all(&gallery).unwrap();
+    // (The name a gallery file has is its hash; here only its form counts.)
+    let hash = "ab".repeat(32);
+    let file = gallery.join(format!("{hash}.mp4"));
+    let picture = format!("color=c=0x00ff00:size={width}x{height}:rate=25:duration=5");
+    let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &picture, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]).arg(&file).status();
+    if !made.is_ok_and(|status| status.success()) {
+        return None;
+    }
+    let list: Vec<Value> = ids.map(|id| json!({ "source": "pexels", "id": id, "hash": hash, "page": "", "author": "", "words": "test footage", "duration": 5.0, "width": width, "height": height, "fps": 25.0 })).collect();
+    Some((json!(list), file))
+}
+
+/// Whether the corner of the video at `seconds` is the green of the test footage.
+fn green_at(video: &Path, seconds: f64) -> bool {
+    let shot = Command::new("ffmpeg").args(["-v", "error", "-ss", &format!("{seconds:.3}"), "-i"]).arg(video)
+        .args(["-frames:v", "1", "-vf", "crop=8:8:16:16,format=rgb24", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+    shot.len() >= 3 && shot[1] > 200 && shot[0] < 80 && shot[2] < 80
+}
+
+/// Where in the finished video the source's moment `src` is, by the document's segments.
+fn finished(doc: &Value, src: f64) -> f64 {
+    let mut before = 0.0;
+    for id in doc["video"]["order"].as_array().unwrap() {
+        let segment = &doc["video"]["segments"][id.as_str().unwrap()];
+        let (from, to) = (segment["in"].as_f64().unwrap(), segment["out"].as_f64().unwrap());
+        if src >= from && src < to {
+            return before + src - from;
+        }
+        before += to - from;
+    }
+    panic!("{src} is not in the video")
+}
+
+#[test]
+fn a_recording_asked_for_with_b_roll_is_made_with_it_and_without_it_when_its_footage_is_gone() {
+    for (format, size) in [("9:16", (1080, 1920)), ("16:9", (1920, 1080))] {
+        let root = std::env::temp_dir().join(format!("clipkit-step-full-broll-{}-{}", &format[..1], std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let upload = root.join("bucket/u/u1/uploads/a1");
+        std::fs::create_dir_all(&upload).unwrap();
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=c=gray:size=640x360:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .arg(upload.join("video.mp4"))
+            .status();
+        // Without ffmpeg there is nothing to try.
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let Some((gallery, footage)) = green_gallery(&root, size, 7..8) else { return };
+        let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                          "kind": "edit_full", "autoEdit": { "format": format, "broll": true, "style": "clean" }, "maxSeconds": 60 });
+        let job_folder = root.join("bucket/u/u1/j/j1");
+        let fetched = granted(&root, "fetch", &json!({ "job": job }));
+        assert!(fetched["error"].is_null(), "{fetched}");
+        std::fs::write(job_folder.join("gallery.json"), gallery.to_string()).unwrap();
+        let words: Vec<Value> = (0..15).map(|n| json!({ "text": format!("word{n}"), "start": 0.2 + n as f64 * 0.5, "end": 0.6 + n as f64 * 0.5, "confidence": 0.9 })).collect();
+        let transcript = json!({ "language": "en", "model": "test", "words": words, "sentences": [{ "text": "word", "start": 0.2, "end": 7.6, "first_word": 0, "word_count": 15 }] });
+        std::fs::write(job_folder.join("transcript.json"), transcript.to_string()).unwrap();
+        let cleaned = granted(&root, "clean", &json!({ "job": job }));
+        assert!(cleaned["error"].is_null(), "{cleaned}");
+
+        let found = granted(&root, "broll", &json!({ "job": job }));
+        assert!(found["error"].is_null() && found["changed"] == true, "{found}");
+        let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(job_folder.join(name)).unwrap()).unwrap();
+        let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+        let insert = &clip["overlays"][0];
+        assert_eq!((insert["asset"].as_str(), clip["overlays"].as_array().unwrap().len()), (Some("broll_pexels_7"), 1), "{clip}");
+        assert_eq!(doc["overlays"]["broll1"]["from"]["src"], insert["start"]);
+        assert_eq!(doc["assets"]["broll_pexels_7"]["kind"], "video");
+        let (start, end) = (finished(&doc, insert["start"].as_f64().unwrap()), insert["end"].as_f64().unwrap() - insert["start"].as_f64().unwrap());
+        // Not over the opening words.
+        assert!(start >= 3.0, "{start}");
+        // Run again, as a step that is tried twice is: the same insert, once.
+        let again = granted(&root, "broll", &json!({ "job": job }));
+        assert!(again["error"].is_null(), "{again}");
+        assert_eq!(read("clips/1.json")["overlays"], clip["overlays"]);
+        assert_eq!(read("doc.json")["overlays"], doc["overlays"]);
+
+        let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+        assert!(rendered["error"].is_null(), "{rendered}");
+        assert_eq!(rendered["broll"], 1, "{rendered}");
+        let video = job_folder.join("clips/1.mp4");
+        assert!(green_at(&video, start + end / 2.0), "the insert is not on the picture");
+        assert!(!green_at(&video, 1.0) && !green_at(&video, start + end + 0.4), "the speaker is not seen");
+        assert_eq!(read("doc.json")["overlays"]["broll1"]["asset"], "broll_pexels_7");
+
+        // Footage that cannot be had costs the insert, not the video.
+        std::fs::remove_file(footage).unwrap();
+        let rendered = granted(&root, "render", &json!({ "job": job, "clip": 1 }));
+        assert!(rendered["error"].is_null() && rendered["key"].is_string(), "{rendered}");
+        assert_eq!(rendered["broll"], 0, "{rendered}");
+        let doc = read("doc.json");
+        assert!(doc["overlays"].as_object().is_none_or(|all| all.is_empty()) && doc["assets"].get("broll_pexels_7").is_none(), "{doc}");
+
+        // A job that did not ask for b-roll has no such step.
+        let mut plain = job.clone();
+        plain["autoEdit"] = json!({ "format": format });
+        assert!(run(&root, "grant", &json!({ "job": plain, "for": "broll" }))["error"].is_object());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_long_recording_with_b_roll_is_rendered_in_pieces_that_each_draw_their_own() {
+    let root = std::env::temp_dir().join(format!("clipkit-step-full-broll-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let upload = root.join("bucket/u/u1/uploads/a1");
+    std::fs::create_dir_all(&upload).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=c=gray:size=320x180:rate=25:duration=150", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(upload.join("video.mp4"))
+        .status();
+    // Without ffmpeg there is nothing to try.
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let Some((gallery, _)) = green_gallery(&root, (1920, 1080), 1..9) else { return };
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                      "kind": "edit_full", "autoEdit": { "format": "16:9", "broll": true }, "maxSeconds": 300 });
+    let folder = root.join("bucket/u/u1/j/j1");
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    std::fs::write(folder.join("gallery.json"), gallery.to_string()).unwrap();
+    std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
+    for step in ["clean", "broll"] {
+        let done = granted(&root, step, &json!({ "job": job }));
+        assert!(done["error"].is_null(), "{step}: {done}");
+    }
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+    let laid = read("clips/1.json")["overlays"].as_array().unwrap().len();
+    assert!(laid >= 4, "{laid}");
+
+    let weighed = run(&root, "weigh", &json!({ "job": job }));
+    assert_eq!(weighed["pieces"], 2, "{weighed}");
+    let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+    for n in 1..=2 {
+        let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
+        assert!(picture["error"].is_null(), "{picture}");
+    }
+    let drawn = |n: usize| read(&format!("pieces/{n}.json"))["overlays"].as_array().map_or(0, Vec::len);
+    assert!(drawn(1) > 0 && drawn(2) > 0 && drawn(1) + drawn(2) == laid, "{} + {} of {laid}", drawn(1), drawn(2));
+    let sound = granted(&root, "render", &piece(json!({ "kind": "sound" })));
+    assert!(sound["error"].is_null(), "{sound}");
+    let joined = granted(&root, "render", &piece(json!({ "kind": "join", "of": 2 })));
+    assert!(joined["error"].is_null(), "{joined}");
+    assert_eq!(joined["broll"], laid, "{joined}");
+    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+    assert_eq!(doc["overlays"].as_object().unwrap().len(), laid);
+    // The last insert, in the second piece, is on the joined picture.
+    let last = &clip["overlays"][laid - 1];
+    let middle = finished(&doc, last["start"].as_f64().unwrap()) + (last["end"].as_f64().unwrap() - last["start"].as_f64().unwrap()) / 2.0;
+    assert!(green_at(&folder.join("clips/1.mp4"), middle), "{middle}");
+    std::fs::remove_dir_all(root).unwrap();
+}

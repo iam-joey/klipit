@@ -13,7 +13,7 @@ use anyhow::Result;
 
 use super::plan::EASE;
 use super::source::{aligned, Colour, Picture};
-use crate::clips::{Censor, ClipFile, Cut, Span, Title};
+use crate::clips::{Censor, ClipFile, Cut, OverlayKind, Span, Title};
 use crate::intake::media::{guard_inputs, tool};
 use crate::problem::{Code, Problem};
 use crate::process::run;
@@ -39,7 +39,9 @@ pub fn splittable(clip: &ClipFile) -> bool {
             && recipe.template.is_none()
             && !recipe.best_first
     });
-    plain && clip.effects.is_empty() && clip.overlays.is_empty() && clip.music.is_none() && clip.in_source_order()
+    // B-roll stays within one piece; a logo or picture is over all of the video.
+    let inserts = clip.overlays.iter().all(|overlay| overlay.kind == OverlayKind::Video);
+    plain && inserts && clip.effects.is_empty() && clip.music.is_none() && clip.in_source_order()
 }
 
 /// How many frames each kept span is: by the running clock, as the export rounds them, so that they add up to the clip.
@@ -86,6 +88,7 @@ fn keeping(clip: &ClipFile, parts: &[Part], fps: f64) -> ClipFile {
         .collect();
     let (from, to) = piece.extent();
     piece.motion.retain(|motion| motion.end > from && motion.start < to);
+    piece.overlays.retain(|overlay| overlay.end > from && overlay.start < to);
     piece.best_moment = None;
     piece
 }
@@ -121,12 +124,18 @@ fn opened(piece: &mut ClipFile) {
     }
 }
 
+/// The stretches of the source something drawn over the picture is on for, which a join must not part.
+fn drawn(clip: &ClipFile) -> impl Iterator<Item = (f64, f64)> + '_ {
+    clip.motion.iter().map(|motion| (motion.start, motion.end)).chain(clip.overlays.iter().map(|overlay| (overlay.start, overlay.end)))
+}
+
 /// Whether a piece may end at `at`, a moment of the source inside a kept span: not within a word (a join is on a frame, so
-/// half a frame into one is its edge), not within a motion graphic and not while a punch-in of the clean look eases.
+/// half a frame into one is its edge), not within a motion graphic or an insert, and not while a punch-in of the clean look
+/// eases.
 fn quiet(clip: &ClipFile, fps: f64, at: f64) -> bool {
     let half = 0.5 / fps;
     !clip.words.iter().any(|word| word.start + half < at && at < word.end - half)
-        && !clip.motion.iter().any(|motion| motion.start < at && motion.end > at)
+        && !drawn(clip).any(|(start, end)| start < at && end > at)
         && !(clip.clean() && clip.zooms.iter().any(|step| step.at < at && at < step.at + EASE))
 }
 
@@ -134,7 +143,7 @@ fn quiet(clip: &ClipFile, fps: f64, at: f64) -> bool {
 /// it, else between two words of a long span no further than that, else the nearest frame that is within no word and no
 /// motion graphic. None when there is no such frame within five times `reach`: the pieces on both sides are then one.
 fn boundary(clip: &ClipFile, parts: &[Part], fps: f64, target: i64, reach: i64) -> Option<i64> {
-    let drawn_across = |from: f64, to: f64| clip.motion.iter().any(|motion| motion.start < from && motion.end > to);
+    let drawn_across = |from: f64, to: f64| drawn(clip).any(|(start, end)| start < from && end > to);
     let mut ends = Vec::with_capacity(parts.len());
     let mut so_far = 0;
     for part in parts {
@@ -285,7 +294,7 @@ mod tests {
     use super::*;
     use crate::clips;
     use crate::clips::tests::made;
-    use crate::clips::{ClipWord, HookWords, Motion, Zoom};
+    use crate::clips::{ClipWord, HookWords, Motion, Overlay, Zoom};
 
     /// A clip of `spans` spans of `seconds` each, a second apart, with a word each 0.5 s.
     fn long(spans: usize, seconds: f64) -> ClipFile {
@@ -407,6 +416,21 @@ mod tests {
         // Nowhere to part it: it is made in one.
         clip.motion = vec![graphic(0.0, 300.0)];
         assert!(pieces(&clip, 30.0).is_empty());
+    }
+
+    #[test]
+    fn b_roll_stays_within_one_piece_and_a_logo_keeps_the_clip_in_one() {
+        let mut clip = long(1, 300.0);
+        let usual = pieces(&clip, 30.0);
+        // An insert over the place a join would fall moves the join out of it.
+        let at = usual[0].kept[0].end;
+        let insert = Overlay { asset: "broll_pexels_1".into(), kind: OverlayKind::Video, start: at - 1.5, end: at + 1.5, from: 0.0, fit: Default::default(), rect: None, opacity: 1.0 };
+        clip.overlays = vec![insert.clone()];
+        let made = pieces(&clip, 30.0);
+        assert!(made.len() > 1 && made.iter().all(|piece| !piece.kept.iter().any(|span| span.end > at - 1.5 && span.end < at + 1.5)));
+        assert_eq!(made.iter().flat_map(|piece| &piece.overlays).collect::<Vec<_>>(), [&insert]);
+        clip.overlays[0].kind = OverlayKind::Image;
+        assert!(!splittable(&clip));
     }
 
     #[test]

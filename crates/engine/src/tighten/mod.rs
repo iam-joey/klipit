@@ -100,6 +100,9 @@ pub struct Settings {
     pub format: Format,
     /// Whether motion graphics are added (the API asks for them only when it has them on).
     pub motion: bool,
+    /// Whether b-roll is laid over it once it is cut (the `broll` step; the cutting itself does nothing with this).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub broll: bool,
     /// One design for the whole video. Without one it is cut and captioned as it always was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
@@ -112,8 +115,8 @@ pub enum Style {
     Clean,
 }
 
-/// The seconds the clean look's opening words are on.
-const HOOK_SECONDS: f64 = 3.0;
+/// The seconds the clean look's opening words are on. B-roll leaves them to the speaker, in either look.
+pub const HOOK_SECONDS: f64 = 3.0;
 
 impl Style {
     /// The accent and the fonts the words are drawn in.

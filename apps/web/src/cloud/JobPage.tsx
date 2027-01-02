@@ -17,7 +17,7 @@ import { useUser } from "./session";
 import { active, useJob } from "./useJob";
 import { clipLength, linkHelp, timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get your video", transcript: "Listen to what is said", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
+const STEPS: Record<string, string> = { fetch: "Get your video", transcript: "Listen to what is said", pick: "Pick the best moments", clean: "Cut filler words and pauses", broll: "Add b-roll", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
 /** What is happening while clips are made, before there is one to show. */
 const NOW: Record<string, string> = { fetch: "Getting your video. A long one takes a little longer.", transcript: "Listening to every word.", pick: "Looking for the best moments.", render: "Making your first clip.", finish: "Almost done." };

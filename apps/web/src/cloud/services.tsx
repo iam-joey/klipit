@@ -50,7 +50,7 @@ export async function detectServices(): Promise<Services> {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("mock")) {
     const { createMockCloud, MOCK_INVITE, MOCK_USER } = await import("../bridge/cloudMock");
     const { mockTransport } = await import("../bridge/cloudMockTransport");
-    const mock = createMockCloud({ posting: true, clean: true });
+    const mock = createMockCloud({ posting: true, clean: true, broll: true });
     console.info(`Mock API. Account ${MOCK_USER.email} / ${MOCK_USER.password}; invite ${MOCK_INVITE}. Email links are in window.clipkitMail.`);
     Object.assign(window, { clipkitMail: mock.mail });
     const { createMockEdits } = await import("./editor/mockEdits");
