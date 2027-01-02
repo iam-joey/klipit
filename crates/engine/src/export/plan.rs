@@ -3390,7 +3390,7 @@ mod tests {
         if !encoders.x264 {
             return;
         }
-        let folder = std::env::temp_dir().join(format!("clipkit-blur-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-blur-{}", std::process::id())));
         std::fs::create_dir_all(&folder).unwrap();
         let source = folder.join("section.mp4");
         // Four seconds of busy picture, from 9 s of the stream.

@@ -55,6 +55,9 @@ pub mod stats;
 pub mod storage;
 pub mod tighten;
 pub mod studio;
+/// For the tests of every crate: temporary folders that go when the test does.
+#[doc(hidden)]
+pub mod testdir;
 pub mod tools;
 pub(crate) mod vault;
 pub mod vision;

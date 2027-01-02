@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn the_pieces_of_a_job_that_ended_go_and_nothing_else() {
-        let root = std::env::temp_dir().join(format!("clipkit-step-sweep-ended-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-sweep-ended-{}", std::process::id())));
         let job: Job = from_value(json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/talk.mp4" }, "kind": "edit_full" })).unwrap();
         let files = ["pieces/1.mp4", "pieces/sound.m4a", "clips/1.json"].map(|name| root.join(job.key(name)));
         for file in &files {

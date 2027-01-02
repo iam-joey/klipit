@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_replay_file_gives_the_messages_with_their_second_and_their_emoji_as_characters() {
-        let file = std::env::temp_dir().join(format!("clipkit-chat-{}.json", std::process::id()));
+        let file = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-chat-{}.json", std::process::id())));
         let lines = [
             line("12500", json!([{"text": "LMAOOO "}, {"emoji": {"emojiId": "💀", "shortcuts": [":skull:"]}}])),
             line("-3000", json!([{"text": "before the stream"}])),
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_twitch_or_kick_replay_is_read_with_the_seconds_it_was_saved_with() {
-        let file = std::env::temp_dir().join(format!("clipkit-chat-site-{}.json", std::process::id()));
+        let file = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-chat-site-{}.json", std::process::id())));
         let lines = [
             r#"{"at": 12.0, "text": "KEKW  that was INSANE"}"#,
             r#"{"at": -1.0, "text": "before"}"#,

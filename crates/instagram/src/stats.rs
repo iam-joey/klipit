@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn nothing_from_instagram_is_no_reading_but_the_try_is_noted() {
-        let file = std::env::temp_dir().join(format!("clipkit-stats-unit-{}.json", std::process::id()));
+        let file = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-stats-unit-{}.json", std::process::id())));
         let _ = std::fs::remove_file(&file);
         let stats = Stats::open_at(&file, Arc::new(|| 0));
         stats.record("post-1", "MEDIA1", 500, Ok((None, Numbers::default())));

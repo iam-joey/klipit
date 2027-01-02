@@ -473,7 +473,7 @@ pub struct Harness {
 pub const START: i64 = 1_795_771_800;
 
 pub fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("autopilot-test-{name}-{}", std::process::id()));
+    let dir = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("autopilot-test-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
