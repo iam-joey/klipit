@@ -266,7 +266,7 @@ print(json.dumps({
         found = self.deployed({"CLIPKIT_FACELESS": "1"})
         self.assertEqual(found["secrets"], {name: list(secrets) for name, secrets in sizes.SECRETS.items()})
         # What opens a stranger's file has no secret at all. Nor has the voice, which is our own model.
-        self.assertEqual({name for name, secrets in found["secrets"].items() if not secrets}, {"fetch", "render", "finish", "fetch_big", "render_big", "probe_video", "speak"})
+        self.assertEqual({name for name, secrets in found["secrets"].items() if not secrets}, {"fetch", "render", "finish", "fetch_big", "render_big", "segment", "probe_video", "speak"})
         self.assertEqual(found["gpus"], ["speak"])
         self.assertEqual({name for name, secrets in found["secrets"].items() if "clipkit-fal" in secrets}, {"pictures"})
         self.assertTrue(found["restricted"])

@@ -177,6 +177,9 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
     let origin = voice_window(clip).0;
     let parts = clip.kept.len();
     let leading = lead.is_some();
+    // Parts that play out of their order in the video are not crossfaded: in ffmpeg 7.1, which production runs, `acrossfade` gives no sound at all when
+    // its second input ends before its first. Each is faded out and in over half as long instead, and they are laid end to end.
+    let moved = clip.kept.windows(2).any(|pair| pair[1].start < pair[0].start);
     let mut graph = Vec::new();
     if parts > 1 {
         graph.push(format!(
@@ -195,8 +198,8 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
         // Each part reaches half the crossfade past its cut into the sound that was cut away, so that the two overlap by the
         // whole crossfade and the track is as long as the picture.
         let (lead, tail) = (
-            if index > 0 { JOIN / 2.0 } else { 0.0 },
-            if index + 1 < parts { JOIN / 2.0 } else { 0.0 },
+            if index > 0 && !moved { JOIN / 2.0 } else { 0.0 },
+            if index + 1 < parts && !moved { JOIN / 2.0 } else { 0.0 },
         );
         // The clip opens and closes with a short fade, so that it does not click against the silence round it. A style may ask for a longer
         // one at the end (a gaming clip's sound fades out over a fifth of a second).
@@ -215,10 +218,17 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
             }
         );
         let (from, to) = ((span.start - origin - lead).max(0.0), span.end - origin + tail);
+        let mut joins = String::new();
+        if moved && index > 0 {
+            joins += &format!(",afade=t=in:d={}", JOIN / 2.0);
+        }
+        if moved && index + 1 < parts {
+            joins += &format!(",afade=t=out:st={:.4}:d={}", (to - from - JOIN / 2.0).max(0.0), JOIN / 2.0);
+        }
         // A part whose sound stops early (or that lies past its end) is made up with silence to its full length, so that the sound is as long as the
         // picture and what follows stays in step with it.
         graph.push(format!(
-            "{source}atrim=start={from:.4}:end={to:.4},asetpts=PTS-STARTPTS,apad=whole_dur={:.4}{fades}[k{index}]",
+            "{source}atrim=start={from:.4}:end={to:.4},asetpts=PTS-STARTPTS,apad=whole_dur={:.4}{fades}{joins}[k{index}]",
             to - from
         ));
     }
@@ -226,6 +236,10 @@ fn voice_filter(clip: &ClipFile, cleaned: &str, level: &str, covered: &[Span], l
     // after another, a recording with hundreds of cuts would pass its first words through hundreds of filters.
     let mut names: Vec<String> = (0..parts).map(|index| format!("[k{index}]")).collect();
     let mut made = 0;
+    if moved {
+        graph.push(format!("{}concat=n={parts}:v=0:a=1[j]", names.concat()));
+        names = vec!["[j]".to_string()];
+    }
     while names.len() > 1 {
         names = names
             .chunks(2)

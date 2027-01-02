@@ -226,7 +226,7 @@ export function BrollBox({
         {inserts.length ? (
           <ul className="stack broll-list" aria-label="B-roll in this clip">
             {inserts.map((one) => (
-              <li key={one.id} className="row spread">
+              <li key={one.id} className="row spread wrap">
                 <Button type="button" variant="plain" onClick={() => onSeek(one.start)}>
                   {clock(one.start)} to {clock(one.end)}
                 </Button>

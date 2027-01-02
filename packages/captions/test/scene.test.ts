@@ -60,7 +60,7 @@ test("the title follows the layout of each part, so it is always in that layout'
   assert.notEqual(titles[0]!.zone.y, titles[1]!.zone.y);
 });
 
-test('what is drawn stays inside the safe zones, for every style, in both kinds of clip', () => {
+test('what is drawn stays inside the safe zones, for every style, in both kinds of clip', async () => {
   const { ctx } = canvas();
   for (const clipName of ['podcast', 'gaming']) {
     for (const name of names) {
@@ -71,6 +71,8 @@ test('what is drawn stays inside the safe zones, for every style, in both kinds 
         if (scene.shown.some((other) => other !== shown && other.start <= t && t < other.end)) continue; // another thing is drawn with it
         scene.draw(ctx, t);
         const box = inkBox(ctx, 100);
+        // The canvas gives a whole frame's memory back only once the loop lets go of the thread: without this it is tens of GB.
+        await new Promise((done) => setImmediate(done));
         assert.ok(box, `${clipName} ${name} ${shown.text}`);
         const { x, y, width, height } = shown.zone;
         const inside = box.x0 >= x - 2 && box.x1 <= x + width + 2 && box.y0 >= y - 2 && box.y1 <= y + height + 2;
