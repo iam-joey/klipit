@@ -153,7 +153,7 @@ function templated(doc: EditDoc, template: Template) {
 async function wholeDoc(env: Env, userId: string, jobId: string, id: string): Promise<EditDoc | null | undefined> {
   const made = await stored(env, `u/${userId}/j/${jobId}/doc.json`);
   if (!made) return undefined;
-  const parsed = parseEditDoc({ ...made, id, rev: 0 }, OPTIONS);
+  const parsed = parseEditDoc({ ...made, id, rev: 0, tightened: true }, OPTIONS);
   return parsed.ok ? keepInserts(env, userId, jobId, parsed.doc) : null;
 }
 

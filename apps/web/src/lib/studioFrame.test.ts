@@ -84,6 +84,8 @@ describe("where the picture goes on the frame", () => {
     expect(closer.x).toBeGreaterThanOrEqual(0);
     expect(closer.y + closer.height).toBeLessThanOrEqual(1080);
     expect(zoomed({ x: 1100, y: 0, width: 800, height: 1080 }, { x: 1850, y: 200, width: 50, height: 50 }, 2, { width: 1920, height: 1080 }).x + 400).toBeLessThanOrEqual(1920);
+    // A head near the top keeps its top: the face is 30 from it, and nothing of what the crop showed over it is lost.
+    expect(zoomed({ x: 0, y: 0, width: 800, height: 1080 }, { x: 300, y: 30, width: 200, height: 300 }, 1.5, { width: 1920, height: 1080 }).y).toBe(0);
   });
 
   it("makes the blurred copy from the middle of the picture, small", () => {

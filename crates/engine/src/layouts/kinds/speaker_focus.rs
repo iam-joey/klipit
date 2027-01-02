@@ -216,14 +216,17 @@ fn lowest_face(fits: &[&Fit]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// `crop` zoomed in by `zoom`: smaller by that much, with `focus` keeping its place inside it.
+/// `crop` zoomed in by `zoom`: smaller by that much, with `focus` (a face) keeping its place inside it. The top of the head is not pushed out of
+/// the picture where the crop showed it (or as much of it as the crop showed), as long as the chin stays in.
 pub fn zoomed(crop: &Area, focus: &Area, zoom: f64, (width, height): (f64, f64)) -> Area {
     let (cx, cy) = focus.centre();
     let (inside_x, inside_y) = ((cx - crop.x) / crop.width, (cy - crop.y) / crop.height);
     let (w, h) = (crop.width / zoom, crop.height / zoom);
+    let hair = (focus.y - HAIR * focus.height).max(crop.y);
+    let y = (cy - inside_y * h).min(hair.max(focus.bottom() - h));
     Area::new(
         (cx - inside_x * w).clamp(0.0, width - w),
-        (cy - inside_y * h).clamp(0.0, height - h),
+        y.clamp(0.0, height - h),
         w,
         h,
     )
@@ -264,6 +267,24 @@ mod tests {
             allow_zoom: true,
             settings,
         }
+    }
+
+    #[test]
+    fn a_zoom_does_not_cut_off_the_top_of_a_head_that_is_near_the_top_of_the_picture() {
+        let (size, crop) = ((1280.0, 720.0), Area::new(438.0, 0.0, 404.0, 720.0));
+        // A close-up: the hair is at the very top. The closer picture starts where the wider one did.
+        let close = Area::new(500.0, 65.0, 282.0, 368.0);
+        let zoom = zoomed(&crop, &close, 1.15, size);
+        assert_eq!(zoom.y, 0.0);
+        assert!((zoom.height - 720.0 / 1.15).abs() < 1e-9 && zoom.bottom() >= close.bottom());
+        // With room over the head the face keeps its place, as before.
+        let lower = Area::new(560.0, 260.0, 130.0, 170.0);
+        let zoom = zoomed(&crop, &lower, 1.15, size);
+        let place = |crop: &Area| (lower.centre().1 - crop.y) / crop.height;
+        assert!((place(&zoom) - place(&crop)).abs() < 1e-9 && zoom.y > 0.0);
+        // A face so big that keeping the hair would cut the chin keeps its place too.
+        let huge = Area::new(440.0, 100.0, 400.0, 610.0);
+        assert!(zoomed(&crop, &huge, 1.15, size).y > 0.0);
     }
 
     #[test]

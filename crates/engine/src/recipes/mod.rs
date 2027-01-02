@@ -490,6 +490,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
     };
     Ok(Recipe {
         name: preset.name.clone(),
+        tightened: false,
         captions: CaptionPlan {
             mode: preset.captions.mode,
             words: preset.captions.words,

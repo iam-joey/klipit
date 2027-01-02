@@ -38,6 +38,8 @@ export interface Look {
   justify?: boolean;
   /** The lines start at the left of the block. */
   align?: 'left';
+  /** A paragraph that is broken into lines is broken so that they are as even as they can be, and no word is left on a line by itself for want of room on the one before. */
+  balance?: boolean;
 }
 
 interface Placed {
@@ -129,6 +131,19 @@ function wrap(ctx: Canvas2D, line: Run[], look: Look, maxWidth: number): Run[][]
   return lines;
 }
 
+/** `wrap`, then broken again at the narrowest width that takes no more lines. */
+function balanced(ctx: Canvas2D, line: Run[], look: Look, maxWidth: number): Run[][] {
+  let best = wrap(ctx, line, look, maxWidth);
+  let [narrow, wide] = [0, maxWidth];
+  while (best.length > 1 && wide - narrow > 1) {
+    const middle = (narrow + wide) / 2;
+    const lines = wrap(ctx, line, look, middle);
+    if (lines.length > best.length) narrow = middle;
+    else [best, wide] = [lines, middle];
+  }
+  return best;
+}
+
 /**
  * Measures `paragraphs` (each a line of runs) and breaks them to `maxWidth` when it is given.
  * Runs are numbered in reading order, so that a word's opacity can be given by its number.
@@ -139,7 +154,7 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
   const lines: Line[] = [];
   let index = 0;
   for (const paragraph of paragraphs) {
-    for (const runs of maxWidth === null ? [paragraph] : wrap(ctx, paragraph, look, maxWidth - 2 * padX)) {
+    for (const runs of maxWidth === null ? [paragraph] : (look.balance ? balanced : wrap)(ctx, paragraph, look, maxWidth - 2 * padX)) {
       let x = 0;
       let ascent = 0;
       let descent = 0;

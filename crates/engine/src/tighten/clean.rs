@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::clips::{self, Span};
+use super::{JUMP, ZOOM_APART};
 use crate::speech::{ms, Sentence, Word};
 
 /// How close a punch-in comes.
@@ -18,7 +19,7 @@ const END: f64 = 1.5;
 const BREATH: f64 = 0.15;
 
 /// In and out in turn, each 4 to 8 seconds after the last: on the start of a sentence, else after a breath or a comma,
-/// else on any word, and so never inside one.
+/// else on any word, and so never inside one. A jump cut is hidden by the next of them: it is made exactly on the cut.
 pub(super) fn punches(kept: &[Span], words: &[Word], sentences: &[Sentence]) -> Vec<clips::Zoom> {
     let starts: BTreeSet<usize> = sentences.iter().map(|sentence| sentence.first_word).collect();
     // Each kept word: when it is said in the finished video, how good a place it is, and when it is in the recording.
@@ -36,15 +37,39 @@ pub(super) fn punches(kept: &[Span], words: &[Word], sentences: &[Sentence]) -> 
         }
         before += span.seconds();
     }
+    // The jump cuts: when each is in the finished video, and where the recording goes on after it (kept as it is: a step rounded to after
+    // the start of its stretch would be eased into, a frame late).
+    let mut jumps = kept.windows(2).scan(0.0, |clock, pair| {
+        *clock += pair[0].seconds();
+        Some((*clock, pair[1].start, pair[1].start - pair[0].end))
+    }).filter(|(.., jumped)| *jumped >= JUMP).peekable();
     let mut steps: Vec<clips::Zoom> = Vec::new();
     let (mut last, mut close) = (0.0, false);
     loop {
-        let mut ahead = said.iter().filter(|(at, ..)| at - last >= LEAST && *at <= before - END).peekable();
-        let Some(&&first) = ahead.peek() else { return steps };
-        // The best place in the window, the soonest of the best; after a long silence, the first there is.
-        let (at, _, source) = ahead.take_while(|(at, ..)| at - last <= MOST).copied().reduce(|best, next| if next.1 > best.1 { next } else { best }).unwrap_or(first);
+        // No punch so soon before a cut that the cut could not change the picture again.
+        let until = jumps.peek().map_or(f64::INFINITY, |(at, ..)| at - ZOOM_APART).min(before - END);
+        let mut ahead = said.iter().filter(|(at, ..)| at - last >= LEAST && *at <= until).peekable();
+        let (at, source) = match ahead.peek() {
+            Some(&&first) => {
+                // The best place in the window, the soonest of the best; after a long silence, the first there is.
+                let (at, _, source) = ahead.take_while(|(at, ..)| at - last <= MOST).copied().reduce(|best, next| if next.1 > best.1 { next } else { best }).unwrap_or(first);
+                (at, ms(source))
+            }
+            None => {
+                let Some((at, source, _)) = jumps.next() else { return steps };
+                // Nor on a cut this close to the end, where a punch would not be seen.
+                if at > before - END {
+                    return steps;
+                }
+                // Two cuts close together: the picture does not flick there and back.
+                if at - last < ZOOM_APART {
+                    continue;
+                }
+                (at, source)
+            }
+        };
         close = !close;
-        steps.push(clips::Zoom { at: ms(source), zoom: if close { PUNCH } else { 1.0 } });
+        steps.push(clips::Zoom { at: source, zoom: if close { PUNCH } else { 1.0 } });
         last = at;
     }
 }
@@ -143,6 +168,17 @@ mod tests {
         }
         assert!(!steps.is_empty());
         assert!(punches(&[Span { start: 0.0, end: 5.0 }], &words, &sentences).is_empty());
+        // The picture changes on a jump cut, on the very moment the recording goes on; not on one that hardly jumps.
+        let kept = [Span { start: 0.0, end: 14.0 }, Span { start: 16.25, end: 30.0 }];
+        let steps = punches(&kept, &words, &sentences);
+        let cut = steps.iter().position(|step| step.at == 16.25).expect("a step on the cut");
+        assert_ne!(steps[cut].zoom, steps[cut - 1].zoom);
+        let kept = [Span { start: 0.0, end: 14.0 }, Span { start: 14.1, end: 30.0 }];
+        assert!(punches(&kept, &words, &sentences).iter().all(|step| step.at != 14.1));
+        // Nor on a jump cut in the last moments.
+        let kept = [Span { start: 0.0, end: 14.0 }, Span { start: 16.25, end: 17.25 }];
+        let steps = punches(&kept, &words, &sentences);
+        assert!(!steps.is_empty() && steps.iter().all(|step| step.at < 14.0), "{steps:?}");
     }
 
     #[test]

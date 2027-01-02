@@ -278,7 +278,7 @@ describe("a finished edit of a video", () => {
     // The document is there as soon as the job is done, under an id of its own.
     const row = await env.DB.prepare("SELECT id, rev, doc_json FROM edits WHERE job_id = ?1").bind(job).first<{ id: string; rev: number; doc_json: string }>();
     expect(row).toMatchObject({ rev: 0 });
-    expect(JSON.parse(row!.doc_json)).toMatchObject({ id: row!.id, cuts: DOC.cuts, cutStrength: "normal", canvas: { height: 608 } });
+    expect(JSON.parse(row!.doc_json)).toMatchObject({ id: row!.id, cuts: DOC.cuts, cutStrength: "normal", canvas: { height: 608 }, tightened: true });
     const edit = await read(await open(who, job));
     expect(edit).toMatchObject({ id: row!.id, clip: 1, rev: 0 });
 

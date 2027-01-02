@@ -257,7 +257,8 @@ pub fn stretches(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> Vec<Stretch>
         // Where a punch-in of the clean look changes inside a kept span, and what it changes from. At a cut there is nothing to ease.
         let mut ramps: BTreeMap<i64, f64> = BTreeMap::new();
         if clip.clean() {
-            for (index, step) in clip.zooms.iter().enumerate().filter(|(_, step)| inside(step.at)) {
+            // (A step within half a frame of the span's start is on the cut.)
+            for (index, step) in clip.zooms.iter().enumerate().filter(|(_, step)| inside(step.at) && ((step.at - span.from) * fps).round() >= 1.0) {
                 let frame = to_frame(step.at);
                 ramps.insert(frame, index.checked_sub(1).map_or(1.0, |before| clip.zooms[before].zoom));
                 edges.insert((frame + (EASE * fps).round() as i64).min(span.count));
@@ -522,6 +523,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurr
             let mut crop = crop_of(part, clip, "picture")?;
             // While a punch eases, the picture is cut at the wider of its two zooms and brought closer frame by frame.
             let zoom = stretch.ramp.map_or(stretch.zoom, |from| from.min(stretch.zoom));
+            let whole = crop;
             if layout == SPEAKER_FOCUS && zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
                 let closer = zoomed(
@@ -540,13 +542,14 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurr
             let placed = placement(clip, layout, "picture", size)?;
             let mut place = place_filter(placed, resize, size, frame_height, sharpens(layout, crop, placed, size));
             if let (SPEAKER_FOCUS, Some(from)) = (layout, stretch.ramp) {
-                // Toward the face, which stays where it is; on the picture before it is placed on black.
-                let (x, y) = Area::from(crop_of(part, clip, "focus")?).centre();
+                // Toward the point that is in the same place in the wider picture and the closer one, so that the ease ends on the picture that
+                // follows it; on the picture before it is placed on black.
+                let size = (f64::from(clip.video.width), f64::from(clip.video.height));
+                let (focus, whole) = (Area::from(crop_of(part, clip, "focus")?), Area::from(whole));
+                let (wide, tight) = (zoomed(&whole, &focus, zoom, size), zoomed(&whole, &focus, from.max(stretch.zoom), size));
                 let (_, _, width, height) = placed;
-                let at = (
-                    (x - f64::from(crop.x)) / f64::from(crop.width) * f64::from(width),
-                    (y - f64::from(crop.y)) / f64::from(crop.height) * f64::from(height),
-                );
+                let still = |moved: f64, shrunk: f64, length: u32| (moved / shrunk.max(1e-6)).clamp(0.0, 1.0) * f64::from(length);
+                let at = (still(tight.x - wide.x, wide.width - tight.width, width), still(tight.y - wide.y, wide.height - tight.height, height));
                 let ease = format!(",{}", effects::ease_zoom((width, height), at, (from / zoom, stretch.zoom / zoom), stretch.frames));
                 place.insert_str(place.find(",pad=").unwrap_or(place.len()), &ease);
             }
@@ -2029,6 +2032,9 @@ mod tests {
             [(13, 1.0, None), (15, 1.0, None), (7, 1.12, Some(1.0)), (22, 1.12, None), (31, 1.0, None)]
         );
         assert_eq!(shown.iter().map(|stretch| stretch.frames).sum::<i64>(), total_frames(&spans));
+        // A step written a hair after the start of a kept part is still on the cut: no frame of the old zoom, and no ease.
+        clip.zooms = vec![Zoom { at: 11.5, zoom: 1.12 }, Zoom { at: 14.8805, zoom: 1.0 }];
+        assert_eq!(stretches(&clip, &spans, 25.0), shown);
     }
 
     #[test]

@@ -333,7 +333,8 @@ pub fn wide(clip: &mut ClipFile) {
     };
     for part in clip.parts.iter_mut().filter(|part| part.layout == "auto" || part.crop.is_empty()) {
         part.layout = "speaker_focus".into();
-        part.crop = BTreeMap::from([("picture".to_string(), crop), ("focus".to_string(), focus)]);
+        // A close-up closes in from the top: nobody looks for the face here, so where the head ends above is not known, and it is not cut off.
+        part.crop = BTreeMap::from([("picture".to_string(), crop), ("focus".to_string(), Rect { y: crop.y, ..focus })]);
         part.faces = vec![face];
     }
     let settings = clip.layout_settings.entry("speaker_focus".into()).or_default();
@@ -358,7 +359,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         })
         .collect();
     let title: String = info.title.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
-    let mut recipe = json!({"name": "edit", "title": {"mode": "off"}});
+    let mut recipe = json!({"name": "edit", "tightened": true, "title": {"mode": "off"}});
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
     } else if u64::from(info.height) * 5 >= u64::from(info.width) * 8 {

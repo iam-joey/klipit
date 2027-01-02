@@ -79,7 +79,10 @@ export function punchAt(clip: PreviewClip, source: number): number {
   return from + (zoom - from) * along * along * (3 - 2 * along);
 }
 
-/** `crop` zoomed in by `zoom` with `focus` keeping its place inside it (`speaker_focus::zoomed`). */
+/** How much of a face's height its hair reaches over it (`speaker_focus::HAIR`). */
+const HAIR = 0.2;
+
+/** `crop` zoomed in by `zoom` with `focus` keeping its place inside it, but for the top of a head that would be pushed out (`speaker_focus::zoomed`). */
 export function zoomed(crop: StudioRect, focus: StudioRect, zoom: number, size: { width: number; height: number }): StudioRect {
   const cx = focus.x + focus.width / 2;
   const cy = focus.y + focus.height / 2;
@@ -87,7 +90,9 @@ export function zoomed(crop: StudioRect, focus: StudioRect, zoom: number, size: 
   const insideY = (cy - crop.y) / crop.height;
   const w = crop.width / zoom;
   const h = crop.height / zoom;
-  return rect(clamp(cx - insideX * w, 0, size.width - w), clamp(cy - insideY * h, 0, size.height - h), w, h);
+  const hair = Math.max(focus.y - HAIR * focus.height, crop.y);
+  const y = Math.min(cy - insideY * h, Math.max(hair, focus.y + focus.height - h));
+  return rect(clamp(cx - insideX * w, 0, size.width - w), clamp(y, 0, size.height - h), w, h);
 }
 
 /** Which piece of the video goes where at a moment of the whole video, as the layout of the part that holds says. */

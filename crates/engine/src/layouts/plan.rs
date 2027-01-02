@@ -46,6 +46,9 @@ const AIM_WINDOWS: [f64; 4] = [AIM_AHEAD, LEAST_STRETCH, 0.5 * LEAST_STRETCH, 0.
 const FACE_MARGIN: f64 = 0.05;
 /// ...and it is looked at from this long after a stretch starts, so that a face too big for its room cannot move the crop on again and again.
 const LOOK_AFTER: f64 = 0.5;
+/// Shots that cannot be framed and are over within this (a transition, a flash) are shown as what is before them: another framing for a moment looks like
+/// a fault.
+const GLANCE: f64 = 1.0;
 /// A zoom smaller than this is not worth making.
 const LEAST_ZOOM: f64 = 1.04;
 
@@ -281,6 +284,8 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let mut shots: BTreeMap<usize, Present> = BTreeMap::new();
     let mut uncut = std::collections::BTreeSet::new();
     let used = used_of_shots(clip, scan);
+    // The pieces since the last that could be framed, and why each could not; `true` for one with nobody in it.
+    let mut unframed: Vec<(Atom, Fallback, bool)> = Vec::new();
     // A title card of the source's own is not to be cropped: the clean look shows the whole picture while one is on.
     let cards = if clip.clean() { title_cards(scan) } else { Vec::new() };
     for atom in split_at(atoms(clip, scan), &cards) {
@@ -318,20 +323,21 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         };
         let middle = (atom.start + atom.end) / 2.0;
         let card = cards.iter().find(|card| card.from <= middle && middle < card.to);
+        if made.is_ok() {
+            show_unframed(&mut unframed, &mut stretches, &mut report.fallbacks, size, settings);
+        }
         match made {
             // (No fallback is noted: the usual picture would crop the card as well, and `plan_with` counts those.)
             Ok(made) if card.is_some_and(|card| made.iter().any(|stretch| card.cut_by(stretch))) => stretches.push(whole(&atom, size, settings)),
             Ok(made) => stretches.extend(made),
             Err(reason) => {
-                report.fallbacks.push(Fallback {
-                    at: atom.start,
-                    wanted,
-                    reason,
-                });
-                stretches.push(whole(&atom, size, settings));
+                let nobody = card.is_none() && people.iter().all(|person| person.usual(atom.start, atom.end).is_none());
+                let fallback = Fallback { at: atom.start, wanted, reason };
+                unframed.push((atom, fallback, nobody));
             }
         }
     }
+    show_unframed(&mut unframed, &mut stretches, &mut report.fallbacks, size, settings);
     settle(&mut stretches, size, (settings, &cut), &mut report);
     let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
@@ -364,6 +370,31 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         layout_settings,
         planned_for,
         report,
+    }
+}
+
+/// Puts the pieces of `run`, which could not be framed, after `stretches`. A run with nobody in it that is over in less than `GLANCE` keeps the
+/// framing of who was talking before it: a transition or a glance of the source's own, and a change of layout for so short a time is a flash. Any
+/// other is shown whole, each of its pieces.
+fn show_unframed(run: &mut Vec<(Atom, Fallback, bool)>, stretches: &mut Vec<Stretch>, fallbacks: &mut Vec<Fallback>, size: (f64, f64), settings: &Settings) {
+    let mut end = stretches.last().filter(|last| last.layout.name() == SpeakerFocus.name()).map(|last| last.end);
+    let mut long = 0.0;
+    for (atom, _, nobody) in run.iter() {
+        // A piece after a jump cut does not go on from the one before it.
+        end = end.filter(|end| *nobody && (atom.start - end).abs() < 1e-6).map(|_| atom.end);
+        long += atom.end - atom.start;
+    }
+    match (end, stretches.last_mut()) {
+        (Some(end), Some(last)) if long < GLANCE => {
+            last.end = end;
+            run.clear();
+        }
+        _ => {
+            for (atom, fallback, _) in run.drain(..) {
+                fallbacks.push(fallback);
+                stretches.push(whole(&atom, size, settings));
+            }
+        }
     }
 }
 
@@ -2122,6 +2153,29 @@ mod tests {
             [9.88, 11.5]
         );
         assert!(plan.parts[0].crop["picture"].x < plan.parts[1].crop["picture"].x);
+    }
+
+    #[test]
+    fn a_shot_of_a_moment_with_nobody_in_it_keeps_the_framing_before_it() {
+        let settings = settings();
+        let shown = |until: f64| {
+            let scan = scan(vec![11.4, until], |t| if t >= 11.4 && t < until { Vec::new() } else { vec![face(1100.0, 200.0, 0.5)] });
+            let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+            plan.parts.iter().filter(|part| part.layout != "speaker_focus").count()
+        };
+        // A transition of the source's own, over in half a second; a shot of something else that is looked at for longer is shown whole, and so is a
+        // run of quick shots of other things.
+        assert_eq!(shown(11.9), 0);
+        assert!(shown(12.6) > 0);
+        let quick = scan(vec![11.2, 11.8, 12.4], |t| if t >= 11.2 && t < 12.4 { Vec::new() } else { vec![face(1100.0, 200.0, 0.5)] });
+        let quick = plan(&clip(), &inputs(&quick, &settings, "podcast"));
+        // Whole from the first of them: its half-second is not cropped as the shot before it was.
+        let whole = quick.parts.iter().find(|part| part.layout != "speaker_focus").expect("shown whole");
+        assert!((whole.start - 11.2).abs() < 1e-6, "{}", whole.start);
+        // A shot as short with someone in it who cannot be shown close is shown whole too: only a shot of nobody keeps the framing.
+        let far = scan(vec![11.4, 11.9], |t| if t >= 11.4 && t < 11.9 { vec![Face { width: 16.0, height: 20.0, ..face(1100.0, 200.0, 0.5) }] } else { vec![face(1100.0, 200.0, 0.5)] });
+        let far = plan(&clip(), &inputs(&far, &settings, "podcast"));
+        assert!(far.parts.iter().any(|part| part.layout != "speaker_focus"), "{:?}", far.report.fallbacks);
     }
 
     #[test]

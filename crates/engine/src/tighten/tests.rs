@@ -630,9 +630,9 @@ fn a_clean_video_opens_with_a_few_words_is_punched_in_and_has_no_graphics() {
     assert_eq!((clip.captions.style.as_str(), &made_clean.doc["captions"]["place"]), ("clean", &json!("chest")));
     assert_eq!(clip.hook_words.as_ref().map(|hook| (hook.text.as_str(), hook.seconds)), Some(("Build your morning first", 3.0)));
     assert_eq!(made_clean.doc["texts"]["hook"], json!({"kind": "text", "text": "Build your morning first", "from": {"t": 0}, "to": {"t": 3.0}, "x": 0.5, "y": 0.2}));
-    // Punches, on words, in and out; the document holds the ones that are in.
+    // Punches, on words or on the jump cuts they hide, in and out; the document holds the ones that are in.
     assert!(!clip.zooms.is_empty() && clip.zooms.iter().enumerate().all(|(n, step)| step.zoom == if n % 2 == 0 { PUNCH } else { 1.0 }), "{:?}", clip.zooms);
-    assert!(clip.zooms.iter().all(|step| clip.words.iter().any(|word| (word.start - step.at).abs() < 1e-9)));
+    assert!(clip.zooms.iter().all(|step| clip.words.iter().any(|word| (word.start - step.at).abs() < 1e-9) || clip.kept.iter().any(|span| span.start == step.at)), "{:?} {:?}", clip.zooms, clip.kept);
     assert_eq!(made_clean.doc["zooms"].as_object().unwrap().len(), clip.zooms.len().div_ceil(2));
     // One question for the cuts, one for the opening words: none about graphics.
     assert_eq!(model.asked.lock().unwrap().len(), 2);

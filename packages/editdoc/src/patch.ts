@@ -9,8 +9,8 @@ export type Patch = Record<string, unknown>;
 
 /** Nothing in a document is nested deeper than this. */
 const DEEPEST = 8;
-/** What a change may not touch: the server counts `rev`, and the others change only when a document is brought up to a newer version. */
-const OFF_LIMITS = ['format', 'version', 'id', 'rev'];
+/** What a change may not touch: the server counts `rev` and says how the video was made, and the rest change only when a document is brought up to a newer version. */
+const OFF_LIMITS = ['format', 'version', 'id', 'rev', 'tightened'];
 /** The most steps kept to undo. */
 export const MOST_STEPS = 200;
 
