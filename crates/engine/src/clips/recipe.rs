@@ -766,6 +766,9 @@ pub struct Ending {
 pub struct Recipe {
     /// The preset it came from.
     pub name: String,
+    /// Made by "Edit my video" (`tighten`), which the captions are grouped by. The name does not say it: an editor's document is "edit" too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tightened: bool,
     #[serde(default)]
     pub captions: CaptionPlan,
     #[serde(default, skip_serializing_if = "Option::is_none")]

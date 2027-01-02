@@ -365,7 +365,7 @@ const STILL: Moves = { lit: false, wordPop: null, fade: 0 };
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null, named: string): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const clean = isClean(clip);
-  const balance = isEdit(clip);
+  const balance = isTightened(clip);
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
@@ -597,11 +597,13 @@ function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration
     const [from, to] = [Math.max(0, run.start), Math.min(end, run.end)];
     return to - from <= EPS ? [] : [{ part: run.part, from, to, zone: style.band ? bandZone(clip, run.part, where) : titleZone(clip, run.part) }];
   });
-  // Parts that would move the words only a little (a face sits a bit lower after a camera cut) leave them where the lowest of those places is.
-  const ys = shown.map((one) => one.zone.y);
-  const still = Math.max(...ys) - Math.min(...ys) <= HOOK_STILL * canvasOf(clip).height ? Math.max(...ys) : null;
+  // Parts that would move the words only a little (a face sits a bit lower after a camera cut) leave them where the lowest of those places is; a part
+  // far from them has its own place.
+  const near = HOOK_STILL * canvasOf(clip).height;
+  const places: number[] = [];
+  for (const y of shown.map((one) => one.zone.y).sort((a, b) => b - a)) if (!places.length || places.at(-1)! - y > near) places.push(y);
   for (const { part, from, to, zone: own } of shown) {
-    const zone = still === null ? own : { ...own, y: still };
+    const zone = { ...own, y: places.find((y) => y - own.y <= near)! };
     const size = Math.round((style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size) * HOOK_LARGER);
     lit = false;
     const line = words.map((word): block.Run => {
@@ -799,14 +801,14 @@ const round = (rects: Rect[]): Rect => {
   return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
 };
 
-/** "Edit my video": the whole recording, whatever its look (the engine's recipe of that name). */
-function isEdit(clip: ClipFile): boolean {
-  return clip.recipe?.name === 'edit';
+/** Made by "Edit my video", as filmed or opened in the editor since. (The recipe's name does not say it: the editor calls every edit "edit".) */
+function isTightened(clip: ClipFile): boolean {
+  return clip.recipe?.tightened === true;
 }
 
 /** "Edit my video" in the clean look (`ClipFile::clean` of the engine). */
 function isClean(clip: ClipFile): boolean {
-  return isEdit(clip) && clip.motion_style?.look === 'clean';
+  return clip.recipe?.name === 'edit' && clip.motion_style?.look === 'clean';
 }
 
 /** The accent and fonts of the clip's motion design; the person's brand, where it has them, comes first. */
@@ -1049,7 +1051,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   }
   const grouped = stretches.map((stretch) => {
     const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour, by);
-    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: isEdit(clip) && stretch.line < 0 }, { parts, spans: time.spans }, snap) };
+    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: (isTightened(clip) || isClean(clip)) && stretch.line < 0, over: isClean(clip) }, { parts, spans: time.spans }, snap) };
   });
   // The last group of a stretch leaves when the next stretch comes.
   for (const [index, stretch] of grouped.entries()) {

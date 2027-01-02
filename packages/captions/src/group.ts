@@ -43,11 +43,12 @@ interface Draft {
  * before it up to the style's `words`, which is on screen until the next word is said, so that what is on screen swaps with each word and
  * two groups are never on screen together.
  *
- * With `pairs` ("Edit my video") no word is left on screen by itself where the words round it, of its sentence, can take it or share with it.
+ * With `pairs` ("Edit my video") no word is left on screen by itself where the words round it, of its sentence, can take it or share with it within
+ * the style's words and characters. With `over` too (the clean look) the group that takes it may be over them.
  */
 export function groupWords(
   words: CaptionWord[],
-  style: Pick<CaptionStyle, 'words' | 'chars' | 'pause' | 'mode'> & { pairs?: boolean },
+  style: Pick<CaptionStyle, 'words' | 'chars' | 'pause' | 'mode'> & { pairs?: boolean; over?: boolean },
   bounds: { parts: PartRun[]; spans: { start: number; end: number }[] },
   snap: (seconds: number) => number,
 ): Group[] {
@@ -69,7 +70,8 @@ export function groupWords(
   }
   if (current.length) runs.push(current);
   // A style of two words at a time lets a long word stand alone, as its reel does.
-  if (style.pairs && !byWord) pair(runs, style.pause, style.words <= 2 ? ALONE : Infinity);
+  const fits = (group: CaptionWord[]) => style.over || (group.length <= style.words && group.map((one) => one.text).join(' ').length <= style.chars);
+  if (style.pairs && !byWord) pair(runs, style.pause, style.words <= 2 ? ALONE : Infinity, fits);
 
   const drafts: Draft[] = byWord
     ? runs.flatMap((run) => run.map((word, index): Draft => ({ words: run.slice(Math.max(0, index - style.words + 1), index + 1), from: word, to: word })))
@@ -92,7 +94,7 @@ export function groupWords(
 }
 
 /** Gives a word that is a group by itself a neighbour: it joins the group before or after, or takes a word of a full one. Never across a sentence's end. */
-function pair(runs: CaptionWord[][], pause: number, alone: number): void {
+function pair(runs: CaptionWord[][], pause: number, alone: number, fits: (group: CaptionWord[]) => boolean): void {
   const along = (a: CaptionWord, b: CaptionWord) => !'.?!'.includes(a.text.slice(-1)) && a.part === b.part && a.speaker === b.speaker && b.start - a.end <= pause * 2;
   for (let i = 0; i < runs.length; i++) {
     const run = runs[i]!;
@@ -101,18 +103,24 @@ function pair(runs: CaptionWord[][], pause: number, alone: number): void {
     if (word.text.replace(/[^\p{L}\p{M}\p{N}]+/gu, '').length >= alone) continue;
     const before = runs[i - 1];
     const after = runs[i + 1];
-    if (before && along(before[before.length - 1]!, word)) {
-      if (before.length >= 3) run.unshift(before.pop()!);
-      else {
+    // A short neighbour takes the word; a longer one gives it one of its own and keeps two or more.
+    const last = before?.[before.length - 1];
+    if (before && last && along(last, word)) {
+      if (before.length < 3 && fits([...before, word])) {
         before.push(word);
         runs.splice(i--, 1);
+        continue;
       }
-    } else if (after && along(word, after[0]!)) {
-      if (after.length >= 4) run.push(after.shift()!);
-      else {
+      if (before.length >= 3 && fits([last, word])) {
+        run.unshift(before.pop()!);
+        continue;
+      }
+    }
+    if (after && along(word, after[0]!)) {
+      if (after.length < 4 && fits([word, ...after])) {
         after.unshift(word);
         runs.splice(i--, 1);
-      }
+      } else if (after.length >= 3 && fits([word, after[0]!])) run.push(after.shift()!);
     }
   }
 }

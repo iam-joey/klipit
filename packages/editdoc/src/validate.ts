@@ -193,6 +193,7 @@ const document = obj(
     cuts: map(speechCut, MOST_CUTS),
     cutStrength: oneOf(...CUT_STRENGTHS),
     takes: arr(time, MOST_TAKES, 2),
+    tightened: bool,
     brand: obj({}, { font: oneOf(...FONTS), text: colour, accent: colour }),
     audio: obj(
       {},

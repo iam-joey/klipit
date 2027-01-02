@@ -107,7 +107,23 @@ test('in pairs of two at a time a long word may stand alone, and a short one may
   clock = 0;
   assert.deepEqual(two('the wrong audience'), ['the wrong', 'audience']);
   clock = 0;
-  assert.deepEqual(two('tell them now'), ['tell them now']);
+  assert.deepEqual(two('tell them now'), ['tell them', 'now']);
+  clock = 0;
+  assert.deepEqual(texts(groupWords([word('tell'), word('them'), word('now')], { words: 2, chars: 16, pause: 0.5, pairs: true, over: true }, bounds, snap)), ['tell them now']);
+});
+
+test('a word joins another group only within the words and characters of the style, but for the clean look', () => {
+  const grouped = (line: string, extra: { chars?: number; over?: boolean } = {}) => {
+    clock = 0;
+    return texts(groupWords(line.split(' ').map((text) => word(text)), { ...style, pairs: true, ...extra }, bounds, snap));
+  };
+  // The three before leave no room for it, so it takes one of theirs.
+  assert.deepEqual(grouped('we start it now'), ['we start', 'it now']);
+  // Three with no room before it and three after: a fourth is never shown.
+  assert.deepEqual(grouped('one two three. so we go on'), ['one two three.', 'so we', 'go on']);
+  // Too many characters together: the word stays by itself.
+  assert.deepEqual(grouped('international cooperation', { chars: 18 }), ['international', 'cooperation']);
+  assert.deepEqual(grouped('international cooperation', { chars: 18, over: true }), ['international cooperation']);
 });
 
 test('the word a line is about is a number, else its longest word that says something', () => {

@@ -356,7 +356,7 @@ fn clip_file(info: &VideoInfo, transcript: &Transcript, words: &[Word], kept: Ve
         })
         .collect();
     let title: String = info.title.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
-    let mut recipe = json!({"name": "edit", "title": {"mode": "off"}});
+    let mut recipe = json!({"name": "edit", "tightened": true, "title": {"mode": "off"}});
     if settings.format == Format::Wide {
         recipe["size"] = json!("16:9");
     } else if u64::from(info.height) * 5 >= u64::from(info.width) * 8 {

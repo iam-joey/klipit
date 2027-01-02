@@ -237,6 +237,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const brand = { ...(design && design.look !== 'clean' && { font: FONT_PAIRS[design.fonts][0], accent: design.accent }), ...doc.brand };
   const recipe = given({
     name: 'edit',
+    tightened: doc.tightened || undefined,
     captions: given({ off, anim, place }),
     // With no title of its own the clip file still has to name one (the engine asks), and the style says not to draw it.
     title: doc.title ? undefined : { mode: 'off' as const },

@@ -141,6 +141,8 @@ export type MarkPlace = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right
 
 export interface Recipe {
   name: string;
+  /** Made by "Edit my video" (the engine's `tighten`): no caption word is left by itself where its sentence can take it. */
+  tightened?: boolean;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
   /** `fade_out`: the clip fades to black over this long at its end (the video's own: the export does it). */

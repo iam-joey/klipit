@@ -57,6 +57,10 @@ pub(super) fn punches(kept: &[Span], words: &[Word], sentences: &[Sentence]) -> 
             }
             None => {
                 let Some((at, source, _)) = jumps.next() else { return steps };
+                // Nor on a cut this close to the end, where a punch would not be seen.
+                if at > before - END {
+                    return steps;
+                }
                 // Two cuts close together: the picture does not flick there and back.
                 if at - last < ZOOM_APART {
                     continue;
@@ -171,6 +175,10 @@ mod tests {
         assert_ne!(steps[cut].zoom, steps[cut - 1].zoom);
         let kept = [Span { start: 0.0, end: 14.0 }, Span { start: 14.1, end: 30.0 }];
         assert!(punches(&kept, &words, &sentences).iter().all(|step| step.at != 14.1));
+        // Nor on a jump cut in the last moments.
+        let kept = [Span { start: 0.0, end: 14.0 }, Span { start: 16.25, end: 17.25 }];
+        let steps = punches(&kept, &words, &sentences);
+        assert!(!steps.is_empty() && steps.iter().all(|step| step.at < 14.0), "{steps:?}");
     }
 
     #[test]

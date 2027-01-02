@@ -65,10 +65,15 @@ test('the opening words are on a band across the whole frame, under the captions
   assert.ok(edge[3] === 255 && edge[2]! > 150 && edge[0]! < 60, [...edge].join(','));
 });
 
-test('"Edit my video" leaves no caption word by itself that its sentence can take, in every look', () => {
+test('"Edit my video" leaves no caption word by itself that its sentence can take within the style\'s limits', () => {
   const spoken: ClipFile = { ...base, captions: { ...base.captions, style: 'speaker_colour' } };
-  const lone = (one: ClipFile) => createScene(one, styles).shown.filter((item) => item.kind === 'caption' && item.words.length === 1).map((item) => item.text);
+  const said = (one: ClipFile) => createScene(one, styles).shown.filter((item) => item.kind === 'caption').map((item) => item.words);
+  const lone = (one: ClipFile) => said(one).filter((words) => words.length === 1).map((words) => words[0]);
   // The same words as clips have them: sentences that end with a word on its own.
   assert.ok(lone(spoken).includes('like.'));
-  assert.deepEqual(lone({ ...spoken, recipe: { name: 'edit', title: { mode: 'off' } } }), []);
+  const ours = { ...spoken, recipe: { name: 'edit', tightened: true, title: { mode: 'off' as const } } };
+  // The one left is "this" at a camera cut: with the words before it, "mediated condition, this", is over the 22 characters.
+  assert.deepEqual(lone(ours), ['this']);
+  assert.ok(lone(spoken).length > 1);
+  for (const words of said(ours)) assert.ok(words.length <= 4 && words.join(' ').length <= 22, words.join(' '));
 });

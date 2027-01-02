@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createScene } from '../../captions/src/index.ts';
+import { fromClipFile } from '../../../apps/api/src/seed.ts';
+import { createScene, type ClipFile } from '../../captions/src/index.ts';
+import { readClipFileAt } from '../../captions/src/node.ts';
 import { captionWords } from '../../captions/src/timeline.ts';
 import { styles } from '../../captions/test/helpers.ts';
-import { parseEditDoc, toClipFile, type EditDoc, type EngineClip } from '../src/index.ts';
+import { applyPatch, parseEditDoc, toClipFile, type EditDoc, type EngineClip } from '../src/index.ts';
 import { changed, example, fixtures, lower, random, source } from './helpers.ts';
 
 const good: EditDoc[] = [];
@@ -199,4 +201,18 @@ test('what a person typed, wherever it lands in the clip file, is in a field the
     assert.deepEqual([...found].sort(), ['keywords', 'lines', 'short', 'speaker', 'sub', 'text']);
     assert.deepEqual([...found].filter((field) => !words.includes(field)), []);
   }
+});
+
+test('a clip opened in the editor groups its words as its first render did, unless "Edit my video" made it', () => {
+  const first = readClipFileAt(new URL('../../captions/test/fixtures/podcast.json', import.meta.url).pathname);
+  const captions = (clip: ClipFile) => createScene(clip, styles).shown.filter((one) => one.kind === 'caption').map((one) => one.text);
+  const doc = fromClipFile(first, 'e1', { duration: 3600, width: 1920, height: 1080, fps: 25 })!;
+  const opened = toClipFile(doc, { ...source, duration: 3600 }).clip;
+  assert.equal(opened.recipe!.name, 'edit');
+  assert.deepEqual(captions(opened), captions(first));
+  // The mark of "Edit my video" goes from its document to what is drawn, and no change can put it there or take it away.
+  const ours = toClipFile({ ...doc, tightened: true }, { ...source, duration: 3600 }).clip;
+  assert.equal(ours.recipe!.tightened, true);
+  assert.notDeepEqual(captions(ours), captions(first));
+  assert.equal(applyPatch(doc, { tightened: true }, { reorder: true }).ok, false);
 });

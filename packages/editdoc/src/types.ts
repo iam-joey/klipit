@@ -236,4 +236,6 @@ export interface EditDoc {
   cutStrength?: CutStrength;
   /** For a video joined from several files: the second of the source where each starts, the first at 0. Measured, so never changed. */
   takes?: number[];
+  /** Made by "Edit my video": its captions are grouped as that video's are. Said by the server, and never changed. */
+  tightened?: boolean;
 }
