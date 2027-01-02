@@ -409,9 +409,9 @@ fn finish_filter((left, top, width, height): (f64, f64, f64, f64), light: f32, s
 }
 
 /// The cover of a whole recording made tight, whose title is only its file's name: a frame of the finished video, a second
-/// in, with its opening words and captions as they are.
-pub fn from_video(video: &Path, out: &Path) -> Result<()> {
-    crate::gaming::cover::take(video, 1.0, "null", "2", out)
+/// in (the middle of one shorter than two), with its opening words and captions as they are.
+pub fn from_video(video: &Path, seconds: f64, out: &Path) -> Result<()> {
+    crate::gaming::cover::take(video, (seconds / 2.0).min(1.0), "null", "2", out)
 }
 
 /// Makes the cover of `clip` from `part` and writes it as `out`.

@@ -730,7 +730,17 @@ pub fn from_pick(
                 .first()
                 .map(|punchline| punchline.words.clone())
                 .unwrap_or_default(),
-            punchlines: pick.punchlines.clone(),
+            // A word can be timed a little past the video's end, and a clip whose punchline is cannot be opened.
+            punchlines: pick
+                .punchlines
+                .iter()
+                .cloned()
+                .map(|mut punchline| {
+                    punchline.start = punchline.start.clamp(0.0, info.duration);
+                    punchline.end = punchline.end.clamp(0.0, info.duration);
+                    punchline
+                })
+                .collect(),
             joke: pick.joke.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
@@ -1040,6 +1050,16 @@ pub(crate) mod tests {
         from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast")
             .unwrap()
             .clip
+    }
+
+    #[test]
+    fn a_punchline_timed_past_the_end_of_the_video_ends_with_it() {
+        let mut pick = pick();
+        (pick.punchlines[0].start, pick.punchlines[0].end) = (99.5, 100.4);
+        let clip = from_pick(3, &pick, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        let punchline = &clip.scorecard.as_ref().unwrap().punchlines[0];
+        assert_eq!((punchline.start, punchline.end), (99.5, 100.0));
+        check(&clip).unwrap();
     }
 
     #[test]

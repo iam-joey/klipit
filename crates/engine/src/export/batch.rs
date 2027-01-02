@@ -716,7 +716,10 @@ pub fn run(
             // picture with the hook over a face, and so is that of a whole recording made tight, which has no hook. It is made in the
             // video's folder and copied next to the export, and the first is not kept.
             let gaming = crate::gaming::is_gaming_clip(&clip);
-            let reel_cover = (gaming || clip.whole()).then(|| run.folder.join(format!("{}-reel-cover.jpg", clip.id)));
+            // The editor calls every edit's recipe "edit", as a whole recording's is. A picked clip keeps its scorecard through an
+            // edit, and has a hook for its cover.
+            let whole = clip.whole() && clip.scorecard.is_none();
+            let reel_cover = (gaming || whole).then(|| run.folder.join(format!("{}-reel-cover.jpg", clip.id)));
             let sides = write_sides(
                 &exported.file,
                 before.as_ref(),
@@ -724,7 +727,7 @@ pub fn run(
                 card::for_clip(run.home, &clip).map(|card| card.text).as_deref(),
                 match &reel_cover {
                     Some(made) if gaming => crate::gaming::cover::from_reel(&exported.file, &clip, made).map(|()| made.clone()),
-                    Some(made) => cover::from_video(&exported.file, made).map(|()| made.clone()),
+                    Some(made) => cover::from_video(&exported.file, exported.report.seconds, made).map(|()| made.clone()),
                     None => cover::ensure(run.home, run.folder, run.manifest, &clip),
                 },
             );
