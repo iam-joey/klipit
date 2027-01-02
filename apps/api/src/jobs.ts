@@ -3,6 +3,7 @@ import { randomHex } from "./crypto";
 import { spentToday, userAtCap } from "./costcap";
 import { balances, HELD_SQL, needsCredits, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
+import { likelySeconds, secondsLeft } from "./eta";
 import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, finishJob } from "./lifecycle";
@@ -167,8 +168,9 @@ export async function estimate(context: Context): Promise<Response> {
   const { env, request } = context;
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = asked.quote;
+  const run = await likelySeconds(env, asked.kind, runSeconds);
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
-  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds });
+  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + run });
 }
 
 /** The lane of a new job (see admission.ts). `?1` is the user. */
@@ -402,9 +404,9 @@ async function summary(env: Env, job: JobRow) {
       .bind(job.lane, job.created_at, job.rowid)
       .first<{ n: number }>();
     queuePosition = row!.n + 1;
-    etaSeconds = (await waitSeconds(env, job.user_id, row!.n)) + job.estimate_seconds;
+    etaSeconds = (await waitSeconds(env, job.user_id, row!.n)) + (await likelySeconds(env, job.kind, job.estimate_seconds));
   } else if (job.status === "starting" || job.status === "running") {
-    etaSeconds = Math.max(15, job.estimate_seconds - (now() - (job.started_at ?? job.admitted_at ?? now())));
+    etaSeconds = await secondsLeft(env, job, KIND_STEPS[job.kind] ?? STEPS);
   }
   const source = JSON.parse(job.source_json) as Source;
   return {

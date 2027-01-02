@@ -424,6 +424,68 @@ describe("jobs", () => {
   });
 });
 
+describe("how long is left", () => {
+  /** A done clips job of `who`: guessed at 100 s, it took `took` s, with `render` s of them from the first clip's start. */
+  async function past(who: Account, id: string, took: number, render: number) {
+    const start = Math.floor(Date.now() / 1000) - 100_000;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO jobs (id, user_id, source_json, options_json, status, lane, created_at, started_at, finished_at, updated_at, estimate_credits, estimate_seconds, kind)
+         VALUES (?1, ?2, '{"title":"Before"}', '{}', 'done', 0, ?3, ?3, ?4, ?4, 1, 100, 'clips')`,
+      ).bind(id, who.id, start, start + took),
+      env.DB.prepare("INSERT INTO job_events (job_id, seq, type, step, created_at) VALUES (?1, 1, 'step_started', 'render', ?2)").bind(id, start + took - render),
+    ]);
+  }
+  /** As if job `id` had begun its steps `seconds` longer ago. */
+  const later = (id: string, seconds: number) =>
+    env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET started_at = started_at - ?2 WHERE id = ?1").bind(id, seconds),
+      env.DB.prepare("UPDATE job_events SET created_at = created_at - ?2 WHERE job_id = ?1").bind(id, seconds),
+    ]);
+  const left = async (who: Account, id: string): Promise<number> => (await job(who, id)).etaSeconds;
+  const about = (seconds: number, expected: number) => {
+    expect(seconds).toBeLessThanOrEqual(expected);
+    expect(seconds).toBeGreaterThan(expected - 5);
+  };
+
+  it("is never under a minute until the last step is at work", async () => {
+    const who = await account();
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    about(await left(who, id), 135);
+    await later(id, 600);
+    expect(await left(who, id)).toBe(60);
+    await send(id, { seq: 2, type: "step_started", step: "render" });
+    expect(await left(who, id)).toBe(60);
+    await send(id, { seq: 3, type: "step_started", step: "finish" });
+    await later(id, 600);
+    expect(await left(who, id)).toBe(15);
+  });
+
+  it("goes by how long the last jobs took, from where this one is", async () => {
+    const who = await account();
+    const estimate = async () => (await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }))).etaSeconds as number;
+    await past(who, "one", 100, 50);
+    await past(who, "two", 200, 100);
+    // Two jobs say nothing yet: the price's own guess.
+    expect(await estimate()).toBe(135);
+    await past(who, "three", 300, 200);
+    // Three quarters of the last jobs took no more than three times their guess.
+    expect(await estimate()).toBe(405);
+
+    const id = await create(who);
+    await send(id, { seq: 1, type: "step_started", step: "fetch" });
+    about(await left(who, id), 405);
+    await send(id, { seq: 2, type: "step_started", step: "render" });
+    // They had twice their guess still to run when their first clip was begun.
+    about(await left(who, id), 270);
+    await later(id, 100);
+    about(await left(who, id), 170);
+    await later(id, 500);
+    expect(await left(who, id)).toBe(60);
+  });
+});
+
 describe("the length of a link", () => {
   const estimate = (who: Account, source: object = URL_ONLY) => call("POST", "/api/jobs/estimate", { source }, { cookie: who.cookie });
   const make = (who: Account, source: object = URL_ONLY) => call("POST", "/api/jobs", { source }, { cookie: who.cookie });
