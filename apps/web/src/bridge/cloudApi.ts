@@ -223,8 +223,8 @@ export interface CloudApi {
   unsubscribe(token: string): Promise<void>;
   /** The account's data and the list of its files, as the API puts it together. */
   exportData(): Promise<Record<string, unknown>>;
-  /** `take`: one of several files to be joined, so one with no sound is kept. */
-  createUpload(file: { name: string; size: number; type: string; take?: boolean }): Promise<UploadPlan>;
+  /** `take`: one of several files to be joined. `silentOk`: kept even with no sound, as more files may be joined to it. */
+  createUpload(file: { name: string; size: number; type: string; take?: boolean; silentOk?: boolean }): Promise<UploadPlan>;
   /** The same upload with fresh part links, when the first ones have run out. */
   refreshUpload(uploadId: string): Promise<UploadPlan>;
   /** Asking again about a finished upload gives the same answer. */

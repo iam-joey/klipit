@@ -372,14 +372,22 @@ video" with it, and an older engine refuses the job.
 - Website: "Edit my video" takes up to 10 files (`mostTakes`, `crates/engine/limits.json`), listed in the order of their
   names until the person rearranges them. Each uploads by itself and is retried by itself. Clips and links take one video.
 - API: `source: { type: "upload", keys: [...] }`, each the person's own finished upload. The 15 minute limit and the price
-  are of their lengths added up, and `estimate` also says `seconds`. `POST /api/uploads` takes `take: true` for one of
-  several, which may then have no sound (`uploads.silent`, migration `0021_takes.sql`); one of them must have some. The job
-  keeps `source.takes` and a new upload of its own, `u/<user>/uploads/<jobId>/joined.mp4`, which exports read. It is kept
-  and removed as any upload is.
-- Engine: `start_job` gets `source: { type: "upload", key, name, takes }`. `fetch` brings the files one at a time, writes
-  each in the shape and frame rate of the first (turned upright; another shape gets black around it; silence where there is
-  no sound, and exactly as much sound as picture), puts them end to end and stores the result at `key`. Everything after
-  sees one recording, so a cut may cross a join. A joined recording over 5 minutes is fetched on `fetch_big`.
+  are of their lengths added up, and `estimate` also says `seconds`.
+- `POST /api/uploads` takes `take: true` for one of several (60 a day, counted apart from the 20 single files) and
+  `silentOk: true` where more files can still be added: either keeps a file with no sound (`uploads.silent`, migration
+  `0021_takes.sql`). One of the joined files must have sound, and a silent one by itself is refused when a job asks for it.
+  What is stored is limited by its size (20 GB), takes or not.
+- The job keeps `source.takes` and a new upload of its own, `u/<user>/uploads/<jobId>/joined.mp4`, made with the job in one
+  transaction, which exports read. It is kept 7 days as any upload is. A job that ends with no video takes the row with it
+  and has the file purged. The files that were joined are deleted about a day after the video is made (unless a job still
+  needs one): the editor and every later render read only the joined one.
+- Engine: `start_job` gets `source: { type: "upload", key, name, takes }` and `takesLoad`. `fetch` brings the files one at a
+  time, writes each in the shape and frame rate of the first (held to 24 to 60 frames a second; turned upright; another
+  shape gets black around it; silence where there is no sound, and exactly as much sound as picture), puts them end to end
+  and stores the result at `key`. HDR is brought to the usual colours: HLG as an ordinary curve, PQ through a tone map
+  (`crates/step/src/hdr.rs`). Everything after sees one recording, so a cut may cross a join.
+- A join is fetched on `fetch_big` when it is over 5 minutes, or its `takesLoad` is over 300: each file's seconds, times how
+  many 1080p pictures its picture is, times two for HDR (the probe measures both).
 - The document has `takes`: the second of the joined video where each file starts. Nothing draws or changes it. It is
   the place for a later "keep only the best take of a repeated line", which is not built.
 - **Deploy the engine image and the Modal app before the API**: an older engine refuses a job of several files.

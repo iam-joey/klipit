@@ -460,7 +460,7 @@ export async function renderEdit(context: Context): Promise<Response> {
   const original = JSON.parse(from.source_json) as { type: "youtube" | "upload"; url?: string; videoId?: string; key?: string; takes?: string[]; title: string };
   // Asked again (a second click, an answer that was lost): the same job, and nothing more is held.
   // (Of a video joined from several files, the joined one is what is rendered again: they are not carried on.)
-  const marker = { ...original, takes: undefined, edit: { id: edit.id, rev, from: edit.job_id, clip: edit.clip } };
+  const marker = { ...original, takes: undefined, takesLoad: undefined, edit: { id: edit.id, rev, from: edit.job_id, clip: edit.clip } };
   const already = await sameRender(env, userId, marker);
   if (already) return json({ jobId: already, credits: 0 });
   // Asking is limited too: a refused render has still read the clip's files and checked the document.

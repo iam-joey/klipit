@@ -25,6 +25,8 @@ export interface Probed {
   height: number;
   /** An upload asked about as one of several files that has no sound. */
   silent?: true;
+  /** An upload filmed in HDR. */
+  hdr?: true;
 }
 
 const side = (value: unknown): number => (Number.isInteger(value) && (value as number) > 0 && (value as number) <= 16384 ? (value as number) : 0);
@@ -86,7 +88,7 @@ async function call(env: Env, request: ProbeRequest): Promise<Probed> {
     console.error("probe answered", status);
     throw unreachable();
   }
-  return { durationSeconds: seconds, title: title(body.title), width: side(body.width), height: side(body.height), ...(body.sound === false && { silent: true as const }) };
+  return { durationSeconds: seconds, title: title(body.title), width: side(body.width), height: side(body.height), ...(body.sound === false && { silent: true as const }), ...(body.hdr === true && { hdr: true as const }) };
 }
 
 /**
@@ -123,8 +125,11 @@ export interface Measured {
   duration_seconds: number | null;
   /** Uploaded as one of several files to be joined. */
   take?: number;
-  /** It has no sound. Known once its length is; `uploadSeconds` fills it in. */
+  /** It has no sound. Known once its length is, as is its picture; `uploadSeconds` fills them in. */
   silent?: number;
+  width?: number | null;
+  height?: number | null;
+  hdr?: number;
 }
 
 /**
@@ -134,8 +139,10 @@ export interface Measured {
 export async function uploadSeconds(env: Env, userId: string, upload: Measured): Promise<number> {
   if (!upload.key.startsWith(`u/${userId}/uploads/`)) throw notFound();
   if (upload.duration_seconds !== null) return upload.duration_seconds;
-  const { durationSeconds, silent } = await askFor(env, userId, { type: "upload", key: upload.key }, Boolean(upload.take));
-  upload.silent = silent ? 1 : 0;
-  await env.DB.prepare("UPDATE uploads SET duration_seconds = ?2, silent = ?3 WHERE id = ?1").bind(upload.id, durationSeconds, upload.silent).run();
+  const { durationSeconds, silent, width, height, hdr } = await askFor(env, userId, { type: "upload", key: upload.key }, Boolean(upload.take));
+  Object.assign(upload, { silent: silent ? 1 : 0, width: width || null, height: height || null, hdr: hdr ? 1 : 0 });
+  await env.DB.prepare("UPDATE uploads SET duration_seconds = ?2, silent = ?3, width = ?4, height = ?5, hdr = ?6 WHERE id = ?1")
+    .bind(upload.id, durationSeconds, upload.silent, upload.width, upload.height, upload.hdr)
+    .run();
   return durationSeconds;
 }

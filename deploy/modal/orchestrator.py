@@ -68,7 +68,8 @@ SEQ = {
     ("done", None): 9000,
     ("failed", None): 9999,
 }
-#: Joined recordings longer than this are fetched on the big machine.
+#: A recording joined from several files is fetched on the big machine when it is longer than this, or when joining it is
+#: more work than this many seconds of 1080p would be (`takesLoad`: the API adds up more for bigger pictures and for HDR).
 BIG_JOIN_SECONDS = 300
 #: A clip's `clip_ready` is this plus its number.
 CLIP_SEQ = 1000
@@ -268,7 +269,10 @@ def machine_usage(function: str, result: dict) -> dict:
 
 class Job:
     def __init__(self, job: dict, backend, send: Callable[[dict], object]):
-        self.job, self.backend, self.send = job, backend, send
+        # How much work joining the takes is only picks a machine: no step is told it.
+        self.takes_load = number(job.get("takesLoad")) or 0.0
+        self.job = {name: value for name, value in job.items() if name != "takesLoad"}
+        self.backend, self.send = backend, send
         #: Each step's time and result, for the report printed at the end.
         self.timings: dict = {}
         self.proxy_gb = 0.0
@@ -491,9 +495,10 @@ class Job:
         return result["output"]
 
     def fetch_machine(self) -> str:
-        """A long recording that is joined from several files is encoded again in `fetch`, which takes a bigger machine."""
+        """A recording joined from several files is encoded again in `fetch`: a long or heavy one takes a bigger machine."""
         takes = (self.job.get("source") or {}).get("takes")
-        return "fetch_big" if takes and (number(self.job.get("maxSeconds")) or 0) > BIG_JOIN_SECONDS else "fetch"
+        work = max(number(self.job.get("maxSeconds")) or 0, self.takes_load)
+        return "fetch_big" if takes and work > BIG_JOIN_SECONDS else "fetch"
 
     def skip(self, step: str) -> None:
         """A step that was done for an earlier job: told of, with nothing to pay."""
@@ -1069,8 +1074,9 @@ def probe_answer(asked: dict, result: dict) -> tuple:
         if not seconds:
             return 503, {"code": "service_down"}
         answer = {"durationSeconds": seconds}
-        if isinstance(output.get("sound"), bool):
-            answer["sound"] = output["sound"]
+        for told in ("sound", "hdr"):
+            if isinstance(output.get(told), bool):
+                answer[told] = output[told]
         if isinstance(output.get("title"), str):
             answer["title"] = output["title"][:300]
         for side in ("width", "height"):
@@ -1263,6 +1269,9 @@ def check_start(body, need_max: bool = True) -> tuple:
     elif source["type"] == "youtube" and not isinstance(source.get("url"), str):
         raise ValueError("a link is missing")
     check_takes(body, source)
+    load = body.get("takesLoad")
+    if load is not None and (source.get("takes") is None or number(load, 0, 1e9) is None):
+        raise ValueError("takesLoad is a number, of a job that joins files")
     most = body.get("maxSeconds")
     if (need_max or most is not None) and not number(most, 1e-9, 1e9):
         raise ValueError("maxSeconds is a number of seconds")
@@ -1272,6 +1281,8 @@ def check_start(body, need_max: bool = True) -> tuple:
         job["proxy"] = check_proxy(body["proxy"])
     job["source"] = {name: source[name] for name in ("type", "url", "key", "name", "takes") if source.get(name) is not None}
     job["options"] = options
+    if load is not None:
+        job["takesLoad"] = load
     if faceless:
         job["source"] = {"type": "faceless"}
         job.update(check_faceless(body))

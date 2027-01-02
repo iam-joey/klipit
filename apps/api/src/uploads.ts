@@ -14,6 +14,8 @@ import { scrub } from "./scrub";
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_UNFINISHED_BYTES = 10 * 1024 ** 3;
 const UPLOADS_A_DAY = 20;
+/** Files that are one of several to be joined are counted by themselves: a talk recorded in takes is many files. */
+const TAKES_A_DAY = 60;
 /** All a person's uploads that are still kept, finished or not. */
 const MAX_STORED_BYTES = 20 * 1024 ** 3;
 
@@ -32,7 +34,7 @@ interface Upload {
   size: number;
   part_size: number;
   status: "pending" | "complete";
-  /** One of several files to be joined (`createUpload`). */
+  /** One of several files to be joined, or uploaded where more can be added (`createUpload`). */
   take?: number;
 }
 
@@ -75,7 +77,11 @@ async function own(env: Env, userId: string, id: string): Promise<Upload> {
   return upload;
 }
 
-/** `POST /api/uploads {name,size,type,take?}` → `{uploadId,key,partSize,parts:[{n,url}]}`. `take`: one of several files to be joined. */
+/**
+ * `POST /api/uploads {name,size,type,take?,silentOk?}` → `{uploadId,key,partSize,parts:[{n,url}]}`. `take`: one of several files
+ * to be joined, which have a daily allowance of their own. `silentOk`: uploaded where more files can be added, so one with no
+ * sound is kept (by itself no job takes it).
+ */
 export async function createUpload(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
@@ -90,7 +96,8 @@ export async function createUpload(context: Context): Promise<Response> {
     throw new Problem(413, "bad_input", "That video is too big.", "Make it smaller, or paste its YouTube link instead.");
   }
   await needsCredits(env, user.id);
-  if ((await attempt(env.DB, `uploads:${user.id}`, UPLOADS_A_DAY, 24 * 60 * 60)) === null) {
+  const take = form.take === true;
+  if ((await attempt(env.DB, `${take ? "takes" : "uploads"}:${user.id}`, take ? TAKES_A_DAY : UPLOADS_A_DAY, 24 * 60 * 60)) === null) {
     throw new Problem(429, "busy", "You have started many uploads today.", "Try again tomorrow.");
   }
 
@@ -106,7 +113,7 @@ export async function createUpload(context: Context): Promise<Response> {
      WHERE (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2 AND status = 'pending') + ?6 <= ?10
        AND (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2) + ?6 <= ?11`,
   )
-    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES, MAX_STORED_BYTES, form.take === true ? 1 : 0)
+    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES, MAX_STORED_BYTES, take || form.silentOk === true ? 1 : 0)
     .run();
   if (!added.meta.changes) {
     await multipart.abort();

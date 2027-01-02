@@ -105,8 +105,10 @@ fn several_takes_become_one_recording_in_step_and_are_edited_as_one() {
     std::fs::create_dir_all(uploads.join("a2")).unwrap();
     assert!(ffmpeg(&["-display_rotation", "90", "-i", sideways.to_str().unwrap(), "-c", "copy", uploads.join("a2/video.mov").to_str().unwrap()]));
     // No sound track at all, and filmed in HDR (ten bits, the wide colours).
-    let hdr = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"];
+    // (Newer ffmpegs take these from the pictures themselves, not from the output's options.)
+    let hdr = ["-vf", "format=yuv420p10le,setparams=range=tv:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", "-c:v", "libx264", "-preset", "ultrafast", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"];
     assert!(take(&uploads.join("a3/video.mp4"), "320x240", "30000/1001", 2.0, 0.5, None, &hdr));
+    assert_eq!(probe(&uploads.join("a3/video.mp4"), "stream=color_transfer,color_primaries"), "arib-std-b67,bt2020");
     // A browser's recording.
     assert!(take(&uploads.join("a4/video.webm"), "480x270", "24", 3.0, 0.5, Some((2, 48000)), &["-c:v", "libvpx", "-b:v", "300k", "-pix_fmt", "yuv420p", "-c:a", "libopus"]));
 
@@ -178,7 +180,63 @@ fn several_takes_become_one_recording_in_step_and_are_edited_as_one() {
     };
     assert_eq!(asked(false)["error"]["code"], "no_speech");
     let looked = asked(true);
-    assert_eq!(looked["sound"], false, "{looked}");
+    assert_eq!((&looked["sound"], &looked["hdr"]), (&json!(false), &json!(true)), "{looked}");
     assert!((looked["durationSeconds"].as_f64().unwrap() - 2.0).abs() < 0.1, "{looked}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The brightness of the picture (its luma) in a patch round `x`, `seconds` into the file.
+fn level(file: &Path, seconds: f64, x: u32) -> f64 {
+    let filter = format!("crop=40:40:{}:100,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", x - 20);
+    let out = Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-ss", &seconds.to_string(), "-i"]).arg(file).args(["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-f", "null", "-"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.strip_prefix("lavfi.signalstats.YAVG=")?.parse().ok()).unwrap()
+}
+
+/// A recording of two takes of the same size, which `fetch` joins; `None` without ffmpeg.
+fn joined(name: &str, first_rate: &str, second: impl FnOnce(&Path)) -> Option<(std::path::PathBuf, std::path::PathBuf, Value)> {
+    let root = std::env::temp_dir().join(format!("clipkit-step-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let uploads = root.join("bucket/u/u1/uploads");
+    if !take(&uploads.join("a1/video.mp4"), "320x240", first_rate, 2.0, 1.0, Some((2, 48000)), &H264) {
+        return None;
+    }
+    std::fs::create_dir_all(uploads.join("a2")).unwrap();
+    second(&uploads.join("a2/video.mp4"));
+    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 60,
+                      "source": { "type": "upload", "key": "u/u1/uploads/j1/joined.mp4", "takes": ["u/u1/uploads/a1/video.mp4", "u/u1/uploads/a2/video.mp4"] } });
+    let fetched = granted(&root, "fetch", &json!({ "job": job }));
+    assert!(fetched["error"].is_null(), "{fetched}");
+    Some((root.clone(), uploads.join("j1/joined.mp4"), fetched))
+}
+
+#[test]
+fn a_first_take_of_a_few_frames_a_second_does_not_slow_the_others() {
+    let second = |file: &Path| assert!(take(file, "320x240", "30", 2.0, 0.5, Some((2, 48000)), &H264));
+    let Some((root, made, fetched)) = joined("slow", "3", second) else { return };
+    assert_eq!(fetched["video"]["fps"], json!(24.0), "{fetched}");
+    assert_eq!(probe(&made, "stream=r_frame_rate"), "24/1");
+    // The second take's moment is still where it was.
+    let (white, _) = flashes(&made, 24.0);
+    near(&white, &[1.0, 2.5], 0.07);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_hdr_take_of_the_pq_kind_is_shown_as_an_ordinary_screen_shows_it() {
+    // Three greys, as PQ codes them in ten bits: 100, 203 (white paper) and 1000 nits.
+    let pq = |file: &Path| {
+        let bars = "nullsrc=size=320x240:rate=25:duration=2,format=yuv420p10le,geq=lum='if(lt(X,107),509,if(lt(X,214),573,723))':cb=512:cr=512,\
+                    setparams=range=tv:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc";
+        assert!(ffmpeg(&["-f", "lavfi", "-i", bars, "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", file.to_str().unwrap()]));
+        assert_eq!(probe(file, "stream=color_transfer"), "smpte2084");
+    };
+    let Some((root, made, _)) = joined("pq", "25", pq) else { return };
+    assert_eq!(probe(&made, "stream=pix_fmt,color_space,color_transfer,color_primaries"), "yuv420p,bt709,bt709,bt709");
+    // Read as an ordinary curve they would all be dull (100 nits about 125, white paper about 140).
+    for (x, wanted) in [(53, 179.0), (160, 216.0), (267, 232.0)] {
+        let found = level(&made, 3.0, x);
+        assert!((found - wanted).abs() <= 4.0, "at {x}: {found}, wanted {wanted}");
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

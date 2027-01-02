@@ -40,6 +40,8 @@ interface Source {
   key?: string;
   /** "Edit my video" of several files: their uploads' keys, in the order they are joined. `key` is the joined one. */
   takes?: string[];
+  /** How much work joining them is (`joinWork`), by which the engine picks the machine. */
+  takesLoad?: number;
   title: string;
   auto?: AutoEdit;
 }
@@ -81,11 +83,19 @@ function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean): Auto
 type Uploaded = Measured & { name: string; size: number };
 
 async function uploadOf(env: Env, userId: string, key: string): Promise<Uploaded> {
-  const upload = await env.DB.prepare("SELECT id, key, name, size, duration_seconds, take, silent FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
+  const upload = await env.DB.prepare("SELECT id, key, name, size, duration_seconds, take, silent, width, height, hdr FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
     .bind(userId, key)
     .first<Uploaded>();
   if (!upload) throw new Problem(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
   return upload;
+}
+
+/** The work of joining a file of `seconds`, in seconds of an ordinary 1080p one: more for a bigger picture, and twice for HDR. */
+function joinWork(upload: Uploaded, seconds: number): number {
+  const pixels = (upload.width ?? 0) * (upload.height ?? 0);
+  // (Measured before sizes were kept: a file this heavy for its length is taken to be 4K.)
+  const size = pixels ? Math.max(1, pixels / (1920 * 1080)) : upload.size / seconds > 2_500_000 ? 4 : 1;
+  return seconds * size * (upload.hdr ? 2 : 1);
 }
 
 /** `source.keys`: the uploads to join, in order, each once. */
@@ -145,9 +155,15 @@ async function readRequest(env: Env, userId: string, request: Request) {
     source = { type: "upload", takes: keys, title: uploads[0]!.name, auto: whole! };
     length = async () => {
       let seconds = 0;
-      for (const upload of uploads) seconds += await uploadSeconds(env, userId, upload);
+      let load = 0;
+      for (const upload of uploads) {
+        const lasts = await uploadSeconds(env, userId, upload);
+        seconds += lasts;
+        load += joinWork(upload, lasts);
+      }
       // One with no sound gets silence; with none anywhere there is nothing to cut by.
       if (uploads.every((upload) => upload.silent)) throw failureProblem(400, "no_speech");
+      source.takesLoad = Math.round(load);
       return seconds;
     };
   } else if (given.type === "upload") {
@@ -340,6 +356,8 @@ export interface NewJob {
   options: object;
   credits: number;
   runSeconds: number;
+  /** The upload the engine makes for the job, of the files it joins: its row, which is there only if the job is. */
+  joined?: { key: string; name: string; size: number };
 }
 
 /**
@@ -366,6 +384,15 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
          SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
       ).bind(userId, id, credits, at),
+      // Kept and removed as any upload is; and with the job, if no video comes of that (lifecycle.ts).
+      ...(job.joined
+        ? [
+            env.DB.prepare(
+              `INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at)
+               SELECT ?2, ?1, ?3, '', ?4, ?5, 'video/mp4', ?5, 'complete', ?6 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
+            ).bind(userId, id, job.joined.key, job.joined.name, job.joined.size, at),
+          ]
+        : []),
     ])) as [D1Result];
   } catch (error) {
     if (!String(error).includes("insufficient_credits")) throw error;
@@ -413,16 +440,9 @@ export async function createJob(context: Context): Promise<Response> {
   // Several files are joined by the engine into an upload of its own, which the editor's exports then read.
   const joined = asked.source.takes ? `u/${user.id}/uploads/${id}/joined.mp4` : null;
   const source = { ...asked.source, ...(joined && { key: joined }), ...(template && { template }) };
-  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds });
-  if (joined) {
-    // Kept and removed as any upload is. (Its size is a guess from above: 16 Mbit/s, and no more than what went into it.)
-    const size = Math.min(asked.bytes, Math.ceil(asked.source.seconds! * 2_000_000));
-    await env.DB.prepare(
-      "INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at) VALUES (?1, ?2, ?3, '', ?4, ?5, 'video/mp4', ?5, 'complete', ?6)",
-    )
-      .bind(id, user.id, joined, asked.source.title, size, now())
-      .run();
-  }
+  // (Its size is a guess from above: 16 Mbit/s, and no more than what went into it.)
+  const made = joined ? { key: joined, name: asked.source.title, size: Math.min(asked.bytes, Math.ceil(asked.source.seconds! * 2_000_000)) } : undefined;
+  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds, joined: made });
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }

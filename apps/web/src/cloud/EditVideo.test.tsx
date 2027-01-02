@@ -208,6 +208,18 @@ describe("Edit my video of several takes", () => {
     expect((request.source as { keys: string[] }).keys.map((key) => key.split("/").pop())).toEqual(["take 2.mp4", "take 1.mp4", "intro.mp4"]);
   });
 
+  it("has a file with no sound kept even when the other takes are added after its upload began", async () => {
+    const { services } = await open();
+    const created = vi.spyOn(services.api, "createUpload");
+    await ready();
+    await choose("b-roll.mp4");
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    await choose("talk.mp4");
+    await done(2);
+    // The first was alone when it began, and counts as a single file; it is kept all the same.
+    expect(created.mock.calls.map(([file]) => [file.name, file.take, file.silentOk])).toEqual([["b-roll.mp4", undefined, true], ["talk.mp4", true, true]]);
+  });
+
   it("goes on past a file that fails, which is retried by itself", async () => {
     const { services } = await open();
     const create = services.api.createUpload.bind(services.api);
@@ -245,11 +257,15 @@ describe("Edit my video of several takes", () => {
   });
 
   it("takes one file only where nothing is edited", async () => {
-    await renderCloud("/", { signedIn: true, queueMs: 100, stepMs: 60, partSize: 1000 });
+    const { services } = await renderCloud("/", { signedIn: true, queueMs: 100, stepMs: 60, partSize: 1000 });
+    const created = vi.spyOn(services.api, "createUpload");
     const input = (await screen.findByLabelText("Video file")) as HTMLInputElement;
     expect(input.multiple).toBe(false);
     fireEvent.drop(screen.getByText("Drop your video here"), { dataTransfer: { types: ["Files"], files: [video("one.mp4"), video("two.mp4")] } });
     await screen.findByText("one.mp4");
     expect(screen.queryByText("two.mp4")).toBeNull();
+    // Nothing is joined there: a file with no sound is refused as it arrives.
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    expect(created.mock.calls[0]![0]).not.toHaveProperty("silentOk");
   });
 });

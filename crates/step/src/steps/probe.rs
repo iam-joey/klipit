@@ -44,7 +44,7 @@ pub fn run(source: &Source, silent_ok: bool, store: Option<&Store>, work: &Work)
             // A file too big to read through in time is priced by its header, and `fetch` refuses it if that was a lie.
             let real = work.time("scan", || Ok(media::scan(&address, SCAN_WITHIN)))?;
             let seconds = real.map_or(look.duration, |real| real.max(look.duration));
-            Ok(json!({ "durationSeconds": seconds, "title": fetch::stem_of(key).0, "width": look.width, "height": look.height, "sound": look.has_audio }))
+            Ok(json!({ "durationSeconds": seconds, "title": fetch::stem_of(key).0, "width": look.width, "height": look.height, "sound": look.has_audio, "hdr": look.hdr }))
         }
     }
 }

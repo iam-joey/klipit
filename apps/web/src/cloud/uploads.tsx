@@ -14,6 +14,8 @@ export const MOST_FILES = 10;
 export interface Upload {
   id: number;
   file: File;
+  /** Chosen where more takes can be added, so the server keeps it even if it has no sound: a second file may only come later. */
+  joinable: boolean;
   status: UploadStatus | null;
   /** Set once it is all there: what a job is made from. */
   key: string | null;
@@ -77,7 +79,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     // A stopped upload has nothing more to say.
     const change = (patch: Partial<Upload>) =>
       !stop.signal.aborted && setList((all) => all && { ...all, uploads: all.uploads.map((upload) => (upload.id === next.id ? { ...upload, ...patch } : upload)) });
-    uploadVideo(next.file, deps, { signal: stop.signal, take: uploads.length > 1, onStatus: (status) => change({ status }) }).then(
+    uploadVideo(next.file, deps, { signal: stop.signal, take: uploads.length > 1, silentOk: next.joinable, onStatus: (status) => change({ status }) }).then(
       ({ key }) => change({ key }),
       (thrown) => change({ problem: toProblem(thrown) }),
     );
@@ -121,7 +123,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         const added = fresh
           .map((file): Upload => {
             const wrong = checkVideo(file);
-            return { id: ++ids.current, file, status: null, key: null, problem: wrong ? toProblem(wrong) : null };
+            return { id: ++ids.current, file, joinable: most > 1, status: null, key: null, problem: wrong ? toProblem(wrong) : null };
           })
           .sort(byName)
           .slice(0, Math.max(0, most - uploads.length));

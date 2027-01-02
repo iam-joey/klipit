@@ -79,6 +79,20 @@ const PAID_AI_EDIT_SQL = `j.kind IN ('ai_edit', 'broll', 'hooks', 'faceless_scri
     AND json_extract(line.value, '$.kind') = 'ai' AND json_extract(line.value, '$.costUsd') > 0)`;
 
 /**
+ * A recording joined from several files that no video came of: its upload row (the job's id) goes with the job, so that it
+ * takes no room, and what the engine wrote there, or still writes for a while, is purged (maintenance.ts). One whose video
+ * was delivered before the job went wrong is kept: its edit is rendered from it.
+ */
+function dropJoined(env: Env, jobId: string, mark: string, at: number): D1PreparedStatement[] {
+  const ended = `jobs WHERE id = ?1 AND finished_by = ?2 AND kind = 'edit_full' AND json_extract(source_json, '$.takes') IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM clips WHERE job_id = ?1)`;
+  return [
+    env.DB.prepare(`INSERT OR REPLACE INTO purges (prefix, until) SELECT 'u/' || user_id || '/uploads/' || id || '/', ?3 FROM ${ended}`).bind(jobId, mark, at + 24 * 60 * 60),
+    env.DB.prepare(`DELETE FROM uploads WHERE id = ?1 AND EXISTS (SELECT 1 FROM ${ended})`).bind(jobId, mark),
+  ];
+}
+
+/**
  * The statements that end a job, for one `batch`. Those after the first look for the random mark it writes, which only
  * succeeds while the job is still going (and, with `silentSince`, has said nothing since then). A job that ends badly pays
  * no more than for the clips it delivered, but for `PAID_AI_EDIT_SQL`.
@@ -97,6 +111,7 @@ export function finishStatements(env: Env, jobId: string, ending: Ending, error:
     const only = ending === "done" ? "j.finished_by = ?5" : `j.finished_by = ?5 AND ${PAID_AI_EDIT_SQL}`;
     statements.push(...chargeStatements(env, jobId, "final", only, mark));
   }
+  if (ending !== "done") statements.push(...dropJoined(env, jobId, mark, at));
   statements.push(
     env.DB.prepare(
       `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)

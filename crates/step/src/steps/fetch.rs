@@ -21,6 +21,9 @@ use crate::work::{Video, Work};
 const MOST_STREAMS: u32 = 16;
 /// The most a take's sound packets may run past the length its file says and be no more than padding, in seconds.
 const PADDING: f64 = 0.25;
+/// The frame rates a joined recording is held to: it has the first file's, and a first take of a few frames a second (a screen
+/// that stood still) must not make every other take that.
+const JOIN_FPS: (f64, f64) = (24.0, 60.0);
 /// The name of the job's sound in a work folder.
 pub const AUDIO: &str = "audio.m4a";
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
@@ -119,8 +122,8 @@ fn of_take(number: usize, error: anyhow::Error) -> anyhow::Error {
     problem.into()
 }
 
-/// Brings the files the person uploaded and puts them end to end at `dest`, as one recording with the shape and frame rate of
-/// the first. Returns where each starts, in seconds. One file at a time is on the disk as it was uploaded.
+/// Brings the files the person uploaded and puts them end to end at `dest`, as one recording with the shape and frame rate
+/// ([`JOIN_FPS`]) of the first. Returns where each starts, in seconds. One file at a time is on the disk as it was uploaded.
 fn join(job: &Job, takes: &[String], store: &Store, work: &Work, dest: &Path) -> Result<Vec<f64>> {
     let (mut starts, mut total, mut shape, mut heard) = (Vec::with_capacity(takes.len()), 0.0, None, false);
     let mut list = String::new();
@@ -138,7 +141,7 @@ fn join(job: &Job, takes: &[String], store: &Store, work: &Work, dest: &Path) ->
         };
         let (format, probe, shown) = looked().map_err(|error| of_take(number, error))?;
         heard |= probe.has_audio;
-        let (size, fps) = *shape.get_or_insert_with(|| (ffmpeg::part_size(shown.size.0, shown.size.1), ffmpeg::part_fps(probe.fps)));
+        let (size, fps) = *shape.get_or_insert_with(|| (ffmpeg::part_size(shown.size.0, shown.size.1), ffmpeg::part_fps(probe.fps).clamp(JOIN_FPS.0, JOIN_FPS.1)));
         // What the file says, unless its sound's packets go on well past that: a header cannot shorten what is priced. (By
         // less than this they are only the encoder's own padding, which is no part of the take.)
         let length = ffmpeg::scan(&file.to_string_lossy(), Duration::from_secs(60)).filter(|real| *real > probe.duration + PADDING).unwrap_or(probe.duration);
@@ -146,7 +149,7 @@ fn join(job: &Job, takes: &[String], store: &Store, work: &Work, dest: &Path) ->
         let frames = (length * fps).round().max(1.0) as u64;
         // (Not the name of any file as it was uploaded: a take may be a .mov itself.)
         let made = format!("part-{number}.mov");
-        work.time("normalize", || ffmpeg::take(&file, (format, probe.has_audio, shown.wide_gamut), size, fps, frames, &work.scratch.join(&made))).map_err(|error| of_take(number, error))?;
+        work.time("normalize", || ffmpeg::take(&file, (format, probe.has_audio, shown.colours), size, fps, frames, &work.scratch.join(&made))).map_err(|error| of_take(number, error))?;
         std::fs::remove_file(&file)?;
         list.push_str(&format!("file '{made}'\n"));
         starts.push(total);

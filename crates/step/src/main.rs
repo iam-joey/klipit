@@ -8,6 +8,7 @@ mod checked;
 mod edit;
 mod env;
 mod grant;
+mod hdr;
 mod job;
 mod media;
 mod parts;
