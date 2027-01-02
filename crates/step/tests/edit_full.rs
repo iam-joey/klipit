@@ -47,7 +47,7 @@ fn transcript() -> Value {
 
 #[test]
 fn a_recording_is_made_tight_into_one_clip_and_its_document() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-full-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-full-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -130,7 +130,7 @@ fn cover_likeness(folder: &Path) -> Option<f64> {
 /// An API from before the faces refuses a document that has them, so they are written only for one that says it reads them.
 #[test]
 fn the_document_says_where_the_faces_are_only_when_the_api_asks() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-faces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-faces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -173,7 +173,7 @@ fn the_document_says_where_the_faces_are_only_when_the_api_asks() {
 #[test]
 fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
     for (format, punched) in [("16:9", true), ("9:16", false)] {
-        let root = std::env::temp_dir().join(format!("clipkit-step-clean-{}-{}", &format[..1], std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-clean-{}-{}", &format[..1], std::process::id())));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
         std::fs::create_dir_all(&upload).unwrap();
@@ -220,7 +220,7 @@ fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
 /// editor plays, is given what was drawn, not the zoom at the jump that it was first written with.
 #[test]
 fn the_document_of_a_plain_edit_has_the_zooms_that_were_drawn() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-zooms-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-zooms-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -272,7 +272,7 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         ("hardly-any-picture", "0", "0.4", "8", None),
     ];
     for (name, late, picture_for, sound_for, ends) in files {
-        let root = std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
         std::fs::create_dir_all(&upload).unwrap();
@@ -364,65 +364,68 @@ fn nine_word_sentences() -> Value {
 
 #[test]
 fn a_long_recording_is_rendered_in_pieces_and_joined() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let upload = root.join("bucket/u/u1/uploads/a1");
-    std::fs::create_dir_all(&upload).unwrap();
-    std::fs::create_dir_all(root.join("work")).unwrap();
-    let made = Command::new("ffmpeg")
-        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=150", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
-        .arg(upload.join("video.mp4"))
-        .status();
-    // Without ffmpeg there is nothing to try.
-    if !made.is_ok_and(|status| status.success()) {
-        return;
-    }
-    let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
-                      "kind": "edit_full", "autoEdit": { "format": "16:9" }, "maxSeconds": 300 });
-    let folder = root.join("bucket/u/u1/j/j1");
-    let fetched = granted(&root, "fetch", &json!({ "job": job }));
-    assert!(fetched["error"].is_null(), "{fetched}");
+    // A 16:9 video has a size of its own; an upright one of a small picture is 720p, in one piece or in many.
+    for (format, width) in [("16:9", 1920), ("9:16", 720)] {
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}-{}", &format[..1], std::process::id())));
+        let _ = std::fs::remove_dir_all(&root);
+        let upload = root.join("bucket/u/u1/uploads/a1");
+        std::fs::create_dir_all(&upload).unwrap();
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=150", "-f", "lavfi", "-i", "sine=frequency=300:duration=150", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .arg(upload.join("video.mp4"))
+            .status();
+        // Without ffmpeg there is nothing to try.
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let job = json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" },
+                          "kind": "edit_full", "autoEdit": { "format": format }, "maxSeconds": 300 });
+        let folder = root.join("bucket/u/u1/j/j1");
+        let fetched = granted(&root, "fetch", &json!({ "job": job }));
+        assert!(fetched["error"].is_null(), "{fetched}");
 
-    std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
-    let cleaned = granted(&root, "clean", &json!({ "job": job }));
-    assert!(cleaned["error"].is_null(), "{cleaned}");
+        std::fs::write(folder.join("transcript.json"), nine_word_sentences().to_string()).unwrap();
+        let cleaned = granted(&root, "clean", &json!({ "job": job }));
+        assert!(cleaned["error"].is_null(), "{cleaned}");
 
-    let weighed = run(&root, "weigh", &json!({ "job": job }));
-    assert_eq!(weighed["pieces"], 2, "{weighed}");
-    let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
-    let mut frames = 0;
-    for n in 1..=2 {
-        let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
-        assert!(picture["error"].is_null(), "{picture}");
-        frames += picture["frames"].as_i64().unwrap();
+        let weighed = run(&root, "weigh", &json!({ "job": job }));
+        assert_eq!(weighed["pieces"], 2, "{weighed}");
+        let piece = |piece: Value| json!({ "job": job, "clip": 1, "piece": piece });
+        let mut frames = 0;
+        for n in 1..=2 {
+            let picture = granted(&root, "render", &piece(json!({ "kind": "picture", "n": n, "of": 2 })));
+            assert!(picture["error"].is_null(), "{picture}");
+            frames += picture["frames"].as_i64().unwrap();
+        }
+        for step in [json!({ "kind": "sound" }), json!({ "kind": "preview" })] {
+            let done = granted(&root, "render", &piece(step));
+            assert!(done["error"].is_null(), "{done}");
+        }
+        let joined = granted(&root, "render", &piece(json!({ "kind": "join", "of": 2 })));
+        assert!(joined["error"].is_null(), "{joined}");
+        assert_eq!((joined["n"].as_i64(), joined["width"].as_i64(), joined["key"].as_str()), (Some(1), Some(width), Some("u/u1/j/j1/clips/1.mp4")));
+        // The video is as long as the pieces' frames say, and it is what was kept of the recording.
+        let seconds = frames as f64 / 25.0;
+        assert!((joined["seconds"].as_f64().unwrap() - seconds).abs() < 0.06, "{joined} against {frames} frames");
+        assert!((115.0..135.0).contains(&seconds), "{seconds}");
+        let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+        let (clip, doc) = (read("clips/1.json"), read("doc.json"));
+        assert_eq!(clip["kept"].as_array().unwrap().len(), doc["video"]["order"].as_array().unwrap().len());
+        // The editor's preview is there, and the pieces are not kept.
+        assert!(std::fs::metadata(folder.join("preview/1.mp4")).unwrap().len() > 0);
+        for name in ["pieces/1.mp4", "pieces/2.mp4", "pieces/sound.m4a"] {
+            assert_eq!(std::fs::metadata(folder.join(name)).unwrap().len(), 0, "{name}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
-    for step in [json!({ "kind": "sound" }), json!({ "kind": "preview" })] {
-        let done = granted(&root, "render", &piece(step));
-        assert!(done["error"].is_null(), "{done}");
-    }
-    let joined = granted(&root, "render", &piece(json!({ "kind": "join", "of": 2 })));
-    assert!(joined["error"].is_null(), "{joined}");
-    assert_eq!((joined["n"].as_i64(), joined["width"].as_i64(), joined["key"].as_str()), (Some(1), Some(1920), Some("u/u1/j/j1/clips/1.mp4")));
-    // The video is as long as the pieces' frames say, and it is what was kept of the recording.
-    let seconds = frames as f64 / 25.0;
-    assert!((joined["seconds"].as_f64().unwrap() - seconds).abs() < 0.06, "{joined} against {frames} frames");
-    assert!((115.0..135.0).contains(&seconds), "{seconds}");
-    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(folder.join(name)).unwrap()).unwrap();
-    let (clip, doc) = (read("clips/1.json"), read("doc.json"));
-    assert_eq!(clip["kept"].as_array().unwrap().len(), doc["video"]["order"].as_array().unwrap().len());
-    // The editor's preview is there, and the pieces are not kept.
-    assert!(std::fs::metadata(folder.join("preview/1.mp4")).unwrap().len() > 0);
-    for name in ["pieces/1.mp4", "pieces/2.mp4", "pieces/sound.m4a"] {
-        assert_eq!(std::fs::metadata(folder.join(name)).unwrap().len(), 0, "{name}");
-    }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// A long clean-look video in pieces: the words it opens with are on the first piece only, and its punch-ins are those
 /// `clean` wrote, through the join.
 #[test]
 fn a_long_clean_recording_in_pieces_opens_only_once_and_keeps_its_punch_ins() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-clean-pieces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-clean-pieces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -478,7 +481,7 @@ fn a_long_clean_recording_in_pieces_opens_only_once_and_keeps_its_punch_ins() {
 /// the picture, and is paid for only so far (`recordingSeconds`), however it is rendered: in one or in pieces.
 #[test]
 fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so_far() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-picture-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-short-picture-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -526,7 +529,7 @@ fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so
 /// there before it is cut up.
 #[test]
 fn pieces_of_a_recording_whose_picture_stops_early_end_there() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-pieces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-short-pieces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();

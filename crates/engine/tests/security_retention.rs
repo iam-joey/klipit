@@ -10,7 +10,7 @@ const GO_LIVE: &str = include_str!("../../../docs/integrations/cloudflare-deploy
 /// account says "ZDR only". Every endpoint of this model is one of those (public ZDR list, 2027-01-01). Either fix passes.
 #[test]
 fn a_model_that_is_only_served_with_retention_is_not_offered_unless_go_live_says_zdr_only() {
-    std::env::set_var("CLIPKIT_HOME", std::env::temp_dir().join("clipkit-retention-review"));
+    std::env::set_var("CLIPKIT_HOME", clipkit_engine::testdir::removed(std::env::temp_dir().join("clipkit-retention-review")));
     let offered = model::model_choices(model::openrouter::ID).iter().any(|choice| choice.id == "google/gemini-3.8-flash");
     assert!(!offered || GO_LIVE.contains("ZDR only"), "google/gemini-3.8-flash is offered, and no go-live step tells the operator to choose \"ZDR only\"");
 }

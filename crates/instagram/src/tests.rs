@@ -19,7 +19,7 @@ const APP: &str = "1234567890123456";
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("clipkit-instagram-test-{}-{name}", std::process::id()));
+    let dir = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-instagram-test-{}-{name}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

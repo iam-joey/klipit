@@ -83,10 +83,19 @@ if job["jobId"] == "crash":
 if job["jobId"] == "error":
     say({"error": {"code": "private", "message": "That video is private.", "fix": None}})
     sys.exit(1)
+def note(path, pid):
+    # Whole or not there: the test reads it while we run.
+    import os
+    with open(path + ".new", "w") as file:
+        file.write(str(pid))
+    os.replace(path + ".new", path)
 if job["jobId"] == "busy":
-    import subprocess
-    # CPU and memory of something it started, as ffmpeg's are.
-    subprocess.run([sys.executable, "-c", "import time\nheld = b'x' * (100 << 20)\nwhile time.process_time() < 0.6: pass\ntime.sleep(1.5)"])
+    import os, subprocess
+    # CPU and memory of something it started, as ffmpeg's are. It stays until the test says it has been weighed.
+    at = os.environ["CLIPKIT_STEP_WORK"]
+    child = subprocess.Popen([sys.executable, "-c", "import os, sys, time\nwhile time.process_time() < 0.6: pass\nwhile not os.path.exists(sys.argv[1] + '.weighed'): time.sleep(0.02)", at])
+    note(at, child.pid)
+    child.wait()
 if job["jobId"] == "part":
     import os
     # Half a download in a work folder, as the engine lays one out, and then nothing more.
@@ -100,10 +109,10 @@ if job["jobId"] == "proxied-error":
     say({"error": {"code": "private", "message": "That video is private.", "fix": None}, "usage": [{"kind": "proxy", "units": 0.2}]})
     sys.exit(1)
 if job["jobId"] == "hog":
-    data = bytearray(300 * 1024 * 1024)
-    for at in range(0, len(data), 4096):
-        data[at] = 1
-    time.sleep(30)
+    import os
+    # How much it holds is the test's to say; it ends only when it is stopped.
+    note(os.environ["CLIPKIT_STEP_WORK"], os.getpid())
+    time.sleep(600)
 if job["jobId"] == "slow" or (step == "render" and job["jobId"] == "slow-renders" and payload["clip"] > 1):
     time.sleep(30)
 if step == "pick" and job["jobId"].startswith("early"):

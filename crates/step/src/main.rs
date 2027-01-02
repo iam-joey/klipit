@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_of_ours_is_not_put_on_the_persons_video() {
-        let folder = std::env::temp_dir().join(format!("clipkit-step-ours-{}", std::process::id()));
+        let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-ours-{}", std::process::id())));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("1.json"), "not a clip").unwrap();
         let error = clipkit_engine::clips::load(&folder.join("1.json")).unwrap_err();

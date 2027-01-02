@@ -72,6 +72,9 @@ fn escaped(path: &str) -> String {
 /// table, and back. The middle one is the table's, which an `enable` can be put on. `None` for a name with no table.
 pub fn filters(name: &str, strength: f64, matrix: &str) -> Result<Option<[String; 3]>> {
     let folder = std::env::temp_dir().join("clipkit-looks");
+    // The tests of a run have theirs to themselves, and it goes when they do.
+    #[cfg(test)]
+    let folder = crate::testdir::removed_at_the_end(folder.with_file_name(format!("clipkit-looks-test-{}", std::process::id())));
     filters_in(name, strength, matrix, &folder)
 }
 

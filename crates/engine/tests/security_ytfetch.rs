@@ -26,7 +26,7 @@ struct Stand {
 impl Stand {
     fn new(name: &str, yt_dlp: &str, proxy: &str) -> Self {
         let only = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-        let folder = std::env::temp_dir().join(format!("clipkit-sec-ytfetch-{name}-{}", std::process::id()));
+        let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-sec-ytfetch-{name}-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let program = |name: &str, script: &str| {

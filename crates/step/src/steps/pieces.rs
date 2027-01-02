@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use clipkit_engine::clips::{self, ClipFile, Cut, Shape, Span, Zoom};
 use clipkit_engine::export::check::{self, Expected};
-use clipkit_engine::export::{split, Settings, Size};
+use clipkit_engine::export::{size, split, Settings, Size};
 use clipkit_engine::intake::SECTION_PADDING;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::{cover, picks, speech};
@@ -179,7 +179,8 @@ fn join(of: usize, (clip, short): (ClipFile, CutShort), job: &Job, store: &Store
     work.time("join", || split::join(&files, &sound, &out))?;
     let frames: i64 = pieces.iter().map(|piece| split::frames(piece, fps)).sum();
     let expected = Expected {
-        size: if clip.shape() == Shape::Wide { Size::Wide } else { Size::P1080 },
+        // The size each piece was made at, as a render made in one picks it: 720p for a picture that does not fill 1080.
+        size: size::choose(&video.info, (clip.shape() == Shape::Wide).then_some(Size::Wide))?,
         shape: clip.shape(),
         fps,
         frames,

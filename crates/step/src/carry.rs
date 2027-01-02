@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn only_answers_come_out_of_the_bundle() {
-        let folder = std::env::temp_dir().join(format!("clipkit-step-answers-{}", std::process::id()));
+        let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-answers-{}", std::process::id())));
         let good = format!("ab/{}.json", "0".repeat(64));
         let bundle = BTreeMap::from([(good.clone(), Value::from(1)), ("../x.json".into(), Value::from(2)), ("ab/../../x".into(), Value::from(3))]);
         spread(&folder, &bundle).unwrap();

@@ -65,7 +65,7 @@ fn full_band(file: &Path, source: &Path) {
 
 #[test]
 fn a_delivered_video_keeps_the_recordings_rate_channels_and_highs() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-voice-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-voice-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -128,7 +128,7 @@ fn a_delivered_video_keeps_the_recordings_rate_channels_and_highs() {
 /// recording's own, as are the preview's cleaned sounds.
 #[test]
 fn the_sound_of_a_video_made_in_pieces_is_the_recordings_own() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-voice-pieces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-voice-pieces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();

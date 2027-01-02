@@ -840,6 +840,13 @@ impl Made {
     }
 }
 
+/// Whether any of `pick` is in the video. A speech service can time words past the end, and a clip of only such words would
+/// have no length. (A pick that names no sentence of the transcript is `from_pick`'s to refuse.)
+pub fn in_video(pick: &Pick, transcript: &Transcript, duration: f64) -> bool {
+    let first = pick.first.checked_sub(1).and_then(|at| transcript.sentences.get(at));
+    first.and_then(|first| transcript.words.get(first.first_word)).is_none_or(|word| word.start < duration)
+}
+
 /// Makes a clip file for each of `picks`, best first, for the video in
 /// `folder`, in its clips folder, cleaned up by the rules of `content_type`
 /// ("podcast" or "gaming"). `home` holds any settings files that replace
@@ -882,6 +889,10 @@ pub fn make_ranked(
     let clips_folder = folder.join(CLIPS_FOLDER);
     let mut clips = Vec::new();
     for (index, pick) in picks.iter().enumerate() {
+        if !in_video(pick, transcript, info.duration) {
+            tracing::warn!(title = pick.title, "a pick left out: all of it is timed past the end of the video");
+            continue;
+        }
         let made = from_pick(
             first_rank + index,
             pick,
@@ -1051,6 +1062,19 @@ pub(crate) mod tests {
         from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast")
             .unwrap()
             .clip
+    }
+
+    #[test]
+    fn a_pick_timed_all_past_the_end_of_the_video_is_dropped_and_the_others_are_made() {
+        let (home, folder) = (scratch("clips-past-home"), scratch("clips-past-folder"));
+        // The video ends at 14 s: the second sentence, from 15 s, is in none of its frames.
+        let info = VideoInfo { duration: 14.0, ..info() };
+        let late = Pick { first: 2, last: 2, start: 15.0, end: 16.0, title: "Too late".into(), ..pick() };
+        let made = make(&home, &folder, &info, &transcript(), &[late.clone(), pick()], "podcast").unwrap();
+        // The other keeps the number of its place among the picks, and can be opened.
+        assert_eq!(made.clips.iter().map(|clip| clip.id.as_str()).collect::<Vec<_>>(), ["2-that-was-wild-honestly"]);
+        assert!(load(&made.clips[0].file).unwrap().seconds() > 0.0);
+        assert!(make(&home, &folder, &info, &transcript(), &[late], "podcast").unwrap().clips.is_empty());
     }
 
     #[test]

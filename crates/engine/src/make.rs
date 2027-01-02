@@ -566,8 +566,8 @@ fn run_phases(
 
         // 5. clips
         on_event(Event::Starting { number: 5 });
-        let reused =
-            !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
+        let can_be_made = found.best().iter().filter(|pick| clips::in_video(pick, &transcript, manifest.info.duration)).count();
+        let reused = !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= can_be_made);
         if !reused {
             let made = clips::make_ranked(
                 &home,

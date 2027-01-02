@@ -14,7 +14,7 @@ struct Rig {
 }
 
 fn rig(name: &str, policy: Policy) -> Rig {
-    let base = std::env::temp_dir().join(format!("clipkit-objects-{name}-{}", std::process::id()));
+    let base = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-objects-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&base);
     let (home, bucket) = (base.join("home"), base.join("bucket"));
     std::fs::create_dir_all(&home).unwrap();

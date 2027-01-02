@@ -269,8 +269,29 @@ pub fn scan(
 #[derive(Serialize, Deserialize)]
 struct Titles {
     key: Key,
+    /// How the text was read ([`title_read`]): a saved file read another way is read again.
+    read: u64,
     /// Each second that was read: its time and its lines.
     looks: Vec<(f64, Vec<TextBox>)>,
+}
+
+/// The width the picture is read at for titles: enough for letters this large, and much quicker to read than the picture the faces
+/// are looked for in.
+const TITLE_WIDTH: u32 = 640;
+/// A line shorter than this share of the picture is not a title's.
+const TITLE_LEAST_TALL: f32 = 0.06;
+/// Goes up when the titles are read in another way that the two numbers above do not show.
+const TITLE_VERSION: u32 = 1;
+
+/// A number for how titles are read.
+fn title_read() -> u64 {
+    super::settings::fingerprint(&(TITLE_VERSION, TITLE_WIDTH, TITLE_LEAST_TALL))
+}
+
+/// Each picture's time with what was read on it, and whether all of it was read: only then is it worth saving.
+fn timed(times: Vec<f64>, read: Vec<Vec<TextBox>>, unread: usize, source_start: f64) -> (Vec<(f64, Vec<TextBox>)>, bool) {
+    let whole = unread == 0 && !read.is_empty() && times.len() == read.len();
+    (times.into_iter().map(|t| t + source_start).zip(read).collect(), whole)
 }
 
 /// Adds the very large text of the picture to the scan's looks: the source's own title cards, which the quick read of [`scan`] misses.
@@ -293,19 +314,15 @@ pub(super) fn add_titles(scan: &mut Scan, folder: &Path, manifest: &Manifest, na
 /// The large text of the scanned stretch, read once a second now or read from where it was saved; nothing where text cannot be read
 /// (no Vision).
 fn titles(scan: &Scan, folder: &Path, manifest: &Manifest, name: &str, height: u32, faces: &Faces) -> Result<Vec<(f64, Vec<TextBox>)>> {
-    /// Wide enough for letters this large, and much quicker to read than the picture the faces are looked for in.
-    const WIDE: u32 = 640;
-    /// A line shorter than this share of the picture is not a title's.
-    const LEAST_TALL: f32 = 0.06;
     let saved = folder.join(SCANS_FOLDER).join(format!("{name}.titles.json"));
-    if let Some(done) = paths::read_json::<Titles>(&saved).filter(|done| done.key == scan.key) {
+    if let Some(done) = paths::read_json::<Titles>(&saved).filter(|done| done.key == scan.key && done.read == title_read()) {
         return Ok(done.looks);
     }
     if !faces.uses_vision() {
         return Ok(Vec::new());
     }
     let part = part_for(folder, manifest, scan.from, scan.to, height)?;
-    let (wide, high) = frames::even_grid(WIDE, scan.width, scan.height);
+    let (wide, high) = frames::even_grid(TITLE_WIDTH, scan.width, scan.height);
     let filter = format!("fps=1,scale={wide}:{high}:flags=area,showinfo");
     let to_source = scan.width as f32 / wide as f32;
     let mut read = Vec::new();
@@ -319,7 +336,7 @@ fn titles(scan: &Scan, folder: &Path, manifest: &Manifest, name: &str, height: u
         read.push(
             lines
                 .into_iter()
-                .filter(|line| line.height >= LEAST_TALL * high as f32)
+                .filter(|line| line.height >= TITLE_LEAST_TALL * high as f32)
                 .map(|line| TextBox {
                     x: line.x * to_source,
                     y: line.y * to_source,
@@ -334,9 +351,16 @@ fn titles(scan: &Scan, folder: &Path, manifest: &Manifest, name: &str, height: u
     if !out.success {
         return Err(bad_picture(&out));
     }
-    anyhow::ensure!(unread == 0, "{unread} of {} pictures could not be read for text", read.len());
-    let looks = frame_times(&out.stderr).into_iter().map(|t| t + part.source_start).zip(read).collect();
-    let done = Titles { key: scan.key.clone(), looks };
+    let pictures = read.len();
+    let times = frame_times(&out.stderr);
+    let timed_for = times.len();
+    let (looks, whole) = timed(times, read, unread, part.source_start);
+    // What was read protects what it can; only a whole reading is kept, so that the next run tries again.
+    if !whole {
+        tracing::warn!(clip = name, pictures, times = timed_for, unread, "the large text of the picture was only partly read: not saved");
+        return Ok(looks);
+    }
+    let done = Titles { key: scan.key.clone(), read: title_read(), looks };
     // What was read is used even when it cannot be kept.
     if let Err(error) = serde_json::to_string(&done).map_err(anyhow::Error::from).and_then(|text| paths::write_atomic(&saved, &text)) {
         tracing::warn!(clip = name, "the large text of the picture was not saved: {error:#}");
@@ -638,7 +662,7 @@ mod tests {
 
     #[test]
     fn saved_titles_are_used_again_and_a_read_that_cannot_be_made_leaves_the_scan_as_it_was() {
-        let folder = std::env::temp_dir().join(format!("clipkit-titles-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-titles-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join(SCANS_FOLDER)).unwrap();
         let line = TextBox { x: 10.0, y: 20.0, width: 900.0, height: 200.0, words: 1 };
@@ -655,7 +679,7 @@ mod tests {
         add_titles(&mut scan, &folder, &manifest, "1", 1080, &faces);
         assert_eq!(scan, scanned);
         // What was saved for this scan goes on the look nearest its time, which was read for text; another scan's is not used.
-        let saved = Titles { key, looks: vec![(0.9, vec![line])] };
+        let saved = Titles { key, read: title_read(), looks: vec![(0.9, vec![line])] };
         std::fs::write(folder.join(SCANS_FOLDER).join("1.titles.json"), serde_json::to_string(&saved).unwrap()).unwrap();
         add_titles(&mut scan, &folder, &manifest, "1", 1080, &faces);
         assert_eq!(scan.samples[2].texts, Some(vec![line]));
@@ -663,7 +687,31 @@ mod tests {
         other.key.to = 3.0;
         add_titles(&mut other, &folder, &manifest, "1", 1080, &faces);
         assert_eq!(other.samples, scanned.samples);
+        // Saved by a read made another way (other settings, or none written): not used.
+        let mut old: serde_json::Value = serde_json::to_value(&saved).unwrap();
+        for read in [serde_json::json!(title_read() ^ 1), serde_json::Value::Null] {
+            old["read"] = read;
+            std::fs::write(folder.join(SCANS_FOLDER).join("1.titles.json"), old.to_string()).unwrap();
+            let mut again = scanned.clone();
+            add_titles(&mut again, &folder, &manifest, "1", 1080, &faces);
+            assert_eq!(again, scanned);
+        }
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_partly_read_titles_pass_is_used_but_not_saved() {
+        let line = TextBox { x: 1.0, y: 2.0, width: 3.0, height: 4.0, words: 1 };
+        let read = || vec![vec![line], Vec::new(), vec![line]];
+        let (looks, whole) = timed(vec![0.0, 1.0, 2.0], read(), 0, 10.0);
+        assert!(whole && looks == [(10.0, vec![line]), (11.0, Vec::new()), (12.0, vec![line])]);
+        // One picture that could not be read: the others still protect the picture.
+        let (looks, whole) = timed(vec![0.0, 1.0, 2.0], read(), 1, 0.0);
+        assert!(!whole && looks.len() == 3 && looks[2].1 == [line]);
+        // Times and pictures that do not match, or none at all, are never saved.
+        assert!(!timed(vec![0.0, 1.0], read(), 0, 0.0).1);
+        assert!(!timed(Vec::new(), read(), 0, 0.0).1);
+        assert!(!timed(Vec::new(), Vec::new(), 0, 0.0).1);
     }
 
     #[test]
