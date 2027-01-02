@@ -24,7 +24,7 @@ fn refused(answer: Result<Value, Problem>, what: &str) -> Problem {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn in_the_cloud_paths_stay_in_the_home_and_the_operators_setup_is_refused_and_locally_nothing_changes() {
-    let base = std::env::temp_dir().join(format!("clipkit-server-cloud-{}", std::process::id()));
+    let base = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-server-cloud-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&base);
     let (home, outside) = (base.join("home"), base.join("outside"));
     for dir in [&home, &outside] {

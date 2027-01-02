@@ -47,7 +47,7 @@ fn transcript() -> Value {
 
 #[test]
 fn a_recording_is_made_tight_into_one_clip_and_its_document() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-full-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-full-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -130,7 +130,7 @@ fn cover_likeness(folder: &Path) -> Option<f64> {
 /// An API from before the faces refuses a document that has them, so they are written only for one that says it reads them.
 #[test]
 fn the_document_says_where_the_faces_are_only_when_the_api_asks() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-faces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-faces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -173,7 +173,7 @@ fn the_document_says_where_the_faces_are_only_when_the_api_asks() {
 #[test]
 fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
     for (format, punched) in [("16:9", true), ("9:16", false)] {
-        let root = std::env::temp_dir().join(format!("clipkit-step-clean-{}-{}", &format[..1], std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-clean-{}-{}", &format[..1], std::process::id())));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
         std::fs::create_dir_all(&upload).unwrap();
@@ -220,7 +220,7 @@ fn a_clean_recording_opens_with_words_and_is_punched_in_where_it_can_be() {
 /// editor plays, is given what was drawn, not the zoom at the jump that it was first written with.
 #[test]
 fn the_document_of_a_plain_edit_has_the_zooms_that_were_drawn() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-zooms-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-zooms-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -272,7 +272,7 @@ fn a_file_whose_stated_length_runs_past_its_streams_still_renders_when_the_talk_
         ("hardly-any-picture", "0", "0.4", "8", None),
     ];
     for (name, late, picture_for, sound_for, ends) in files {
-        let root = std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-{name}-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
         std::fs::create_dir_all(&upload).unwrap();
@@ -366,7 +366,7 @@ fn nine_word_sentences() -> Value {
 fn a_long_recording_is_rendered_in_pieces_and_joined() {
     // A 16:9 video has a size of its own; an upright one of a small picture is 720p, in one piece or in many.
     for (format, width) in [("16:9", 1920), ("9:16", 720)] {
-        let root = std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}-{}", &format[..1], std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-pieces-{}-{}", &format[..1], std::process::id())));
         let _ = std::fs::remove_dir_all(&root);
         let upload = root.join("bucket/u/u1/uploads/a1");
         std::fs::create_dir_all(&upload).unwrap();
@@ -425,7 +425,7 @@ fn a_long_recording_is_rendered_in_pieces_and_joined() {
 /// `clean` wrote, through the join.
 #[test]
 fn a_long_clean_recording_in_pieces_opens_only_once_and_keeps_its_punch_ins() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-clean-pieces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-clean-pieces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -481,7 +481,7 @@ fn a_long_clean_recording_in_pieces_opens_only_once_and_keeps_its_punch_ins() {
 /// the picture, and is paid for only so far (`recordingSeconds`), however it is rendered: in one or in pieces.
 #[test]
 fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so_far() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-picture-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-short-picture-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
@@ -529,7 +529,7 @@ fn a_long_recording_whose_picture_stops_early_ends_there_and_is_paid_for_only_so
 /// there before it is cut up.
 #[test]
 fn pieces_of_a_recording_whose_picture_stops_early_end_there() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-edit-short-pieces-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-short-pieces-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();

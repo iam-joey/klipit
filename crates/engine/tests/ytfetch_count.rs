@@ -79,7 +79,7 @@ fn program(folder: &Path, name: &str, script: &str) -> std::path::PathBuf {
 
 #[test]
 fn every_byte_of_every_try_is_counted_once() {
-    let folder = std::env::temp_dir().join(format!("clipkit-ytfetch-count-{}", std::process::id()));
+    let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-ytfetch-count-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::env::set_var("CLIPKIT_HOME", folder.join("home"));

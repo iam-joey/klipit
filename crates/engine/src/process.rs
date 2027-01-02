@@ -654,13 +654,10 @@ pub(crate) fn fit_graph<S: AsRef<str>>(args: &[S]) -> Result<Fitted> {
     Ok(fitted)
 }
 
-/// An empty folder for one test.
+/// An empty folder for one test, gone when the test is over.
 #[cfg(test)]
 pub(crate) fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("clipkit-test-{}-{}", name, std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::testdir::folder(&format!("clipkit-test-{name}"))
 }
 
 /// Held by every test that changes `CLIPKIT_HOME`.

@@ -87,7 +87,7 @@ fn take(job: &Job, id: &str, store: &Store, work: &Work) -> Result<Value> {
         return Ok(json!({ "hit": false }));
     }
     let sound: Sound = store.get_json(&record(id, "video.json"), &work.scratch)?;
-    let video = checked::video(Video { info: sound.info, audio: AUDIO.into(), format: None, picture_end: None }, job)?;
+    let video = checked::video(Video { info: sound.info, audio: AUDIO.into(), format: None, picture_end: None, takes: Vec::new() }, job)?;
     within(job, video.info.duration)?;
     let file = work.scratch.join(AUDIO);
     take_blob(store, id, &sound.audio, &file)?;

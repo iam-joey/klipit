@@ -23,7 +23,7 @@ echo '{"id":"abc","extractor_key":"Youtube","title":"T","duration":19}'
 
 #[test]
 fn a_blocked_link_is_tried_again_from_a_new_address_and_the_password_stays_out_of_sight() {
-    let folder = std::env::temp_dir().join(format!("clipkit-ytfetch-route-{}", std::process::id()));
+    let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-ytfetch-route-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let program = |name: &str, script: &str| {

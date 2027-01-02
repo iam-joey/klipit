@@ -166,9 +166,15 @@ pub fn in_scratch_dir<T>(label: &str, work: impl FnOnce(&Path) -> Result<T>) -> 
     #[cfg(not(unix))]
     let made = std::fs::create_dir(&dir);
     made.with_context(|| format!("could not make the temporary folder {}", dir.display()))?;
-    let result = work(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+    // Removed however the work ends, a panic too.
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0);
+        }
+    }
+    let _gone = Gone(&dir);
+    work(&dir)
 }
 
 /// A saved record, or `None` when the file is missing or cannot be read as `T`.

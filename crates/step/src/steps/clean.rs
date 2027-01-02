@@ -38,6 +38,10 @@ pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
         clips::save(&file, &made.clip)?;
         store.put(&job.key("clips/1.json"), &file)?;
         for_editor(job, &mut made.doc);
+        // Where each of the joined files starts, kept for the editor (a later "best take" would read it here).
+        if !video.takes.is_empty() {
+            made.doc["takes"] = json!(video.takes);
+        }
         store.put_json(&job.key(DOC_FILE), &made.doc, &work.scratch)?;
         Ok(made.summary)
     })?;

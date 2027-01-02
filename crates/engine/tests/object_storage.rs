@@ -36,7 +36,7 @@ fn store(bucket: &str, secret: Option<&str>) -> Option<S3Store> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("clipkit-s3-{name}-{}", std::process::id()));
+    let dir = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-s3-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

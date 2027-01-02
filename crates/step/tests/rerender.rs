@@ -41,7 +41,7 @@ fn likeness(folder: &Path) -> Option<f64> {
 
 #[test]
 fn a_clip_is_rendered_again_and_edited_and_exported_again_and_again() {
-    let root = std::env::temp_dir().join(format!("clipkit-step-rerender-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-rerender-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let upload = root.join("bucket/u/u1/uploads/a1");
     std::fs::create_dir_all(&upload).unwrap();
