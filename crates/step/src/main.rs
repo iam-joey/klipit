@@ -24,7 +24,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use clipkit_engine::intake::OverLimit;
 use clipkit_engine::logging::redact;
-use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::problem::{Code, Problem, OWN_FILE};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -189,7 +189,10 @@ fn describe(error: &anyhow::Error) -> Value {
         return json!({ "code": "too_long_for_credits", "message": over.to_string(), "fix": "Make the edit shorter, and export it again." });
     }
     let problem = Problem::of(error);
-    json!({ "code": problem.code, "message": redact(&problem.message), "fix": problem.fix })
+    // A file the engine itself wrote that is not right says nothing against the person's video.
+    let ours = problem.code == Code::BadFile && problem.subject.as_deref() == Some(OWN_FILE);
+    let code = if ours { json!("our_fault") } else { json!(problem.code) };
+    json!({ "code": code, "message": redact(&problem.message), "fix": problem.fix })
 }
 
 /// The log on stderr, with the engine's own rules: keys and the signed part of addresses never reach it.
@@ -254,5 +257,17 @@ mod tests {
         let error = anyhow::Error::from(OverLimit { seconds: 3725.0 });
         assert_eq!(describe(&error)["code"], "too_long_for_credits");
         assert!(describe(&error)["message"].as_str().unwrap().contains("63 minutes"));
+    }
+
+    #[test]
+    fn a_broken_file_of_ours_is_not_put_on_the_persons_video() {
+        let folder = std::env::temp_dir().join(format!("clipkit-step-ours-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("1.json"), "not a clip").unwrap();
+        let error = clipkit_engine::clips::load(&folder.join("1.json")).unwrap_err();
+        assert_eq!(describe(&error)["code"], "our_fault");
+        std::fs::remove_dir_all(&folder).unwrap();
+        let theirs = anyhow::Error::from(Problem::new(Code::BadFile, "This file is not a video Clipkit can read."));
+        assert_eq!(describe(&theirs)["code"], "bad_file");
     }
 }

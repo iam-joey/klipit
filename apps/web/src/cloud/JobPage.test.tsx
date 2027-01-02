@@ -80,4 +80,11 @@ describe("the page of a video being made into clips", () => {
     await screen.findByRole("link", { name: "Upload the video file" });
     screen.getByText("That video is private.");
   });
+
+  it("does not ask for another video when the fault was ours", async () => {
+    const { services } = await renderCloud("/jobs/ours", { signedIn: true });
+    vi.spyOn(services.api, "job").mockResolvedValue({ ...making, status: "failed", steps: [], error: { code: "our_fault", message: "Something went wrong on our side.", fix: "You were not charged. Try it again." } });
+    await screen.findByRole("link", { name: "Try again" });
+    screen.getByText("You were not charged. Try it again.");
+  });
 });

@@ -78,6 +78,8 @@ FINAL = {
     "age_restricted", "bad_file", "bad_input", "geo_blocked", "key_refused", "no_credit", "no_picks", "no_speech",
     "no_transcript", "not_a_video", "not_found", "not_installed", "out_of_credits", "private", "refused",
     "subscribers_only", "no_space", "too_long_for_credits", "too_long", "live_stream", "spend_limit", "not_allowed", "cut_short",
+    # A file the engine wrote is broken: the same files would break the same way.
+    "our_fault",
 }
 
 #: How often a running job says that it is.

@@ -167,7 +167,8 @@ impl Work {
         Ok(file)
     }
 
-    /// Brings `name` of the job into the work folder, when the job has it. A JSON file that names a path is refused.
+    /// Brings `name` of the job into the work folder, when the job has it. A JSON file that names a path is refused, unless
+    /// it is one of words only.
     pub fn bring(&self, job: &Job, store: &Store, name: &str, folder: &Path) -> Result<bool> {
         self.bring_key(store, &job.key(name), name, folder)
     }
@@ -182,7 +183,7 @@ impl Work {
         if there {
             let file = folder.join(name);
             store.get(key, &file)?;
-            if name.ends_with(".json") {
+            if name.ends_with(".json") && !checked::WORDS_ONLY.contains(&name) {
                 let checked = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|bytes| checked::no_paths(&serde_json::from_slice(&bytes)?));
                 if let Err(error) = checked {
                     std::fs::remove_file(&file)?;
@@ -213,5 +214,27 @@ mod tests {
         // The engine reads them: nothing was renamed under us.
         serde_json::from_value::<clipkit_engine::layouts::settings::Settings>(layout).unwrap();
         serde_json::from_value::<clipkit_engine::export::settings::Settings>(export).unwrap();
+    }
+
+    #[test]
+    fn what_was_said_or_asked_for_is_not_read_as_a_path() {
+        let root = std::env::temp_dir().join(format!("clipkit-step-words-{}", std::process::id()));
+        let (bucket, folder) = (root.join("bucket"), root.join("folder"));
+        let job: Job = serde_json::from_value(json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" } })).unwrap();
+        let store = Store::Folder(bucket.clone());
+        std::fs::create_dir_all(bucket.join("u/u1/j/j1")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let work = Work { root: root.join("work"), scratch: root.join("scratch"), home: root.join("home"), began: Instant::now(), timings: Mutex::default(), usage: Mutex::default() };
+        for typed in ["~2x faster", "/etc/passwd"] {
+            let said = json!({ "made_from": { "model": { "settled": { "instruction": typed }, "chapters": [[0, typed]] } }, "picks": [{ "short_title": typed }] }).to_string();
+            for name in checked::WORDS_ONLY {
+                std::fs::write(bucket.join(job.key(name)), &said).unwrap();
+                assert!(work.bring(&job, &store, name, &folder).unwrap(), "{name}: {typed}");
+            }
+            // Any other file is still looked through.
+            std::fs::write(bucket.join(job.key("cost.json")), json!({ "file": typed }).to_string()).unwrap();
+            assert!(work.bring(&job, &store, "cost.json", &folder).is_err(), "{typed}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -419,6 +419,42 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_typed_may_look_like_a_path_or_an_address() {
+        for typed in ["~2x faster", "/etc/passwd", "../up", "\\server", "file: a.txt", "see http://example.com"] {
+            let clip = with(|clip| {
+                clip["motion"] = json!([{ "kind": "side_text", "start": 5, "end": 7, "text": typed, "sub": typed }]);
+                clip["parts"][0]["speaker"] = json!(typed);
+                clip["words"][0]["text"] = json!(typed);
+                clip["words"][1]["fix"] = json!({ "change": "text", "text": typed });
+                clip["captions"]["keywords"] = json!([typed]);
+                clip["hook"] = json!({ "lines": [typed], "highlight": [], "short": typed });
+                clip["hook_words"] = json!({ "text": typed, "seconds": 2 });
+                clip["recipe"]["ending"] = json!({ "card": { "seconds": 2, "text": typed }, "follow": { "text": typed }, "logo": { "text": typed } });
+            })
+            .unwrap_or_else(|error| panic!("{typed}: {error:#}"));
+            assert_eq!((clip.motion[0].sub.as_deref(), clip.parts[0].speaker.as_deref()), (Some(typed), Some(typed)));
+        }
+    }
+
+    #[test]
+    fn what_a_model_wrote_about_a_clip_may_look_like_a_path() {
+        let file = std::env::temp_dir().join(format!("clipkit-step-edit-said-{}.json", std::process::id()));
+        for typed in ["~2x faster", "/etc/passwd"] {
+            let mut clip = lowered();
+            clip["video"]["origin"] = json!("upload");
+            clip["scorecard"] = json!({
+                "total": 8.0, "reason": typed, "punchline": typed, "risky": false, "opening_note": typed,
+                "punchlines": [{ "start": 5.0, "end": 6.0, "kind": "punchline", "words": typed }],
+            });
+            clip["post"] = json!(typed);
+            std::fs::write(&file, clip.to_string()).unwrap();
+            let taken = original_clip(&file, &video()).unwrap_or_else(|error| panic!("{typed}: {error:#}"));
+            assert_eq!(taken.scorecard.unwrap().punchline, typed);
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn an_edit_is_no_longer_than_what_was_held_for_it_and_its_stretch_no_longer_than_15_minutes() {
         let clip = taken(&lowered()).unwrap();
         assert!(held(&clip, 15.0).is_ok());

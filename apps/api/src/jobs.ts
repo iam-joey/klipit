@@ -3,9 +3,10 @@ import { randomHex } from "./crypto";
 import { spentToday, userAtCap } from "./costcap";
 import { balances, HELD_SQL, needsCredits, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
+import { likelySeconds, secondsLeft } from "./eta";
 import { failureProblem, failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
-import { ACTIVE, finishJob } from "./lifecycle";
+import { ACTIVE, CHARGED_SQL, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
 import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, MOST_TAKES, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
@@ -214,8 +215,9 @@ export async function estimate(context: Context): Promise<Response> {
   const { env, request } = context;
   const asked = await readRequest(env, user.id, request);
   const { credits, runSeconds } = asked.quote;
+  const run = await likelySeconds(env, asked.kind, runSeconds);
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
-  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + runSeconds, ...(asked.source.takes && { seconds: asked.source.seconds }) });
+  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + run, ...(asked.source.takes && { seconds: asked.source.seconds }) });
 }
 
 /** The lane of a new job (see admission.ts). `?1` is the user. */
@@ -460,9 +462,9 @@ async function summary(env: Env, job: JobRow) {
       .bind(job.lane, job.created_at, job.rowid)
       .first<{ n: number }>();
     queuePosition = row!.n + 1;
-    etaSeconds = (await waitSeconds(env, job.user_id, row!.n)) + job.estimate_seconds;
+    etaSeconds = (await waitSeconds(env, job.user_id, row!.n)) + (await likelySeconds(env, job.kind, job.estimate_seconds));
   } else if (job.status === "starting" || job.status === "running") {
-    etaSeconds = Math.max(15, job.estimate_seconds - (now() - (job.started_at ?? job.admitted_at ?? now())));
+    etaSeconds = await secondsLeft(env, job, KIND_STEPS[job.kind] ?? STEPS);
   }
   const source = JSON.parse(job.source_json) as Source;
   return {
@@ -499,14 +501,18 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
   });
 }
 
-function failure(job: JobRow) {
+/** `charged`: the credits the job took, by the ledger (not by its clips, which are deleted after 30 days). */
+function failure(job: JobRow, charged: number) {
   if (job.status !== "failed") return null;
   const code = job.error_json ? text((JSON.parse(job.error_json) as { code?: unknown }).code) : "";
   // The engine's one code for both of its limits, in words that fit a recording.
   if (code === "too_long" && job.kind === "edit_full") {
     return { code, message: "That recording is too long to edit: it may be 15 minutes, and 10 once cut.", fix: "Record it in shorter parts, and edit each." };
   }
-  return failureWords(code);
+  const words = failureWords(code);
+  if (code !== "our_fault" || charged <= 0) return words;
+  // Only a job that makes clips delivers them one by one; any other charged one thing it did give.
+  return { ...words, fix: job.kind === "clips" ? "You paid only for the clips you got." : "You paid only for what you got." };
 }
 
 /** `GET /api/jobs`: the newest 50. */
@@ -555,7 +561,7 @@ export async function getJob(context: Context): Promise<Response> {
         ...(clip.reason && { reason: clip.reason }),
       })),
     ),
-    error: failure(job),
+    error: failure(job, job.status === "failed" ? (await env.DB.prepare(`SELECT ${CHARGED_SQL} AS credits`).bind(job.id).first<{ credits: number }>())!.credits : 0),
   });
 }
 

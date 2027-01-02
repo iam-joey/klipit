@@ -16,7 +16,8 @@ export type Ending = "done" | "failed" | "cancelled";
 
 /** What is still held for a job. `?1` is the job. */
 export const JOB_HELD_SQL = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = ?1 AND kind IN ('hold', 'release'))";
-const CHARGED_SQL = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge')";
+/** What job `?1` has been charged, in credits. The ledger outlives the clips, which are deleted after 30 days. */
+export const CHARGED_SQL = "(SELECT COALESCE(-SUM(delta), 0) FROM credit_ledger WHERE job_id = ?1 AND kind = 'charge')";
 /** Millionths of a dollar the engine reported for the proxy. `job` is the job's id in the statement. */
 const proxySql = (job: string) => `(SELECT COALESCE(SUM(CAST(ROUND(json_extract(line.value, '$.costUsd') * 1000000) AS INTEGER)), 0)
   FROM job_events e, json_each(e.usage_json) AS line WHERE e.job_id = ${job} AND json_extract(line.value, '$.kind') = 'proxy')`;

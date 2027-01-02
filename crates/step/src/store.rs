@@ -53,7 +53,10 @@ pub(crate) fn most_bytes(key: &str) -> u64 {
 }
 
 fn too_large(key: &str) -> anyhow::Error {
-    Problem::new(Code::BadFile, "A file of this job is larger than any real one.").detail(key.to_string()).into()
+    let problem = Problem::new(Code::BadFile, "A file of this job is larger than any real one.").detail(key.to_string());
+    // What the person sent (a video, a logo, footage) is theirs; every other file of a job is one we wrote.
+    let theirs = ["/uploads/", "/brand/", "/broll/"].iter().any(|folder| key.contains(folder));
+    if theirs { problem } else { problem.about(clipkit_engine::problem::OWN_FILE) }.into()
 }
 
 /// Reads `address` into `dest`, no further than `most` bytes. Returns how many, and the file's ETag when one is said.

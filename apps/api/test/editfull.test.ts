@@ -451,9 +451,10 @@ describe("an edit of several files", () => {
     const who = await person();
     const [one, two] = [await upload(who, 300), await upload(who, 250)];
     const estimate = await read(await post(who, several([one, two]), "/estimate"));
-    expect(estimate).toMatchObject({ credits: 110, etaSeconds: 670, seconds: 550 });
+    // (How long it takes is what past jobs took, which is not pinned here.)
+    expect(estimate).toMatchObject({ credits: 110, seconds: 550 });
     // One file in the list is that file.
-    expect(await read(await post(who, several([one]), "/estimate"))).toEqual({ credits: 60, etaSeconds: 420 });
+    expect(await read(await post(who, several([one]), "/estimate"))).toEqual({ credits: 60, etaSeconds: expect.any(Number) });
 
     const long = await post(who, several([await upload(who, 600), await upload(who, 302)]));
     expect(long.status).toBe(400);
