@@ -129,7 +129,7 @@ pub fn parse_probe(json: &str) -> Result<Probe> {
 
 /// The width and height a video stream is shown at. A phone often writes an upright video as a sideways one with a note to turn it,
 /// and ffmpeg turns it as it reads: the stored size is the wrong way round.
-pub(crate) fn upright(stream: &Value) -> (u32, u32) {
+pub fn upright(stream: &Value) -> (u32, u32) {
     let size = |name: &str| stream[name].as_u64().unwrap_or(0) as u32;
     let turned = stream["side_data_list"].as_array().is_some_and(|notes| notes.iter().any(|note| note["rotation"].as_f64().is_some_and(|turn| (turn.abs() % 180.0 - 90.0).abs() < 1.0)));
     if turned { (size("height"), size("width")) } else { (size("width"), size("height")) }

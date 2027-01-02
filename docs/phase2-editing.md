@@ -228,8 +228,12 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 ```
 { ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, style?: "clean" } }
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, style?: "clean" },
+  docFaces: true }
 ```
+
+- `docFaces`: the API reads `framing.*.faces` (where the faces are on the frame, for the preview). The engine writes them
+  into the document only when told so: an API from before them refuses a document that has them.
 
 - `name` is the person's name for the file; the video is titled by it (the stored key is always `video.<ext>`).
 - `autoEdit` and each of its fields may be left out (`normal`, `9:16`, no motion graphics). Uploads only; no `edit`, no

@@ -99,6 +99,10 @@ pub struct Job {
     pub edit: Option<Edit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_edit: Option<tighten::Settings>,
+    /// "edit_full": the API that asks reads where the faces are from the document. One that does not say so has an editor
+    /// that refuses a document with them, so the engine may be deployed before or after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub doc_faces: bool,
     /// A video from an idea (`docs/phase3-faceless.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faceless: Option<Spec>,
@@ -373,7 +377,7 @@ mod tests {
     use super::*;
 
     fn job(source: Source) -> Job {
-        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None, auto_edit: None, faceless: None, max_usd: None }
+        Job { job_id: "j1".into(), user_id: "u1".into(), r2_prefix: "u/u1/j/j1".into(), source, options: Options::default(), max_seconds: None, kind: None, edit: None, auto_edit: None, doc_faces: false, faceless: None, max_usd: None }
     }
 
     #[test]

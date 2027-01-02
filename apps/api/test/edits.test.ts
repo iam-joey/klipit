@@ -112,6 +112,14 @@ describe("seeding", () => {
     expect(fromClipFile({ ...CLIP, layout_settings: {}, recipe: { ...CLIP.recipe, size: "16:9" } }, "edit-7", MEASURED)!.canvas.height).toBe(608);
   });
 
+  it("carries where the faces are, cut back to the frame", () => {
+    const faces = [{ x: 432, y: 121, width: 216, height: 212 }, { x: 1000, y: 1900, width: 200, height: 200 }, { x: 1200, y: 0, width: 50, height: 50 }, { x: 1, y: 2 }];
+    const doc = fromClipFile({ ...CLIP, parts: [{ ...CLIP.parts[0], faces }, CLIP.parts[1]] }, "edit-f", MEASURED)!;
+    expect(doc.framing.f1!.faces).toEqual([faces[0], { x: 1000, y: 1900, width: 80, height: 20 }]);
+    expect(doc.framing.f2).not.toHaveProperty("faces");
+    expect(toClipFile(doc, { ...CLIP.video }).clip.parts[0]!.faces).toEqual(doc.framing.f1!.faces);
+  });
+
   it("keeps what the clip did to its voice", () => {
     const doc = fromClipFile({ ...CLIP, voice: { clean: "light", level: true } }, "edit-v", MEASURED)!;
     expect(doc.audio).toMatchObject({ voice: { clean: "light", level: true }, sfx: {} });

@@ -25,6 +25,18 @@ const line = (value: unknown, most: number): string =>
 const pick = (from: unknown, keys: string[]): Bag => Object.fromEntries(keys.filter((key) => bag(from)[key] !== undefined && bag(from)[key] !== null).map((key) => [key, bag(from)[key]]));
 const byNumber = <T>(prefix: string, items: T[]): Record<string, T> => Object.fromEntries(items.map((item, index) => [`${prefix}${index + 1}`, item]));
 
+/** Where the faces are on a frame `height` tall, cut back to it (the engine's `tighten/doc.rs` does the same). */
+const facesOn = (value: unknown, height: number) =>
+  list(value)
+    .flatMap((face) => {
+      const [x, y, wide, tall] = [face.x, face.y, face.width, face.height].map(num);
+      if (x === undefined || y === undefined || wide === undefined || tall === undefined) return [];
+      const [left, top] = [Math.max(0, Math.round(x)), Math.max(0, Math.round(y))];
+      const [width, high] = [Math.min(1080, Math.round(x + wide)) - left, Math.min(height, Math.round(y + tall)) - top];
+      return width > 0 && high > 0 ? [{ x: left, y: top, width, height: high }] : [];
+    })
+    .slice(0, 8);
+
 /** The document of one clip; null when the clip cannot be made into one. */
 export function fromClipFile(value: unknown, id: string, video: Measured): EditDoc | null {
   const clip = bag(value);
@@ -63,7 +75,9 @@ export function fromClipFile(value: unknown, id: string, video: Measured): EditD
     if (at === undefined || at > video.duration || starts.has(at)) return [];
     starts.add(at);
     const speaker = line(part.speaker, 40);
-    return [{ asset: "main", at: Math.max(0, at), layout: part.layout, ...(Object.keys(bag(part.crop)).length ? { crop: part.crop } : {}), ...(speaker ? { speaker } : {}) }];
+    // What is drawn beside a speaker keeps off the faces, in the preview as in the export.
+    const faces = facesOn(part.faces, height);
+    return [{ asset: "main", at: Math.max(0, at), layout: part.layout, ...(Object.keys(bag(part.crop)).length ? { crop: part.crop } : {}), ...(speaker ? { speaker } : {}), ...(faces.length ? { faces } : {}) }];
   });
   const layouts = Object.fromEntries(
     Object.entries(bag(clip.layout_settings)).map(([name, settings]) => [name, pick(settings, ["placement", "safe_zones", "corners", "measures", "enlargement"])]),

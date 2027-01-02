@@ -344,6 +344,12 @@ class AutoEdits(unittest.TestCase):
         self.assertIn(("spent", None), backend.asked)
         self.assertNotIn(("render_big", 1), backend.calls)
 
+    def test_the_step_is_told_to_write_the_faces_only_when_the_api_says_it_reads_them(self):
+        body = {**common.job(), "callbackUrl": "https://api.example/x", **auto_job()}
+        self.assertIs(orchestrator.check_start({**body, "docFaces": True})[0]["docFaces"], True)
+        for said in ({}, {"docFaces": False}, {"docFaces": "yes"}):
+            self.assertNotIn("docFaces", orchestrator.check_start({**body, **said})[0])
+
     def test_start_job_takes_the_clean_style_the_api_sends(self):
         body = {**common.job(), "callbackUrl": "https://api.example/x", **auto_job()}
         asked = {**body["autoEdit"], "style": "clean"}

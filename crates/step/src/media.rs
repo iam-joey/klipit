@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::Result;
-use clipkit_engine::intake::media::{tool, OPEN_ONLY};
+use clipkit_engine::intake::media::{tool, upright, OPEN_ONLY};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::process::run;
 use serde_json::Value;
@@ -110,12 +110,13 @@ fn parse_look(json: &str) -> Option<Look> {
     let of = |kind: &'static str| streams.iter().filter(move |stream| stream["codec_type"] == kind);
     // A cover picture is not a video.
     let picture = of("video").find(|stream| stream["disposition"]["attached_pic"] != 1);
-    let side = |name: &str| picture.and_then(|stream| stream[name].as_u64()).unwrap_or(0) as u32;
+    // As it is shown: a phone writes an upright video as a sideways one with a note to turn it.
+    let (width, height) = picture.map_or((0, 0), upright);
     Some(Look {
         duration: format["duration"].as_str()?.parse().ok().filter(|seconds| *seconds > 0.0)?,
         streams: format["nb_streams"].as_u64().map_or(streams.len() as u32, |count| count as u32),
-        width: side("width"),
-        height: side("height"),
+        width,
+        height,
         has_video: picture.is_some(),
         has_audio: of("audio").next().is_some(),
     })
@@ -229,7 +230,7 @@ fn picture_ends(lines: &str) -> Option<f64> {
 pub fn look(source: &str) -> Result<Look> {
     let mut command = Command::new(tool("ffprobe")?);
     command.args(["-protocol_whitelist", protocols(source), "-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-of", "json"]);
-    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic"]).arg(source);
+    command.args(["-show_entries", "format=format_name,duration,nb_streams:stream=codec_type,width,height:stream_disposition=attached_pic:stream_side_data=rotation"]).arg(source);
     let out = run(&mut command, None, Duration::from_secs(15))?;
     // A file that could not be got is not a bad file: the API throws a bad file away.
     if !out.success && out_of_reach(&out.stderr, source) {
@@ -376,6 +377,22 @@ pub fn preview(source: &str, (start, length): (f64, f64), dest: &Path, limit: Du
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_written_sideways_is_looked_at_as_it_is_shown() {
+        let folder = std::env::temp_dir().join(format!("clipkit-step-turned-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (flat, turned) = (folder.join("flat.mp4"), folder.join("turned.mp4"));
+        let ffmpeg = |args: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).status().is_ok_and(|status| status.success());
+        // Without ffmpeg there is nothing to try.
+        if !ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=320x180:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", flat.to_str().unwrap()]) {
+            return;
+        }
+        assert!(ffmpeg(&["-display_rotation", "90", "-i", flat.to_str().unwrap(), "-c", "copy", turned.to_str().unwrap()]));
+        let size = |file: &Path| look(file.to_str().unwrap()).map(|look| (look.width, look.height)).unwrap();
+        assert_eq!((size(&flat), size(&turned)), ((320, 180), (180, 320)));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_part_is_never_taller_than_the_clips_need_and_keeps_its_shape() {
