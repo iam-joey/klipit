@@ -64,8 +64,8 @@ pub const CLOUD_UPLOAD_END: f64 = deepgram::SENDING * FIRST_LISTEN;
 const SHORTEST_WORD: f64 = 0.08;
 
 /// Speech with punctuation breaks into sentences at the punctuation, and at a
-/// silence this long. [`phrases`] breaks up speech without any, and no sentence
-/// has more words than `SENTENCE_LONGEST`.
+/// silence this long. [`phrases`] breaks up speech without any. No sentence has
+/// more words than `SENTENCE_LONGEST`.
 const SENTENCE_GAP: f64 = 2.0;
 const SENTENCE_LONGEST: usize = 50;
 /// A punctuated transcript ends a sentence at least once in this many words.
@@ -777,8 +777,8 @@ fn ends_sentence(word: &str) -> bool {
     bare.ends_with(SENTENCE_ENDS) && !ABBREVIATIONS.contains(&bare.to_lowercase().as_str())
 }
 
-/// The sentences of `words`, said in `language`, by `voices` (empty when they were not told apart). They end where the
-/// punctuation says; where there is none to go by, [`phrases`] finds where a phrase ends.
+/// The sentences of `words`, said in `language`, by `voices` (empty when they were not told apart). With punctuation they
+/// end where it says, at a long silence and at the longest length; without, [`phrases`] finds where a phrase ends.
 fn sentences(words: &[Word], language: &str, voices: &[speakers::Voice]) -> Vec<Sentence> {
     // A stray full stop in a transcript without punctuation says nothing about the rest of it.
     let marks = words.iter().filter(|word| ends_sentence(&word.text)).count();
@@ -786,12 +786,13 @@ fn sentences(words: &[Word], language: &str, voices: &[speakers::Voice]) -> Vec<
     let mut ends = Vec::new();
     let mut from = 0;
     for (index, word) in words.iter().enumerate() {
-        let closed = ends_sentence(&word.text);
-        if closed || words.get(index + 1).is_none_or(|next| next.start - word.end >= SENTENCE_GAP) {
-            if punctuated && closed && index + 1 - from <= SENTENCE_LONGEST {
+        if ends_sentence(&word.text) || words.get(index + 1).is_none_or(|next| next.start - word.end >= SENTENCE_GAP) {
+            if punctuated {
+                // A run too long for one sentence is cut at the longest length, as it always was.
+                ends.extend((from + SENTENCE_LONGEST..index + 1).step_by(SENTENCE_LONGEST));
                 ends.push(index + 1);
             } else {
-                phrases::split(words, from..index + 1, voices, is_english(language), &mut ends);
+                phrases::split(words, from..index + 1, voices, language, &mut ends);
             }
             from = index + 1;
         }
@@ -1232,6 +1233,61 @@ mod tests {
             phrases_of(text, "hi", &[], &[voice(0.0, 2.8, 0), voice(3.0, 3.3, 1), voice(3.5, 6.4, 0)]),
             [text]
         );
+    }
+
+    /// How sentences were made from punctuated speech before phrases were looked for.
+    fn as_before(words: &[Word]) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        let mut first = 0;
+        for (index, word) in words.iter().enumerate() {
+            let pause = words.get(index + 1).is_none_or(|next| next.start - word.end >= SENTENCE_GAP);
+            if ends_sentence(&word.text) || pause || index + 1 - first >= SENTENCE_LONGEST {
+                found.push((first, index + 1 - first));
+                first = index + 1;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn punctuated_speech_is_split_exactly_as_it_was() {
+        let mut seed = 7u64;
+        let mut next = move |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        let mut tried = 0;
+        while tried < 2000 {
+            let (mut at, every) = (0.0, 2 + next(70));
+            let words: Vec<Word> = (0..1 + next(200))
+                .map(|_| {
+                    at += [0.0, 0.1, 0.7, 1.5, 2.5][next(5) as usize];
+                    let mark = if next(every) == 0 { "." } else { "" };
+                    let text = format!("{}{mark}", ["so", "and", "hai", "toh", "we", "went", "the", "na"][next(8) as usize]);
+                    let word = Word { text, start: at, end: at + 0.3, confidence: 0.9 };
+                    at += 0.3;
+                    word
+                })
+                .collect();
+            if words.iter().filter(|word| ends_sentence(&word.text)).count() * WORDS_A_MARK < words.len() {
+                continue;
+            }
+            tried += 1;
+            let found: Vec<(usize, usize)> = sentences(&words, "hi", &[]).iter().map(|sentence| (sentence.first_word, sentence.word_count)).collect();
+            assert_eq!(found, as_before(&words), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn the_hindi_word_lists_are_for_hindi_and_hinglish_only() {
+        // A pause after "so", "could", "this" or "us" ends an English phrase.
+        for (text, after) in [("yes i think so we left", 4), ("as fast as we could they ran", 5), ("he does it like this every day", 5), ("you should come and join us we start soon", 6)] {
+            assert_eq!(phrases_of(text, "en", &[(after, 0.7)], &[]).len(), 2, "{text}");
+        }
+        // "na" is a word of its own in Telugu, and in Hinglish the end of the one before.
+        let text = "nenu cheppanu na vinandi meeru";
+        assert_eq!(phrases_of(text, "te", &[(2, 0.7)], &[]), ["nenu cheppanu", "na vinandi meeru"]);
+        assert_eq!(phrases_of(text, "hi", &[(2, 0.7)], &[]), [text]);
     }
 
     #[test]
