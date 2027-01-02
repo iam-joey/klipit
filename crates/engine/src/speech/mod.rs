@@ -12,6 +12,7 @@ pub mod groq;
 pub mod hindi;
 pub mod keyterms;
 pub mod models;
+mod phrases;
 pub mod proofread;
 pub mod roman;
 pub mod services;
@@ -63,10 +64,12 @@ pub const CLOUD_UPLOAD_END: f64 = deepgram::SENDING * FIRST_LISTEN;
 const SHORTEST_WORD: f64 = 0.08;
 
 /// Speech with punctuation breaks into sentences at the punctuation, and at a
-/// silence this long. Speech without any breaks at shorter pauses.
+/// silence this long. [`phrases`] breaks up speech without any, and no sentence
+/// has more words than `SENTENCE_LONGEST`.
 const SENTENCE_GAP: f64 = 2.0;
-const SENTENCE_GAP_UNPUNCTUATED: f64 = 0.6;
 const SENTENCE_LONGEST: usize = 50;
+/// A punctuated transcript ends a sentence at least once in this many words.
+const WORDS_A_MARK: usize = 40;
 const SENTENCE_ENDS: [char; 5] = ['.', '?', '!', '…', '।'];
 const ABBREVIATIONS: [&str; 8] = ["mr.", "mrs.", "ms.", "dr.", "vs.", "st.", "jr.", "sr."];
 
@@ -216,7 +219,7 @@ pub fn saved(folder: &Path) -> Result<Transcript> {
             .fix("Make the transcript first.")
     })?;
     if put_in_order(&mut transcript.words) {
-        transcript.sentences = sentences(&transcript.words);
+        transcript.sentences = sentences(&transcript.words, &transcript.language, &speakers::read(folder));
         paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
     }
     Ok(transcript)
@@ -484,10 +487,11 @@ fn save(
         }
     }
     words.retain(|word| !word.text.trim().is_empty());
+    let voices = file.parent().map(speakers::read).unwrap_or_default();
     let transcript = Transcript {
+        sentences: sentences(&words, &language, &voices),
         language,
         model: model.to_string(),
-        sentences: sentences(&words),
         words,
     };
     paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
@@ -773,34 +777,40 @@ fn ends_sentence(word: &str) -> bool {
     bare.ends_with(SENTENCE_ENDS) && !ABBREVIATIONS.contains(&bare.to_lowercase().as_str())
 }
 
-fn sentences(words: &[Word]) -> Vec<Sentence> {
-    // Site captions carry no punctuation at all, so pauses have to do its job.
-    let punctuated = words.iter().any(|word| ends_sentence(&word.text));
-    let gap = if punctuated {
-        SENTENCE_GAP
-    } else {
-        SENTENCE_GAP_UNPUNCTUATED
-    };
-    let mut sentences = Vec::new();
-    let mut first_word = 0;
+/// The sentences of `words`, said in `language`, by `voices` (empty when they were not told apart). They end where the
+/// punctuation says; where there is none to go by, [`phrases`] finds where a phrase ends.
+fn sentences(words: &[Word], language: &str, voices: &[speakers::Voice]) -> Vec<Sentence> {
+    // A stray full stop in a transcript without punctuation says nothing about the rest of it.
+    let marks = words.iter().filter(|word| ends_sentence(&word.text)).count();
+    let punctuated = marks * WORDS_A_MARK >= words.len();
+    let mut ends = Vec::new();
+    let mut from = 0;
     for (index, word) in words.iter().enumerate() {
-        let word_count = index + 1 - first_word;
-        let pause = words
-            .get(index + 1)
-            .is_none_or(|next| next.start - word.end >= gap);
-        if ends_sentence(&word.text) || pause || word_count >= SENTENCE_LONGEST {
-            let spoken = &words[first_word..=index];
-            sentences.push(Sentence {
-                text: join(spoken),
-                start: spoken[0].start,
-                end: word.end,
-                first_word,
-                word_count,
-            });
-            first_word = index + 1;
+        let closed = ends_sentence(&word.text);
+        if closed || words.get(index + 1).is_none_or(|next| next.start - word.end >= SENTENCE_GAP) {
+            if punctuated && closed && index + 1 - from <= SENTENCE_LONGEST {
+                ends.push(index + 1);
+            } else {
+                phrases::split(words, from..index + 1, voices, is_english(language), &mut ends);
+            }
+            from = index + 1;
         }
     }
-    sentences
+    let mut first_word = 0;
+    ends.into_iter()
+        .map(|end| {
+            let spoken = &words[first_word..end];
+            let sentence = Sentence {
+                text: join(spoken),
+                start: spoken[0].start,
+                end: spoken[spoken.len() - 1].end,
+                first_word,
+                word_count: spoken.len(),
+            };
+            first_word = end;
+            sentence
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1081,7 +1091,7 @@ mod tests {
     #[test]
     fn sentences_follow_the_punctuation() {
         let words = said("So Dr. Huberman said \"no.\" Is that right? Yes!");
-        let found = sentences(&words);
+        let found = sentences(&words, "en", &[]);
         assert_eq!(
             found.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
             ["So Dr. Huberman said \"no.\"", "Is that right?", "Yes!"]
@@ -1098,7 +1108,7 @@ mod tests {
             word.end += 3.0;
         }
         assert_eq!(
-            sentences(&words)
+            sentences(&words, "en", &[])
                 .iter()
                 .map(|s| s.text.as_str())
                 .collect::<Vec<_>>(),
@@ -1114,7 +1124,7 @@ mod tests {
         words[3].start += 0.5;
         words[3].end += 0.5;
         assert_eq!(
-            sentences(&words)
+            sentences(&words, "en", &[])
                 .iter()
                 .map(|s| s.text.as_str())
                 .collect::<Vec<_>>(),
@@ -1125,13 +1135,108 @@ mod tests {
         for (index, word) in droning.iter_mut().enumerate() {
             word.text = format!("word{index}");
         }
+        // Nothing tells one place from another, so it is cut near the middles until no part is too long.
         assert_eq!(
-            sentences(&droning)
+            sentences(&droning, "en", &[])
                 .iter()
                 .map(|s| s.word_count)
                 .collect::<Vec<_>>(),
-            [50, 50, 20]
+            [30, 30, 30, 30]
         );
+    }
+
+    /// The text of the sentences of made-up `said`, a pause of `silence` seconds put before each word named in `pauses`.
+    fn phrases_of(text: &str, language: &str, pauses: &[(usize, f64)], voices: &[speakers::Voice]) -> Vec<String> {
+        let mut words = said(text);
+        for &(from, silence) in pauses {
+            words[from..].iter_mut().for_each(|word| {
+                word.start += silence;
+                word.end += silence;
+            });
+        }
+        sentences(&words, language, voices).into_iter().map(|sentence| sentence.text).collect()
+    }
+
+    /// Hinglish as a model without punctuation writes it, in one run with no pauses.
+    const HINGLISH: &str = "aaj hum baat karenge ki subah uthna itna mushkil kyun lagta hai aur raat ko der tak \
+        jaagne se kya hota hai toh sabse pehle apna phone doosre kamre mein rakho uske baad ek chhota sa alarm lagao jo tumhe uthne par \
+        majboor kare aur dheere dheere yeh aadat ban jaati hai lekin shuru ke kuch din bahut bhaari lagte hain toh himmat mat haaro";
+
+    #[test]
+    fn hinglish_without_punctuation_is_cut_where_a_phrase_ends() {
+        assert_eq!(
+            phrases_of(HINGLISH, "hi", &[], &[]),
+            [
+                "aaj hum baat karenge ki subah uthna itna mushkil kyun lagta hai",
+                "aur raat ko der tak jaagne se kya hota hai",
+                "toh sabse pehle apna phone doosre kamre mein rakho",
+                "uske baad ek chhota sa alarm lagao jo tumhe uthne par majboor kare",
+                "aur dheere dheere yeh aadat ban jaati hai",
+                "lekin shuru ke kuch din bahut bhaari lagte hain toh himmat mat haaro",
+            ]
+        );
+    }
+
+    #[test]
+    fn english_without_punctuation_is_cut_before_a_word_that_opens_something() {
+        let text = "i started the channel when i was living in a very small room with two other people and nobody \
+            watched anything for months but i kept going because i liked the work and then one morning a video about \
+            cheap lunches got picked up and everything changed after that so now i tell people to make the boring one too";
+        let found = phrases_of(text, "en", &[], &[]);
+        assert!(found.len() >= 3, "{found:?}");
+        for sentence in &found[1..] {
+            let first = sentence.split(' ').next().unwrap();
+            assert!(["and", "but", "because", "so", "now", "when", "i"].contains(&first), "{found:?}");
+        }
+        let last_words: Vec<&str> = found.iter().map(|sentence| sentence.rsplit(' ').next().unwrap()).collect();
+        assert!(last_words.iter().all(|word| !["a", "the", "and", "to", "of", "with", "i", "very"].contains(word)), "{found:?}");
+    }
+
+    #[test]
+    fn a_pause_inside_a_phrase_does_not_end_it_and_a_long_one_does() {
+        // A breath after "toh usse aapko jaane ki" and before "hai": both are the middle of a phrase.
+        let text = "toh usse aapko jaane ki bahut himmat milti hai phir aap shuru karo";
+        assert_eq!(phrases_of(text, "hi", &[(5, 0.7), (8, 0.7)], &[]), [text]);
+        assert_eq!(
+            phrases_of(text, "hi", &[(9, 0.7)], &[]),
+            ["toh usse aapko jaane ki bahut himmat milti hai", "phir aap shuru karo"]
+        );
+        assert_eq!(phrases_of(text, "hi", &[(5, 1.5)], &[]).len(), 2);
+    }
+
+    #[test]
+    fn an_if_and_a_which_was_are_not_left_unfinished_and_an_english_the_is_not_the_hindi_were() {
+        // A breath after "jaate ho", which waits for its "tab", after "jo tha", and after an English "the".
+        for text in [
+            "lekin jab aap bahar jaate ho dusre shehar mein tab pata chalta hai",
+            "unki purani dukaan jo thi usne poori bech di",
+            "every single team in the whole league",
+        ] {
+            let after = text.split(' ').position(|word| ["ho", "thi", "the"].contains(&word)).unwrap() + 1;
+            assert_eq!(phrases_of(text, "hi", &[(after, 0.7)], &[]), [text]);
+        }
+        assert_eq!(phrases_of("woh sab bahar se aaye the usne dekha", "hi", &[(6, 0.7)], &[]).len(), 2);
+    }
+
+    #[test]
+    fn another_voice_ends_a_phrase_and_a_single_stray_word_of_it_does_not() {
+        let text = "yeh kaam kaise shuru kiya aapne bas ek din socha aur kar diya";
+        // Words are half a second apart: the second voice comes in at the seventh.
+        let voice = |start: f64, end: f64, speaker| speakers::Voice { start, end, speaker };
+        assert_eq!(
+            phrases_of(text, "hi", &[], &[voice(0.0, 2.8, 0), voice(3.0, 6.4, 1)]),
+            ["yeh kaam kaise shuru kiya aapne", "bas ek din socha aur kar diya"]
+        );
+        assert_eq!(
+            phrases_of(text, "hi", &[], &[voice(0.0, 2.8, 0), voice(3.0, 3.3, 1), voice(3.5, 6.4, 0)]),
+            [text]
+        );
+    }
+
+    #[test]
+    fn one_stray_full_stop_does_not_make_a_transcript_punctuated() {
+        let text = format!("{HINGLISH}.");
+        assert_eq!(phrases_of(&text, "hi", &[], &[]).len(), 6);
     }
 
     /// Hears a fixed set of words and counts how often it was asked.
@@ -1420,7 +1525,7 @@ mod tests {
             sentences: Vec::new(),
             words: said("मैं नहीं जानता important है।"),
         };
-        transcript.sentences = sentences(&transcript.words);
+        transcript.sentences = sentences(&transcript.words, "en", &[]);
         save(folder.join(TRANSCRIPT_FILE), "hi".into(), "fake", transcript.words.clone()).unwrap();
         roman::ensure_with(&folder, &mut transcript, || None).unwrap();
         let reread = saved(&folder).unwrap();
@@ -1639,7 +1744,7 @@ mod tests {
         let old = Transcript {
             language: "en".into(),
             model: "deepgram".into(),
-            sentences: sentences(&words),
+            sentences: sentences(&words, "en", &[]),
             words,
         };
         std::fs::write(
@@ -1654,7 +1759,7 @@ mod tests {
             .words
             .windows(2)
             .all(|pair| pair[0].start <= pair[1].start));
-        assert_eq!(opened.sentences, sentences(&opened.words));
+        assert_eq!(opened.sentences, sentences(&opened.words, "en", &[]));
         // It is saved that way, so it is not put right again.
         assert_eq!(
             paths::read_json::<Transcript>(&folder.join(TRANSCRIPT_FILE)),

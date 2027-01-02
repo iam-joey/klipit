@@ -318,7 +318,7 @@ pub fn proofread_with(folder: &Path, provider: Option<&dyn ModelProvider>, conte
     }
     report.changed = fixes.len();
     // The sentences are made from the punctuation, which is kept; they are made again for the words they show.
-    transcript.sentences = sentences(&transcript.words);
+    transcript.sentences = sentences(&transcript.words, &transcript.language, &super::speakers::read(folder));
     Ok(report)
 }
 
@@ -383,7 +383,7 @@ mod tests {
             .enumerate()
             .map(|(at, word)| Word { text: word.to_string(), start: at as f64 * 0.4, end: at as f64 * 0.4 + 0.3, confidence: 0.9 })
             .collect();
-        Transcript { language: "hi".into(), model: "fake".into(), sentences: sentences(&words), words }
+        Transcript { language: "hi".into(), model: "fake".into(), sentences: sentences(&words, "hi", &[]), words }
     }
 
     /// Answers the way a model would, with a prepared list of corrected sentences, and counts the requests and keeps the prompts.

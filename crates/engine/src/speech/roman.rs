@@ -683,7 +683,7 @@ pub fn romanise_with(
         transcript.words[at].text = text;
     }
     // The sentences are made from the punctuation, which is kept; they are made again only to be sure of it.
-    transcript.sentences = sentences(&transcript.words);
+    transcript.sentences = sentences(&transcript.words, &transcript.language, &super::speakers::read(folder));
     if !folder.join(NATIVE_FILE).exists() {
         paths::write_atomic(&folder.join(NATIVE_FILE), &native)?;
     }
@@ -757,7 +757,7 @@ mod tests {
         Transcript {
             language: "hi".into(),
             model: "fake".into(),
-            sentences: sentences(&words),
+            sentences: sentences(&words, "hi", &[]),
             words,
         }
     }
