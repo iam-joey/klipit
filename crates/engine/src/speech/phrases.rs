@@ -144,7 +144,8 @@ pub(super) fn split(words: &[Word], run: Range<usize>, voices: &[Voice], english
     let mut start = 0;
     for (at, found) in edges.iter().enumerate() {
         let silence = ms(words[from + at + 1].start - words[from + at].end);
-        if silence >= LONG_PAUSE || (silence >= PAUSE && !found.held) || takes_over(&spoken, at) {
+        // Where voices change is often a word out, so it parts two words that belong together no more than a breath does.
+        if silence >= LONG_PAUSE || ((silence >= PAUSE || takes_over(&spoken, at)) && !found.held) {
             pieces.push(start..at + 1);
             start = at + 1;
         }

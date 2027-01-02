@@ -195,15 +195,24 @@ pub fn refine_with(
             let setup = context.filter(|_| punctuated).and_then(|rules| {
                 setup_start(rules, &numbers, sentences, clip.first, clip.last, longest)
             });
-            let (first, penalty, start_note) = match (opening, setup) {
+            // Without punctuation a sentence is a phrase, and one that carries on from the one before ("and...") is put
+            // back with what it carries on, not dropped for a later one.
+            let back = opening.filter(|_| !punctuated).and_then(|rules| {
+                earlier_start(rules, &numbers, sentences, clip.first, clip.last, longest)
+            });
+            // And a start is not moved later at the cost of the length that does best.
+            let taste = LengthKind::Long.target().0;
+            let least_left = if punctuated || longest <= taste { shortest } else { shortest.max(taste) };
+            let (first, penalty, start_note) = match (opening, setup.or(back)) {
                 (_, Some(before)) => {
-                    let note = if asks_something(&sentences[before - 1].text) {
+                    let note = if punctuated && asks_something(&sentences[before - 1].text) {
                         ASKED_NOTE.to_string()
                     } else {
                         format!(
-                            "the start was moved back {} sentence{} to include what it answers",
+                            "the start was moved back {} sentence{} to include what it {}",
                             clip.first - before,
-                            plural(clip.first - before)
+                            plural(clip.first - before),
+                            if punctuated { "answers" } else { "carries on from" }
                         )
                     };
                     (before, 0, Some(note))
@@ -213,7 +222,7 @@ pub fn refine_with(
                     sentences,
                     clip.first,
                     clip.last,
-                    shortest,
+                    least_left,
                     (clip.length_kind == Some(LengthKind::Short)).then(|| ShortStart {
                         floor: LengthKind::Short.target().0,
                         has_hook: matches!(
@@ -241,6 +250,17 @@ pub fn refine_with(
                     punctuated,
                 ),
                 None => End::kept(clip.last),
+            };
+            let on = context
+                .filter(|rules| rules.ends_at_pauses && !punctuated && !end.dangling && !end.broken)
+                .and_then(|rules| end_at_a_stop(rules, sentences, talkers, &numbers, (first, end.last), longest));
+            let end = match on {
+                Some(last) => {
+                    let on = "the end was moved on to where the speaker stops".to_string();
+                    let note = Some(end.note.map_or(on.clone(), |note| format!("{note}; {on}")));
+                    End { note, ..End::kept(last) }
+                }
+                None => end,
             };
             if end.broken {
                 dropped.ending += 1;
@@ -395,17 +415,20 @@ fn opening_fault(rules: &Opening, text: &str) -> Option<String> {
             if words.len() == 1 { "" } else { "s" }
         ));
     }
-    // "it's" and "he'll" count as "it" and "he".
-    let first: String = words[0]
-        .chars()
-        .take_while(|letter| *letter != '\'' && *letter != '’')
-        .filter(|letter| letter.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
+    let first = first_word(words[0]);
     if rules.never_start_with.contains(&first) {
         return Some(format!("starts with \"{first}\""));
     }
     depends_on_before(rules, &words, &first)
+}
+
+/// The first word of a sentence as it is looked up in the word lists: "it's" and "he'll" count as "it" and "he".
+fn first_word(word: &str) -> String {
+    word.chars()
+        .take_while(|letter| *letter != '\'' && *letter != '’')
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Whether a sentence that starts with `words` (the first of them `first`, lower case) needs what was said before it:
@@ -581,6 +604,64 @@ fn setup_start(
         }
     }
     (start != first).then_some(start)
+}
+
+/// Words that carry on from what was just said. A clip does not open on one, and without punctuation the thought they carry
+/// on is a phrase or two back.
+const CARRIES_ON: &[&str] = &["and", "but", "aur", "lekin", "magar"];
+/// The most phrases such a start is moved back.
+const MOST_BACK: usize = 6;
+
+/// Where a clip on a transcript without punctuation should start when sentence `first` leans on what came before: the nearest
+/// earlier one that can open a clip, with no real silence on the way and the clip still within `longest` seconds.
+fn earlier_start(
+    rules: &Opening,
+    numbers: &std::ops::RangeInclusive<usize>,
+    sentences: &[Sentence],
+    first: usize,
+    last: usize,
+    longest: f64,
+) -> Option<usize> {
+    let text = &sentences[first - 1].text;
+    opening_fault(rules, text)?;
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let opens = first_word(words.first()?);
+    if !CARRIES_ON.contains(&opens.as_str()) && depends_on_before(rules, &words, &opens).is_none() {
+        return None;
+    }
+    for number in (first.saturating_sub(MOST_BACK).max(1)..first).rev() {
+        let (earlier, next) = (&sentences[number - 1], &sentences[number]);
+        if !numbers.contains(&number) || next.start - earlier.end > NEAR || sentences[last - 1].end - earlier.start > longest {
+            break;
+        }
+        if opening_fault(rules, &earlier.text).is_none() {
+            return Some(number);
+        }
+    }
+    None
+}
+
+/// Where a clip on sentences `(first, last)` of a transcript without punctuation should end instead, when the speaker runs
+/// straight on from `last`: a little later, where they stop for a moment or someone else speaks. `None` when the end stays.
+fn end_at_a_stop(
+    rules: &Opening,
+    sentences: &[Sentence],
+    talkers: &[Option<u32>],
+    numbers: &std::ops::RangeInclusive<usize>,
+    (first, last): (usize, usize),
+    longest: f64,
+) -> Option<usize> {
+    let stops = |number| thought_ends_after(sentences, talkers, number, *numbers.end());
+    if stops(last) {
+        return None;
+    }
+    (last + 1..=last + MOST_LATER)
+        .take_while(|&number| {
+            numbers.contains(&number)
+                && sentences[number - 1].start - sentences[number - 2].end <= NEAR
+                && sentences[number - 1].end - sentences[first - 1].start <= longest
+        })
+        .find(|&number| stops(number) && end_fault(rules, sentences, (talkers, first), number, false).is_none())
 }
 
 /// What is wrong with ending a clip on `text`, if anything: it ends on a question, or on a thought that is not finished.
@@ -1455,6 +1536,7 @@ mod tests {
                 .to_vec(),
             dangling_fragment: Vec::new(),
             ends_on_own_question: false,
+            ends_at_pauses: false,
             quote_markers: ["people say", "famously said"].map(String::from).to_vec(),
             command_starts: ["stop", "don't", "you need to"].map(String::from).to_vec(),
             empty_questions: ["you know what i mean"].map(String::from).to_vec(),
@@ -2150,6 +2232,60 @@ mod tests {
             Some(&rules()),
             &mut Dropped::default(),
         )
+    }
+
+    /// Phrases of five seconds each with no punctuation, as [`said`] makes them.
+    const PHRASES: [&str; 10] = [
+        "guys you have seen me study for years", "and those years were very long", "and i have nothing left for it",
+        "i have no will to study", "these days it is really hard", "i will study before the exams", "that is the plan for now",
+        "the goals were small ones", "meet a few new people", "travel to a new country",
+    ];
+
+    #[test]
+    fn a_phrase_that_carries_on_is_put_back_with_its_opening_and_not_dropped_for_a_later_line() {
+        let sentences = said(&PHRASES);
+        for first in [2, 3] {
+            let drafts = mended(clip(first, 7), &sentences, &podcast(10.0, 60.0));
+            assert_eq!((drafts[0].first, drafts[0].last, drafts[0].penalty), (1, 7, 0));
+            assert!(drafts[0].note.as_deref().unwrap().contains("moved back"), "{:?}", drafts[0].note);
+        }
+        // With no room to go back, it goes forward as before.
+        let drafts = mended(clip(2, 7), &sentences, &podcast(10.0, 30.0));
+        assert_eq!(drafts[0].first, 4);
+    }
+
+    #[test]
+    fn a_contraction_that_points_back_is_put_back_too() {
+        let mut texts = PHRASES;
+        texts[1] = "it's the best part of it";
+        assert_eq!(mended(clip(2, 7), &said(&texts), &podcast(10.0, 60.0))[0].first, 1);
+    }
+
+    #[test]
+    fn a_start_without_punctuation_is_not_moved_later_at_the_cost_of_the_length_that_does_best() {
+        let sentences = said(&PHRASES[1..]);
+        // Nothing comes before the first phrase, and the first two carry on. 40 s can lose ten and stay at 30; 35 s cannot.
+        assert_eq!(mended(clip(1, 8), &sentences, &podcast(10.0, 60.0))[0].first, 3);
+        let kept = mended(clip(1, 7), &sentences, &podcast(10.0, 60.0));
+        assert_eq!((kept[0].first, kept[0].penalty), (1, rules().hook_penalty));
+    }
+
+    #[test]
+    fn without_punctuation_an_english_clip_ends_where_the_speaker_stops_or_another_takes_over() {
+        let mut sentences = said(&PHRASES);
+        let english = Opening { ends_at_pauses: true, ..rules() };
+        let ends = |sentences: &[Sentence], talkers: &[Option<u32>], opening: &Opening, longest| {
+            refine_with(&[clip(1, 7)], 1..=sentences.len(), sentences, &[], talkers, &podcast(10.0, longest), Some(opening), &Chapters::default(), &mut Dropped::default())[0].last
+        };
+        // The ninth phrase is followed by a second of silence.
+        sentences[9].start += 1.0;
+        sentences[9].end += 1.0;
+        assert_eq!(ends(&sentences, &[], &english, 60.0), 9);
+        assert_eq!(ends(&sentences, &[], &rules(), 60.0), 7, "a language that tells its phrases by their words keeps its end");
+        assert_eq!(ends(&sentences, &[], &english, 40.0), 7, "not past the longest a clip may be");
+        // Another voice after the eighth is a stop too.
+        let talkers: Vec<Option<u32>> = (0..10).map(|at| Some(u32::from(at >= 8))).collect();
+        assert_eq!(ends(&sentences, &talkers, &english, 60.0), 8);
     }
 
     #[test]

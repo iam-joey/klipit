@@ -1234,6 +1234,14 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_voice_does_not_part_a_word_from_the_one_it_needs() {
+        let voice = |start: f64, end: f64, speaker| speakers::Voice { start, end, speaker };
+        // The second voice is marked from "little" on, right after "a".
+        let text = "that is nice and minimal and white a little hectic though";
+        assert_eq!(phrases_of(text, "en", &[], &[voice(0.0, 3.8, 0), voice(4.0, 6.0, 1)]), [text]);
+    }
+
+    #[test]
     fn one_stray_full_stop_does_not_make_a_transcript_punctuated() {
         let text = format!("{HINGLISH}.");
         assert_eq!(phrases_of(&text, "hi", &[], &[]).len(), 6);
