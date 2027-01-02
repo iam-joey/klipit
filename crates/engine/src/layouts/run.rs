@@ -333,7 +333,7 @@ fn plan_clip(
         faces,
     )?;
     if clip.clean() {
-        scan::read_titles(&mut scan, folder, manifest, options.quality, faces)?;
+        scan::add_titles(&mut scan, folder, manifest, &clip.id, options.quality, faces);
     }
     let camera = if looks_for_camera(options) {
         camera_for(
@@ -414,7 +414,7 @@ impl<'a> Replanner<'a> {
         let mut faces = Faces::new(settings.scan.face_finder);
         let mut scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
         if clip.clean() {
-            scan::read_titles(&mut scan, folder, manifest, 1080, &faces)?;
+            scan::add_titles(&mut scan, folder, manifest, &clip.id, 1080, &faces);
         }
         let voices = speakers::read(folder);
         let shared = plan::Shared::of(clip, &scan, &settings, &voices);
