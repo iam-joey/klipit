@@ -234,4 +234,6 @@ export interface EditDoc {
   cuts?: Record<string, SpeechCut>;
   /** 'normal' when left out. */
   cutStrength?: CutStrength;
+  /** For a video joined from several files: the second of the source where each starts, the first at 0. Measured, so never changed. */
+  takes?: number[];
 }

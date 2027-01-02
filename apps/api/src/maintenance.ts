@@ -15,7 +15,7 @@ import { collectOwed, sendNotices } from "./payments";
 import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
 import { sendReadyMails } from "./ready";
 import { scrub } from "./scrub";
-import { removeUpload } from "./uploads";
+import { readsUpload, removeUpload } from "./uploads";
 
 /** `start_job` answers in seconds; after this the Worker that called it is gone. */
 const STARTING_SECONDS = 2 * 60;
@@ -123,12 +123,29 @@ export async function maintain(env: Env): Promise<void> {
       `SELECT id, key, r2_upload_id, status FROM uploads u
        WHERE (status = 'pending' AND created_at < ?1)
          OR (status = 'complete' AND created_at < ?2 AND NOT EXISTS (
-           SELECT 1 FROM jobs j WHERE j.user_id = u.user_id AND j.status IN ${ACTIVE} AND json_extract(j.source_json, '$.key') = u.key))
+           SELECT 1 FROM jobs j WHERE j.user_id = u.user_id AND j.status IN ${ACTIVE} AND ${readsUpload("j.source_json", "u.key")}))
        LIMIT 100`,
     )
       .bind(at - DAY, at - UPLOAD_DAYS * DAY)
       .all<{ id: string; key: string; r2_upload_id: string; status: "pending" | "complete" }>();
     for (const upload of stale) await step(`upload ${upload.id}`, () => removeUpload(env, upload));
+  });
+
+  // The files a recording was joined from are freed a day after its video was made: the editor and every later render read
+  // the joined one. Not one that a job still has to read, or that is the video of a job of its own.
+  await step("takes", async () => {
+    const { results: joined } = await env.DB.prepare(
+      `SELECT DISTINCT u.id, u.key, u.r2_upload_id, u.status FROM jobs j, json_each(j.source_json, '$.takes') t
+       JOIN uploads u ON u.key = t.value AND u.user_id = j.user_id
+       WHERE j.status = 'done' AND j.kind = 'edit_full' AND j.finished_at < ?1 AND j.finished_at > ?2
+         AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.user_id = u.user_id AND
+           ((k.status IN ${ACTIVE} AND ${readsUpload("k.source_json", "u.key")}) OR (k.status = 'done' AND json_extract(k.source_json, '$.key') = u.key)))
+       LIMIT 100`,
+    )
+      // (After UPLOAD_DAYS the step above has taken them anyway.)
+      .bind(at - DAY, at - (UPLOAD_DAYS + 1) * DAY)
+      .all<{ id: string; key: string; r2_upload_id: string; status: "pending" | "complete" }>();
+    for (const upload of joined) await step(`take ${upload.id}`, () => removeUpload(env, upload));
   });
 
   await step("logo uploads", () => sweepLogoUploads(env));

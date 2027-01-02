@@ -4,11 +4,11 @@ import { spentToday, userAtCap } from "./costcap";
 import { balances, HELD_SQL, needsCredits, outOfCredits } from "./credits";
 import { limits, now, secretIsGood, type Env } from "./env";
 import { likelySeconds, secondsLeft } from "./eta";
-import { failureWords, OURS_ALONE, paused } from "./failures";
+import { failureProblem, failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
 import { ACTIVE, CHARGED_SQL, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
-import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, price, wholePrice } from "./pricing";
+import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, MOST_TAKES, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
 import { limit } from "./ratelimit";
 import { requireUser } from "./session";
@@ -38,6 +38,10 @@ interface Source {
   url?: string;
   videoId?: string;
   key?: string;
+  /** "Edit my video" of several files: their uploads' keys, in the order they are joined. `key` is the joined one. */
+  takes?: string[];
+  /** How much work joining them is (`joinWork`), by which the engine picks the machine. */
+  takesLoad?: number;
   title: string;
   auto?: AutoEdit;
 }
@@ -75,13 +79,42 @@ function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean): Auto
   return { strength, format, ...(motion && motionOpen && { motion: true }), ...(style && { style }) } as AutoEdit;
 }
 
+/** A finished upload of this person's. */
+type Uploaded = Measured & { name: string; size: number };
+
+async function uploadOf(env: Env, userId: string, key: string): Promise<Uploaded> {
+  const upload = await env.DB.prepare("SELECT id, key, name, size, duration_seconds, take, silent, width, height, hdr FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
+    .bind(userId, key)
+    .first<Uploaded>();
+  if (!upload) throw new Problem(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
+  return upload;
+}
+
+/** The work of joining a file of `seconds`, in seconds of an ordinary 1080p one: more for a bigger picture, and twice for HDR. */
+function joinWork(upload: Uploaded, seconds: number): number {
+  const pixels = (upload.width ?? 0) * (upload.height ?? 0);
+  // (Measured before sizes were kept: a file this heavy for its length is taken to be 4K.)
+  const size = pixels ? Math.max(1, pixels / (1920 * 1080)) : upload.size / seconds > 2_500_000 ? 4 : 1;
+  return seconds * size * (upload.hdr ? 2 : 1);
+}
+
+/** `source.keys`: the uploads to join, in order, each once. */
+function takeKeys(value: unknown): string[] {
+  const keys = Array.isArray(value) ? value.map(text) : [];
+  if (!keys.length || keys.length > MOST_TAKES || keys.includes("") || new Set(keys).size !== keys.length) {
+    throw badInput(`Choose up to ${MOST_TAKES} different files.`);
+  }
+  return keys;
+}
+
 /**
  * The request of `estimate` and of a new job, checked. An upload must be this person's and complete. With
- * `kind: "edit_full"` the job makes no clips: it cuts the whole of an upload tight (docs/phase2-editing.md).
+ * `kind: "edit_full"` the job makes no clips: it cuts the whole of an upload tight (docs/phase2-editing.md). Such a job may
+ * be given several uploads (`source.keys`), which are joined in that order first.
  */
 async function readRequest(env: Env, userId: string, request: Request) {
   const body = await readJson(request);
-  const given = (body.source ?? {}) as Record<string, unknown>;
+  let given = (body.source ?? {}) as Record<string, unknown>;
   const asked = (body.options ?? {}) as Record<string, unknown>;
   const kind = body.kind === undefined ? "clips" : body.kind;
   if (kind !== "clips" && kind !== "edit_full") throw badInput("A job makes clips, or edits a video.");
@@ -90,7 +123,15 @@ async function readRequest(env: Env, userId: string, request: Request) {
     if (env.EDITOR_ENABLED !== "true") throw new Problem(503, "not_yet", "Editing your video is not open yet.");
     if (given.type !== "upload") throw badInput("Only a video you upload can be edited for now.", "Upload the file.");
   }
+  let keys = given.type === "upload" && given.keys !== undefined ? takeKeys(given.keys) : null;
+  if (keys?.length === 1) {
+    given = { type: "upload", key: keys[0] };
+    keys = null;
+  }
+  if (keys && !whole) throw badInput("Only \"Edit my video\" joins several files.", "Choose one file to make clips from.");
   let source: Source;
+  /** For several files joined: what they take up together. */
+  let bytes = 0;
   /** The video's length, asked of the engine; never what the browser says. */
   let length: () => Promise<number>;
   if (given.type === "youtube") {
@@ -106,13 +147,34 @@ async function readRequest(env: Env, userId: string, request: Request) {
       link.title = found.title || url;
       return found.durationSeconds;
     };
+  } else if (keys) {
+    // Each is looked for before any is measured, which costs us.
+    const uploads: Uploaded[] = [];
+    for (const key of keys) uploads.push(await uploadOf(env, userId, key));
+    bytes = uploads.reduce((sum, upload) => sum + upload.size, 0);
+    source = { type: "upload", takes: keys, title: uploads[0]!.name, auto: whole! };
+    length = async () => {
+      let seconds = 0;
+      let load = 0;
+      for (const upload of uploads) {
+        const lasts = await uploadSeconds(env, userId, upload);
+        seconds += lasts;
+        load += joinWork(upload, lasts);
+      }
+      // One with no sound gets silence; with none anywhere there is nothing to cut by.
+      if (uploads.every((upload) => upload.silent)) throw failureProblem(400, "no_speech");
+      source.takesLoad = Math.round(load);
+      return seconds;
+    };
   } else if (given.type === "upload") {
-    const upload = await env.DB.prepare("SELECT id, key, name, duration_seconds FROM uploads WHERE user_id = ?1 AND key = ?2 AND status = 'complete'")
-      .bind(userId, text(given.key))
-      .first<Measured & { name: string }>();
-    if (!upload) throw new Problem(404, "upload_missing", "That upload is not there any more.", "Upload the file again.");
+    const upload = await uploadOf(env, userId, text(given.key));
     source = { type: "upload", key: upload.key, title: upload.name, ...(whole && { auto: whole }) };
-    length = () => uploadSeconds(env, userId, upload);
+    length = async () => {
+      const seconds = await uploadSeconds(env, userId, upload);
+      // Kept as one of several files, and asked for by itself.
+      if (upload.silent) throw failureProblem(400, "no_speech");
+      return seconds;
+    };
   } else {
     throw badInput("Nothing to make clips from.", "Paste a link or upload a video.");
   }
@@ -131,14 +193,15 @@ async function readRequest(env: Env, userId: string, request: Request) {
   if (seconds > MAX_SECONDS) throw badInput("That video is more than 4 hours long, which is more than Clipkit takes.", "Try a shorter video.");
   if (whole) {
     if (seconds > LONGEST_RECORDING_SECONDS) {
+      if (keys) throw new Problem(400, "too_long", "Together those files are over 15 minutes long, which is more than can be edited for now.", "Remove some of them, or edit them in two goes.");
       throw new Problem(400, "too_long", "That recording is over 15 minutes long, which is more than can be edited for now.", "Record it in shorter parts, and edit each.");
     }
     source.seconds = seconds;
-    return { kind, source, options, quote: wholePrice(seconds) } as const;
+    return { kind, source, options, quote: wholePrice(seconds), bytes } as const;
   }
   // Only a link goes through the proxy, and what it downloads grows with the clips.
   const linkClips = source.type === "youtube" ? options.maxClips : undefined;
-  return { kind, source, options, quote: price(env, seconds / 60, linkClips) } as const;
+  return { kind, source, options, quote: price(env, seconds / 60, linkClips), bytes } as const;
 }
 
 /** How long a finished job has been taking lately. */
@@ -162,7 +225,7 @@ async function waitSeconds(env: Env, userId: string, ahead: number): Promise<num
   return Math.ceil((ahead + 1) / Math.max(1, maxRunningGlobal)) * (await typicalSeconds(env));
 }
 
-/** `POST /api/jobs/estimate {source,options}` → `{credits, etaSeconds}` */
+/** `POST /api/jobs/estimate {source,options}` → `{credits, etaSeconds}`, and for several files joined `seconds`, their length together. */
 export async function estimate(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
@@ -170,7 +233,7 @@ export async function estimate(context: Context): Promise<Response> {
   const { credits, runSeconds } = asked.quote;
   const run = await likelySeconds(env, asked.kind, runSeconds);
   const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").first<{ n: number }>();
-  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + run });
+  return json({ credits, etaSeconds: (await waitSeconds(env, user.id, waiting!.n)) + run, ...(asked.source.takes && { seconds: asked.source.seconds }) });
 }
 
 /** The lane of a new job (see admission.ts). `?1` is the user. */
@@ -293,6 +356,8 @@ export interface NewJob {
   options: object;
   credits: number;
   runSeconds: number;
+  /** The upload the engine makes for the job, of the files it joins: its row, which is there only if the job is. */
+  joined?: { key: string; name: string; size: number };
 }
 
 /**
@@ -319,6 +384,15 @@ export async function queueJob(env: Env, userId: string, job: NewJob): Promise<b
         `INSERT INTO credit_ledger (user_id, delta, kind, job_id, key, created_at)
          SELECT ?1, -?3, 'hold', ?2, 'job:' || ?2 || ':hold', ?4 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
       ).bind(userId, id, credits, at),
+      // Kept and removed as any upload is; and with the job, if no video comes of that (lifecycle.ts).
+      ...(job.joined
+        ? [
+            env.DB.prepare(
+              `INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at)
+               SELECT ?2, ?1, ?3, '', ?4, ?5, 'video/mp4', ?5, 'complete', ?6 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2)`,
+            ).bind(userId, id, job.joined.key, job.joined.name, job.joined.size, at),
+          ]
+        : []),
     ])) as [D1Result];
   } catch (error) {
     if (!String(error).includes("insufficient_credits")) throw error;
@@ -363,8 +437,12 @@ export async function createJob(context: Context): Promise<Response> {
   const id = randomHex(16);
   // Kept with the job: a template changed later does not change videos already made.
   const template = env.EDITOR_ENABLED === "true" ? await defaultTemplate(env, user.id) : null;
-  const source = template ? { ...asked.source, template } : asked.source;
-  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds });
+  // Several files are joined by the engine into an upload of its own, which the editor's exports then read.
+  const joined = asked.source.takes ? `u/${user.id}/uploads/${id}/joined.mp4` : null;
+  const source = { ...asked.source, ...(joined && { key: joined }), ...(template && { template }) };
+  // (Its size is a guess from above: 16 Mbit/s, and no more than what went into it.)
+  const made = joined ? { key: joined, name: asked.source.title, size: Math.min(asked.bytes, Math.ceil(asked.source.seconds! * 2_000_000)) } : undefined;
+  await queueJob(env, user.id, { id, kind: asked.kind, source, options: asked.options, credits, runSeconds, joined: made });
   ctx.waitUntil(admit(env));
   return json({ jobId: id });
 }

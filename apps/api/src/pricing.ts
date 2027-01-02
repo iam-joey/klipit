@@ -93,6 +93,9 @@ const WHOLE_LEAST_CREDITS = 10;
  */
 export const LONGEST_RECORDING_SECONDS: number = shared.mostRecordingSeconds + shared.recordingSpareSeconds;
 
+/** The most files one recording is joined from. */
+export const MOST_TAKES: number = shared.mostTakes;
+
 /** The price of an edit of a whole recording, and how long it is expected to run. */
 export function wholePrice(seconds: number): { credits: number; runSeconds: number } {
   return { credits: Math.max(WHOLE_LEAST_CREDITS, Math.ceil(seconds / WHOLE_SECONDS_A_CREDIT - 1e-9)), runSeconds: Math.round(120 + seconds) };

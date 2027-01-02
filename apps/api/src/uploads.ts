@@ -14,6 +14,8 @@ import { scrub } from "./scrub";
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_UNFINISHED_BYTES = 10 * 1024 ** 3;
 const UPLOADS_A_DAY = 20;
+/** Files that are one of several to be joined are counted by themselves: a talk recorded in takes is many files. */
+const TAKES_A_DAY = 60;
 /** All a person's uploads that are still kept, finished or not. */
 const MAX_STORED_BYTES = 20 * 1024 ** 3;
 
@@ -32,6 +34,8 @@ interface Upload {
   size: number;
   part_size: number;
   status: "pending" | "complete";
+  /** One of several files to be joined, or uploaded where more can be added (`createUpload`). */
+  take?: number;
 }
 
 /** The file's name as it is kept: no folders, only plain characters, at most 100. */
@@ -66,14 +70,18 @@ async function plan(env: Env, upload: Upload) {
 
 /** The upload of this person, or 404: somebody else's looks the same as none. */
 async function own(env: Env, userId: string, id: string): Promise<Upload> {
-  const upload = await env.DB.prepare("SELECT id, key, r2_upload_id, size, part_size, status FROM uploads WHERE id = ?1 AND user_id = ?2")
+  const upload = await env.DB.prepare("SELECT id, key, r2_upload_id, size, part_size, status, take FROM uploads WHERE id = ?1 AND user_id = ?2")
     .bind(id, userId)
     .first<Upload>();
   if (!upload) throw notFound();
   return upload;
 }
 
-/** `POST /api/uploads {name,size,type}` → `{uploadId,key,partSize,parts:[{n,url}]}` */
+/**
+ * `POST /api/uploads {name,size,type,take?,silentOk?}` → `{uploadId,key,partSize,parts:[{n,url}]}`. `take`: one of several files
+ * to be joined, which have a daily allowance of their own. `silentOk`: uploaded where more files can be added, so one with no
+ * sound is kept (by itself no job takes it).
+ */
 export async function createUpload(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const { env, request } = context;
@@ -88,7 +96,8 @@ export async function createUpload(context: Context): Promise<Response> {
     throw new Problem(413, "bad_input", "That video is too big.", "Make it smaller, or paste its YouTube link instead.");
   }
   await needsCredits(env, user.id);
-  if ((await attempt(env.DB, `uploads:${user.id}`, UPLOADS_A_DAY, 24 * 60 * 60)) === null) {
+  const take = form.take === true;
+  if ((await attempt(env.DB, `${take ? "takes" : "uploads"}:${user.id}`, take ? TAKES_A_DAY : UPLOADS_A_DAY, 24 * 60 * 60)) === null) {
     throw new Problem(429, "busy", "You have started many uploads today.", "Try again tomorrow.");
   }
 
@@ -99,12 +108,12 @@ export async function createUpload(context: Context): Promise<Response> {
   const partSize = Math.max(PART_BYTES, Math.ceil(size / 10_000 / 1024 ** 2) * 1024 ** 2);
   const multipart = await env.FILES.createMultipartUpload(key, { httpMetadata: { contentType: type } });
   const added = await env.DB.prepare(
-    `INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9
+    `INSERT INTO uploads (id, user_id, key, r2_upload_id, name, size, type, part_size, status, created_at, take)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?12
      WHERE (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2 AND status = 'pending') + ?6 <= ?10
        AND (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2) + ?6 <= ?11`,
   )
-    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES, MAX_STORED_BYTES)
+    .bind(id, user.id, key, multipart.uploadId, cleanName(name), size, type, partSize, now(), MAX_UNFINISHED_BYTES, MAX_STORED_BYTES, take || form.silentOk === true ? 1 : 0)
     .run();
   if (!added.meta.changes) {
     await multipart.abort();
@@ -172,6 +181,10 @@ export async function completeUpload(context: Context): Promise<Response> {
   return done();
 }
 
+/** SQL: whether the job whose source is `source` reads the upload at `key`, as its video or as one of the files joined into it. */
+export const readsUpload = (source: string, key: string) =>
+  `(json_extract(${source}, '$.key') = ${key} OR EXISTS (SELECT 1 FROM json_each(${source}, '$.takes') WHERE value = ${key}))`;
+
 export async function removeUpload(env: Env, upload: Pick<Upload, "id" | "key" | "r2_upload_id" | "status">): Promise<void> {
   if (upload.status === "pending") {
     await env.FILES.resumeMultipartUpload(upload.key, upload.r2_upload_id)
@@ -188,7 +201,7 @@ export async function deleteUpload(context: Context): Promise<Response> {
   const user = await requireUser(context);
   const upload = await own(context.env, user.id, context.params.id!);
   const used = await context.env.DB.prepare(
-    "SELECT 1 FROM jobs WHERE user_id = ?1 AND status IN ('queued', 'starting', 'running') AND json_extract(source_json, '$.key') = ?2",
+    `SELECT 1 FROM jobs WHERE user_id = ?1 AND status IN ('queued', 'starting', 'running') AND ${readsUpload("source_json", "?2")}`,
   )
     .bind(user.id, upload.key)
     .first();

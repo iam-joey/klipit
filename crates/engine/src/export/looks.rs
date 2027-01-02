@@ -63,7 +63,7 @@ fn file(name: &str, strength: f64, folder: &Path) -> Result<Option<PathBuf>> {
 }
 
 /// A path as a filter's option in a filter graph: escaped once for the filter's options and once for the graph.
-fn escaped(path: &str) -> String {
+pub fn escaped(path: &str) -> String {
     let escape = |text: &str, special: &[char]| text.chars().flat_map(|c| special.contains(&c).then_some('\\').into_iter().chain([c])).collect::<String>();
     escape(&escape(path, &['\\', '\'', ':']), &['\\', '\'', '[', ']', ',', ';'])
 }

@@ -178,7 +178,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", stop);
   });
 
-export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStatus }: { signal: AbortSignal; onStatus: (status: UploadStatus) => void }): Promise<{ uploadId: string; key: string }> {
+export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStatus, take, silentOk }: { signal: AbortSignal; onStatus: (status: UploadStatus) => void; /** One of several files to be joined. */ take?: boolean; /** Kept even with no sound: more files may be joined to it. */ silentOk?: boolean }): Promise<{ uploadId: string; key: string }> {
   const wrong = checkVideo(file);
   if (wrong) throw wrong;
   const base = deps.retryDelayMs ?? 1000;
@@ -191,7 +191,7 @@ export async function uploadVideo(file: File, deps: UploadDeps, { signal, onStat
     const resumed = saved !== null;
     if (!saved) {
       onStatus({ phase: "preparing", sent: 0, total: file.size, secondsLeft: null });
-      saved = { ...(await deps.api.createUpload({ name: file.name, size: file.size, type: videoType(file)! })), done: {} };
+      saved = { ...(await deps.api.createUpload({ name: file.name, size: file.size, type: videoType(file)!, ...(take && { take: true }), ...(silentOk && { silentOk: true }) })), done: {} };
       // Cancel was pressed while the answer was on its way: nothing is kept of it, so the server is told now.
       if (signal.aborted) await deps.api.abortUpload(saved.uploadId).catch(() => {});
       signal.throwIfAborted();

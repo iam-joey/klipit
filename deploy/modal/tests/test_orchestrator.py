@@ -330,6 +330,19 @@ class AutoEdits(unittest.TestCase):
         numbers = [e["seq"] for e in events]
         self.assertEqual(numbers, sorted(set(numbers)))
 
+    def test_a_long_recording_joined_from_several_files_is_fetched_on_the_big_machine(self):
+        source = {"type": "upload", "key": "u/u1/uploads/j1/joined.mp4", "takes": ["u/u1/uploads/a1/video.mp4", "u/u1/uploads/a2/video.mp4"]}
+        # Long, or short and heavy (4K, HDR).
+        for seconds, load, machine in ((600, None, "fetch_big"), (120, None, "fetch"), (120, 900, "fetch_big"), (120, 200, "fetch")):
+            backend = Backend()
+            told = []
+            grant = backend.grant
+            backend.grant = lambda step, payload: told.append(payload["job"]) or grant(step, payload)
+            outcome, _ = run(backend, **auto_job(source=source, maxSeconds=seconds, **({} if load is None else {"takesLoad": load})))
+            self.assertEqual((outcome["status"], backend.calls[0]), ("done", (machine, "fetch")), (seconds, load))
+            # No step is told it: a step refuses a job with a field it does not know.
+            self.assertFalse(any("takesLoad" in job for job in told))
+
     def test_a_recording_ended_early_tells_the_api_how_much_of_it_the_video_is_of(self):
         for said, told_of in ((7.04, 7.04), (None, None), ("7", None), (-1, None)):
             output = {"n": 1, "title": "t", "seconds": 5.0, "key": "1.mp4", "usage": [], **({} if said is None else {"recordingSeconds": said})}
@@ -1232,6 +1245,28 @@ class Start(unittest.TestCase):
         now[0] = 1.0
         self.assertEqual([limit.take() for _ in range(2)], [True, False])
 
+    def test_several_files_are_taken_only_for_a_whole_recording_of_ones_own(self):
+        files = ["u/u1/uploads/a1/video.mp4", "u/u1/uploads/a2/video.mov"]
+        joined = lambda takes=files, **more: self.body(**{"kind": "edit_full", "source": {"type": "upload", "key": "u/u1/uploads/j1/joined.mp4", "name": "Take 1.mp4", "takes": takes}, **more})
+        status, began = self.start(joined())
+        self.assertEqual((status, began[0][0]["source"]["takes"]), (202, files))
+        self.assertEqual(self.start(joined(takesLoad=540))[1][0][0]["takesLoad"], 540)
+        for bad in (
+            joined(kind=None),
+            joined(takes=files[:1]),
+            joined(takes=files[:1] * 2),
+            joined(takes=[files[0], "u/u2/uploads/a2/video.mp4"]),
+            joined(takes=[files[0], "u/u1/uploads/../../u2/x"]),
+            joined(takes=[files[0], "u/u1/uploads/j1/joined.mp4"]),
+            joined(takes=[files[0], 5]),
+            joined(takes="u/u1/uploads/a1/video.mp4"),
+            joined(takes=[f"u/u1/uploads/a{n}/video.mp4" for n in range(11)]),
+            joined(takesLoad=-1),
+            joined(takesLoad="900"),
+            self.body(takesLoad=5),
+        ):
+            self.assertEqual(self.start(bad), (400, []), bad)
+
     def test_nothing_of_anyone_else_is_taken(self):
         for more in (
             {"jobId": "../j2"},
@@ -1325,6 +1360,12 @@ class Probe(unittest.TestCase):
             self.assertEqual(self.probe(ok(said), raw=raw)[0], status)
         calls = self.probe(ok(said), source={**upload, "extra": "--exec"})[2]
         self.assertEqual(calls[0][2], {"source": upload, "grant": {upload["key"]: {"get": "x"}}})
+        # One of several files: it may have no sound, and the answer says whether it has.
+        raw = json.dumps({"source": upload, "silentOk": True}).encode()
+        status, body, calls = self.probe(ok({**said, "sound": False, "hdr": True}), raw=raw)
+        self.assertEqual((status, body["sound"], body["hdr"], calls[0][2]["silentOk"]), (200, False, True, True))
+        raw = json.dumps({"source": LINK, "silentOk": True}).encode()
+        self.assertNotIn("silentOk", self.probe(ok(said), raw=raw)[2][0][2])
 
     def test_why_a_video_cannot_be_had_is_a_422_and_anything_else_is_ours(self):
         for code in ("blocked", "private", "live_stream", "not_found"):

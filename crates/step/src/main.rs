@@ -8,6 +8,7 @@ mod checked;
 mod edit;
 mod env;
 mod grant;
+mod hdr;
 mod job;
 mod media;
 mod parts;
@@ -175,7 +176,7 @@ fn probe(step: Step, input: job::ProbeInput) -> Result<Value> {
     };
     env::scrub(step);
     let work = work::Work::new()?;
-    let result = steps::probe::run(&input.source, store.as_ref(), &work);
+    let result = steps::probe::run(&input.source, input.silent_ok, store.as_ref(), &work);
     work.count_proxied();
     result.map(|output| work.report(output))
 }

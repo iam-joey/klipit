@@ -67,6 +67,8 @@ export const LUT_LOOKS = ['warm_film', 'teal_orange', 'clean', 'moody', 'mono', 
 export const LOOKS = ['warm', 'cool', 'punchy', 'bw', 'film', 'dark', 'teal', ...LUT_LOOKS];
 /** Records of cuts: far more than the talk of the longest video has fillers and pauses. */
 export const MOST_CUTS = 2000;
+/** The most files a video is joined from (`crates/engine/limits.json`, `mostTakes`). */
+export const MOST_TAKES = 10;
 /** The shortest stretch a cut's record may name, in seconds. */
 export const SHORTEST_CUT = 0.01;
 export const CUT_REASONS = ['filler', 'pause', 'false_start', 'retake', 'hand'];
@@ -190,6 +192,7 @@ const document = obj(
     look: obj({ name: oneOf(...LOOKS) }, { strength: num(0.05, 1) }),
     cuts: map(speechCut, MOST_CUTS),
     cutStrength: oneOf(...CUT_STRENGTHS),
+    takes: arr(time, MOST_TAKES, 2),
     brand: obj({}, { font: oneOf(...FONTS), text: colour, accent: colour }),
     audio: obj(
       {},
@@ -307,6 +310,8 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     if (s.out - s.in < SHORTEST_SEGMENT - 1e-9) issues.add(path, `must be at least ${SHORTEST_SEGMENT} seconds long`);
     if (s.out > duration + 0.05 || s.in > duration - SHORTEST_SEGMENT + 1e-9) issues.add(path, 'reaches past the end of its source');
   }
+  // (The first file starts where the video does, and each after the one before.)
+  if (doc.takes && (doc.takes[0] !== 0 || doc.takes.some((start, index) => start >= duration || (index > 0 && start <= doc.takes![index - 1]!)))) issues.add('takes', 'must start at 0 and go forward, within the source');
   const bySource = order.map((key) => segments[key]!).sort((a, b) => a.in - b.in);
   if (bySource.some((s, index) => index > 0 && s.in < bySource[index - 1]!.out)) issues.add('video.segments', 'two segments show the same moment of the source');
   if (!options.reorder && order.some((key, index) => index > 0 && segments[key]!.in < segments[order[index - 1]!]!.in)) issues.add('video.order', 'segments cannot be put in another order than the source has them');

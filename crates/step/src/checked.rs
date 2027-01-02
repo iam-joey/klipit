@@ -102,6 +102,12 @@ pub fn video(video: Video, job: &Job) -> anyhow::Result<Video> {
     if video.picture_end.is_some_and(|end| !(end > 0.0 && end <= LONGEST + SPARE)) {
         return Err(refused("a number is out of range"));
     }
+    // Where the joined files start: the first at the start, each after the one before.
+    let takes = &video.takes;
+    let in_order = takes.first().is_none_or(|first| *first == 0.0) && takes.windows(2).all(|pair| pair[1] > pair[0]) && takes.iter().all(|start| start.is_finite() && *start < info.duration);
+    if takes.len() > clipkit_engine::tighten::most_takes() || !in_order {
+        return Err(refused("the files that were joined are not ones"));
+    }
     let (kind, origin) = match (&job.source, job.youtube_id()) {
         (Source::Youtube { .. }, Some(id)) => (Kind::Link, format!("https://www.youtube.com/watch?v={id}")),
         _ => (Kind::File, "upload".to_string()),
@@ -128,7 +134,7 @@ pub fn video(video: Video, job: &Job) -> anyhow::Result<Video> {
         language: info.language.filter(|code| (1..=12).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
         description: info.description.map(|said| cut(&said, 5000)),
     };
-    Ok(Video { info, audio: video.audio, format: video.format, picture_end: video.picture_end })
+    Ok(Video { info, audio: video.audio, format: video.format, picture_end: video.picture_end, takes: video.takes })
 }
 
 #[cfg(test)]

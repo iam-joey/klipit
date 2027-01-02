@@ -141,6 +141,9 @@ pub enum Source {
         /// The person's own name for the file, when it titles what is made of it (the key is the store's own).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// "edit_full": the files that `fetch` joins, in this order, into the recording at `key`. None for one file.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<String>,
     },
     /// No video at all: one is made from an idea.
     Faceless,
@@ -164,6 +167,9 @@ pub struct ProbeInput {
     /// Who asks, when the API says: an upload must then be theirs.
     #[serde(default, rename = "userId")]
     pub user_id: Option<String>,
+    /// The upload is one of several to be joined, so one with no sound is not refused (its part gets silence).
+    #[serde(default, rename = "silentOk")]
+    pub silent_ok: bool,
     #[serde(default)]
     pub grant: Option<BTreeMap<String, Access>>,
     /// `grant`: "probe". Read before this is, and named here only so that it is allowed.
@@ -196,16 +202,20 @@ impl Source {
             Source::Youtube { url } => {
                 youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video.").fix("Paste the link of one video."))?;
             }
-            Source::Upload { key, .. } => {
-                let pieces: Vec<&str> = key.split('/').collect();
-                let ["u", owner, "uploads", upload, name] = pieces[..] else {
-                    return Err(bad("That upload's key is not one."));
-                };
-                if !is_id(owner) || user.is_some_and(|user| user != owner) {
-                    return Err(bad("That upload is not this user's."));
+            Source::Upload { key, takes, .. } => {
+                let owner = upload_owner(key, user)?;
+                if takes.is_empty() {
+                    return Ok(());
                 }
-                if [upload, name].iter().any(|piece| piece.is_empty() || *piece == "." || *piece == "..") {
-                    return Err(bad("That upload's key is not one."));
+                if !(2..=tighten::most_takes()).contains(&takes.len()) {
+                    return Err(bad("The number of files to join is not one."));
+                }
+                for (n, take) in takes.iter().enumerate() {
+                    // All of one person, each once, and none of them where the joined recording is written.
+                    upload_owner(take, Some(owner))?;
+                    if take == key || takes[..n].contains(take) {
+                        return Err(bad("A file to join is there twice."));
+                    }
                 }
             }
             // Nothing to fetch, and nobody's.
@@ -213,6 +223,21 @@ impl Source {
         }
         Ok(())
     }
+}
+
+/// Whose upload `key` is (`u/<owner>/uploads/<upload>/<name>`), who must be `user` when one is named.
+fn upload_owner<'a>(key: &'a str, user: Option<&str>) -> anyhow::Result<&'a str> {
+    let pieces: Vec<&str> = key.split('/').collect();
+    let ["u", owner, "uploads", upload, name] = pieces[..] else {
+        return Err(bad("That upload's key is not one."));
+    };
+    if !is_id(owner) || user.is_some_and(|user| user != owner) {
+        return Err(bad("That upload is not this user's."));
+    }
+    if [upload, name].iter().any(|piece| piece.is_empty() || *piece == "." || *piece == "..") {
+        return Err(bad("That upload's key is not one."));
+    }
+    Ok(owner)
 }
 
 impl Job {
@@ -224,6 +249,9 @@ impl Job {
             return Err(bad("The storage prefix is not this user's job."));
         }
         self.source.check(Some(&self.user_id))?;
+        if !self.takes().is_empty() && !self.whole() {
+            return Err(bad("Only a whole recording is joined from several files."));
+        }
         self.check_edit()?;
         if let Some(kind) = self.content_type() {
             if kind != "podcast" && kind != "gaming" {
@@ -294,6 +322,14 @@ impl Job {
     /// Whether the job makes a whole recording tight.
     pub fn whole(&self) -> bool {
         self.kind.as_deref() == Some("edit_full")
+    }
+
+    /// The files the recording is joined from: none when it is one file.
+    pub fn takes(&self) -> &[String] {
+        match &self.source {
+            Source::Upload { takes, .. } => takes,
+            Source::Youtube { .. } | Source::Faceless => &[],
+        }
     }
 
     /// Whether `key` is where this user's file for `asset` may be. A key, never an address.
@@ -472,10 +508,25 @@ mod tests {
 
     #[test]
     fn a_job_only_reaches_its_own_users_files() {
-        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into(), name: None }).check().is_ok());
+        assert!(job(Source::Upload { key: "u/u1/uploads/a1/talk.mp4".into(), name: None, takes: vec![] }).check().is_ok());
         for key in ["u/u2/uploads/a1/talk.mp4", "u/u1/uploads/../../u2/x", "u/u1/uploads/a1/b/c", "u/u1/j/other/audio"] {
-            assert!(job(Source::Upload { key: key.into(), name: None }).check().is_err(), "{key}");
+            assert!(job(Source::Upload { key: key.into(), name: None, takes: vec![] }).check().is_err(), "{key}");
         }
+        // Several files, joined: each this user's, each once, and only for a whole recording.
+        let takes = |takes: &[&str], kind: Option<&str>| {
+            let mut job = job(Source::Upload { key: "u/u1/uploads/j1/joined.mp4".into(), name: None, takes: takes.iter().map(|take| take.to_string()).collect() });
+            job.kind = kind.map(String::from);
+            job.check().is_ok()
+        };
+        let (one, two) = ("u/u1/uploads/a1/video.mp4", "u/u1/uploads/a2/video.mov");
+        assert!(takes(&[one, two], Some("edit_full")));
+        assert!(!takes(&[one, two], None));
+        for bad in [&[one][..], &[one, one], &[one, "u/u2/uploads/a2/video.mp4"], &[one, "u/u1/j/j0/audio"], &[one, "u/u1/uploads/j1/joined.mp4"], &[one, "u/u1/uploads/../x"]] {
+            assert!(!takes(bad, Some("edit_full")), "{bad:?}");
+        }
+        let many: Vec<String> = (0..=tighten::most_takes()).map(|n| format!("u/u1/uploads/a{n}/video.mp4")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(takes(&many[1..], Some("edit_full")) && !takes(&many, Some("edit_full")));
         let mut other = job(Source::Youtube { url: "https://youtu.be/dQw4w9WgXcQ".into() });
         assert!(other.check().is_ok());
         other.r2_prefix = "u/u2/j/j1".into();
@@ -487,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_probe_takes_only_one_video_or_one_upload() {
-        let upload = |key: &str| Source::Upload { key: key.into(), name: None }.check(None).is_ok();
+        let upload = |key: &str| Source::Upload { key: key.into(), name: None, takes: vec![] }.check(None).is_ok();
         assert!(upload("u/u9/uploads/a1/talk.mp4"));
         for key in ["u/u9/j/j1/audio", "cache/yt/x/audio", "u/../uploads/a1/x", "u/u9/uploads/../x", "u/u9/uploads/a1/b/c", ""] {
             assert!(!upload(key), "{key}");

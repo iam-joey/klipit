@@ -75,6 +75,10 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     url?: string;
     videoId?: string;
     key?: string;
+    /** "Edit my video" of several files: the uploads the engine joins into the one at `key`. */
+    takes?: string[];
+    /** How much work joining them is (jobs.ts). */
+    takesLoad?: number;
     /** The upload's name, or the link's video's. */
     title?: string;
     /** A render of an edited clip (edits.ts). */
@@ -107,7 +111,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
   const body = {
     jobId: job.id,
     userId: job.user_id,
-    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key, ...(whole && { name: source.title }) },
+    source: faceless ? { type: "faceless" } : source.type === "youtube" ? { type: "youtube", url: source.url } : { type: "upload", key: source.key, ...(whole && { name: source.title, ...(source.takes && { takes: source.takes }) }) },
     // A hint for the shared cache `cache/yt/<videoId>/` (docs/phase1-plan.md); only a link has one.
     ...(source.videoId && { videoId: source.videoId }),
     options,
@@ -116,6 +120,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     // docs/phase2-editing.md, "AI edit my video".
     // `docFaces`: this API takes a document that says where the faces are; the engine writes them only when told so.
     ...(whole && { kind: "edit_full", autoEdit: source.auto, docFaces: true }),
+    ...(whole && source.takes && { takesLoad: source.takesLoad }),
     // docs/phase2-editing.md, "Engine: render an edit".
     ...(edit && {
       kind: "edit",
