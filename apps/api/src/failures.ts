@@ -16,6 +16,9 @@ const NOT_PUT_TOGETHER: [Blame, string, string] = ["either", "The clips could no
 
 /** One entry for every code the engine can send (test/failures.test.ts). */
 const FAILURES: Record<string, [Blame, string, string]> = {
+  // A file the engine wrote itself was not right (crates/step): nothing is wrong with the video, and nothing is charged for
+  // what was not delivered.
+  our_fault: ["ours", "Something went wrong on our side.", "You were not charged. Try it again."],
   blocked: ["ours", "YouTube did not let us fetch that video.", "Upload the file instead."],
   private: ["video", "That video is private.", "Upload the file instead."],
   subscribers_only: ["video", "That video is for subscribers only.", "Upload the file instead."],

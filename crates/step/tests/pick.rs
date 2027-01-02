@@ -227,7 +227,9 @@ fn clips_are_handed_on_while_picking_told_again_by_a_later_try_and_rendered_with
         whole["post"] = caption["post"].clone();
         assert_eq!(whole, listed[at], "what was told stands in the result");
     }
-    assert!(listed.len() > before.len() / 2 && listed.len() <= 6, "{listed:?}");
+    // A clip told early that the final ranking leaves out of the six comes on top of them (`picks::early::kept_first`). Which of
+    // these much alike clips that is turns on how loud ffmpeg hears them, which differs from one version to the next.
+    assert!(listed.len() > before.len() / 2 && listed.len() <= 6 + before.len() / 2, "{listed:?}");
     for (at, clip) in listed.iter().enumerate() {
         assert_eq!(clip["n"], at + 1);
         assert_eq!(read(&root, &format!("u/u1/j/j1/clips/{}.json", at + 1))["post"], clip["post"]);

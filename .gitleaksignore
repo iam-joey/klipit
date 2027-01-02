@@ -8,3 +8,5 @@
 7bcf086b6ad6d96d6b32b22bdd77c4dc4d3d3650:crates/engine/src/report.rs:generic-api-key:239
 # SECURITY-REVIEW-ops.md: the name of the cipher after the words "file key"
 d9691b16ffd40dec549169c6bb934637f9bc322c:SECURITY-REVIEW-ops.md:generic-api-key:68
+# apps/api/test/adminweb.test.ts: "front-secret-0123..."
+10055fa9c83d7e07e4304922b1f96ed2a45010a7:apps/api/test/adminweb.test.ts:generic-api-key:65

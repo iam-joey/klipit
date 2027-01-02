@@ -1,4 +1,5 @@
-# Checks on every push to main and every pull request; secrets and advisories once a week too. Nothing here deploys and no
+# Checks on every push to main and every pull request; once a week (and when started by hand) also secrets, advisories and
+# the browser tests. The load test (tools/loadtest) is not run here. Nothing here deploys and no
 # job needs a secret: Cloudflare, Modal, mail and the AI services are all stood in for.
 # Actions are pinned to a commit (the tag beside each one is what it was).
 name: CI
@@ -15,8 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   api:
@@ -63,7 +64,7 @@ jobs:
         working-directory: deploy/cloudflare/backup
       - run: npm run check
         working-directory: deploy/cloudflare/backup
-      - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs deploy/cloudflare/test/testserver.test.mjs tools/admin/admin.test.mjs
+      - run: node --test deploy/cloudflare/test/golive.test.mjs deploy/cloudflare/test/review.test.mjs deploy/cloudflare/test/testserver.test.mjs deploy/cloudflare/test/system2.test.mjs tools/admin/admin.test.mjs
       - run: node deploy/cloudflare/backup/drill.mjs
 
   packages:
@@ -77,7 +78,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          # Not 24: the edit document's made-up test edits come out differently there from the fixture the engine reads.
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             packages/captions/package-lock.json
@@ -122,14 +124,11 @@ jobs:
           CLIPKIT_TEST_BUILD: "1"
       - run: node ../../tools/security-tests/scan-secrets.mjs dist-cloud
 
-  rust:
-    name: Engine
+  security:
+    name: Security tests
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,19 +136,141 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: rustup update stable --no-self-update
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+        working-directory: apps/api
+      - name: Keys in tracked files
+        run: node tools/security-tests/scan-secrets.mjs
+      - name: The suite itself notices each planted hole
+        run: node tools/security-tests/run.mjs --self-test
+      - name: The suite against the API, in wrangler dev
+        # As tools/security-tests/README.md says. Every value here is made up.
+        env:
+          SEC_EVENTS_SECRET: local-made-up-events-secret-0123456789
+          SEC_MODAL_TOKEN: local-made-up-modal-token-000000000000
+          SEC_LOG_FILE: /tmp/api.log
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          cat > apps/api/.dev.vars <<EOF
+          TEST_HOOKS=1
+          APP_URL=http://127.0.0.1:8787
+          MODAL_START_URL=http://127.0.0.1:8799/start_job
+          MODAL_PROBE_URL=http://127.0.0.1:8799/probe
+          MODAL_START_TOKEN=$SEC_MODAL_TOKEN
+          ENGINE_EVENTS_SECRET=$SEC_EVENTS_SECRET
+          SIGNUP_HASH_SECRET=local-made-up-signup-hash-secret-000000
+          DELETION_NOTE_KEY=local-made-up-deletion-note-key-0000
+          TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+          R2_ACCESS_KEY_ID=local-access-key-id
+          R2_SECRET_ACCESS_KEY=local-secret-access-key
+          MAX_RUNNING_GLOBAL=1000
+          DAILY_COST_CAP_USD=100000
+          USER_DAILY_COST_CAP_USD=100000
+          NEW_USER_DAILY_COST_CAP_USD=100000
+          UNPAID_BUDGET_USD=100000
+          SIGNUP_CREDITS_DAILY_CAP=1000000
+          EOF
+          (cd apps/api && npx wrangler d1 migrations apply clipkit --local)
+          (cd apps/api && npx wrangler dev --ip 127.0.0.1 --port 8787 > "$SEC_LOG_FILE" 2>&1 &)
+          curl -s -o /dev/null --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/ || { cat "$SEC_LOG_FILE"; exit 1; }
+          SEC_API_DIR="$PWD/apps/api" node tools/security-tests/run.mjs
+
+  rust:
+    name: Engine and steps
+    # About two hours of billed minutes, so not on every push: once a week and when started by hand. The engine and step
+    # tests are run locally before every merge.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # The ffmpeg we ship is the one of deploy/modal/Dockerfile: Debian 13's 7.1, as its archive was on the day pinned there.
+    # Ubuntu's own is 6.1, which lacks what the engine uses. The image is the one that Dockerfile builds the engine in.
+    container:
+      image: rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663
+    # A wide limit: the step tests render real video and take most of the time.
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: packages/captions/package-lock.json
+      # The engine and the steps draw captions with the captions program.
+      - run: npm ci
+        working-directory: packages/captions
+      - name: ffmpeg, as production has it
+        run: |
+          DEBIAN_SNAPSHOT=$(sed -n 's/^ARG DEBIAN_SNAPSHOT=//p' deploy/modal/Dockerfile)
+          test -n "$DEBIAN_SNAPSHOT"
+          printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/%s/%s\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n' \
+            debian "$DEBIAN_SNAPSHOT" "trixie trixie-updates" debian-security "$DEBIAN_SNAPSHOT" trixie-security > /etc/apt/sources.list.d/debian.sources
+          apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg python3
+          ffmpeg -version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only main writes the cache, so that branches do not push each other out of the 10 GB.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p clipkit-engine --locked
-      - name: clipkit-step, once it is in the workspace
-        if: hashFiles('crates/step/Cargo.toml') != ''
-        run: cargo test -p clipkit-step --locked
-      - name: The Modal app's own tests, once they are here
-        if: hashFiles('deploy/modal/tests/*.py') != ''
-        run: python3 -m unittest discover -s deploy/modal/tests
+          cache-on-failure: true
+      - run: cargo test -p clipkit-engine -p clipkit-step --locked --no-fail-fast
+
+  modal:
+    name: Modal app
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With `modal` and `fastapi` installed, app.py is tested too.
+      - run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --require-hashes -r deploy/modal/requirements-web.txt
+          /tmp/venv/bin/pip install --require-hashes -r deploy/modal/requirements-deploy.txt
+      - run: /tmp/venv/bin/python -m unittest discover -s deploy/modal/tests
+
+  browser:
+    name: Browser tests of the Cloud website
+    # Slow, so not on every push: once a week and when started by hand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/api/package-lock.json
+            packages/captions/package-lock.json
+            packages/editdoc/package-lock.json
+      - run: |
+          for folder in apps/api apps/web packages/captions packages/editdoc; do
+            (cd "$folder" && npm ci)
+          done
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npx playwright install --with-deps chromium webkit
+        working-directory: apps/web
+      - run: npm run test:e2e:phase1
+        working-directory: apps/web
+      - name: The same, against apps/api
+        run: PHASE1_API=local npm run test:e2e:phase1
+        working-directory: apps/web
+      - run: npm run test:e2e:editor
+        working-directory: apps/web
+      - run: npm run test:e2e:phone
+        working-directory: apps/web
 
   secrets:
     name: No secrets in the history

@@ -293,7 +293,7 @@ pub(crate) struct Doc {
 }
 
 fn bad() -> anyhow::Error {
-    Problem::new(Code::BadFile, "This is not an edit document that can be read.").into()
+    Problem::new(Code::BadFile, "This is not an edit document that can be read.").about(crate::problem::OWN_FILE).into()
 }
 
 impl Doc {

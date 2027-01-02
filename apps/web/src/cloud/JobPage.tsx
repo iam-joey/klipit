@@ -164,7 +164,7 @@ function JobView({ jobId }: { jobId: string }) {
           <ErrorNotice problem={{ code: job.error?.code ?? "job_failed", message: job.error?.message ?? (job.exported ? "This video could not be exported." : whole ? "This video could not be edited." : faceless ? "This video could not be made." : "This video could not be made into clips."), fix: linkHelp(job.error?.code).fix ?? job.error?.fix ?? "Try it again, or try another video.", subject: null, detail: null }} />
           <div>
             <Link className="btn primary large" to={another}>
-              {linkHelp(job.error?.code).byFile ? "Upload the video file" : "Try another video"}
+              {linkHelp(job.error?.code).byFile ? "Upload the video file" : job.error?.code === "our_fault" ? "Try again" : "Try another video"}
             </Link>
           </div>
         </>

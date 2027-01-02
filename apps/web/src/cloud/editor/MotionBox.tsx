@@ -213,7 +213,7 @@ export function MotionBox({ doc, crowded = [], picked, onPick, onChange, onSugge
         )}
         <p className="muted small">To add one, pick some words in the transcript and press “Add motion”.</p>
         {onSuggest || moments.length ? (
-          <div className="row">
+          <div className="row wrap">
             {onSuggest ? <Button onClick={onSuggest}>Suggest from what is said</Button> : null}
             {moments.length ? <Button onClick={() => onChange("Remove all motion graphics", removeAllMotionPatch)}>Remove all motion</Button> : null}
           </div>
