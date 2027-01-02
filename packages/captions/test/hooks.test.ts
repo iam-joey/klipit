@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCanvas } from '@napi-rs/canvas';
-import { createScene, drawThumbnail, THUMBNAILS, type ClipFile } from '../src/index.ts';
+import * as block from '../src/block.ts';
+import { createScene, drawThumbnail, THUMBNAILS, type Canvas2D, type ClipFile } from '../src/index.ts';
 import { loadStyles, readClipFileAt, registerFonts, STYLES_DIR } from '../src/node.ts';
 import { cropFor } from '../src/thumbnail.ts';
 
@@ -47,4 +48,33 @@ test('a thumbnail is cut round the face, in both sizes, with its words low on it
     }
     assert.ok(white > 100 && red > 100, `${shape}: ${white} ${red}`);
   }
+});
+
+const words = (text: string) => text.split(' ').map((word) => ({ text: word, font: 'Inter Bold', size: 60, colour: '#fff', glows: false }));
+const look = { outline: null, shadow: null, box: null, glow: null, lineGap: 0 };
+
+test('balanced lines leave no word by itself for want of room, and take no more lines', () => {
+  const ctx = createCanvas(1080, 1920).getContext('2d') as unknown as Canvas2D;
+  const line = words('SHOULD YOU START A VLOG CHANNEL?');
+  ctx.font = '60px "Inter Bold"';
+  // Room for all but the last word.
+  const room = ctx.measureText('SHOULD YOU START A VLOG').width + 20;
+  const lines = (balance: boolean) => block.layout(ctx, [line], { ...look, balance }, room).lines.map((one) => one.placed.length);
+  assert.deepEqual(lines(false), [5, 1]);
+  assert.deepEqual(lines(true), [3, 3]);
+  // One that fits on a line stays on it.
+  assert.equal(block.layout(ctx, [words('SHORT ONE')], { ...look, balance: true }, room).lines.length, 1);
+});
+
+test('the hook words stay where they are when a camera cut moves the face a little', () => {
+  const opened: ClipFile = { ...clip, hook_words: { text: 'Nobody tells you this', seconds: 3 }, captions: { ...clip.captions, style: 'clean' }, recipe: { name: 'edit', title: { mode: 'off' }, captions: { place: 'chest' } }, motion_style: { look: 'clean', accent: '#ffe23d', fonts: 'bold' } };
+  const first = opened.parts[0]!;
+  const face = (y: number) => [{ x: 300, y, width: 400, height: 500 }];
+  const cut = (second: number): ClipFile => ({ ...opened, parts: [{ ...first, faces: face(400) }, { ...first, start: first.start + 1.5, faces: face(second) }] });
+  const places = (one: ClipFile) => createScene(one, styles).shown.filter((item) => item.kind === 'title').map((item) => item.zone.y);
+  const near = places(cut(420));
+  assert.equal(near.length, 2);
+  assert.equal(near[0], near[1]);
+  const far = places(cut(600));
+  assert.notEqual(far[0], far[1]);
 });

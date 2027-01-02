@@ -64,3 +64,11 @@ test('the opening words are on a band across the whole frame, under the captions
   const edge = ctx.getImageData(2, band.zone.y + 2, 1, 1).data;
   assert.ok(edge[3] === 255 && edge[2]! > 150 && edge[0]! < 60, [...edge].join(','));
 });
+
+test('"Edit my video" leaves no caption word by itself that its sentence can take, in every look', () => {
+  const spoken: ClipFile = { ...base, captions: { ...base.captions, style: 'speaker_colour' } };
+  const lone = (one: ClipFile) => createScene(one, styles).shown.filter((item) => item.kind === 'caption' && item.words.length === 1).map((item) => item.text);
+  // The same words as clips have them: sentences that end with a word on its own.
+  assert.ok(lone(spoken).includes('like.'));
+  assert.deepEqual(lone({ ...spoken, recipe: { name: 'edit', title: { mode: 'off' } } }), []);
+});

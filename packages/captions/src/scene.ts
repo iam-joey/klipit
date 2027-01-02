@@ -365,6 +365,7 @@ const STILL: Moves = { lit: false, wordPop: null, fade: 0 };
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null, named: string): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const clean = isClean(clip);
+  const balance = isEdit(clip);
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
@@ -429,7 +430,8 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       }
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat), undefined, style.fill, style.column);
+    const look = readable(clip, group, zone, style, runs, flat);
+    const text = placed(zone, anchor, style.wrap, paragraphs, balance ? { ...look, balance } : look, undefined, style.fill, style.column);
     const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part, ...(behind ? { behind: true as const } : {}) },
@@ -554,6 +556,8 @@ function titleAt(clip: ClipFile, part: number, where: TitlePlace): Rect {
 /** How much larger than the title the hook's words are, and the most lines they take. */
 const HOOK_LARGER = 1.25;
 const HOOK_LINES = 3;
+/** How far apart (a share of the frame's height) two parts may put the hook's words for them to stay in one place all the same. */
+const HOOK_STILL = 0.025;
 
 /**
  * The band of a style that has one (`TitleStyle.band`), as shares of the frame's height: how tall it is, how far under the middle of the captions it
@@ -589,12 +593,15 @@ function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration
   const key = keyWord(words.map((word) => word.toUpperCase()));
   let lit = false;
   const items: Item[] = [];
-  for (const run of parts) {
-    const part = run.part;
-    const from = Math.max(0, run.start);
-    const to = Math.min(end, run.end);
-    if (to - from <= EPS) continue;
-    const zone = style.band ? bandZone(clip, part, where) : titleZone(clip, part);
+  const shown = parts.flatMap((run) => {
+    const [from, to] = [Math.max(0, run.start), Math.min(end, run.end)];
+    return to - from <= EPS ? [] : [{ part: run.part, from, to, zone: style.band ? bandZone(clip, run.part, where) : titleZone(clip, run.part) }];
+  });
+  // Parts that would move the words only a little (a face sits a bit lower after a camera cut) leave them where the lowest of those places is.
+  const ys = shown.map((one) => one.zone.y);
+  const still = Math.max(...ys) - Math.min(...ys) <= HOOK_STILL * canvasOf(clip).height ? Math.max(...ys) : null;
+  for (const { part, from, to, zone: own } of shown) {
+    const zone = still === null ? own : { ...own, y: still };
     const size = Math.round((style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size) * HOOK_LARGER);
     lit = false;
     const line = words.map((word): block.Run => {
@@ -603,7 +610,7 @@ function hookItems(clip: ClipFile, style: TitleStyle, parts: PartRun[], duration
       return { text: cased(word, style.case), font: style.font, size, colour: (marked && style.highlight) || style.colour, glows: style.glow !== null && (style.glow.words === 'all' || marked) };
     });
     const room = style.band ? { ...zone, x: zone.x + BAND_SIDE, width: zone.width - 2 * BAND_SIDE } : zone;
-    const text = placed(room, style.anchor, true, [line], lookOf(style), HOOK_LINES);
+    const text = placed(room, style.anchor, true, [line], { ...lookOf(style), balance: true }, HOOK_LINES);
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state(t) {
@@ -792,9 +799,14 @@ const round = (rects: Rect[]): Rect => {
   return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
 };
 
+/** "Edit my video": the whole recording, whatever its look (the engine's recipe of that name). */
+function isEdit(clip: ClipFile): boolean {
+  return clip.recipe?.name === 'edit';
+}
+
 /** "Edit my video" in the clean look (`ClipFile::clean` of the engine). */
 function isClean(clip: ClipFile): boolean {
-  return clip.recipe?.name === 'edit' && clip.motion_style?.look === 'clean';
+  return isEdit(clip) && clip.motion_style?.look === 'clean';
 }
 
 /** The accent and fonts of the clip's motion design; the person's brand, where it has them, comes first. */
@@ -1037,7 +1049,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
   }
   const grouped = stretches.map((stretch) => {
     const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour, by);
-    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: isClean(clip) && stretch.line < 0 }, { parts, spans: time.spans }, snap) };
+    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: isEdit(clip) && stretch.line < 0 }, { parts, spans: time.spans }, snap) };
   });
   // The last group of a stretch leaves when the next stretch comes.
   for (const [index, stretch] of grouped.entries()) {

@@ -325,7 +325,8 @@ pub fn wide(clip: &mut ClipFile) {
     };
     for part in clip.parts.iter_mut().filter(|part| part.layout == "auto" || part.crop.is_empty()) {
         part.layout = "speaker_focus".into();
-        part.crop = BTreeMap::from([("picture".to_string(), crop), ("focus".to_string(), focus)]);
+        // A close-up closes in from the top: nobody looks for the face here, so where the head ends above is not known, and it is not cut off.
+        part.crop = BTreeMap::from([("picture".to_string(), crop), ("focus".to_string(), Rect { y: crop.y, ..focus })]);
         part.faces = vec![face];
     }
     let settings = clip.layout_settings.entry("speaker_focus".into()).or_default();

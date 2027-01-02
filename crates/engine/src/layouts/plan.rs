@@ -46,6 +46,9 @@ const AIM_WINDOWS: [f64; 4] = [AIM_AHEAD, LEAST_STRETCH, 0.5 * LEAST_STRETCH, 0.
 const FACE_MARGIN: f64 = 0.05;
 /// ...and it is looked at from this long after a stretch starts, so that a face too big for its room cannot move the crop on again and again.
 const LOOK_AFTER: f64 = 0.5;
+/// Shots that cannot be framed and are over within this (a transition, a flash) are shown as what is before them: another framing for a moment looks like
+/// a fault.
+const GLANCE: f64 = 1.0;
 /// A zoom smaller than this is not worth making.
 const LEAST_ZOOM: f64 = 1.04;
 
@@ -281,6 +284,8 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let mut shots: BTreeMap<usize, Present> = BTreeMap::new();
     let mut uncut = std::collections::BTreeSet::new();
     let used = used_of_shots(clip, scan);
+    // Where the last shot that could be framed ends.
+    let mut framed = f64::NEG_INFINITY;
     // A title card of the source's own is not to be cropped: the clean look shows the whole picture while one is on.
     let cards = if clip.clean() { title_cards(scan) } else { Vec::new() };
     for atom in split_at(atoms(clip, scan), &cards) {
@@ -321,14 +326,25 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         match made {
             // (No fallback is noted: the usual picture would crop the card as well, and `plan_with` counts those.)
             Ok(made) if card.is_some_and(|card| made.iter().any(|stretch| card.cut_by(stretch))) => stretches.push(whole(&atom, size, settings)),
-            Ok(made) => stretches.extend(made),
+            Ok(made) => {
+                stretches.extend(made);
+                framed = atom.end;
+            }
             Err(reason) => {
-                report.fallbacks.push(Fallback {
-                    at: atom.start,
-                    wanted,
-                    reason,
+                let before = stretches.last_mut().filter(|last| {
+                    atom.end - framed < GLANCE && last.layout.name() == SpeakerFocus.name() && (atom.start - last.end).abs() < 1e-6
                 });
-                stretches.push(whole(&atom, size, settings));
+                match before {
+                    Some(last) => last.end = atom.end,
+                    None => {
+                        report.fallbacks.push(Fallback {
+                            at: atom.start,
+                            wanted,
+                            reason,
+                        });
+                        stretches.push(whole(&atom, size, settings));
+                    }
+                }
             }
         }
     }
@@ -2122,6 +2138,23 @@ mod tests {
             [9.88, 11.5]
         );
         assert!(plan.parts[0].crop["picture"].x < plan.parts[1].crop["picture"].x);
+    }
+
+    #[test]
+    fn a_shot_of_a_moment_with_nobody_in_it_keeps_the_framing_before_it() {
+        let settings = settings();
+        let shown = |until: f64| {
+            let scan = scan(vec![11.4, until], |t| if t >= 11.4 && t < until { Vec::new() } else { vec![face(1100.0, 200.0, 0.5)] });
+            let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+            plan.parts.iter().filter(|part| part.layout != "speaker_focus").count()
+        };
+        // A transition of the source's own, over in half a second; a shot of something else that is looked at for longer is shown whole, and so is a
+        // run of quick shots of other things.
+        assert_eq!(shown(11.9), 0);
+        assert!(shown(12.6) > 0);
+        let scan = scan(vec![11.2, 11.8, 12.4], |t| if t >= 11.2 && t < 12.4 { Vec::new() } else { vec![face(1100.0, 200.0, 0.5)] });
+        let quick = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert!(quick.parts.iter().any(|part| part.layout != "speaker_focus"));
     }
 
     #[test]

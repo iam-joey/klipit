@@ -43,7 +43,7 @@ interface Draft {
  * before it up to the style's `words`, which is on screen until the next word is said, so that what is on screen swaps with each word and
  * two groups are never on screen together.
  *
- * With `pairs` (the clean look) no word is left on screen by itself where the words round it, of its sentence, can take it or share with it.
+ * With `pairs` ("Edit my video") no word is left on screen by itself where the words round it, of its sentence, can take it or share with it.
  */
 export function groupWords(
   words: CaptionWord[],
