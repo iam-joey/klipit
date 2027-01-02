@@ -251,13 +251,12 @@ pub fn refine_with(
                 ),
                 None => End::kept(clip.last),
             };
-            let on = context
-                .filter(|rules| rules.ends_at_pauses && !punctuated && !end.dangling && !end.broken)
+            let stop = context
+                .filter(|_| !punctuated && !end.dangling && !end.broken)
                 .and_then(|rules| end_at_a_stop(rules, sentences, talkers, &numbers, (first, end.last), longest));
-            let end = match on {
-                Some(last) => {
-                    let on = "the end was moved on to where the speaker stops".to_string();
-                    let note = Some(end.note.map_or(on.clone(), |note| format!("{note}; {on}")));
+            let end = match stop {
+                Some((last, why)) => {
+                    let note = Some(end.note.map_or_else(|| why.to_string(), |note| format!("{note}; {why}")));
                     End { note, ..End::kept(last) }
                 }
                 None => end,
@@ -641,8 +640,12 @@ fn earlier_start(
     None
 }
 
+/// A phrase of more words than this is a run-on in which no end was found.
+const RUN_ON: usize = 25;
+
 /// Where a clip on sentences `(first, last)` of a transcript without punctuation should end instead, when the speaker runs
-/// straight on from `last`: a little later, where they stop for a moment or someone else speaks. `None` when the end stays.
+/// straight on from `last`, and why. In English a little later, where they stop for a moment or someone else speaks. Else,
+/// when `last` is a long run-on, one sentence earlier if they stopped there and the clip keeps the length that does best.
 fn end_at_a_stop(
     rules: &Opening,
     sentences: &[Sentence],
@@ -650,18 +653,31 @@ fn end_at_a_stop(
     numbers: &std::ops::RangeInclusive<usize>,
     (first, last): (usize, usize),
     longest: f64,
-) -> Option<usize> {
+) -> Option<(usize, &'static str)> {
     let stops = |number| thought_ends_after(sentences, talkers, number, *numbers.end());
     if stops(last) {
         return None;
     }
-    (last + 1..=last + MOST_LATER)
-        .take_while(|&number| {
-            numbers.contains(&number)
-                && sentences[number - 1].start - sentences[number - 2].end <= NEAR
-                && sentences[number - 1].end - sentences[first - 1].start <= longest
-        })
-        .find(|&number| stops(number) && end_fault(rules, sentences, (talkers, first), number, false).is_none())
+    let start = sentences[first - 1].start;
+    let ends_well = |number| stops(number) && end_fault(rules, sentences, (talkers, first), number, false).is_none();
+    let later = rules.ends_at_pauses.then(|| {
+        (last + 1..=last + MOST_LATER)
+            .take_while(|&number| {
+                numbers.contains(&number)
+                    && sentences[number - 1].start - sentences[number - 2].end <= NEAR
+                    && sentences[number - 1].end - start <= longest
+            })
+            .find(|&number| ends_well(number))
+    });
+    if let Some(number) = later.flatten() {
+        return Some((number, "the end was moved on to where the speaker stops"));
+    }
+    let before = last - 1;
+    (before >= first
+        && sentences[last - 1].word_count > RUN_ON
+        && sentences[before - 1].end - start >= LengthKind::Long.target().0
+        && ends_well(before))
+    .then_some((before, "the end was moved back off a run-on, to where the speaker stopped"))
 }
 
 /// What is wrong with ending a clip on `text`, if anything: it ends on a question, or on a thought that is not finished.
@@ -2252,6 +2268,21 @@ mod tests {
         // With no room to go back, it goes forward as before.
         let drafts = mended(clip(2, 7), &sentences, &podcast(10.0, 30.0));
         assert_eq!(drafts[0].first, 4);
+    }
+
+    #[test]
+    fn a_clip_does_not_end_on_a_run_on_when_the_speaker_stopped_just_before_it() {
+        let mut sentences = said(&PHRASES);
+        // The seventh phrase is followed by a second of silence, and the eighth is long and runs into the ninth.
+        sentences[7..].iter_mut().for_each(|sentence| {
+            sentence.start += 1.0;
+            sentence.end += 1.0;
+        });
+        assert_eq!(mended(clip(1, 8), &sentences, &podcast(10.0, 60.0))[0].last, 8);
+        sentences[7].word_count = 30;
+        assert_eq!(mended(clip(1, 8), &sentences, &podcast(10.0, 60.0))[0].last, 7);
+        // Not when what is left is shorter than does best.
+        assert_eq!(mended(clip(4, 8), &sentences, &podcast(10.0, 60.0))[0].last, 8);
     }
 
     #[test]

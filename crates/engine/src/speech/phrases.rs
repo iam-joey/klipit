@@ -99,8 +99,8 @@ fn edge(words: &[Word], said: &[String], from: usize, at: usize, english: bool) 
     let earlier = |back: usize| at.checked_sub(back).map_or("", |at| said[at].as_str());
     // "the" is "the" in English and, after some words, "were" in Hindi.
     let were = |word: &str, after: &str| !english && word == "the" && BEFORE_WERE.contains(&after);
-    // "jo tha" ("which was") goes on to say what it was: its verb closes nothing.
-    let which_was = earlier(1) == "jo" && CLOSERS.contains(&last);
+    // "jo tha" ("which was") and "jo problems hain" ("the problems there are") go on: the verb closes nothing.
+    let which_was = (earlier(1) == "jo" || earlier(2) == "jo") && CLOSERS.contains(&last);
     let closes = (CLOSERS.contains(&last) && !which_was) || were(last, earlier(1));
     // A comma says the speaker did stop, whatever the word.
     let holds = !comma && (HOLDS.contains(&last) || (last == "the" && !were(last, earlier(1))));

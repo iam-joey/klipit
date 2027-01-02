@@ -1210,9 +1210,10 @@ mod tests {
         for text in [
             "lekin jab aap bahar jaate ho dusre shehar mein tab pata chalta hai",
             "unki purani dukaan jo thi usne poori bech di",
+            "unki jo dikkatein hain unko pehle dekhna padega",
             "every single team in the whole league",
         ] {
-            let after = text.split(' ').position(|word| ["ho", "thi", "the"].contains(&word)).unwrap() + 1;
+            let after = text.split(' ').position(|word| ["ho", "thi", "the", "hain"].contains(&word)).unwrap() + 1;
             assert_eq!(phrases_of(text, "hi", &[(after, 0.7)], &[]), [text]);
         }
         assert_eq!(phrases_of("woh sab bahar se aaye the usne dekha", "hi", &[(6, 0.7)], &[]).len(), 2);
