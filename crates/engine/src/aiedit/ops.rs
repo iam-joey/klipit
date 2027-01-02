@@ -373,6 +373,17 @@ impl Doc {
         (video.1, shown)
     }
 
+    /// The width and height of the canvas.
+    pub(crate) fn canvas(&self) -> (f64, f64) {
+        let side = |name: &str, usual: f64| self.parsed.canvas[name].as_f64().filter(|side| *side > 0.0).unwrap_or(usual);
+        (side("width", 1080.0), side("height", 1920.0))
+    }
+
+    /// Until when the opening words ("hook") are on, in seconds of the finished video; 0 without them.
+    pub(crate) fn hook_end(&self) -> f64 {
+        self.parsed.texts.get("hook").and_then(|hook| hook["to"]["t"].as_f64()).unwrap_or(0.0)
+    }
+
     /// Whether the document already has an asset or an overlay of this name.
     pub(crate) fn has(&self, list: &str, id: &str) -> bool {
         !self.raw[list][id].is_null()

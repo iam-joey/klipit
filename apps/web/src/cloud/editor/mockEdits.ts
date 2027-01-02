@@ -57,7 +57,13 @@ export function createMockEdits(api: Pick<CloudApi, "createJob">, options: MockE
     seen.set(id, h.doc.rev);
     // Every piece of footage is the one stand-in video, and the logo a stand-in picture.
     const files = Object.fromEntries(Object.values(h.doc.overlays ?? {}).flatMap((overlay) => (overlay.asset === "brand_logo" ? [[overlay.asset, MOCK_LOGO]] : options.videoUrl ? [[overlay.asset, options.videoUrl]] : [])));
-    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files, motion: true };
+    const credits = Object.fromEntries(
+      Object.values(h.doc.overlays ?? {}).flatMap((overlay) => {
+        const made = mine.get(overlay.asset);
+        return made && made.source !== "upload" ? [[overlay.asset, { source: made.source, author: made.author, page: made.page }]] : [];
+      }),
+    );
+    return { id, jobId, clip, rev: h.doc.rev, doc: structuredClone(h.doc), canUndo: h.done.length > 0, canRedo: h.undone.length > 0, files, credits, motion: true };
   };
 
   /** The stored edit, when it is still at the rev the caller saw. */

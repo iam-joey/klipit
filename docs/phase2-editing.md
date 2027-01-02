@@ -228,7 +228,7 @@ A raw recording in, a post-ready video and its edit document out. No clips are p
 
 ```
 { ..., source: { type: "upload", key, name }, maxSeconds, kind: "edit_full",
-  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, style?: "clean" },
+  autoEdit: { strength: "light" | "normal" | "strong", format: "9:16" | "16:9", motion: boolean, broll?: true, style?: "clean" },
   docFaces: true }
 ```
 
@@ -325,6 +325,28 @@ then keeps a punch-in only where one person is on screen and not already close, 
 - They are written to the clip file (`motion`) and to `doc.json` (`motion.m1`, ... pinned to the source), so the render
   draws them and the editor shows each to change or remove. The renderer keeps them off captions and Instagram's areas as
   for any motion graphic, and leaves out one with no room.
+
+#### B-roll in the same job (`autoEdit.broll`)
+
+Off unless asked for, and only with `BROLL_ENABLED` (without it, `broll: true` is refused, `not_yet`). It reuses the b-roll job's step (below), with these differences:
+
+- `clipkit-step broll` runs after `clean` (step `broll`, seq 70, 71). It reads `doc.json` and `gallery.json`, writes the
+  inserts into `doc.json` and `clips/1.json`, and `patch.json` as usual. A step that fails is passed over: the video is
+  made without b-roll.
+- Nobody sees the inserts before the video is made, so none is over the first 3 s or the opening words, and a stock
+  service's video is taken only when every telling word of the search is said of it (as for the gallery; filler words
+  do not count). A search of one wide word ("people") is not made.
+- `render` brings the footage (`broll/slot-N.mp4` or `gallery/<hash>.mp4`) and draws it under the captions, in one run or
+  in pieces (no join falls within an insert). Footage that cannot be had or drawn is left out, never the video. The clip
+  says `broll`, how many inserts it has.
+- Price: the b-roll job's (12 credits at the default margin) on top of the recording's, in the estimate and the hold.
+  It is charged only when `clip_ready` says `broll` above 0; else it is given back, `GET /api/jobs/:id` says `noBroll`
+  and the job page tells the person.
+- On `done` the Worker keeps each video in the gallery and copies it for the person, and the edit shows ordinary inserts.
+  These copies (`unlisted`) are not in their b-roll library and take no room there. An insert whose video cannot be kept
+  stays in the edit without a file, to be changed or removed before an export (unless the words it is over are cut out). The person's own uploads are not used here:
+  the step has no words for them to match by.
+- **Deploy the engine image and the Modal app before the API**: an older engine refuses `autoEdit.broll`.
 
 ### Outputs, under `u/<userId>/j/<jobId>/`
 
@@ -423,7 +445,8 @@ not keep the `Secure` session cookie over http on localhost. Gaps found joining 
 
 ## API: b-roll (built, off: `BROLL_ENABLED`)
 
-Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`, `stock_searches`). An edit then answers
+Needs `EDITOR_ENABLED` too. Migrations `0013_broll.sql` (`broll_clips`, `gallery`, `stock_searches`) and
+`0022_broll_oneshot.sql`. An edit then answers
 `broll: true` and `files`, a link for each asset its overlays show.
 
 | Request | Body | 200 |
@@ -445,11 +468,15 @@ Needs `EDITOR_ENABLED` too. Migration `0013_broll.sql` (`broll_clips`, `gallery`
   brought, silent, over the whole frame, over words that are still there. A job holds and charges like `ai_edit` (12 credits
   at the default price), 10 an hour and 30 a day, one at a time.
 - **Gallery**: every stock video we fetch is kept once, at `gallery/<sha256>.mp4`, with source, licence, page, author and
-  words, and is used before a service is asked. At 200 GB, what was taken longest ago is dropped for what comes in.
+  words, and is used before a service is asked; a video is taken from it only when every telling word of the search is said
+  of it. One turned as the output is (wide or tall), of the gallery or else of a service, goes before one to be cropped.
+  At 200 GB, what was taken longest ago is dropped for what comes in.
 - **Files**: a person's are `u/<userId>/broll/<asset>.mp4`, at most 100 videos or 2 GB. Uploads: MP4 or MOV, 80 MB, 10
   minutes, 20 a day; the Worker reads the file's own boxes (`mp4.ts`) and the render probes it again. Footage no edit
   shows is deleted after 30 days, and all of it with the account. It is in the data export.
 - Remove is an ordinary `PATCH` (`removeOverlayPatch`). Export passes the key of every asset an overlay shows.
+- An edit answers `credits` (`{ source, author, page }` by asset) for its stock footage; the editor shows each beside its
+  insert.
 
 The brand logo (needs only `EDITOR_ENABLED`; the editor's "Your logo" panel puts it on, moves it and takes it off):
 

@@ -87,6 +87,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ai?: { instruction: string; seconds: number; motion?: boolean };
     /** "Edit my video" (kind `edit_full`, jobs.ts). A later render or AI edit of it carries this too. */
     auto?: AutoEdit;
+    brollCredits?: number;
     /** B-roll asked for (broll.ts). */
     broll?: { seconds: number };
     /** A faceless video or its script (faceless.ts). */
@@ -99,8 +100,9 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     delete source.auto?.motion;
     delete source.ai?.motion;
   }
-  // The same for the clean look.
+  // The same for the clean look and for b-roll (which is then not paid for either: the video is told of without it).
   if (env.CLEAN_ENABLED !== "true") delete source.auto?.style;
+  if (env.BROLL_ENABLED !== "true") delete source.auto?.broll;
   const options = JSON.parse(job.options_json) as { maxClips: number };
   const api = env.API_URL.replace(/\/$/, "");
   // The engine refuses a longer video than what is held for this job pays for, so no two jobs count the same credits.
@@ -116,7 +118,7 @@ async function start(env: Env, job: StartingJob): Promise<void> {
     ...(source.videoId && { videoId: source.videoId }),
     options,
     // For a video's clips or a whole recording, the longest one the hold pays for; for an edit's jobs, how long the clip is.
-    maxSeconds: faceless?.maxSeconds ?? (edit ?? ai ?? broll ?? hooks)?.seconds ?? (whole ? wholePaidSeconds(held) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
+    maxSeconds: faceless?.maxSeconds ?? (edit ?? ai ?? broll ?? hooks)?.seconds ?? (whole ? wholePaidSeconds(held - (source.brollCredits ?? 0)) : paidSeconds(env, held, source.type === "youtube" ? options.maxClips : undefined)),
     // docs/phase2-editing.md, "AI edit my video".
     // `docFaces`: this API takes a document that says where the faces are; the engine writes them only when told so.
     ...(whole && { kind: "edit_full", autoEdit: source.auto, docFaces: true }),

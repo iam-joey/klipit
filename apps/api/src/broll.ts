@@ -26,7 +26,7 @@ import {
 } from "./stock";
 import { downloadUrl, putUrl } from "./storage";
 
-/** What one account keeps. */
+/** What one account keeps in its library. Footage of a one-shot edit (`unlisted`) is not of it. */
 const MOST_KEPT = 100;
 const MOST_KEPT_BYTES = 2 * 1024 ** 3;
 /** What the gallery holds; full, nothing is added and what it has is still used. */
@@ -171,35 +171,44 @@ const clipView = async (env: Env, userId: string, row: ClipRow) => ({
   previewUrl: await downloadUrl(env, libraryKey(userId, row.asset)),
 });
 
+const LIBRARY = "FROM broll_clips WHERE user_id = ?1 AND unlisted = 0";
+
 /** The same as SQL, for the `INSERT` itself, so that requests made together cannot all pass. `?1` is the person. */
 const hasRoom = (more: string) =>
-  `(SELECT COUNT(*) FROM broll_clips WHERE user_id = ?1) < ${MOST_KEPT}
-     AND (SELECT COALESCE(SUM(bytes), 0) FROM broll_clips WHERE user_id = ?1) + ${more} <= ${MOST_KEPT_BYTES}`;
+  `(SELECT COUNT(*) ${LIBRARY}) < ${MOST_KEPT}
+     AND (SELECT COALESCE(SUM(bytes), 0) ${LIBRARY}) + ${more} <= ${MOST_KEPT_BYTES}`;
 
-/** Room for `more` bytes of one more clip: asked before the work of making one. */
+/** Room for one more of `more` bytes: asked before the work of making one. */
 async function room(env: Env, userId: string, more: number): Promise<void> {
-  const used = (await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM broll_clips WHERE user_id = ?1")
+  const used = (await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes ${LIBRARY}`)
     .bind(userId)
     .first<{ n: number; bytes: number }>())!;
   if (used.n >= MOST_KEPT || used.bytes + more > MOST_KEPT_BYTES) throw full();
 }
 
-/** Copies a gallery video into the person's own, unless it is there. */
-async function keep(env: Env, userId: string, asset: string, from: Held): Promise<void> {
+/** Copies a gallery video into the person's own, unless it is there. `unlisted`: only for the inserts of a one-shot edit. */
+async function keep(env: Env, userId: string, asset: string, from: Held, unlisted = 0): Promise<void> {
   await used(env, from.hash);
   if (await readyClip(env, userId, asset)) {
-    await env.DB.prepare("UPDATE broll_clips SET created_at = ?3 WHERE user_id = ?1 AND asset = ?2").bind(userId, asset, now()).run();
+    // Asked for by the person, it is of their library from now on, and needs room there: looked for inside the statement,
+    // like that of a new one.
+    const taken = await env.DB.prepare(
+      `UPDATE broll_clips SET created_at = ?3, unlisted = MIN(unlisted, ?4) WHERE user_id = ?1 AND asset = ?2 AND (unlisted = 0 OR ?4 = 1 OR (${hasRoom("bytes")}))`,
+    )
+      .bind(userId, asset, now(), unlisted)
+      .run();
+    if (!taken.meta.changes) throw full();
     return;
   }
-  await room(env, userId, from.bytes);
+  if (!unlisted) await room(env, userId, from.bytes);
   const object = await env.FILES.get(galleryKey(from.hash));
   if (!object) throw new Problem(410, "broll_gone", "That footage is not there any more.", "Search again.");
   await env.FILES.put(libraryKey(userId, asset), object.body, video);
   const kept = await env.DB.prepare(
-    `INSERT INTO broll_clips (user_id, status, ${CLIP_COLUMNS}, created_at) SELECT ?1, 'ready', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
-     WHERE ${hasRoom("?7")} ON CONFLICT(user_id, asset) DO NOTHING`,
+    `INSERT INTO broll_clips (user_id, status, ${CLIP_COLUMNS}, created_at, unlisted) SELECT ?1, 'ready', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+     WHERE ?13 = 1 OR (${hasRoom("?7")}) ON CONFLICT(user_id, asset) DO NOTHING`,
   )
-    .bind(userId, asset, from.source, from.page, from.author, from.words, from.bytes, from.width, from.height, from.duration, from.fps, now())
+    .bind(userId, asset, from.source, from.page, from.author, from.words, from.bytes, from.width, from.height, from.duration, from.fps, now(), unlisted)
     .run();
   // Nothing written: another request made the same one, or took the last of the room.
   if (!kept.meta.changes && !(await readyClip(env, userId, asset))) {
@@ -234,6 +243,17 @@ export async function assetKeys(env: Env, userId: string, doc: EditDoc): Promise
     if (kit?.logo_key) keys.brand_logo = kit.logo_key;
   }
   return keys;
+}
+
+/** Who made each stock video the document's overlays show: shown where the inserts are listed (docs/integrations/broll.md). */
+export async function assetCredits(env: Env, userId: string, doc: EditDoc): Promise<Record<string, Pick<ClipRow, "source" | "page" | "author">>> {
+  const shown = [...new Set(Object.values(doc.overlays ?? {}).map((overlay) => overlay.asset))];
+  const { results } = await env.DB.prepare(
+    "SELECT asset, source, page, author FROM broll_clips WHERE user_id = ?1 AND status = 'ready' AND source <> 'upload' AND asset IN (SELECT value FROM json_each(?2))",
+  )
+    .bind(userId, JSON.stringify(shown))
+    .all<Pick<ClipRow, "asset" | "source" | "page" | "author">>();
+  return Object.fromEntries(results.map(({ asset, ...credit }) => [asset, credit]));
 }
 
 // Search, and a person's own videos.
@@ -311,7 +331,7 @@ export async function previewStock(context: Context): Promise<Response> {
 export async function listClips(context: Context): Promise<Response> {
   const userId = await person(context);
   const { env } = context;
-  const { results } = await env.DB.prepare(`SELECT ${CLIP_COLUMNS} FROM broll_clips WHERE user_id = ?1 AND status = 'ready' ORDER BY created_at DESC LIMIT ${MOST_KEPT}`)
+  const { results } = await env.DB.prepare(`SELECT ${CLIP_COLUMNS} FROM broll_clips WHERE user_id = ?1 AND status = 'ready' AND unlisted = 0 ORDER BY created_at DESC LIMIT ${MOST_KEPT}`)
     .bind(userId)
     .all<ClipRow>();
   return json({ clips: await Promise.all(results.map((row) => clipView(env, userId, row))) });
@@ -446,6 +466,51 @@ export async function removeClip(context: Context): Promise<Response> {
   return json({ ok: true });
 }
 
+// With "Edit my video" (jobs.ts), in the same go as the cutting.
+
+/** The newest of our gallery, which the `broll` step looks in first, under a job's `prefix`; returns the key. */
+export async function putGallery(env: Env, prefix: string): Promise<string> {
+  const { results } = await env.DB.prepare(`SELECT ${GALLERY_COLUMNS} FROM gallery ORDER BY created_at DESC LIMIT ${MOST_GIVEN}`).all<GalleryRow>();
+  const key = `${prefix}gallery.json`;
+  await env.FILES.put(key, JSON.stringify(results.map(held).map(({ bytes: _, ...one }) => one)));
+  return key;
+}
+
+/** How often b-roll may be looked for: in the editor, and with a one-shot edit. */
+export const findLimit = async (env: Env, userId: string) => {
+  await limit(env.DB, `broll:hour:${userId}`, 10, 60 * 60);
+  await limit(env.DB, `broll:day:${userId}`, 30, 24 * 60 * 60);
+};
+
+/**
+ * The document of a whole recording made with b-roll, its footage made the person's own like that of any insert, though
+ * not of their library: what the `broll` step brought goes into the gallery and is copied for them. Every insert stays:
+ * the video was made with them. One whose video could not be kept has no file, and the editor offers to change it.
+ */
+export async function keepInserts(env: Env, userId: string, jobId: string, doc: EditDoc): Promise<EditDoc> {
+  const stockAssets = Object.keys(doc.assets).filter((asset) => asset.startsWith("broll_"));
+  if (!stockAssets.length) return doc;
+  const prefix = `u/${userId}/j/${jobId}/`;
+  const clips = (await stored(env, `${prefix}patch.json`, 2 * MOST_PATCH_BYTES))?.clips;
+  const told = Array.isArray(clips) ? (clips as unknown[]).slice(0, MOST_INSERTS) : [];
+  const assets = { ...doc.assets };
+  for (const asset of stockAssets) {
+    try {
+      let row = await readyClip(env, userId, asset);
+      const one = row ? undefined : told.find((clip) => record(clip).asset === asset);
+      const found = one === undefined ? null : await brought(env, prefix, one);
+      if (found) {
+        await keep(env, userId, asset, found.row, 1);
+        row = await readyClip(env, userId, asset);
+      }
+      if (row) assets[asset] = spec(row);
+    } catch (error) {
+      console.warn("a b-roll video was not kept", (error as Error).name);
+    }
+  }
+  return { ...doc, assets };
+}
+
 // In an edit.
 
 /**
@@ -506,15 +571,13 @@ export async function findBroll(context: Context): Promise<Response> {
     .first<{ source_json: string; options_json: string }>();
   if (!from) throw notFound();
   const { credits, runSeconds } = brollPrice(env);
-  await limit(env.DB, `broll:hour:${userId}`, 10, 60 * 60);
-  await limit(env.DB, `broll:day:${userId}`, 30, 24 * 60 * 60);
+  await findLimit(env, userId);
 
   const id = randomHex(16);
   const prefix = `u/${userId}/j/${id}/`;
-  const { results: gallery } = await env.DB.prepare(`SELECT ${GALLERY_COLUMNS} FROM gallery ORDER BY created_at DESC LIMIT ${MOST_GIVEN}`).all<GalleryRow>();
   // There before the job is, so that no engine can be started without them. They hold no key, link or account.
   await env.FILES.put(`${prefix}edit.json`, edit.doc_json);
-  await env.FILES.put(`${prefix}gallery.json`, JSON.stringify(gallery.map(held).map(({ bytes: _, ...one }) => one)));
+  await putGallery(env, prefix);
   const language = text(((await stored(env, `u/${userId}/j/${edit.job_id}/clips/${edit.clip}.json`))?.video as Record<string, unknown> | undefined)?.language).slice(0, 10);
   const seconds = Math.ceil(layout(doc, { frames: false }).duration) + 1;
   const broll: Finding = { id: edit.id, rev: edit.rev, from: edit.job_id, clip: edit.clip, seconds };

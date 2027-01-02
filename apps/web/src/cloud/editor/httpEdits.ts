@@ -30,17 +30,24 @@ function readEdit(body: Body): Edit {
   const { id: edit, jobId, clip, rev, doc } = body;
   if (typeof edit !== "string" || typeof jobId !== "string" || !num(clip) || !num(rev) || !isBody(doc) || doc.format !== "clipkit.edit" || doc.version !== 1) throw unknownAnswer();
   const files = Object.fromEntries(Object.entries(isBody(body.files) ? body.files : {}).flatMap(([asset, url]) => (webAddress(url) ? [[asset, String(url)]] : [])));
-  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true, ...(Object.keys(files).length > 0 && { files }), ...(body.motion === true && { motion: true }) };
+  const credits = Object.fromEntries(
+    Object.entries(isBody(body.credits) ? body.credits : {}).flatMap(([asset, credit]) =>
+      isBody(credit) ? [[asset, { source: string(credit.source), author: string(credit.author), page: httpsPage(credit.page) }]] : [],
+    ),
+  );
+  return { id: edit, jobId, clip, rev, doc: doc as unknown as Edit["doc"], canUndo: body.canUndo === true, canRedo: body.canRedo === true, ...(Object.keys(files).length > 0 && { files }), ...(Object.keys(credits).length > 0 && { credits }), ...(body.motion === true && { motion: true }) };
 }
 
 const string = (value: unknown) => (typeof value === "string" ? value : "");
 const list = (value: unknown): Body[] => (Array.isArray(value) ? value.filter(isBody) : []);
 
-/** Footage as the server says it; null for one with no link to look at. A page is a link only when it is https. */
+/** A page is a link only when it is https. */
+const httpsPage = (value: unknown) => (string(value).startsWith("https://") ? string(value) : "");
+
+/** Footage as the server says it; null for one with no link to look at. */
 function readFootage(body: Body): BrollFootage | null {
   if (!webAddress(body.previewUrl)) return null;
-  const page = string(body.page);
-  return { source: string(body.source), author: string(body.author), page: page.startsWith("https://") ? page : "", previewUrl: String(body.previewUrl) };
+  return { source: string(body.source), author: string(body.author), page: httpsPage(body.page), previewUrl: String(body.previewUrl) };
 }
 
 function readClip(body: Body): BrollClip {

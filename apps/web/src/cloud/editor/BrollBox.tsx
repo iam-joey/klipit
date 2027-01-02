@@ -16,14 +16,31 @@ const NAMES: Record<string, string> = { pexels: "Pexels", pixabay: "Pixabay", up
 const said = (error: unknown) => (error instanceof CloudError ? [error.message, error.fix].filter(Boolean).join(" ") : "That did not work. Try again.");
 
 /** The b-roll inserts of a clip, in the order they play; one whose words were cut out is not among them. */
-export function inserted(doc: EditDoc): { id: string; start: number; end: number }[] {
+export function inserted(doc: EditDoc): { id: string; asset: string; start: number; end: number }[] {
   const lay = layout(doc, { frames: false });
   return Object.entries(doc.overlays ?? {})
     .flatMap(([id, overlay]) => {
       const on = isBroll(overlay) ? range(lay, overlay.from, overlay.to) : null;
-      return on ? [{ id, start: on.start, end: on.end }] : [];
+      return on ? [{ id, asset: overlay.asset, start: on.start, end: on.end }] : [];
     })
     .sort((a, b) => a.start - b.start);
+}
+
+/** Who made a stock video, with the link its service asks for. */
+function Credit({ credit }: { credit: { source: string; author: string; page: string } }) {
+  const name = NAMES[credit.source] ?? credit.source;
+  const text = credit.author ? `Video by ${credit.author} on ${name}` : `Video from ${name}`;
+  return (
+    <span className="muted small">
+      {credit.page ? (
+        <a href={credit.page} target="_blank" rel="noreferrer">
+          {text}
+        </a>
+      ) : (
+        text
+      )}
+    </span>
+  );
 }
 
 function Tile({ footage, label, onUse, disabled }: { footage: BrollFootage; label?: string; onUse?: () => void; disabled?: boolean }) {
@@ -227,9 +244,12 @@ export function BrollBox({
           <ul className="stack broll-list" aria-label="B-roll in this clip">
             {inserts.map((one) => (
               <li key={one.id} className="row spread wrap">
-                <Button type="button" variant="plain" onClick={() => onSeek(one.start)}>
-                  {clock(one.start)} to {clock(one.end)}
-                </Button>
+                <span className="row wrap">
+                  <Button type="button" variant="plain" onClick={() => onSeek(one.start)}>
+                    {clock(one.start)} to {clock(one.end)}
+                  </Button>
+                  {edit.credits?.[one.asset] ? <Credit credit={edit.credits[one.asset]!} /> : null}
+                </span>
                 <span className="row">
                   <Button type="button" aria-pressed={swapping === one.id} onClick={() => setSwap(swapping === one.id ? null : one.id)}>
                     Change footage

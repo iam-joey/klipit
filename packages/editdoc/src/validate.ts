@@ -357,6 +357,7 @@ function cross(doc: EditDoc, options: Options, issues: Issues): void {
     }
   }
   for (const [key, o] of Object.entries(doc.overlays ?? {})) if (o.rect) inCanvas(`overlays.${key}.rect`, o.rect);
+  for (const [key, f] of Object.entries(doc.framing)) f.faces?.forEach((r, index) => inCanvas(`framing.${key}.faces.${index}`, r));
 
   const anchored = (path: string, a: Anchor) => {
     if (!('src' in a)) return;

@@ -330,6 +330,35 @@ class AutoEdits(unittest.TestCase):
         numbers = [e["seq"] for e in events]
         self.assertEqual(numbers, sorted(set(numbers)))
 
+    def test_b_roll_asked_for_is_found_after_the_cutting_and_the_video_says_what_it_has(self):
+        asked = {"autoEdit": {"format": "16:9", "broll": True}}
+        output = {"n": 1, "title": "t", "seconds": 5.0, "key": "1.mp4", "usage": [], "broll": 3}
+        backend = Backend({("render_big", 1): ok(output)})
+        outcome, events = run(backend, **auto_job(**asked))
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(backend.calls[2:4], [("clean", "clean"), ("broll", "broll")])
+        self.assertEqual(told(events)[6:8], [("step_started", "broll"), ("step_done", "broll")])
+        self.assertEqual(next(e["clip"] for e in events if e["type"] == "clip_ready")["broll"], 3)
+        # Only a count of inserts is passed on.
+        for said in (9, -1, "3", True, None):
+            _, events = run(Backend({("render_big", 1): ok({**output, "broll": said})}), **auto_job(**asked))
+            self.assertNotIn("broll", next(e["clip"] for e in events if e["type"] == "clip_ready"), said)
+
+    def test_a_video_whose_b_roll_fails_is_still_made_and_the_try_is_told(self):
+        backend = Backend({("broll", "broll"): no("service_down")})
+        outcome, events = run(backend, **auto_job(autoEdit={"format": "9:16", "broll": True}))
+        self.assertEqual(outcome["status"], "done")
+        self.assertIn(("spent", None), backend.asked)
+        self.assertIn(("render_big", 1), backend.calls)
+        self.assertIn(("step_done", "broll"), told(events))
+        self.assertNotIn("failed", [e["type"] for e in events])
+
+    def test_b_roll_is_not_looked_for_unless_asked(self):
+        for asked in ({"format": "16:9"}, {"broll": False}, None):
+            backend = Backend()
+            run(backend, **auto_job(autoEdit=asked))
+            self.assertNotIn(("broll", "broll"), backend.calls)
+
     def test_a_long_recording_joined_from_several_files_is_fetched_on_the_big_machine(self):
         source = {"type": "upload", "key": "u/u1/uploads/j1/joined.mp4", "takes": ["u/u1/uploads/a1/video.mp4", "u/u1/uploads/a2/video.mp4"]}
         # Long, or short and heavy (4K, HDR).
@@ -380,9 +409,10 @@ class AutoEdits(unittest.TestCase):
         # The person's name for the file goes on to the steps: the video is titled by it.
         named = {**body, "source": {**body["source"], "name": "My talk.mp4"}}
         self.assertEqual(orchestrator.check_start(named)[0]["source"]["name"], "My talk.mp4")
-        for motion in (True, False):
-            asked = {**body["autoEdit"], "motion": motion}
-            self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
+        for switch in ("motion", "broll"):
+            for on in (True, False):
+                asked = {**body["autoEdit"], switch: on}
+                self.assertEqual(orchestrator.check_start({**body, "autoEdit": asked})[0]["autoEdit"], asked)
         for bad in (
             {"source": {"type": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ"}},
             {"autoEdit": "strong"},
@@ -391,6 +421,7 @@ class AutoEdits(unittest.TestCase):
             {"autoEdit": {"captions": True}},
             {"autoEdit": {"motion": "yes"}},
             {"autoEdit": {"motion": 1}},
+            {"autoEdit": {"broll": "yes"}},
             {"edit": {"clip": 1}},
             {"ai": {"instruction": "x"}},
             {"kind": "clips"},

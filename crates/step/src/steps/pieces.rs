@@ -15,7 +15,7 @@ use clipkit_engine::{cover, picks, speech};
 use serde_json::{json, Value};
 
 use crate::job::{Input, Job, Piece, Source};
-use crate::steps::render;
+use crate::steps::{broll, render};
 use crate::store::Store;
 use crate::work::{Video, Work};
 use crate::{media, preview};
@@ -120,7 +120,7 @@ fn picture((n, of): (usize, usize), clip: ClipFile, job: &Job, store: &Store, wo
         }
     }
     let content_type = picks::saved_kind(folder);
-    let exported = render::make_one(work, video, &piece, content_type.as_deref(), true)?;
+    let exported = broll::export(job, store, work, video, folder, &file, content_type.as_deref(), true)?;
     let [video_key, clip_key] = piece_files(n);
     work.time("upload", || {
         store.put(&job.key(&video_key), &exported.file)?;
@@ -198,7 +198,7 @@ fn join(of: usize, (clip, short): (ClipFile, CutShort), job: &Job, store: &Store
     })?;
     let merged = work.scratch.join("merged.json");
     clips::save(&merged, &put_together(clip, planned))?;
-    render::framed(job, store, work, &merged, short.is_some())?;
+    let inserts = render::framed(job, store, work, &merged, short.is_some())?;
     // The clip file keeps all it kept, as a render made in one leaves it: run again, the join finds and says the same.
     let mut recorded = None;
     if let Some((end, kept, cuts)) = short {
@@ -233,6 +233,10 @@ fn join(of: usize, (clip, short): (ClipFile, CutShort), job: &Job, store: &Store
     if let Some(end) = recorded {
         result["recordingSeconds"] = json!(end);
     }
+    // B-roll is paid for only when the video has it.
+    if broll::asked(job) {
+        result["broll"] = json!(inserts);
+    }
     Ok(result)
 }
 
@@ -265,6 +269,9 @@ fn put_together(mut clip: ClipFile, planned: Vec<ClipFile>) -> ClipFile {
     let mut parts = Vec::new();
     let zooms: Vec<(f64, &[Zoom])> = planned.iter().map(|piece| (piece.kept.first().map_or(0.0, |span| span.start), &piece.zooms[..])).collect();
     clip.zooms = zooms_together(&zooms);
+    // The inserts the pieces were made with: one whose footage failed is on none of them.
+    clip.overlays = planned.iter().flat_map(|piece| piece.overlays.iter().cloned()).collect();
+    clip.overlays.dedup_by(|later, earlier| later.asset == earlier.asset && later.start == earlier.start);
     for (n, piece) in planned.into_iter().enumerate() {
         if n == 0 {
             clip.planned_for = piece.planned_for;

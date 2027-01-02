@@ -20,8 +20,8 @@ interface Event {
   seq: number;
   type: (typeof TYPES)[number];
   step: string | null;
-  /** `reason`: why the moment was picked, where it was. `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). */
-  clip: { n: number; title: string; seconds: number; recordingSeconds?: number; reason: string | null } | null;
+  /** `reason`: why the moment was picked, where it was. `recordingSeconds`: how far into a whole recording its video goes, said only where the engine had to end it early (its picture stops). `broll`: how many inserts a whole recording's video was made with. */
+  clip: { n: number; title: string; seconds: number; recordingSeconds?: number; broll?: number; reason: string | null } | null;
   clipNumber: number | null;
   usage: unknown[];
   costMicroUsd: number;
@@ -48,10 +48,12 @@ function readEvent(body: Record<string, unknown>): Event {
     if (typeof given.title !== "string" || given.title.length > 500 || !amount(given.seconds, 3600)) throw bad("clip");
     const recording = given.recordingSeconds ?? undefined;
     if (recording !== undefined && !amount(recording, 3600)) throw bad("clip");
+    const broll = given.broll ?? undefined;
+    if (broll !== undefined && !count(broll, 8)) throw bad("clip");
     // Words to show, nothing more: a clip is not refused for want of them.
     const reason = typeof given.reason === "string" ? given.reason.replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, " ").trim().slice(0, 300) : "";
     // (A model that read a stranger's video wrote them: none that gives a number to ring or an address is kept.)
-    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording, reason: reason && !hasContact(reason) ? reason : null };
+    clip = { n: given.n, title: given.title.slice(0, 200), seconds: given.seconds, recordingSeconds: recording, broll, reason: reason && !hasContact(reason) ? reason : null };
     clipNumber = given.n;
   } else if (given !== null) {
     const n = isObject(given) ? given.n : given;
@@ -76,6 +78,13 @@ async function signed(env: Env, body: Uint8Array, signature: string): Promise<bo
   if (await hmacMatches(env.ENGINE_EVENTS_SECRET, body, signature)) return true;
   const previous = env.ENGINE_EVENTS_SECRET_PREVIOUS;
   return secretIsGood(previous) && hmacMatches(previous, body, signature);
+}
+
+/** What a whole recording's video is charged, when that may be less than its hold; undefined when it is the hold. */
+function wholeCharge(sourceJson: string, recording: number | undefined, inserts = 0): number | undefined {
+  const { seconds, brollCredits } = JSON.parse(sourceJson) as { seconds?: number; brollCredits?: number };
+  if (!brollCredits) return recording === undefined ? undefined : wholePrice(recording).credits;
+  return wholePrice(recording ?? seconds!).credits + (inserts > 0 ? brollCredits : 0);
 }
 
 export async function jobEvent({ env, request, ctx, params }: Context): Promise<Response> {
@@ -141,10 +150,10 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     const recording = job.kind === "edit_full" ? event.clip.recordingSeconds : undefined;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds, reason)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
+        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds, reason, broll)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
          ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds, reason = excluded.reason`,
-      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null, event.clip.reason),
+      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null, event.clip.reason, event.clip.broll ?? null),
       // A clip is paid for as it is delivered, with everything the job has cost up to it.
       ...chargeStatements(
         env,
@@ -152,8 +161,9 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
         `clip:${event.clip.n}`,
         `j.status IN ${ACTIVE} AND EXISTS (SELECT 1 FROM clips c WHERE c.job_id = j.id AND c.n = ?5)`,
         event.clip.n,
-        // A recording cut short is priced as one that long. The hold is still the most that is paid.
-        recording === undefined ? undefined : wholePrice(recording).credits,
+        // A recording cut short is priced as one that long, and b-roll is paid only when the video has it. The hold is
+        // still the most that is paid.
+        job.kind === "edit_full" ? wholeCharge(job.source_json, recording, event.clip.broll) : undefined,
       ),
     );
   }
@@ -176,7 +186,8 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
   }
   if (ends) {
     if (job.kind === "ai_edit") ctx.waitUntil(dropFiles(env, job));
-    if (job.kind === "broll") ctx.waitUntil(dropBrollFiles(env, job));
+    // (A whole recording's footage has by now been kept, where its video has it.)
+    if (job.kind === "broll" || job.kind === "edit_full") ctx.waitUntil(dropBrollFiles(env, job));
     if (job.kind === "hooks") ctx.waitUntil(dropHooksFiles(env, job));
     if (event.type === "done") ctx.waitUntil(noteShortfall(env, job.id));
     ctx.waitUntil(admit(env));

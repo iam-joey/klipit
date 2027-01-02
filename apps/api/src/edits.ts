@@ -6,11 +6,11 @@
 // - Undo and redo apply the stored inverses and patches, as new revs.
 // - A render lowers the document here (`toClipFile`) and queues a job like any other: a hold, fair share, the caps,
 //   and the clip charged when it is delivered.
-import { layout, merge, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
+import { layout, merge, range, MOST_STEPS, parseEditDoc, applyPatch, SourceMismatch, stylePatch, toClipFile, type EditDoc, type Patch } from "../../../packages/editdoc/src/index.ts";
 import { admit } from "./admission";
 import { suggestionOf } from "./aiedit";
 import { audit } from "./audit";
-import { assetKeys, brollOn } from "./broll";
+import { assetCredits, assetKeys, brollOn, keepInserts } from "./broll";
 import { hooksOn } from "./hooks";
 import { randomHex } from "./crypto";
 import { now, type Env } from "./env";
@@ -106,6 +106,7 @@ async function view(env: Env, userId: string, edit: EditRow, opened = false): Pr
       hooks: hooksOn(env),
       motion: motionOn(env),
       files: Object.fromEntries(files),
+      credits: await assetCredits(env, userId, doc),
       ...(opened && { recipe: await madeAs(env, userId, edit) }),
     },
     200,
@@ -153,7 +154,7 @@ async function wholeDoc(env: Env, userId: string, jobId: string, id: string): Pr
   const made = await stored(env, `u/${userId}/j/${jobId}/doc.json`);
   if (!made) return undefined;
   const parsed = parseEditDoc({ ...made, id, rev: 0 }, OPTIONS);
-  return parsed.ok ? parsed.doc : null;
+  return parsed.ok ? keepInserts(env, userId, jobId, parsed.doc) : null;
 }
 
 /**
@@ -477,9 +478,16 @@ export async function renderEdit(context: Context): Promise<Response> {
   const about = (file.video ?? {}) as Record<string, unknown>;
   // The files of its overlays, by this person's own keys; an overlay whose file is not there cannot be exported.
   const keys = await assetKeys(env, userId, parsed.doc);
+  // An insert whose footage is not there stops the export, unless the words it was over are cut: then it is not in the video.
+  const lay = layout(parsed.doc, { frames: false });
+  const overlays = Object.entries(parsed.doc.overlays ?? {});
+  const lost = new Set(overlays.filter(([, { asset }]) => asset.startsWith("broll_") && !Object.hasOwn(keys, asset)).map(([id]) => id));
+  if (overlays.some(([id, { from, to }]) => lost.has(id) && range(lay, from, to))) {
+    throw new Problem(422, "unsupported", "Some b-roll footage in this edit is missing.", "Under B-roll, change it or remove it.");
+  }
   let lowered;
   try {
-    lowered = toClipFile(parsed.doc, {
+    lowered = toClipFile({ ...parsed.doc, overlays: Object.fromEntries(overlays.filter(([id]) => !lost.has(id))) }, {
       key: text(about.key),
       origin: text(about.origin),
       title: text(about.title),

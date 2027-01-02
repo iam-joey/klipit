@@ -1,5 +1,5 @@
-//! Searching the stock services (Pexels, Pixabay: `docs/integrations/broll.md`) and ranking what they find for a tall
-//! video. A search answer is kept for a day, which Pixabay requires.
+//! Searching the stock services (Pexels, Pixabay: `docs/integrations/broll.md`) and ranking what they find for the
+//! frame of a video. A search answer is kept for a day, which Pixabay requires.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -46,8 +46,8 @@ pub struct Found {
 pub trait Stock {
     /// "pexels" or "pixabay".
     fn name(&self) -> &'static str;
-    /// Videos for `query`, most relevant first.
-    fn search(&self, query: &str) -> Result<Vec<Found>>;
+    /// Videos for `query`, most relevant first, for a `frame` of this width and height.
+    fn search(&self, query: &str, frame: (u32, u32)) -> Result<Vec<Found>>;
 }
 
 pub struct Pexels {
@@ -105,13 +105,21 @@ fn file(value: &Value, url: &str) -> Option<File> {
     Some(File { url, width: side("width")?, height: side("height")?, size: value["size"].as_u64().unwrap_or(0) })
 }
 
+fn orientation((width, height): (u32, u32)) -> &'static str {
+    match width.cmp(&height) {
+        std::cmp::Ordering::Less => "portrait",
+        std::cmp::Ordering::Greater => "landscape",
+        std::cmp::Ordering::Equal => "square",
+    }
+}
+
 impl Stock for Pexels {
     fn name(&self) -> &'static str {
         "pexels"
     }
 
-    fn search(&self, query: &str) -> Result<Vec<Found>> {
-        let request = ureq::get(&format!("{}/v1/videos/search", self.base)).set("Authorization", &self.key).query("query", query).query("orientation", "portrait").query("per_page", "15");
+    fn search(&self, query: &str, frame: (u32, u32)) -> Result<Vec<Found>> {
+        let request = ureq::get(&format!("{}/v1/videos/search", self.base)).set("Authorization", &self.key).query("query", query).query("orientation", orientation(frame)).query("per_page", "15");
         let reply = ask("Pexels", request)?;
         let videos = reply["videos"].as_array().into_iter().flatten();
         Ok(videos
@@ -137,7 +145,8 @@ impl Stock for Pixabay {
         "pixabay"
     }
 
-    fn search(&self, query: &str) -> Result<Vec<Found>> {
+    /// Pixabay cannot be asked for an orientation.
+    fn search(&self, query: &str, _frame: (u32, u32)) -> Result<Vec<Found>> {
         let request = ureq::get(&format!("{}/api/videos/", self.base)).query("key", &self.key).query("q", query).query("safesearch", "true").query("per_page", "20");
         let reply = ask("Pixabay", request)?;
         let hits = reply["hits"].as_array().into_iter().flatten();
@@ -158,14 +167,14 @@ impl Stock for Pixabay {
 }
 
 /// [`Stock::search`], answered from `cache` when the same was asked in the last day.
-pub fn search(stock: &dyn Stock, query: &str, cache: &Path) -> Result<Vec<Found>> {
-    let name: String = Sha256::digest(query.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+pub fn search(stock: &dyn Stock, query: &str, frame: (u32, u32), cache: &Path) -> Result<Vec<Found>> {
+    let name: String = Sha256::digest(format!("{} {query}", orientation(frame)).as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     let kept = cache.join(format!("{}-{name}.json", stock.name()));
     let fresh = kept.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age < KEPT));
     if let Some(found) = fresh.then(|| std::fs::read(&kept).ok()).flatten().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
         return Ok(found);
     }
-    let found = stock.search(query)?;
+    let found = stock.search(query, frame)?;
     // The cache is a help: a search whose answer cannot be kept still has its answer.
     if std::fs::create_dir_all(cache).is_ok() {
         let _ = std::fs::write(&kept, serde_json::to_vec(&found)?);
@@ -173,31 +182,28 @@ pub fn search(stock: &dyn Stock, query: &str, cache: &Path) -> Result<Vec<Found>
     Ok(found)
 }
 
-/// The size of a video to take for a 1080 by 1920 frame it must fill: the smallest that is hardly enlarged, else the one
-/// enlarged least. Nothing that would be blown up more than twice, or is too big to download, or is elsewhere.
-pub fn pick_file<'a>(found: &'a Found, allowed: &Allowed) -> Option<&'a File> {
-    let enlarged = |file: &File| (1080.0 / f64::from(file.width)).max(1920.0 / f64::from(file.height));
+/// The size of a video to take for a `frame` it must fill: the smallest that is hardly enlarged, else the one enlarged
+/// least. Nothing that would be blown up more than twice, or is too big to download, or is elsewhere.
+pub fn pick_file<'a>(found: &'a Found, frame: (u32, u32), allowed: &Allowed) -> Option<&'a File> {
+    let enlarged = |file: &File| (f64::from(frame.0) / f64::from(file.width)).max(f64::from(frame.1) / f64::from(file.height));
     let area = |file: &File| u64::from(file.width) * u64::from(file.height);
     let usable = || found.files.iter().filter(|file| file.size <= MOST_BYTES && allowed.permits(&file.url) && enlarged(file) <= 2.0);
     usable().filter(|file| enlarged(file) <= 1.25).min_by_key(|file| area(file)).or_else(|| usable().min_by(|a, b| enlarged(a).total_cmp(&enlarged(b))))
 }
 
-/// The videos worth trying for `query`, best first: long enough, with a size to take, not used yet; then by how much of
-/// the query the service says is in them, tall before wide, and the service's own order.
-pub fn rank<'a>(found: &'a [Found], query: &str, seconds: f64, used: &BTreeSet<(String, u64)>, allowed: &Allowed) -> Vec<(&'a Found, &'a File)> {
-    let wanted: BTreeSet<&str> = query.split_whitespace().collect();
-    let mut ranked: Vec<(i64, &Found, &File)> = found
+/// The videos worth trying for `query`, best first: long enough, with a size to take, not used yet. Those the service says
+/// show it come first; then those turned as the frame is, those it says more of the query about, and its own order.
+pub fn rank<'a>(found: &'a [Found], query: &str, seconds: f64, frame: (u32, u32), used: &BTreeSet<(String, u64)>, allowed: &Allowed) -> Vec<(&'a Found, &'a File)> {
+    let mut ranked: Vec<(_, &Found, &File)> = found
         .iter()
-        .enumerate()
-        .filter(|(_, one)| one.duration >= seconds + 0.3 && !used.contains(&(one.source.clone(), one.id)))
-        .filter_map(|(place, one)| {
-            let file = pick_file(one, allowed)?;
-            let said = one.words.to_lowercase();
-            let said: BTreeSet<&str> = said.split(|c: char| !c.is_alphanumeric()).collect();
-            let score = wanted.intersection(&said).count() as i64 * 10 + i64::from(file.height > file.width) * 8 - place as i64;
-            Some((score, one, file))
+        .filter(|one| one.duration >= seconds + 0.3 && !used.contains(&(one.source.clone(), one.id)))
+        .filter_map(|one| {
+            let file = pick_file(one, frame, allowed)?;
+            let (matched, shows) = super::shows(query, &one.words);
+            Some(((shows, super::turned(file.width, file.height, frame), matched), one, file))
         })
         .collect();
-    ranked.sort_by_key(|(score, _, _)| -score);
+    // (A stable sort: equals stay in the service's order.)
+    ranked.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
     ranked.into_iter().map(|(_, one, file)| (one, file)).collect()
 }

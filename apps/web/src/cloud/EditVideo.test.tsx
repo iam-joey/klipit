@@ -74,7 +74,9 @@ describe("Edit my video on the Cloud website", () => {
     await screen.findByText("Uploaded");
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
+    screen.getByText(/long pauses\. You get/);
     await userEvent.click(group.getByRole("button", { name: "On" }));
+    screen.getByText(/long pauses and add motion graphics\./);
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
     expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: true });
@@ -91,6 +93,37 @@ describe("Edit my video on the Cloud website", () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
     expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16" });
+  });
+
+  it("offers b-roll where it is on, off until it is turned on, and counts it in the price", async () => {
+    const { services } = await open({ mock: createMockCloud({ broll: true }) });
+    const made = vi.spyOn(services.api, "createJob");
+    const priced = vi.spyOn(services.api, "estimate");
+    await ready();
+    const group = within(await screen.findByRole("group", { name: "B-roll" }));
+    expect(group.getByRole("button", { name: "Off" }).getAttribute("aria-pressed")).toBe("true");
+    const submit = await uploaded();
+    const price = () => document.querySelector(".price")?.textContent ?? "";
+    await waitFor(() => expect(price()).toMatch(/credits/));
+    const without = Number(/^(\d+) credits/.exec(price())![1]);
+    await userEvent.click(group.getByRole("button", { name: "On" }));
+    // Only what is switched on is named: motion graphics are offered, and off.
+    screen.getByText(/long pauses and add b-roll\./);
+    await waitFor(() => expect(price()).toMatch(new RegExp(`^${without + 12} credits`)));
+    expect(priced.mock.lastCall![0].autoEdit).toMatchObject({ broll: true });
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: false, broll: true });
+    await screen.findByText("Add b-roll");
+  });
+
+  it("does not offer b-roll while it is off", async () => {
+    const { services } = await open();
+    const made = vi.spyOn(services.api, "createJob");
+    await ready();
+    const submit = await uploaded();
+    expect(screen.queryByRole("group", { name: "B-roll" })).toBeNull();
+    await userEvent.click(submit);
+    expect(made.mock.calls[0]![0].autoEdit).not.toHaveProperty("broll");
   });
 
   /** The upload box with a file in it, ready to start. */

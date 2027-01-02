@@ -17,7 +17,7 @@ import { useUser } from "./session";
 import { active, useJob } from "./useJob";
 import { clipLength, linkHelp, timeLeft } from "./words";
 
-const STEPS: Record<string, string> = { fetch: "Get your video", transcript: "Listen to what is said", pick: "Pick the best moments", clean: "Cut filler words and pauses", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
+const STEPS: Record<string, string> = { fetch: "Get your video", transcript: "Listen to what is said", pick: "Pick the best moments", clean: "Cut filler words and pauses", broll: "Add b-roll", render: "Make the clips", finish: "Finish up", voice: "Record the voice", pictures: "Draw the pictures" };
 const TICKS: Record<string, TickState> = { waiting: "todo", running: "working", done: "done", failed: "problem" };
 /** What is happening while clips are made, before there is one to show. */
 const NOW: Record<string, string> = { fetch: "Getting your video. A long one takes a little longer.", transcript: "Listening to every word.", pick: "Looking for the best moments.", render: "Making your first clip.", finish: "Almost done." };
@@ -201,6 +201,7 @@ function JobView({ jobId }: { jobId: string }) {
             </p>
           ) : null}
           {job.cutShort ? <p className="notice">{cutShortNote(job.cutShort)}</p> : null}
+          {job.noBroll ? <p className="notice">We couldn't find B-roll that matched, so none was added. You weren't charged for it.</p> : null}
           {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
           <ul className={one ? "clip-grid one" : "clip-grid"}>
             {job.clips.map((clip) => (

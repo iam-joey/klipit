@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use clipkit_engine::faceless::{pictures, voice, MOST_LINES, SCRIPT_FILE};
-use clipkit_engine::{broll as stock, cover, picks, speech};
+use clipkit_engine::{broll as stock, cover, paths, picks, speech};
 use serde_json::{json, Value};
 
 use crate::{carry, parts};
@@ -28,7 +28,7 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
     if matches!(step, Step::Clean) && !job.whole() {
         return Err(anyhow!("this job has no such step"));
     }
-    if job.whole() && matches!(step, Step::Pick | Step::AiEdit) {
+    if job.whole() && (matches!(step, Step::Pick | Step::AiEdit) || (matches!(step, Step::Broll) && !broll::asked(job))) {
         return Err(anyhow!("this job has no such step"));
     }
     if job.edit.is_some() && !matches!(step, Step::Render | Step::Finish) {
@@ -172,7 +172,15 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             writes.push(own(aiedit::PATCH_FILE));
         }
         Step::Broll => {
-            reads.extend([own(aiedit::DOC_FILE), own(broll::GALLERY_FILE)]);
+            reads.push(own(broll::GALLERY_FILE));
+            // A whole recording's inserts go into its document and its clip file.
+            if job.whole() {
+                let laid = [own(clean::DOC_FILE), own("clips/1.json")];
+                reads.extend(laid.clone());
+                writes.extend(laid);
+            } else {
+                reads.push(own(aiedit::DOC_FILE));
+            }
             writes.push(own(aiedit::PATCH_FILE));
             writes.extend((1..=stock::MOST_INSERTS).map(|n| own(&broll::slot(n))));
         }
@@ -189,6 +197,11 @@ fn files(step: Step, input: &Input) -> Result<(Vec<String>, Vec<String>)> {
             writes.push(own(name));
         }
     }
+    // The footage of a whole recording's inserts, for the runs that draw them.
+    if matches!(step, Step::Render) && broll::asked(job) && matches!(input.piece, None | Some(Piece::Picture { .. })) {
+        reads.push(own(aiedit::PATCH_FILE));
+        reads.extend((1..=stock::MOST_INSERTS).map(|n| own(&broll::slot(n))));
+    }
     Ok((reads, writes))
 }
 
@@ -201,8 +214,26 @@ pub fn probe(source: &Source, store: &Store) -> Result<Value> {
     addresses(reads, Vec::new(), store, GRANT_TTL)
 }
 
+/// The videos of the gallery a whole recording's inserts are drawn from, as the `broll` step named them.
+fn gallery_footage(step: Step, input: &Input, store: &Store) -> Result<Vec<String>> {
+    let key = input.job.key(aiedit::PATCH_FILE);
+    if !matches!(step, Step::Render) || !broll::asked(&input.job) || !matches!(input.piece, None | Some(Piece::Picture { .. })) || !store.exists(&key)? {
+        return Ok(Vec::new());
+    }
+    let found: Result<Value> = paths::in_scratch_dir("grant", |scratch| store.get_json(&key, scratch));
+    Ok(match found {
+        Ok(patch) => broll::footage(&patch).into_values().filter_map(Result::err).collect(),
+        // A list that cannot be read costs the inserts, not the video.
+        Err(error) => {
+            tracing::warn!("the b-roll of the job could not be read: {}", clipkit_engine::logging::redact(&format!("{error:#}")));
+            Vec::new()
+        }
+    })
+}
+
 pub fn run(step: Step, input: &Input, store: &Store) -> Result<Value> {
-    let (reads, writes) = files(step, input)?;
+    let (mut reads, writes) = files(step, input)?;
+    reads.extend(gallery_footage(step, input, store)?);
     addresses(reads, writes, store, if input.piece.is_some() { PIECE_TTL } else { GRANT_TTL })
 }
 
