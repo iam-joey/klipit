@@ -365,7 +365,7 @@ mod tests {
     }
 
     fn taken(clip: &Value) -> Result<ClipFile> {
-        let file = std::env::temp_dir().join(format!("clipkit-step-edit-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+        let file = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-{}-{:?}.json", std::process::id(), std::thread::current().id())));
         std::fs::write(&file, clip.to_string()).unwrap();
         let read = read(&file, &video()).and_then(|clip| held(&clip, 60.0).map(|()| clip));
         std::fs::remove_file(file).unwrap();
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn what_a_model_wrote_about_a_clip_may_look_like_a_path() {
-        let file = std::env::temp_dir().join(format!("clipkit-step-edit-said-{}.json", std::process::id()));
+        let file = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-said-{}.json", std::process::id())));
         for typed in ["~2x faster", "/etc/passwd"] {
             let mut clip = lowered();
             clip["video"]["origin"] = json!("upload");
@@ -570,7 +570,7 @@ mod tests {
         let mut clip = lowered();
         clip["steps"] = json!([{ "changes": [{ "path": "/recipe" }] }]);
         clip["video"]["origin"] = json!("upload");
-        let file = std::env::temp_dir().join(format!("clipkit-step-edit-history-{}.json", std::process::id()));
+        let file = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-edit-history-{}.json", std::process::id())));
         std::fs::write(&file, clip.to_string()).unwrap();
         assert!(original_clip(&file, &video()).unwrap().steps.is_empty());
         std::fs::remove_file(file).unwrap();

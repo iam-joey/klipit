@@ -119,7 +119,7 @@ fn transcribe(
     deepgram: Vec<&'static [&'static str]>,
 ) -> Heard {
     let root: PathBuf =
-        std::env::temp_dir().join(format!("clipkit-step-speech-{name}-{}", std::process::id()));
+        clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-speech-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     let job = root.join("bucket/u/u1/j/j1");
     std::fs::create_dir_all(&job).unwrap();

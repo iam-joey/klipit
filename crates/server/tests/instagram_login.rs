@@ -69,7 +69,7 @@ fn rig(token: Option<&str>, login: WebLogin) -> Rig {
     let fake = FakeMeta::start();
     let mut settings = GraphSettings::at("v23.0", &fake.base);
     settings.poll_every = std::time::Duration::from_millis(5);
-    let file = std::env::temp_dir().join(format!("clipkit-server-ig-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+    let file = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-server-ig-{}-{:?}.json", std::process::id(), std::thread::current().id())));
     let _ = std::fs::remove_file(&file);
     let instagram = Arc::new(Instagram::with(Client::new(settings), Arc::new(Memory::default()), file, false).with_web(login.clone()));
     instagram.save_app(APP, SECRET).unwrap();

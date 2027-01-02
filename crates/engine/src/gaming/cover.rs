@@ -204,7 +204,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cover_is_full_size_and_the_poster_is_the_small_picture_of_the_same_frame() {
         let Ok(ffmpeg) = media::tool("ffmpeg") else { return };
-        let folder = std::env::temp_dir().join(format!("clipkit-cover-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-cover-{}", std::process::id())));
         std::fs::create_dir_all(&folder).unwrap();
         let reel = folder.join("reel.mp4");
         // A 12 second reel of 540 x 960, with a lead of 6.5 s and the striking second at 2 s of it.

@@ -140,7 +140,7 @@ mod tests {
         assert!(text.contains("service.err.log"));
         assert!(!text.to_lowercase().contains("token"), "no secret, and not even the word");
         // The file is well-formed enough for plutil.
-        let dir = std::env::temp_dir().join(format!("autopilot-plist-{}", std::process::id()));
+        let dir = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("autopilot-plist-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.plist");
         std::fs::write(&file, &text).unwrap();

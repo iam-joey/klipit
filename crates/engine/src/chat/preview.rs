@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_previews_are_kept() {
-        let folder = std::env::temp_dir().join(format!("clipkit-keep-{}", std::process::id()));
+        let folder = crate::testdir::removed(std::env::temp_dir().join(format!("clipkit-keep-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         for rev in 1..=5 {

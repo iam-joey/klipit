@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_video_written_sideways_is_looked_at_as_it_is_shown() {
-        let folder = std::env::temp_dir().join(format!("clipkit-step-turned-{}", std::process::id()));
+        let folder = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-turned-{}", std::process::id())));
         std::fs::create_dir_all(&folder).unwrap();
         let (flat, turned) = (folder.join("flat.mp4"), folder.join("turned.mp4"));
         let ffmpeg = |args: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).status().is_ok_and(|status| status.success());

@@ -43,7 +43,7 @@ fn step(root: &Path, name: &str, input: Value, env: &[(&str, &str)]) -> Value {
 /// A folder with `video` (what the lavfi inputs `picture` and `sound` make, 90 seconds) and a stand-in for yt-dlp that does
 /// what yt-dlp does with ffmpeg: parts are stream copies cut at the times asked for. None without ffmpeg.
 fn set_up(name: &str, picture: &str, sound: &str) -> Option<(PathBuf, PathBuf)> {
-    let root = std::env::temp_dir().join(format!("clipkit-step-{name}-{}", std::process::id()));
+    let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("work")).unwrap();
     std::fs::create_dir_all(root.join("bucket/u/u1/uploads/a1")).unwrap();

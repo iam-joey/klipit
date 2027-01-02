@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn what_was_said_or_asked_for_is_not_read_as_a_path() {
-        let root = std::env::temp_dir().join(format!("clipkit-step-words-{}", std::process::id()));
+        let root = clipkit_engine::testdir::removed(std::env::temp_dir().join(format!("clipkit-step-words-{}", std::process::id())));
         let (bucket, folder) = (root.join("bucket"), root.join("folder"));
         let job: Job = serde_json::from_value(json!({ "jobId": "j1", "userId": "u1", "r2Prefix": "u/u1/j/j1/", "source": { "type": "upload", "key": "u/u1/uploads/a1/video.mp4" } })).unwrap();
         let store = Store::Folder(bucket.clone());
