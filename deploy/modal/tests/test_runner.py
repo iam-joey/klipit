@@ -270,7 +270,7 @@ print(json.dumps({
         self.assertEqual(found["gpus"], ["speak"])
         self.assertEqual({name for name, secrets in found["secrets"].items() if "clipkit-fal" in secrets}, {"pictures"})
         self.assertTrue(found["restricted"])
-        self.assertEqual([found["single"][name] for name in ("fetch", "render_big", "finish", "script", "pictures", "speak")], [True, True, False, True, True, False])
+        self.assertEqual([found["single"][name] for name in ("fetch", "render_big", "segment", "finish", "script", "pictures", "speak")], [True, True, True, False, True, True, False])
         self.assertEqual(set(found["steps"]), set(sizes.SIZES))
         # A container reads the module again: the images carry what was chosen.
         self.assertEqual(found["chosen"], {"CLIPKIT_FACELESS": "1"})
