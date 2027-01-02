@@ -265,24 +265,57 @@ pub fn scan(
     Ok(done)
 }
 
-/// Adds the very large text of the picture to the scan's looks, read once a second: the source's own title cards, which the quick
-/// read of [`scan`] misses. Nothing is added where text cannot be read (no Vision). The saved scan is left as it was.
-pub(super) fn read_titles(scan: &mut Scan, folder: &Path, manifest: &Manifest, height: u32, faces: &Faces) -> Result<()> {
+/// The very large lines of text the slow read found, kept beside the scan they go with.
+#[derive(Serialize, Deserialize)]
+struct Titles {
+    key: Key,
+    /// Each second that was read: its time and its lines.
+    looks: Vec<(f64, Vec<TextBox>)>,
+}
+
+/// Adds the very large text of the picture to the scan's looks: the source's own title cards, which the quick read of [`scan`] misses.
+/// It is an extra care for the picture, never a reason for a clip to fail: when it cannot be read, the scan is left as it was and that
+/// is logged. The saved scan is not changed either way.
+pub(super) fn add_titles(scan: &mut Scan, folder: &Path, manifest: &Manifest, name: &str, height: u32, faces: &Faces) {
+    match titles(scan, folder, manifest, name, height, faces) {
+        Ok(looks) => {
+            for (t, lines) in looks {
+                let look = scan.samples.iter_mut().filter(|sample| sample.texts.is_some()).min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()));
+                if let Some(texts) = look.and_then(|sample| sample.texts.as_mut()) {
+                    texts.extend(lines);
+                }
+            }
+        }
+        Err(error) => tracing::warn!(clip = name, "the source's own title cards are not looked for: {error:#}"),
+    }
+}
+
+/// The large text of the scanned stretch, read once a second now or read from where it was saved; nothing where text cannot be read
+/// (no Vision).
+fn titles(scan: &Scan, folder: &Path, manifest: &Manifest, name: &str, height: u32, faces: &Faces) -> Result<Vec<(f64, Vec<TextBox>)>> {
     /// Wide enough for letters this large, and much quicker to read than the picture the faces are looked for in.
     const WIDE: u32 = 640;
     /// A line shorter than this share of the picture is not a title's.
     const LEAST_TALL: f32 = 0.06;
+    let saved = folder.join(SCANS_FOLDER).join(format!("{name}.titles.json"));
+    if let Some(done) = paths::read_json::<Titles>(&saved).filter(|done| done.key == scan.key) {
+        return Ok(done.looks);
+    }
     if !faces.uses_vision() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let part = part_for(folder, manifest, scan.from, scan.to, height)?;
     let (wide, high) = frames::even_grid(WIDE, scan.width, scan.height);
     let filter = format!("fps=1,scale={wide}:{high}:flags=area,showinfo");
     let to_source = scan.width as f32 / wide as f32;
     let mut read = Vec::new();
+    let mut unread = 0;
     let out = stream_chunks(&mut ffmpeg(&part, scan.to - scan.from, &filter, "rgb24")?, wide * high * 3, SCAN_TIME, |chunk| {
         let picture = Rgb { width: wide, height: high, data: chunk };
-        let lines = faces.titles(&picture).unwrap_or_default();
+        let lines = faces.titles(&picture).unwrap_or_else(|| {
+            unread += 1;
+            Vec::new()
+        });
         read.push(
             lines
                 .into_iter()
@@ -301,14 +334,14 @@ pub(super) fn read_titles(scan: &mut Scan, folder: &Path, manifest: &Manifest, h
     if !out.success {
         return Err(bad_picture(&out));
     }
-    for (t, lines) in frame_times(&out.stderr).into_iter().zip(read) {
-        let t = t + part.source_start;
-        let look = scan.samples.iter_mut().filter(|sample| sample.texts.is_some()).min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()));
-        if let Some(texts) = look.and_then(|sample| sample.texts.as_mut()) {
-            texts.extend(lines);
-        }
+    anyhow::ensure!(unread == 0, "{unread} of {} pictures could not be read for text", read.len());
+    let looks = frame_times(&out.stderr).into_iter().map(|t| t + part.source_start).zip(read).collect();
+    let done = Titles { key: scan.key.clone(), looks };
+    // What was read is used even when it cannot be kept.
+    if let Err(error) = serde_json::to_string(&done).map_err(anyhow::Error::from).and_then(|text| paths::write_atomic(&saved, &text)) {
+        tracing::warn!(clip = name, "the large text of the picture was not saved: {error:#}");
     }
-    Ok(())
+    Ok(done.looks)
 }
 
 /// ffmpeg printing `length` seconds of the part, from its start, as raw pictures of `filter` in `pixels`.
@@ -602,6 +635,36 @@ fn near(old: &Seen, face: &Face) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_titles_are_used_again_and_a_read_that_cannot_be_made_leaves_the_scan_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("clipkit-titles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join(SCANS_FOLDER)).unwrap();
+        let line = TextBox { x: 10.0, y: 20.0, width: 900.0, height: 200.0, words: 1 };
+        let key = Key { version: 1, file: "part.mp4".into(), from: 0.0, to: 2.0, settings: 0 };
+        let look = |t: f64, texts| Sample { t, faces: Vec::new(), tone: String::new(), texts };
+        let scanned = Scan { key: key.clone(), from: 0.0, to: 2.0, width: 1920, height: 1080, cuts: Vec::new(), samples: vec![look(0.0, Some(Vec::new())), look(0.5, None), look(1.0, Some(Vec::new()))], overlays: Vec::new() };
+        // No part of the video is there to read (and on a computer with no Vision nothing is tried): nothing is added, nothing fails.
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "info": { "key": "v", "kind": "file", "origin": "", "title": "", "channel": null, "duration": 2.0, "width": 1920, "height": 1080, "fps": 30.0, "chapters": [], "has_captions": false, "language": null },
+            "audio": null, "speech": "", "sections": []
+        })).unwrap();
+        let faces = Faces::new(Default::default());
+        let mut scan = scanned.clone();
+        add_titles(&mut scan, &folder, &manifest, "1", 1080, &faces);
+        assert_eq!(scan, scanned);
+        // What was saved for this scan goes on the look nearest its time, which was read for text; another scan's is not used.
+        let saved = Titles { key, looks: vec![(0.9, vec![line])] };
+        std::fs::write(folder.join(SCANS_FOLDER).join("1.titles.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+        add_titles(&mut scan, &folder, &manifest, "1", 1080, &faces);
+        assert_eq!(scan.samples[2].texts, Some(vec![line]));
+        let mut other = scanned.clone();
+        other.key.to = 3.0;
+        add_titles(&mut other, &folder, &manifest, "1", 1080, &faces);
+        assert_eq!(other.samples, scanned.samples);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn frame_times_are_read_from_the_log() {

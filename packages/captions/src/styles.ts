@@ -299,6 +299,29 @@ export function branded(style: Style, brand: BrandLook | undefined): Style {
   return { ...style, caption, title };
 }
 
+/** A style with every length in it `by` times as long (sizes, outlines, shadows, boxes, glows, gaps); how many words and lines it has are not lengths. */
+export function scaled(style: Style, by: number): Style {
+  if (by === 1) return style;
+  const text = <T extends Text>(own: T): T => ({
+    ...own,
+    size: own.size * by,
+    lineGap: own.lineGap * by,
+    outline: own.outline && { ...own.outline, width: own.outline.width * by },
+    shadow: own.shadow && { ...own.shadow, dx: own.shadow.dx * by, dy: own.shadow.dy * by, blur: own.shadow.blur * by },
+    box: own.box && { ...own.box, padX: own.box.padX * by, padY: own.box.padY * by, radius: own.box.radius * by },
+    glow: own.glow && { ...own.glow, blur: own.glow.blur * by },
+  });
+  const caption = text(style.caption);
+  const title = text(style.title);
+  const { keyword, tail, highlight, column } = style.caption;
+  if (keyword?.size) caption.keyword = { ...keyword, size: keyword.size * by };
+  if (tail) caption.tail = { ...tail, size: tail.size * by };
+  if (highlight?.box) caption.highlight = { ...highlight, box: { padX: highlight.box.padX * by, padY: highlight.box.padY * by, radius: highlight.box.radius * by } };
+  if (column) caption.column = column * by;
+  if (title.sizeIn) title.sizeIn = Object.fromEntries(Object.entries(title.sizeIn).map(([layout, size]) => [layout, size * by]));
+  return { ...style, caption, title };
+}
+
 /** A word as a style writes it. */
 export function cased(word: string, how: Text['case']): string {
   if (how === 'upper') return word.toUpperCase();

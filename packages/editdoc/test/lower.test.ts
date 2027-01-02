@@ -159,3 +159,16 @@ test('clean voice is lowered as it was chosen, and nothing is said when it is of
   d.audio = { voice: { clean: 'loud' as 'light' } };
   assert.equal(parseEditDoc(d).ok, false);
 });
+
+test('where the faces are on the frame goes with its framing, so that the preview keeps off them as the export does', () => {
+  const face = { x: 432, y: 121, width: 216, height: 212 };
+  const doc = changed(example('podcast-clip'), (d) => {
+    Object.values(d.framing)[0]!.faces = [face];
+  });
+  assert.deepEqual(lower(doc).clip.parts[0]!.faces, [face]);
+  assert.equal('faces' in lower(example('podcast-clip')).clip.parts[0]!, false);
+  const off = changed(doc, (d) => {
+    Object.values(d.framing)[0]!.faces = [{ ...face, x: 2000 }];
+  });
+  assert.equal(parseEditDoc(off, { reorder: true }).ok, false);
+});

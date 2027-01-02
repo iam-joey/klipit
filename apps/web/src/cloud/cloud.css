@@ -399,6 +399,14 @@ a.btn {
   background: #000;
 }
 
+.clip-card.wide video {
+  aspect-ratio: 16 / 9;
+}
+
+.clip-grid.one:has(.clip-card.wide) {
+  grid-template-columns: minmax(0, 640px);
+}
+
 /* Why the moment was picked: two lines at most, so that the cards stand even. */
 .clip-why {
   margin: 0;

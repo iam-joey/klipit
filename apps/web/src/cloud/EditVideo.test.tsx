@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockCloud } from "../bridge/cloudMock";
@@ -34,6 +34,7 @@ describe("Edit my video on the Cloud website", () => {
     expect(screen.getByRole("button", { name: "Edit my video" }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Strong" }));
     await userEvent.click(screen.getByRole("button", { name: "Wide (16:9)" }));
+    screen.getByText(/wide is for YouTube/);
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
@@ -47,6 +48,13 @@ describe("Edit my video on the Cloud website", () => {
     screen.getByText("Make the video");
     pass(60_000);
     await screen.findByRole("heading", { name: "Your video", level: 2 });
+    // A wide video is given a wide box, once it says it is one.
+    const player = await screen.findByLabelText(/^Preview of /) as HTMLVideoElement;
+    expect(player.closest(".clip-card")!.classList.contains("wide")).toBe(false);
+    Object.defineProperty(player, "videoWidth", { value: 1920 });
+    Object.defineProperty(player, "videoHeight", { value: 1080 });
+    fireEvent.loadedMetadata(player);
+    expect(player.closest(".clip-card")!.classList.contains("wide")).toBe(true);
     expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
     // What was taken out is said above the video, with the way to check it.
     await screen.findByText("Removed 1 long pause. Saved 0:01.");
