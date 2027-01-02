@@ -185,6 +185,10 @@ pub struct Opening {
     /// Words of a reply that is no payoff ("yeah", "exactly", "wow"): a short sentence made only of them is a dead end for a clip.
     #[serde(default)]
     pub reply_words: Vec<String>,
+    /// Without punctuation, end a clip where the speaker stops or another takes over. For a language with no closing words to
+    /// tell a finished phrase by.
+    #[serde(default)]
+    pub ends_at_pauses: bool,
 }
 
 /// How many of the leading `words` (as written, with punctuation) are lead-in: at most three.

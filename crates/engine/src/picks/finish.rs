@@ -295,6 +295,7 @@ pub(super) mod tests {
             dangling_end: ["and", "because", "the"].map(String::from).to_vec(),
             dangling_fragment: Vec::new(),
             ends_on_own_question: false,
+            ends_at_pauses: false,
             quote_markers: Vec::new(),
             command_starts: Vec::new(),
             empty_questions: Vec::new(),
