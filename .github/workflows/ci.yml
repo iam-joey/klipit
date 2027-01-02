@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   api:
@@ -178,7 +178,9 @@ jobs:
 
   rust:
     name: Engine and steps
-    if: github.event_name != 'schedule'
+    # About two hours of billed minutes, so not on every push: once a week and when started by hand. The engine and step
+    # tests are run locally before every merge.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # The ffmpeg we ship is the one of deploy/modal/Dockerfile: Debian 13's 7.1, as its archive was on the day pinned there.
     # Ubuntu's own is 6.1, which lacks what the engine uses. The image is the one that Dockerfile builds the engine in.
@@ -215,6 +217,7 @@ jobs:
         with:
           # Only main writes the cache, so that branches do not push each other out of the 10 GB.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - run: cargo test -p clipkit-engine -p clipkit-step --locked --no-fail-fast
 
   modal:
