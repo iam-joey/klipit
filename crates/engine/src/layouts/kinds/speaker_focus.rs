@@ -29,10 +29,6 @@ impl Layout for SpeakerFocus {
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let rules = &view.settings.speaker_focus;
         let zones = &view.settings.zones;
-        // A window shows the middle of a picture with nobody in it (a slide, a cutaway), so that the window stays where it is through the clip.
-        if view.focus.is_none() && !zones.windowed() {
-            return Err(Reason::NoFace);
-        }
         let most = rules.most_enlarged(zones);
         // The crop is as tall as the picture shown above the captions, and as wide as the frame: the tallest crop of that shape the
         // picture has, with an even width.
@@ -46,6 +42,12 @@ impl Layout for SpeakerFocus {
         let mut height = height;
         if width < 2.0 {
             return Err(Reason::TooSmall);
+        }
+        // A video that has the frame's shape (a phone's) is shown whole when it fills the frame: nothing of it is cut away, whoever is in it.
+        let uncut = |width: f64, height: f64| zones.whole_frame && width + 2.0 > view.width && height + 2.0 > view.height;
+        // A window shows the middle of a picture with nobody in it (a slide, a cutaway), so that the window stays where it is through the clip.
+        if view.focus.is_none() && !zones.windowed() && !uncut(width, height) {
+            return Err(Reason::NoFace);
         }
         let Some(focus) = view.focus else {
             let enlargement = frame_width / width;
@@ -79,7 +81,10 @@ impl Layout for SpeakerFocus {
             width,
             height,
         );
-        face_fits(rules, &crop, &focus)?;
+        // (A face found partly outside the picture is no more cut there than in the video itself.)
+        if !uncut(crop.width, crop.height) {
+            face_fits(rules, &crop, &focus)?;
+        }
         let mut clear = vec![focus.mapped(&crop, &frame)];
         // With room to zoom, the face is also shown larger, still where it was in the crop.
         let mut zoom = 1.0;
@@ -315,6 +320,23 @@ mod tests {
                 .unwrap_err(),
             Reason::NoFace
         );
+    }
+
+    #[test]
+    fn a_phone_video_that_fills_the_frame_is_shown_whole_wherever_the_face_is() {
+        let mut settings = settings();
+        settings.zones.whole_frame = true;
+        // A face found partly off the picture, and no face at all.
+        for face in [Some(Area::new(-64.0, 200.0, 470.0, 620.0)), None] {
+            let fit = SpeakerFocus.fit(&view(&settings, 720.0, 1280.0, face)).unwrap();
+            assert_eq!(fit.crops["picture"], Area::new(0.0, 0.0, 720.0, 1280.0), "{face:?}");
+            assert_eq!(fit.placement["picture"], Area::new(0.0, 0.0, 1080.0, 1920.0));
+            SpeakerFocus.zones(&[&fit], &settings).unwrap();
+        }
+        // With captions under the picture it is cut, and the face has to be in what is left.
+        settings.zones.whole_frame = false;
+        let off = Some(Area::new(-64.0, 200.0, 470.0, 620.0));
+        assert_eq!(SpeakerFocus.fit(&view(&settings, 720.0, 1280.0, off)).unwrap_err(), Reason::FaceCut);
     }
 
     #[test]

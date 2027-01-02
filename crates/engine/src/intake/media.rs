@@ -112,10 +112,11 @@ pub fn parse_probe(json: &str) -> Result<Probe> {
     let (video, audio) = (stream("video"), stream("audio"));
     let null = Value::Null;
     let (picture, sound) = (video.unwrap_or(&null), audio.unwrap_or(&null));
+    let (width, height) = upright(picture);
     Ok(Probe {
         duration: number(&value["format"]["duration"]).ok_or_else(|| anyhow!("no duration"))?,
-        width: picture["width"].as_u64().unwrap_or(0) as u32,
-        height: picture["height"].as_u64().unwrap_or(0) as u32,
+        width,
+        height,
         fps: picture["avg_frame_rate"]
             .as_str()
             .and_then(parse_rate)
@@ -124,6 +125,14 @@ pub fn parse_probe(json: &str) -> Result<Probe> {
         has_audio: audio.is_some(),
         audio_start: number(&sound["start_time"]).unwrap_or(0.0),
     })
+}
+
+/// The width and height a video stream is shown at. A phone often writes an upright video as a sideways one with a note to turn it,
+/// and ffmpeg turns it as it reads: the stored size is the wrong way round.
+pub(crate) fn upright(stream: &Value) -> (u32, u32) {
+    let size = |name: &str| stream[name].as_u64().unwrap_or(0) as u32;
+    let turned = stream["side_data_list"].as_array().is_some_and(|notes| notes.iter().any(|note| note["rotation"].as_f64().is_some_and(|turn| (turn.abs() % 180.0 - 90.0).abs() < 1.0)));
+    if turned { (size("height"), size("width")) } else { (size("width"), size("height")) }
 }
 
 /// "30000/1001" -> 29.97
@@ -387,6 +396,15 @@ mod tests {
         let full = speech_like(rate * 5, rate);
         assert!(find_offset(&full, &full[..rate / 10], rate).is_none());
         assert!(find_offset(&full[..rate], &full, rate).is_none());
+    }
+
+    #[test]
+    fn a_video_written_sideways_with_a_note_to_turn_it_is_read_upright() {
+        for (turn, upright) in [("90", (720, 1280)), ("-90", (720, 1280)), ("180", (1280, 720)), ("-270", (720, 1280)), ("0", (1280, 720))] {
+            let json = format!(r#"{{"streams":[{{"codec_type":"video","width":1280,"height":720,"side_data_list":[{{"rotation":{turn}}}]}}],"format":{{"duration":"2"}}}}"#);
+            let probe = parse_probe(&json).unwrap();
+            assert_eq!((probe.width, probe.height), upright, "{turn}");
+        }
     }
 
     #[test]

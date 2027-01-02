@@ -49,6 +49,12 @@ pub fn framing(clip: &ClipFile) -> (Value, Value) {
         if let Some(speaker) = part.speaker.as_deref().map(|speaker| line(speaker, 40)).filter(|speaker| !speaker.is_empty()) {
             framed["speaker"] = json!(speaker);
         }
+        // Where the faces are on the frame, so that the editor's preview keeps off them as the export does.
+        let tall = u64::from(clip.shape().height());
+        let faces: Vec<_> = part.faces.iter().filter(|face| face.width > 0 && face.height > 0 && u64::from(face.x) + u64::from(face.width) <= 1080 && u64::from(face.y) + u64::from(face.height) <= tall).take(8).collect();
+        if !faces.is_empty() {
+            framed["faces"] = json!(faces);
+        }
         framed
     });
     let parts = by_number("f", parts.collect::<Vec<_>>());

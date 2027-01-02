@@ -506,9 +506,17 @@ function pop(_motion: Motion, around: Surroundings, length: number): MotionDrawi
   const { faces, frame } = around;
   const size = Math.min(POP_EMOJI.size * frame.width, band.height);
   const face = biggest(faces);
-  // On the chest under the face; with no face, low in the picture.
-  const cx = clamp(face ? face.x + face.width / 2 : frame.width / 2, band.x + size / 2, band.x + band.width - size / 2);
-  const wanted = face ? face.y + face.height + GAP + size / 2 : around.picture.y + around.picture.height * 0.7;
+  // On the chest under the face; with no face, low in the picture. A wide frame has no room under a face: there it goes in the wider room at a side of it.
+  let across = face ? face.x + face.width / 2 : frame.width / 2;
+  let wanted = face ? face.y + face.height + GAP + size / 2 : around.picture.y + around.picture.height * 0.7;
+  if (face && frame.width > frame.height && wanted + size / 2 > band.y + band.height) {
+    const [left, right] = [face.x - GAP - band.x, band.x + band.width - (face.x + face.width + GAP)];
+    if (Math.max(left, right) >= size) {
+      across = left >= right ? band.x + left / 2 : band.x + band.width - right / 2;
+      wanted = face.y + face.height / 2;
+    }
+  }
+  const cx = clamp(across, band.x + size / 2, band.x + band.width - size / 2);
   const cy = clamp(wanted, band.y + size / 2, band.y + band.height - size / 2);
   const landed = (after: number) => easeOutCubic(clamp(after / POP_EMOJI.seconds));
   return {

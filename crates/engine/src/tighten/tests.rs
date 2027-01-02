@@ -220,6 +220,43 @@ fn a_wide_video_is_framed_whole_and_needs_no_planning() {
     assert_eq!(tall.doc["canvas"]["height"], 1920);
 }
 
+/// The talk, filmed with a video of this size.
+fn filmed(width: u32, height: u32, format: Format) -> Made {
+    let (transcript, facts) = talk(&SPOKEN);
+    let folder = scratch(&format!("tighten-{width}x{height}-{}", format == Format::Wide));
+    let facts = VideoInfo { width, height, ..facts };
+    run(&folder, &folder, &facts, &transcript, None, Settings { format, ..Settings::default() }, None).unwrap()
+}
+
+#[test]
+fn a_tall_video_made_wide_is_shown_whole_in_the_middle() {
+    let made = filmed(1080, 1920, Format::Wide);
+    let part = &made.clip.parts[0];
+    assert_eq!(part.crop["picture"], Rect { x: 0, y: 0, width: 1080, height: 1920 });
+    assert_eq!(made.clip.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 369, "y": 0, "width": 342, "height": 608}));
+    // The face is taken to be in the picture, high and in the middle.
+    let face = part.faces[0];
+    assert!(face.x >= 369 && face.x + face.width <= 369 + 342 && face.y < 304 && face.x + face.width / 2 == 539, "{face:?}");
+    // The editor is told where it is.
+    assert_eq!(made.doc["framing"]["f1"]["faces"], json!([face]));
+}
+
+#[test]
+fn a_wide_video_made_wide_takes_the_face_to_be_in_the_middle() {
+    let made = filmed(1920, 1080, Format::Wide);
+    assert_eq!(made.clip.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 608}));
+    assert_eq!(made.clip.parts[0].faces, vec![Rect { x: 432, y: 121, width: 216, height: 212 }]);
+}
+
+#[test]
+fn a_tall_video_made_tall_fills_the_frame() {
+    for (width, height, fills) in [(1080, 1920, true), (720, 1280, true), (1080, 1440, false), (1920, 1080, false)] {
+        let made = filmed(width, height, Format::Tall);
+        let frame = made.clip.recipe.as_ref().and_then(|recipe| recipe.frame);
+        assert_eq!(frame == Some(crate::clips::Framing::Solo), fills, "{width}x{height}");
+    }
+}
+
 #[test]
 fn a_very_choppy_recording_stays_within_what_a_document_holds() {
     let sentences: Vec<(f64, &str)> = (0..600).map(|_| (0.55, "word")).collect();

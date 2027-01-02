@@ -131,7 +131,10 @@ async function edit(strength: "Light" | "Normal" | "Strong", shape: "Tall (9:16)
 }
 
 const word = (name: string) => page.getByRole("button", { name, exact: true });
-const cuts = () => page.getByRole("list", { name: "Cuts" }).getByRole("listitem");
+const cuts = () => page.getByRole("group", { name: "Cuts" }).getByRole("listitem");
+const kinds = () => page.getByRole("group", { name: "Cuts" }).getByRole("heading", { level: 3 });
+/** How many cuts there are, by the numbers on their kinds (with many cuts a kind is closed until it is pressed). */
+const howMany = async () => (await kinds().allTextContents()).reduce((sum, heading) => sum + Number(/\d+$/.exec(heading.trim())![0]), 0);
 const saved = () => expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
 /** The length the editor says the video is. */
 async function length(): Promise<number> {
@@ -190,23 +193,23 @@ test("a recording is cut tight, changed in the editor by what was cut, and expor
   await checkVideo(made, [720, 1280]);
   await openEditor();
   await expect(page.getByRole("radio", { name: "Normal" })).toBeChecked();
-  const list = page.getByRole("list", { name: "Cuts" });
+  const list = page.getByRole("group", { name: "Cuts" });
   for (const reason of ["Filler word", "Pause", "Repeated take"]) await expect(list).toContainText(reason);
   // The edit is what the engine made.
   const atNormal = await length();
   expect(Math.abs(atNormal - made.clips[0]!.seconds)).toBeLessThan(1);
-  const normal = await cuts().count();
+  const normal = await howMany();
   await expect(word("like,").first()).toBeVisible();
 
-  await page.getByRole("radio", { name: "Strong" }).check();
+  await page.getByRole("radio", { name: "Cut more" }).check();
   await expect(word("like,")).toHaveCount(0);
   await saved();
-  expect(await cuts().count()).toBeGreaterThan(normal);
+  expect(await howMany()).toBeGreaterThan(normal);
   expect(await length()).toBeLessThan(atNormal);
-  await page.getByRole("radio", { name: "Light" }).check();
+  await page.getByRole("radio", { name: "Cut less" }).check();
   await expect(word("like,").first()).toBeVisible();
   await saved();
-  expect(await cuts().count()).toBeLessThan(normal);
+  expect(await howMany()).toBeLessThan(normal);
   await page.getByRole("radio", { name: "Normal" }).check();
   await expect.poll(length).toBeCloseTo(atNormal, 1);
   await saved();
@@ -221,6 +224,8 @@ test("a recording is cut tight, changed in the editor by what was cut, and expor
   expect(await colour(made, 0.5)).toBe("blue");
 
   // The last part, from the recording's second half, is dragged to the front: the export plays the parts in that order.
+  // (The cuts are far down the page, and a mouse does not scroll to what it drags. In the middle of the window, clear of what stays at its edges.)
+  await page.locator(".timeline").evaluate((bar) => bar.scrollIntoView({ block: "center" }));
   const bar = (await page.locator(".timeline").boundingBox())!;
   const last = page.locator(".timeline-part").last();
   const was = (await last.locator(".timeline-label").getAttribute("aria-label"))!.split(", ")[1];
@@ -245,7 +250,8 @@ test("a wide video, cut hard, is edited and exported at 1920 x 1080", async () =
   const made = await edit("Strong", "Wide (16:9)");
   await checkVideo(made, [1920, 1080]);
   await openEditor();
-  await expect(page.getByRole("radio", { name: "Strong" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Cut more" })).toBeChecked();
+  if (!(await cuts().first().isVisible())) await kinds().first().getByRole("button").click();
   const first = cuts().first();
   await first.getByRole("button", { name: "Bring back" }).click();
   await expect(first.getByRole("button", { name: "Cut again" })).toBeVisible();

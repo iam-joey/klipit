@@ -3,7 +3,7 @@
 import { animation, BESIDE, CLEAN_CHEST, fadeLook, LINE_PLACE, PUNCH_LINE, type Placing, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, TITLE_PLACES, titleLook, titlePlace, type Place, type Plan, type TitlePlace } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
-import { canvasOf, CANVAS, pictureOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
+import { canvasOf, CANVAS, pictureOf, textScale, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, pointOf, type Group } from './group.ts';
 import { played as playedClip } from './played.ts';
@@ -14,7 +14,7 @@ import { backdropBehind, contrast, guard, parseColour, READABLE } from './contra
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import { keyWord, plain } from './words.ts';
-import { branded, cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
+import { branded, cased, scaled, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
 import { captionWords, partAt, partRuns, timeline, type PartRun, type Timeline } from './timeline.ts';
 
@@ -310,17 +310,17 @@ interface Mark {
 }
 
 /** The caption style of a big moment's line: the style's own letters, bigger, in the moment's colour with a glow, on one line that is written out word by word. */
-function lineStyle(own: CaptionStyle, colour: string): CaptionStyle {
+function lineStyle(own: CaptionStyle, colour: string, by: number): CaptionStyle {
   const { tail: _tail, gradient: _gradient, perLine: _perLine, column: _column, justify: _justify, align: _align, fill: _fill, most: _most, highlight: _highlight, ...rest } = own;
   return {
     ...rest,
-    size: PUNCH_LINE.size,
+    size: PUNCH_LINE.size * by,
     case: 'upper',
     colour,
     speakerColours: null,
     keyword: null,
     box: null,
-    glow: { ...PUNCH_LINE.glow, words: 'all', colour },
+    glow: { ...PUNCH_LINE.glow, blur: PUNCH_LINE.glow.blur * by, words: 'all', colour },
     wrap: false,
     mode: 'phrase',
     words: PUNCH_LINE.words,
@@ -566,7 +566,9 @@ const BAND_SIDE = 60;
 /** Where the band goes in a part: across the frame under the captions; with no room there, over them; with none there either (a face), near the top. */
 function bandZone(clip: ClipFile, part: number, where: Place | Placing): Rect {
   const frame = canvasOf(clip);
-  const [height, away] = [Math.round(BAND.height * frame.height), Math.round(BAND.under * frame.height)];
+  const by = textScale(frame);
+  // (On a wide frame the words are far taller for its height than `under` was measured for: there it goes by the size of the words.)
+  const [height, away] = [Math.round(BAND.height * frame.height), Math.round(by === 1 ? BAND.under * frame.height : BAND.under * CANVAS.height * by)];
   const captions = captionZone(clip, part, where);
   const middle = Math.round(captions.y + captions.height / 2);
   const band = (y: number): Rect => ({ x: 0, y, width: frame.width, height });
@@ -739,7 +741,7 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const part = partAt(clip, time.run(effect.start, effect.end)!.from);
     const zone = captionZone(clip, part, where);
     const canvas = canvasOf(clip);
-    const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width;
+    const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width * textScale(canvas);
     const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
     // By default it sits just over the captions. One that goes on the chest sits under the biggest face of its part of the clip, inside the picture, and lower
     // still when it would touch a face there.
@@ -825,13 +827,16 @@ function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Sna
     const spoken = captionWords(clip)
       .filter((word) => word.start >= start - 0.05 && word.start < end - 0.2)
       .map((word) => Math.max(0, snap(word.start) - start));
+    // Where text is smaller (a wide frame), the moment is laid out on a frame that much bigger and drawn that much smaller.
+    const by = textScale(frame);
+    const grown = (rect: Rect): Rect => ({ x: rect.x / by, y: rect.y / by, width: rect.width / by, height: rect.height / by });
     const drawing = motionDrawing(
       motion,
       {
-        frame,
-        picture: round(covered.map((one) => pictureOf(clip, one) ?? { x: 0, y: 0, ...frame })),
-        taken: written.filter((item) => item.shown.start < end - EPS && item.shown.end > start + EPS).map((item) => item.shown.zone),
-        faces: covered.flatMap((one) => clip.parts[one]?.faces ?? []),
+        frame: { width: frame.width / by, height: frame.height / by },
+        picture: grown(round(covered.map((one) => pictureOf(clip, one) ?? { x: 0, y: 0, ...frame }))),
+        taken: written.filter((item) => item.shown.start < end - EPS && item.shown.end > start + EPS).map((item) => grown(item.shown.zone)),
+        faces: covered.flatMap((one) => clip.parts[one]?.faces ?? []).map(grown),
         spoken,
         art,
         style: designOf(clip),
@@ -843,11 +848,17 @@ function motionItems(clip: ClipFile, time: Timeline, parts: PartRun[], snap: Sna
       return [];
     }
     const text = [motion.text, motion.sub].filter(Boolean).join(' ');
+    const box: Rect = { x: drawing.box.x * by, y: drawing.box.y * by, width: drawing.box.width * by, height: drawing.box.height * by };
     return [
       {
-        shown: { kind: 'motion', start, end, text, words: text.split(/\s+/).filter(Boolean), zone: drawing.box, part, box: drawing.box },
+        shown: { kind: 'motion', start, end, text, words: text.split(/\s+/).filter(Boolean), zone: box, part, box },
         state: (t) => ({ key: `m${index}|${drawing.key(t - start)}`, view: { scale: 1, steps: [], at: t - start } }),
-        paint: (ctx, view) => drawing.paint(ctx, view.at ?? 0),
+        paint(ctx, view) {
+          ctx.save();
+          ctx.scale(by, by);
+          drawing.paint(ctx, view.at ?? 0);
+          ctx.restore();
+        },
       },
     ];
   });
@@ -997,7 +1008,8 @@ function templateItems(clip: ClipFile, parts: PartRun[], duration: number, fps: 
 export function createScene(played: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
   // A clip that opens with its best moment is drawn as the longer clip it plays as (`played.ts`); any other clip is drawn as it always was.
   const clip = playedClip(played);
-  const style = branded(styles.get(options.style ?? clip.captions.style), clip.recipe?.brand);
+  const by = textScale(canvasOf(clip));
+  const style = scaled(branded(styles.get(options.style ?? clip.captions.style), clip.recipe?.brand), by);
   const fps = options.fps ?? 30;
   const snap: Snap = (seconds) => Math.round(seconds * fps) / fps;
   const time = timeline(clip.kept);
@@ -1024,7 +1036,7 @@ export function createScene(played: ClipFile, styles: StyleSet, options: SceneOp
     else stretches.push({ line, words: [word] });
   }
   const grouped = stretches.map((stretch) => {
-    const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour);
+    const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour, by);
     return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, { ...drawnAs, pairs: isClean(clip) && stretch.line < 0 }, { parts, spans: time.spans }, snap) };
   });
   // The last group of a stretch leaves when the next stretch comes.
