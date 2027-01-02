@@ -3,10 +3,13 @@
 //! hears nothing. `CLIPKIT_FAKE_SLOW_MS` makes it take about that long, for a test that looks at a job while it runs.
 //! `CLIPKIT_FAKE_SPEECH=stumbles` says the same script as a person would without a second take: with an "um", long pauses, a
 //! sentence said twice and a "like" between commas, so that a tightened recording has something to cut.
+//! `CLIPKIT_FAKE_SPEECH=<transcript>.json` hears the words of a transcript saved before, for a walk through the app with a
+//! real recording and no speech service.
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use serde::Deserialize;
 
 use super::{Heard, SpeechModel, Word};
 use crate::intake;
@@ -47,6 +50,19 @@ pub fn enabled() -> bool {
     std::env::var(VARIABLE).is_ok_and(|value| !value.is_empty() && value != "0")
 }
 
+/// The words of the saved transcript `file` that start within `seconds` of sound.
+fn saved(file: &Path, seconds: f64) -> Result<Heard> {
+    #[derive(Deserialize)]
+    struct Saved {
+        language: String,
+        words: Vec<Word>,
+    }
+    let read = std::fs::read(file).with_context(|| format!("the saved transcript {} could not be read", file.display()))?;
+    let Saved { language, mut words } = serde_json::from_slice(&read)?;
+    words.retain(|word| word.start < seconds);
+    Ok(Heard { language, words })
+}
+
 pub struct FakeSpeech;
 
 impl SpeechModel for FakeSpeech {
@@ -65,7 +81,11 @@ impl SpeechModel for FakeSpeech {
             std::thread::sleep(std::time::Duration::from_millis(slow / 10));
             on_progress(f64::from(step) / 10.0);
         }
-        let stumbles = std::env::var(VARIABLE).is_ok_and(|value| value == "stumbles");
+        let asked = std::env::var(VARIABLE).unwrap_or_default();
+        if asked.ends_with(".json") {
+            return saved(Path::new(&asked), seconds);
+        }
+        let stumbles = asked == "stumbles";
         let mut words = Vec::new();
         let mut at = 0.2;
         'script: for number in 0.. {
@@ -97,5 +117,14 @@ mod tests {
         let distinct: std::collections::HashSet<&String> = all.iter().collect();
         assert_eq!(distinct.len(), all.len());
         assert!(all.iter().all(|text| text.ends_with('.') || text.ends_with('?')));
+    }
+
+    #[test]
+    fn a_saved_transcript_is_heard_as_far_as_the_sound_goes() {
+        let file = std::env::temp_dir().join(format!("clipkit-fake-speech-{}.json", std::process::id()));
+        std::fs::write(&file, r#"{"language":"hi","model":"whisper","words":[{"text":"aap","start":1.0,"end":1.4,"confidence":0.9},{"text":"later","start":9.0,"end":9.4,"confidence":0.9}]}"#).unwrap();
+        let heard = saved(&file, 5.0).unwrap();
+        assert_eq!((heard.language.as_str(), heard.words.len(), heard.words[0].text.as_str()), ("hi", 1, "aap"));
+        std::fs::remove_file(file).unwrap();
     }
 }
