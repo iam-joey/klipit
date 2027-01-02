@@ -85,6 +85,10 @@ pub enum Code {
     Unexpected,
 }
 
+/// The `subject` of a [`Code::BadFile`] about a file Clipkit wrote itself. On a Mac the person may have changed it; in the
+/// cloud nobody but us touches one, so there it is our fault and not their video's.
+pub const OWN_FILE: &str = "own_file";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     pub code: Code,

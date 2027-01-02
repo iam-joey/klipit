@@ -175,6 +175,23 @@ describe("jobs", () => {
     expect(await credits(who)).toMatchObject({ balance: 100 });
   });
 
+  it("says our own broken file is our fault, charges nothing and lets it be tried again", async () => {
+    const who = await account();
+    // More than the five jobs a day that may fail on a video before an account has to wait.
+    for (let n = 0; n < 7; n++) {
+      const id = await create(who);
+      await send(id, { seq: 1, type: "step_started", step: "pick" });
+      expect((await send(id, { seq: 2, type: "failed", step: "pick", usage: cost(0.01), error: { code: "our_fault" } })).status).toBe(200);
+      expect((await job(who, id)).error).toEqual({ code: "our_fault", message: "Something went wrong on our side.", fix: "You were not charged. Try it again." });
+    }
+    expect(await credits(who)).toMatchObject({ balance: 100, held: 0 });
+
+    const id = await create(who);
+    await send(id, { seq: 1, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 30 }, usage: cost(0.01) });
+    await send(id, { seq: 2, type: "failed", error: { code: "our_fault" } });
+    expect((await job(who, id)).error.fix).toBe("You paid only for the clips you got.");
+  });
+
   it("keeps the charge for delivered clips when the job fails or is cancelled, and charges nothing after", async () => {
     for (const how of ["failed", "cancel"]) {
       const who = await account();

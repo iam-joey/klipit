@@ -443,14 +443,16 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
   });
 }
 
-function failure(job: JobRow) {
+/** `delivered`: the clips the job did make, which were paid for as they came. */
+function failure(job: JobRow, delivered: number) {
   if (job.status !== "failed") return null;
   const code = job.error_json ? text((JSON.parse(job.error_json) as { code?: unknown }).code) : "";
   // The engine's one code for both of its limits, in words that fit a recording.
   if (code === "too_long" && job.kind === "edit_full") {
     return { code, message: "That recording is too long to edit: it may be 15 minutes, and 10 once cut.", fix: "Record it in shorter parts, and edit each." };
   }
-  return failureWords(code);
+  const words = failureWords(code);
+  return code === "our_fault" && delivered > 0 ? { ...words, fix: "You paid only for the clips you got." } : words;
 }
 
 /** `GET /api/jobs`: the newest 50. */
@@ -499,7 +501,7 @@ export async function getJob(context: Context): Promise<Response> {
         ...(clip.reason && { reason: clip.reason }),
       })),
     ),
-    error: failure(job),
+    error: failure(job, clips.length),
   });
 }
 

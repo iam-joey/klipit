@@ -5,7 +5,7 @@
 use std::path::{Component, Path};
 
 use clipkit_engine::intake::{self, Chapter, Kind, VideoInfo};
-use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::problem::{Code, Problem, OWN_FILE};
 use serde_json::Value;
 
 use crate::job::{Job, Source};
@@ -21,7 +21,7 @@ pub const MOST_SIDE: u32 = 8192;
 pub const PROSE: [&str; 10] = ["text", "title", "lines", "short", "post", "reason", "description", "channel", "keywords", "highlight"];
 
 fn refused(what: &str) -> anyhow::Error {
-    Problem::new(Code::BadFile, "A file of this job is not what the step before writes.").detail(what).into()
+    Problem::new(Code::BadFile, "A file of this job is not what the step before writes.").detail(what).about(OWN_FILE).into()
 }
 
 /// The longest sound this job may have, in seconds. An edit's `max_seconds` is how long the finished video may be, not the
