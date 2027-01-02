@@ -73,7 +73,9 @@ describe("Edit my video on the Cloud website", () => {
     await screen.findByText("Uploaded");
     const submit = screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
+    screen.getByText(/long pauses\. You get/);
     await userEvent.click(group.getByRole("button", { name: "On" }));
+    screen.getByText(/long pauses and add motion graphics\./);
     await waitFor(() => expect(submit.disabled).toBe(false));
     await userEvent.click(submit);
     expect(made.mock.calls[0]![0].autoEdit).toEqual({ strength: "normal", format: "9:16", motion: true });
@@ -104,7 +106,8 @@ describe("Edit my video on the Cloud website", () => {
     await waitFor(() => expect(price()).toMatch(/credits/));
     const without = Number(/^(\d+) credits/.exec(price())![1]);
     await userEvent.click(group.getByRole("button", { name: "On" }));
-    screen.getByText(/long pauses and add motion graphics and b-roll/);
+    // Only what is switched on is named: motion graphics are offered, and off.
+    screen.getByText(/long pauses and add b-roll\./);
     await waitFor(() => expect(price()).toMatch(new RegExp(`^${without + 12} credits`)));
     expect(priced.mock.lastCall![0].autoEdit).toMatchObject({ broll: true });
     await userEvent.click(submit);

@@ -133,6 +133,8 @@ export interface Job {
   exported?: boolean;
   /** "Edit my video" ended where the recording's picture stops: the seconds of it that were edited, and the seconds it has. */
   cutShort?: { kept: number; of: number };
+  /** "Edit my video" was asked for b-roll and the video made has none; it was not paid for. */
+  noBroll?: boolean;
 }
 
 export interface JobSummary {
@@ -282,6 +284,7 @@ export function readJob(value: unknown): Job {
   const [kept, of] = [num(cut.kept), num(cut.of)];
   return {
     ...(kept !== null && of !== null && { cutShort: { kept, of } }),
+    ...(raw.noBroll === true && { noBroll: true }),
     kind: jobKind(raw.kind),
     status: status(raw.status),
     editable: raw.editable === true,

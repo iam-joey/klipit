@@ -493,6 +493,9 @@ export async function renderEdit(context: Context): Promise<Response> {
     if (error instanceof SourceMismatch) throw badEdit(error.issues);
     throw error;
   }
+  if (Object.values(parsed.doc.overlays ?? {}).some(({ asset }) => asset.startsWith("broll_") && !Object.hasOwn(keys, asset))) {
+    throw new Problem(422, "unsupported", "Some b-roll footage in this edit is missing.", "Under B-roll, change it or remove it.");
+  }
   // Never an export that silently leaves out what was asked for.
   if (lowered.unsupported.length) {
     throw new Problem(422, "unsupported", "Some of this edit cannot be exported yet.", "Undo those changes.", { unsupported: lowered.unsupported.slice(0, 30) });

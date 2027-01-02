@@ -201,6 +201,7 @@ function JobView({ jobId }: { jobId: string }) {
             </p>
           ) : null}
           {job.cutShort ? <p className="notice">{cutShortNote(job.cutShort)}</p> : null}
+          {job.noBroll ? <p className="notice">We couldn't find B-roll that matched, so none was added. You weren't charged for it.</p> : null}
           {job.status === "done" ? <p className="muted">{one ? `It is ready. Download it${job.editable ? ", or open it in the editor to change the words, the cuts or the graphics" : ""}.` : `Download the ones you like${job.editable ? ", or open one in the editor to change it" : ""}.`}</p> : null}
           <ul className={one ? "clip-grid one" : "clip-grid"}>
             {job.clips.map((clip) => (

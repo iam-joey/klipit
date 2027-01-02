@@ -150,10 +150,10 @@ export async function jobEvent({ env, request, ctx, params }: Context): Promise<
     const recording = job.kind === "edit_full" ? event.clip.recordingSeconds : undefined;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds, reason)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
+        `INSERT INTO clips (job_id, user_id, n, title, seconds, video_key, thumb_key, recording_seconds, reason, broll)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 FROM jobs WHERE id = ?1 AND status IN ${ACTIVE}
          ON CONFLICT(job_id, n) DO UPDATE SET title = excluded.title, seconds = excluded.seconds, reason = excluded.reason`,
-      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null, event.clip.reason),
+      ).bind(job.id, job.user_id, event.clip.n, event.clip.title, event.clip.seconds, `${folder}.mp4`, `${folder}.jpg`, recording ?? null, event.clip.reason, event.clip.broll ?? null),
       // A clip is paid for as it is delivered, with everything the job has cost up to it.
       ...chargeStatements(
         env,

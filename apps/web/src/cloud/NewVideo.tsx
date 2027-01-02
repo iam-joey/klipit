@@ -180,7 +180,7 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
   const styled = clean === true && simple;
   const graphicsOffered = motion === true && !styled;
   const withBroll = broll === true && footage;
-  const added = [graphicsOffered ? "motion graphics" : "", withBroll ? "b-roll" : ""].filter(Boolean).join(" and ");
+  const added = [graphicsOffered && graphics ? "motion graphics" : "", withBroll ? "b-roll" : ""].filter(Boolean).join(" and ");
   // With the file taken away the box is as it was: it offers to edit the next one.
   useEffect(() => {
     if (!upload) setKind("edit_full");

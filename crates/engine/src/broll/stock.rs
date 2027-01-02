@@ -191,22 +191,19 @@ pub fn pick_file<'a>(found: &'a Found, frame: (u32, u32), allowed: &Allowed) -> 
     usable().filter(|file| enlarged(file) <= 1.25).min_by_key(|file| area(file)).or_else(|| usable().min_by(|a, b| enlarged(a).total_cmp(&enlarged(b))))
 }
 
-/// The videos worth trying for `query`, best first: long enough, with a size to take, not used yet; then by how much of
-/// the query the service says is in them, those turned as the frame is before the rest, and the service's own order.
+/// The videos worth trying for `query`, best first: long enough, with a size to take, not used yet. Those the service says
+/// show it come first; then those turned as the frame is, those it says more of the query about, and its own order.
 pub fn rank<'a>(found: &'a [Found], query: &str, seconds: f64, frame: (u32, u32), used: &BTreeSet<(String, u64)>, allowed: &Allowed) -> Vec<(&'a Found, &'a File)> {
-    let wanted: BTreeSet<&str> = query.split_whitespace().collect();
-    let mut ranked: Vec<(i64, &Found, &File)> = found
+    let mut ranked: Vec<(_, &Found, &File)> = found
         .iter()
-        .enumerate()
-        .filter(|(_, one)| one.duration >= seconds + 0.3 && !used.contains(&(one.source.clone(), one.id)))
-        .filter_map(|(place, one)| {
+        .filter(|one| one.duration >= seconds + 0.3 && !used.contains(&(one.source.clone(), one.id)))
+        .filter_map(|one| {
             let file = pick_file(one, frame, allowed)?;
-            let said = one.words.to_lowercase();
-            let said: BTreeSet<&str> = said.split(|c: char| !c.is_alphanumeric()).collect();
-            let score = wanted.intersection(&said).count() as i64 * 10 + i64::from(super::turned(file.width, file.height, frame)) * 8 - place as i64;
-            Some((score, one, file))
+            let (matched, shows) = super::shows(query, &one.words);
+            Some(((shows, super::turned(file.width, file.height, frame), matched), one, file))
         })
         .collect();
-    ranked.sort_by_key(|(score, _, _)| -score);
+    // (A stable sort: equals stay in the service's order.)
+    ranked.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
     ranked.into_iter().map(|(_, one, file)| (one, file)).collect()
 }

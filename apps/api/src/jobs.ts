@@ -14,7 +14,7 @@ import { limit } from "./ratelimit";
 import { requireUser } from "./session";
 import { downloadUrl } from "./storage";
 import { defaultTemplate } from "./templates";
-import { brollOn, mayAddBroll, putGallery } from "./broll";
+import { brollOn, findLimit, putGallery } from "./broll";
 
 export const STEPS = ["fetch", "transcript", "pick", "render", "finish"];
 /** The steps of an `edit_full` job ("Edit my video"): the talk is cut instead of clips being picked. */
@@ -68,8 +68,8 @@ export function youtubeUrl(input: string): string | null {
 
 /**
  * `autoEdit` of the request, each choice in its words; what is left out is the default. Motion graphics are on unless turned
- * off, and b-roll is off unless asked for; there is neither while it is switched off here (`MOTION_ENABLED`,
- * `BROLL_ENABLED`), whatever is asked. A style is refused while the clean look is switched off (`CLEAN_ENABLED`).
+ * off, and there are none while they are switched off here (`MOTION_ENABLED`), whatever is asked. B-roll is off unless asked
+ * for. B-roll (`BROLL_ENABLED`) and a style (`CLEAN_ENABLED`) are refused while switched off.
  */
 function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean, brollOpen: boolean): AutoEdit {
   const asked = value ?? {};
@@ -77,7 +77,9 @@ function autoEdit(value: unknown, motionOpen: boolean, cleanOpen: boolean, broll
   if (typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some((key) => !["strength", "format", "motion", "broll", "style"].includes(key))) throw bad();
   const { strength = "normal", format = "9:16", motion = true, broll = false, style } = asked as Record<string, unknown>;
   if (!["light", "normal", "strong"].includes(strength as string) || !["9:16", "16:9"].includes(format as string) || typeof motion !== "boolean" || typeof broll !== "boolean" || (style !== undefined && (style !== "clean" || !cleanOpen))) throw bad();
-  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(broll && brollOpen && { broll: true }), ...(style && { style }) } as AutoEdit;
+  // Said, not dropped: it is paid for, and the person would be waiting to see it.
+  if (broll && !brollOpen) throw new Problem(503, "not_yet", "B-roll is not open yet.", "Turn B-roll off.");
+  return { strength, format, ...(motion && motionOpen && { motion: true }), ...(broll && { broll: true }), ...(style && { style }) } as AutoEdit;
 }
 
 /**
@@ -373,7 +375,7 @@ export async function createJob(context: Context): Promise<Response> {
   await limit(env.DB, `jobs:hour:${user.id}`, 20, 60 * 60);
   await limit(env.DB, `jobs:day:${user.id}`, 50, 24 * 60 * 60);
   const broll = asked.source.auto?.broll === true;
-  if (broll) await mayAddBroll(env, user.id);
+  if (broll) await findLimit(env, user.id);
   const id = randomHex(16);
   // Kept with the job: a template changed later does not change videos already made.
   const template = env.EDITOR_ENABLED === "true" ? await defaultTemplate(env, user.id) : null;
@@ -503,15 +505,17 @@ export async function getJob(context: Context): Promise<Response> {
     .bind(job.id)
     .all<{ type: string; step: string | null; clip: number | null }>();
   // Every clip here was charged for as it arrived (events.ts), so a job that failed or was cancelled keeps them.
-  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds, reason FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
+  const { results: clips } = await env.DB.prepare("SELECT n, title, seconds, video_key, thumb_key, recording_seconds, reason, broll FROM clips WHERE job_id = ?1 AND user_id = ?2 ORDER BY n")
     .bind(job.id, user.id)
-    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null; reason: string | null }>();
+    .all<{ n: number; title: string; seconds: number; video_key: string; thumb_key: string; recording_seconds: number | null; reason: string | null; broll: number | null }>();
   // "Edit my video" ended where the recording's picture stops: how much of it the video is of, and how much there was.
   const kept = clips[0]?.recording_seconds;
-  const of = (JSON.parse(job.source_json) as Source).seconds;
+  const { seconds: of, auto } = JSON.parse(job.source_json) as Source;
   return json({
     ...(await summary(env, job)),
     ...(typeof kept === "number" && of !== undefined && kept < of && { cutShort: { kept, of } }),
+    // B-roll was asked for and the video made has none: the page says so (it is not charged, events.ts).
+    ...(auto?.broll && clips[0] && !clips[0].broll && { noBroll: true }),
     // Whether the website offers to edit these clips (not those of a render, which are edits already).
     editable: env.EDITOR_ENABLED === "true" && (job.kind === "clips" || job.kind === "edit_full"),
     steps: stepStates(job, events),

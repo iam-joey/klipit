@@ -70,7 +70,7 @@ fn inserts_keep_the_speaker_at_both_ends_and_between_them_and_start_and_end_on_w
     let moments = place(&words, HOOK, 30.0, &[], &[pick(21, 40), pick(1, 2), pick(9, 10), pick(12, 13), pick(59, 60)]);
     let shown: Vec<(f64, f64)> = moments.iter().map(|moment| (moment.at, (moment.seconds * 10.0).round() / 10.0)).collect();
     assert_eq!(shown, [(4.0, 1.2), (10.0, 2.9)]);
-    assert_eq!((moments[0].src, moments[0].query.as_str()), (104.0, "a lion"));
+    assert_eq!((moments[0].src, moments[0].query.as_str()), (104.0, "lion"));
     // Never more than a third of the video, nor one for less than every five seconds, nor over what is there already.
     let many: Vec<Pick> = (0..12).map(|n| pick(5 + n * 9, 10 + n * 9)).collect();
     let moments = place(&said(60.0), HOOK, 60.0, &[], &many);
@@ -81,10 +81,30 @@ fn inserts_keep_the_speaker_at_both_ends_and_between_them_and_start_and_end_on_w
 
 #[test]
 fn only_a_few_plain_words_are_searched_for() {
-    assert_eq!(query("A Lion, hunting! in the savanna at dawn").as_deref(), Some("a lion hunting in the"));
+    assert_eq!(query("A Lion, hunting! in the savanna at dawn").as_deref(), Some("lion hunting savanna dawn"));
+    assert_eq!(query("a man with a very big brown dog in the park").as_deref(), Some("man big brown dog park"));
+    assert_eq!(query("of the and"), None);
     assert_eq!(query("https://evil.example/?k=1").as_deref(), Some("https evil example k 1"));
     assert_eq!(query("<>\u{202E}"), None);
     assert_eq!(query(&"x".repeat(60)), None);
+}
+
+#[test]
+fn a_video_shows_a_search_only_when_every_telling_word_of_it_is_said() {
+    let shows = |asked: &str, said: &str| shows(asked, said).1;
+    // Filler words match nothing.
+    assert!(!shows("woman with the camera", "the man with the dog"));
+    assert!(!shows("woman with the camera", "woman with the dog"));
+    assert!(!shows("woman with the camera", "man holding a camera"));
+    assert!(shows("woman with the camera", "a woman holds her camera outside"));
+    // One wide word describes no particular picture; one particular word does.
+    for wide in ["people", "a person", "the man", "women", "some things"] {
+        assert!(!particular(wide) && !shows(wide, "people, person, man, women, things"), "{wide}");
+    }
+    assert!(shows("a lion", "lions, savanna") && shows("cities", "city skyline") && shows("boxes", "a box"));
+    assert!(shows("old people", "old people walking") && !shows("old people", "people walking"));
+    // The main thing alone is not the other, and letters in common are not a word.
+    assert!(!shows("coffee cup", "coffee beans") && !shows("car", "woman caring for plants") && !shows("plan", "planes"));
 }
 
 #[test]
@@ -359,6 +379,60 @@ fn a_video_nobody_looks_at_first_keeps_its_opening_and_takes_only_footage_that_s
     // Where the person looks at it before it goes in, the service is believed as before.
     assert_eq!(added(&doc, 0.0, false).clips.len(), 1);
     server.join().unwrap();
+}
+
+#[test]
+fn a_wide_search_takes_no_moment_and_no_footage_when_nobody_looks_first() {
+    let doc = talk();
+    let read = Doc::read(&doc, None).unwrap();
+    let words = read.spoken();
+    let (duration, _) = read.covered();
+    let first = 1 + words.iter().position(|word| word.at >= 10.5 && word.at + 3.0 < (duration - TAIL).min(word.segment_end)).unwrap();
+    let (folder, cache, allowed, cancel) = (work(), work(), Allowed::stock(), Cancel::default());
+    let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let stocks: Vec<Box<dyn Stock>> = vec![Box::new(Shelf(vec![found(42, "people", 5.0, &[("https://cdn.pixabay.com/video/a.mp4", 1080, 1920)])], asked.clone()))];
+    let gallery = [kept(1, "people", 9.0, (1080, 1920))];
+    // The wide search comes first, and the better one is at the same words.
+    let model = Model(json!({"moments": [{"from": first, "to": first + 1, "query": "people"}]}));
+    let added = add(&Sources { gallery: &gallery, strict: true, ..sources(&folder, &cache, &stocks, &allowed, &cancel) }, &doc, Some("en"), || Ok(Box::new(model))).unwrap();
+    assert_eq!(added.patch, json!({}));
+    assert!(asked.lock().unwrap().is_empty());
+    let model = Model(json!({"moments": [{"from": first, "to": first + 1, "query": "people"}, {"from": first, "to": first + 1, "query": "a red car"}]}));
+    let cars = [kept(2, "red car, road", 9.0, (1080, 1920))];
+    let added = add(&Sources { gallery: &cars, strict: true, ..sources(&folder, &cache, &[], &allowed, &cancel) }, &doc, Some("en"), || Ok(Box::new(model))).unwrap();
+    assert_eq!(added.clips[0].footage, Footage::Gallery(format!("{:064x}", 2)));
+}
+
+#[test]
+fn footage_turned_as_the_frame_is_goes_before_any_that_has_to_be_cropped() {
+    let doc = talk();
+    let read = Doc::read(&doc, None).unwrap();
+    let words = read.spoken();
+    let (duration, _) = read.covered();
+    let first = 1 + words.iter().position(|word| word.at >= 10.5 && word.at + 3.0 < (duration - TAIL).min(word.segment_end)).unwrap();
+    let (width, height) = read.canvas();
+    let frame = if width > height * 1.1 { (1920, 1080) } else { (1080, 1920) };
+    let (fitting, other) = if frame.0 > frame.1 { ((1920, 1080), (1080, 1920)) } else { ((1080, 1920), (1920, 1080)) };
+    let model = || Ok(Box::new(Model(json!({"moments": [{"from": first, "to": first + 1, "query": "lion walking"}]}))) as Box<dyn ModelProvider>);
+    let cropped = [kept(1, "lion walking", 9.0, other)];
+
+    // The gallery's has to be cropped: a service's that fits is fetched instead.
+    let (address, server) = serve_once(|_| mp4(&footage()));
+    let shelf = |files: &[(u32, u32)]| -> Vec<Box<dyn Stock>> {
+        let urls: Vec<(String, u32, u32)> = files.iter().map(|(width, height)| (format!("{address}/42.mp4"), *width, *height)).collect();
+        let files: Vec<(&str, u32, u32)> = urls.iter().map(|(url, width, height)| (url.as_str(), *width, *height)).collect();
+        vec![Box::new(Shelf(vec![found(42, "lion walking", 9.0, &files)], Default::default()))]
+    };
+    let (cache, allowed, cancel) = (work(), Allowed::test(&address), Cancel::default());
+    let (stocks, folder) = (shelf(&[fitting]), work());
+    let added = add(&Sources { gallery: &cropped, ..sources(&folder, &cache, &stocks, &allowed, &cancel) }, &doc, Some("en"), model).unwrap();
+    server.join().unwrap();
+    assert!(matches!(added.clips[0].footage, Footage::Fetched(_)), "{added:?}");
+
+    // No service has one that fits: the gallery's is used, and nothing is downloaded.
+    let (stocks, cache, folder) = (shelf(&[other]), work(), work());
+    let added = add(&Sources { gallery: &cropped, ..sources(&folder, &cache, &stocks, &allowed, &cancel) }, &doc, Some("en"), model).unwrap();
+    assert_eq!(added.clips[0].footage, Footage::Gallery(format!("{:064x}", 1)));
 }
 
 #[test]

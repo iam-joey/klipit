@@ -36,11 +36,18 @@ describe("the page of a recording that was edited only as far as it has a pictur
     await screen.findByText(said, undefined, { timeout: 3000 });
   });
 
+  it("says when b-roll was asked for and none is in the video", async () => {
+    const { services } = await renderCloud("/jobs/bare", { signedIn: true });
+    vi.spyOn(services.api, "job").mockResolvedValue(readJob({ ...done, noBroll: true }));
+    await screen.findByText("We couldn't find B-roll that matched, so none was added. You weren't charged for it.", undefined, { timeout: 3000 });
+  });
+
   it("says nothing of it otherwise", async () => {
     const { services } = await renderCloud("/jobs/whole", { signedIn: true });
     vi.spyOn(services.api, "job").mockResolvedValue(readJob(done));
     await screen.findByRole("heading", { name: "Your video" }, { timeout: 3000 });
     expect(screen.queryByText(/had picture for only/)).toBeNull();
+    expect(screen.queryByText(/find B-roll/)).toBeNull();
   });
 });
 

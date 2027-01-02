@@ -365,7 +365,9 @@ describe("own footage", () => {
     // Its clip deleted, the edit cannot be exported; taken off, it can.
     await call("DELETE", `/api/broll/clips/${second.asset}`, undefined, as(who));
     edit = await read(await call("PATCH", `/api/edits/${who.edit}`, { rev: edit.rev, patch: { captions: { off: true } } }, as(who)));
-    expect((await call("POST", `/api/edits/${who.edit}/render`, { rev: edit.rev }, as(who, { EDIT_RENDERS: "true" }))).status).toBe(422);
+    const refused = await call("POST", `/api/edits/${who.edit}/render`, { rev: edit.rev }, as(who, { EDIT_RENDERS: "true" }));
+    expect(refused.status).toBe(422);
+    expect(await read(refused)).toMatchObject({ code: "unsupported", message: "Some b-roll footage in this edit is missing." });
     const parsed = parseEditDoc(edit.doc, { reorder: true });
     const doc = parsed.ok ? parsed.doc : (edit.doc as EditDoc);
     expect(layout(doc).duration).toBeGreaterThan(0);
