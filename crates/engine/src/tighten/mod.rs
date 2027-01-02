@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use crate::clips::{self, ClipFile, ClipWord, Cut, CutReason, Hide, Part, Rect, Span};
 use crate::intake::VideoInfo;
 use crate::model::ModelProvider;
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Problem, OWN_FILE};
 use crate::speech::{ms, Transcript, Word};
 
 pub use clean::PUNCH;
@@ -425,7 +425,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
     // Speech services can time the last words a little past the end, or give a word an end before its start: such times
     // are pulled inside the video (the word's place in the list is kept, as sentences point at it by number).
     if !info.duration.is_finite() || transcript.words.iter().any(|word| !word.start.is_finite() || !word.end.is_finite()) {
-        return Err(Problem::new(Code::BadFile, "The words of this recording have broken times.").into());
+        return Err(Problem::new(Code::BadFile, "The words of this recording have broken times.").about(OWN_FILE).into());
     }
     let last = (duration - 0.01).max(0.0);
     let mut words: Vec<Word> = transcript
@@ -442,7 +442,7 @@ pub fn run(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript
         return Err(Problem::no_speech("Nothing is said in this recording.").into());
     }
     if words.windows(2).any(|pair| pair[1].start < pair[0].start) {
-        return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").into());
+        return Err(Problem::new(Code::BadFile, "The words of this recording are not in order.").about(OWN_FILE).into());
     }
     // The "um"s that speech to text left out are found by ear.
     let mut hesitations = Vec::new();

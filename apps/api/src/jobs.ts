@@ -6,7 +6,7 @@ import { limits, now, secretIsGood, type Env } from "./env";
 import { likelySeconds, secondsLeft } from "./eta";
 import { failureWords, OURS_ALONE, paused } from "./failures";
 import { badInput, json, notFound, Problem, readJson, text, type Context } from "./http";
-import { ACTIVE, finishJob } from "./lifecycle";
+import { ACTIVE, CHARGED_SQL, finishJob } from "./lifecycle";
 import { collectOwed, owedCredits } from "./payments";
 import { MAX_JOB_MICRO_USD, LONGEST_RECORDING_SECONDS, MAX_SECONDS, price, wholePrice } from "./pricing";
 import { probeVideo, uploadSeconds, type Measured } from "./probe";
@@ -443,8 +443,8 @@ function stepStates(job: JobRow, events: { type: string; step: string | null; cl
   });
 }
 
-/** `delivered`: the clips the job did make, which were paid for as they came. */
-function failure(job: JobRow, delivered: number) {
+/** `charged`: the credits the job took, by the ledger (not by its clips, which are deleted after 30 days). */
+function failure(job: JobRow, charged: number) {
   if (job.status !== "failed") return null;
   const code = job.error_json ? text((JSON.parse(job.error_json) as { code?: unknown }).code) : "";
   // The engine's one code for both of its limits, in words that fit a recording.
@@ -452,7 +452,9 @@ function failure(job: JobRow, delivered: number) {
     return { code, message: "That recording is too long to edit: it may be 15 minutes, and 10 once cut.", fix: "Record it in shorter parts, and edit each." };
   }
   const words = failureWords(code);
-  return code === "our_fault" && delivered > 0 ? { ...words, fix: "You paid only for the clips you got." } : words;
+  if (code !== "our_fault" || charged <= 0) return words;
+  // Only a job that makes clips delivers them one by one; any other charged one thing it did give.
+  return { ...words, fix: job.kind === "clips" ? "You paid only for the clips you got." : "You paid only for what you got." };
 }
 
 /** `GET /api/jobs`: the newest 50. */
@@ -501,7 +503,7 @@ export async function getJob(context: Context): Promise<Response> {
         ...(clip.reason && { reason: clip.reason }),
       })),
     ),
-    error: failure(job, clips.length),
+    error: failure(job, job.status === "failed" ? (await env.DB.prepare(`SELECT ${CHARGED_SQL} AS credits`).bind(job.id).first<{ credits: number }>())!.credits : 0),
   });
 }
 

@@ -2,9 +2,11 @@
 // Until enough have been done, the guess made with the price (pricing.ts) is all there is.
 import { now, type Env } from "./env";
 
-/** The done jobs looked at, and the fewest that say anything. */
+/** The done jobs looked at, and the fewest that say anything: with fewer, a slow one or two would be believed. */
 const LATELY = 20;
-const LEAST_LATELY = 3;
+const LEAST_LATELY = 10;
+/** A job counts for no more than this many times the middle one: one that hung says little about the next. */
+const OUTLIER = 3;
 /** The share of those jobs the estimate is long enough for: one that runs out early is worse than a generous one. */
 const SHARE = 0.75;
 /** The shortest estimate before the job's last step is at work, and while it is. Under a minute reads "less than a minute". */
@@ -25,7 +27,8 @@ async function measured(env: Env, kind: string, step: string | null): Promise<nu
   const { results } = await (step === null ? query.bind(kind) : query.bind(kind, step)).all<{ share: number }>();
   if (results.length < LEAST_LATELY) return null;
   const shares = results.map((row) => row.share).sort((a, b) => a - b);
-  return shares[Math.ceil(SHARE * shares.length) - 1]!;
+  const most = OUTLIER * shares[Math.ceil(shares.length / 2) - 1]!;
+  return Math.min(most, shares[Math.ceil(SHARE * shares.length) - 1]!);
 }
 
 /** How long a whole job of `kind` is likely to run, `guess` being what its price guessed. */

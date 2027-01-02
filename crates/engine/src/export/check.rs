@@ -13,7 +13,7 @@ use super::size::Size;
 use super::source::fraction;
 use crate::clips::Shape;
 use crate::intake::media::{tool, OPEN_ONLY};
-use crate::problem::{Code, Problem};
+use crate::problem::{Code, Problem, OWN_FILE};
 use crate::process::run;
 use crate::sounds::loudness;
 
@@ -74,7 +74,8 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
         .arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     let unreadable = |detail: &str| {
-        Problem::new(Code::BadFile, "The exported file cannot be read back.").detail(detail)
+        // We wrote it: nothing is wrong with the person's video.
+        Problem::new(Code::BadFile, "The exported file cannot be read back.").detail(detail).about(OWN_FILE)
     };
     if !out.success {
         return Err(unreadable(out.last_error_line()).into());
@@ -178,6 +179,16 @@ mod tests {
             loudness_within: 1.0,
             length_frames: 1.0,
         }
+    }
+
+    #[test]
+    fn an_export_that_cannot_be_read_back_is_our_own_file() {
+        let folder = scratch("export-check-broken");
+        let file = folder.join("x.mp4");
+        std::fs::write(&file, "not a video").unwrap();
+        let expected = Expected { shape: Shape::Tall, size: Size::P1080, fps: 30.0, frames: 60, seconds: 2.0, sound: true };
+        let problem = Problem::of(&check(&file, expected, &rules()).unwrap_err());
+        assert_eq!((problem.code, problem.subject.as_deref()), (Code::BadFile, Some(OWN_FILE)));
     }
 
     #[test]

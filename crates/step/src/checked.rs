@@ -5,6 +5,7 @@
 use std::path::{Component, Path};
 
 use clipkit_engine::intake::{self, Chapter, Kind, VideoInfo};
+use clipkit_engine::{picks, speech};
 use clipkit_engine::problem::{Code, Problem, OWN_FILE};
 use serde_json::Value;
 
@@ -17,8 +18,17 @@ pub const LONGEST: f64 = 4.0 * 3600.0;
 pub const SPARE: f64 = 2.0;
 pub const MOST_SIDE: u32 = 8192;
 
-/// The fields that hold what people said or wrote, which may look like anything. Every other string is looked at.
-pub const PROSE: [&str; 10] = ["text", "title", "lines", "short", "post", "reason", "description", "channel", "keywords", "highlight"];
+/// The fields of a clip file that hold what people said, typed or what a model wrote, which may look like anything
+/// ("~2x faster", "/etc/passwd"). Every other string is looked at. A new field of words goes here, or its words stop the
+/// render: `packages/editdoc/test/lower.test.ts` holds this to the fields a person can type in.
+pub const PROSE: [&str; 18] = [
+    "text", "title", "lines", "short", "post", "reason", "description", "channel", "keywords", "highlight", "sub", "speaker", "words", "punchline", "line", "why",
+    "on_screen", "opening_note",
+];
+
+/// The files of a job that hold words and numbers only. The engine opens nothing they name, and what they hold is what was
+/// said, what the person asked for, and what a video or a model called things, so they are not looked through for paths.
+pub const WORDS_ONLY: [&str; 4] = [speech::TRANSCRIPT_FILE, speech::speakers::SPEAKERS_FILE, picks::PICKS_FILE, picks::ANSWERS_FILE];
 
 fn refused(what: &str) -> anyhow::Error {
     Problem::new(Code::BadFile, "A file of this job is not what the step before writes.").detail(what).about(OWN_FILE).into()

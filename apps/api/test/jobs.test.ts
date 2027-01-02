@@ -190,6 +190,12 @@ describe("jobs", () => {
     await send(id, { seq: 1, type: "clip_ready", step: "render", clip: { n: 1, title: "A clip", seconds: 30 }, usage: cost(0.01) });
     await send(id, { seq: 2, type: "failed", error: { code: "our_fault" } });
     expect((await job(who, id)).error.fix).toBe("You paid only for the clips you got.");
+    // The charge is in the ledger for good, the clips only for 30 days.
+    await env.DB.prepare("UPDATE jobs SET finished_at = finished_at - 40 * 86400 WHERE id = ?1").bind(id).run();
+    await maintain(env);
+    const later = await job(who, id);
+    expect(later.clips).toEqual([]);
+    expect(later.error.fix).toBe("You paid only for the clips you got.");
   });
 
   it("keeps the charge for delivered clips when the job fails or is cancelled, and charges nothing after", async () => {
@@ -482,11 +488,12 @@ describe("how long is left", () => {
   it("goes by how long the last jobs took, from where this one is", async () => {
     const who = await account();
     const estimate = async () => (await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }))).etaSeconds as number;
-    await past(who, "one", 100, 50);
-    await past(who, "two", 200, 100);
-    // Two jobs say nothing yet: the price's own guess.
+    for (let n = 0; n < 3; n++) await past(who, `once${n}`, 100, 50);
+    for (let n = 0; n < 3; n++) await past(who, `twice${n}`, 200, 100);
+    for (let n = 0; n < 3; n++) await past(who, `thrice${n}`, 300, 200);
+    // Nine jobs say nothing yet: the price's own guess.
     expect(await estimate()).toBe(135);
-    await past(who, "three", 300, 200);
+    await past(who, "tenth", 300, 200);
     // Three quarters of the last jobs took no more than three times their guess.
     expect(await estimate()).toBe(405);
 
@@ -500,6 +507,19 @@ describe("how long is left", () => {
     about(await left(who, id), 170);
     await later(id, 500);
     expect(await left(who, id)).toBe(60);
+  });
+
+  it("is not stretched by a few jobs that hung", async () => {
+    const who = await account();
+    const estimate = async () => (await read(await call("POST", "/api/jobs/estimate", LINK, { cookie: who.cookie }))).etaSeconds as number;
+    // One 10-hour job among a few is not believed at all...
+    await past(who, "hung0", 36_000, 35_000);
+    for (let n = 0; n < 2; n++) await past(who, `quick${n}`, 100, 50);
+    expect(await estimate()).toBe(135);
+    // ...and with enough of them, three in ten count for three times the middle one and no more.
+    for (let n = 1; n < 3; n++) await past(who, `hung${n}`, 36_000, 35_000);
+    for (let n = 2; n < 7; n++) await past(who, `quick${n}`, 100, 50);
+    expect(await estimate()).toBe(405);
   });
 });
 
