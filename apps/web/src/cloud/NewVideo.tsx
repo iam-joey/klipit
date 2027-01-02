@@ -251,6 +251,7 @@ function UploadCard({ kind, setKind, chooser }: { kind: JobKind; setKind: (kind:
               <div className="stack">
                 <Segmented label="How tight" value={autoEdit.strength} options={STRENGTHS} onChange={(strength) => setAutoEdit({ ...autoEdit, strength })} />
                 <Segmented label="Shape" value={autoEdit.format} options={FORMATS} onChange={(format) => setAutoEdit({ ...autoEdit, format })} />
+                <p className="muted small">Tall is for Shorts and Reels, wide is for YouTube. A tall video made wide has black at its sides.</p>
               </div>
             </details>
           </>

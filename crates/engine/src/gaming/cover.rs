@@ -101,7 +101,7 @@ fn striking_second(clip: &ClipFile) -> f64 {
 
 /// Takes one frame of the reel `video` at `second` into `dest`, with the ffmpeg filter `scale`. A picture already at `dest` is taken away first: ffmpeg run
 /// past the end of a reel exits well and writes nothing, and the old one would be taken for the new.
-fn take(video: &Path, second: f64, scale: &str, quality: &str, dest: &Path) -> Result<()> {
+pub(crate) fn take(video: &Path, second: f64, scale: &str, quality: &str, dest: &Path) -> Result<()> {
     let _ = std::fs::remove_file(dest);
     let mut command = std::process::Command::new(media::tool("ffmpeg")?);
     command

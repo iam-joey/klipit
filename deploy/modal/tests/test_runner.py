@@ -253,6 +253,13 @@ print(json.dumps({
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.splitlines()[-1])
 
+    def test_a_deployment_with_stand_in_speech_does_not_start(self):
+        folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {**os.environ, "CLIPKIT_FAKE_SPEECH": "1"}
+        done = subprocess.run([sys.executable, "-B", "-c", "import app"], cwd=folder, env=env, capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("CLIPKIT_FAKE_SPEECH is set", done.stderr)
+
     def test_each_function_has_the_secrets_and_the_walls_it_should(self):
         import sizes
 

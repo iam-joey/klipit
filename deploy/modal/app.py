@@ -29,6 +29,11 @@ import runner  # noqa: E402
 import sizes  # noqa: E402
 import veena  # noqa: E402
 
+# The stand-ins are for tests: a deployed engine with one would answer a real video with made-up words or picks.
+_stand_ins = sorted(name for name, value in os.environ.items() if name.startswith("CLIPKIT_FAKE_") and value)
+if _stand_ins:
+    raise RuntimeError(f"{', '.join(_stand_ins)} is set. Take it out of the Modal secrets, the image and your shell.")
+
 app = modal.App("clipkit-engine")
 log = logging.getLogger("clipkit.app")
 

@@ -246,6 +246,9 @@ fn merge(original: ClipFile, mut clip: ClipFile) -> Result<ClipFile> {
             part.faces.clone_from(&was.faces);
             part.backdrop.clone_from(&was.backdrop);
             part.burned.clone_from(&was.burned);
+        } else {
+            // The document's faces are where they were in another framing.
+            part.faces.clear();
         }
     }
     clip.patches = original.patches;

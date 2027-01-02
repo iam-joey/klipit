@@ -1533,7 +1533,6 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         zooms: Vec::new(),
     };
     let mut shot = stretches.first().map(|stretch| stretch.shot);
-    let whole = clip.recipe.as_ref().is_some_and(|recipe| recipe.name == "edit");
     for (at, cut) in events {
         let Some(here) = stretch_at(at) else { continue };
         let room = if here.fit.zoom >= LEAST_ZOOM {
@@ -1541,7 +1540,7 @@ fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
         } else {
             1.0
         };
-        if whole {
+        if clip.whole() {
             let part = clip.kept.iter().rposition(|span| span.start <= at + 1e-6).unwrap_or(0) + usize::from(clip.zoomed_in);
             zoom.to(at, if part % 2 == 1 { room } else { 1.0 });
             continue;

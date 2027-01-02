@@ -127,7 +127,7 @@ export function toClipFile(doc: EditDoc, source: Source): Lowered {
   const parts = Object.values(doc.framing)
     .filter((f) => f.asset === main && f.at <= duration)
     .sort((a, b) => a.at - b.at)
-    .map((f) => given({ start: f.at, layout: f.layout, crop: f.crop, speaker: f.speaker }));
+    .map((f) => given({ start: f.at, layout: f.layout, crop: f.crop, speaker: f.speaker, faces: f.faces }));
   // The engine wants the first to hold from the start of what is used.
   parts[0]!.start = Math.min(parts[0]!.start, first);
 

@@ -141,7 +141,7 @@ const motionMoment: Check = (value, path, issues) => {
   obj({ kind: str(20), from: anchor, to: anchor, ...required }, optional)(value, path, issues);
 };
 
-const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40) });
+const framing = obj({ asset: id, at: time, layout: id }, { crop: map(crop, 8), speaker: str(40), faces: arr(rect, 8) });
 const layoutSettings = obj({}, { placement: map(rect, 16), safe_zones: map(rect, 16), corners: map(num(0, 1080), 16), measures: map(num(-1920, 1920), 64), enlargement: num(0, 100) });
 const word = obj({ s: time, e: time, text: str(100) }, { asset: id, show: str(100), hidden: bool });
 const speechCut = obj({ in: time, out: time, reason: oneOf(...CUT_REASONS) }, { asset: id, level: oneOf(...CUT_STRENGTHS), keep: bool, atStart: bool });

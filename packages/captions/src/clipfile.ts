@@ -220,6 +220,12 @@ export function canvasOf(clip: ClipFile): { width: number; height: number } {
   return { width: CANVAS.width, height: heightOf(clip.recipe?.size) };
 }
 
+/**
+ * How much smaller text is on a wide (16:9) frame. Styles are written for a tall one: on a frame 608 tall their sizes would cover a large part of the
+ * picture, so on a wide frame every length of the text is this much of what the style says.
+ */
+export const textScale = (frame: { width: number; height: number }): number => (frame.width > frame.height * 1.5 ? 0.6 : 1);
+
 /** Where the picture of a part of the clip is on the frame, as its layout planned it; undefined for a layout that shows no one picture, or a clip planned before that was kept. */
 export const pictureOf = (clip: ClipFile, part: number): Rect | undefined => {
   const placement = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement;

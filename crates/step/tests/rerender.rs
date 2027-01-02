@@ -32,6 +32,13 @@ fn step(root: &Path, name: &str, input: Value) {
     assert!(done["error"].is_null(), "{name}: {done}");
 }
 
+/// How alike the cover is to the frame of the video a second in (ffmpeg's SSIM: 1 is the same), both at one size.
+fn likeness(folder: &Path) -> Option<f64> {
+    let done = Command::new("ffmpeg").args(["-nostdin", "-ss", "1", "-i"]).arg(folder.join("1.mp4")).arg("-i").arg(folder.join("1.jpg"))
+        .args(["-lavfi", "[0:v]scale=360:640[video];[1:v]scale=360:640[cover];[video][cover]ssim", "-frames:v", "1", "-f", "null", "-"]).output().unwrap();
+    String::from_utf8_lossy(&done.stderr).split("All:").nth(1)?.split_whitespace().next()?.parse().ok()
+}
+
 #[test]
 fn a_clip_is_rendered_again_and_edited_and_exported_again_and_again() {
     let root = std::env::temp_dir().join(format!("clipkit-step-rerender-{}", std::process::id()));
@@ -80,6 +87,10 @@ fn a_clip_is_rendered_again_and_edited_and_exported_again_and_again() {
         std::fs::write(jobs.join(id).join("edit.json"), edited.to_string()).unwrap();
         step(&root, "render", json!({ "job": edit, "clip": 1 }));
         assert_eq!(read(&format!("{id}/clips/1.json"))["hook"]["lines"], json!([title]));
+        // An edited clip of a picked one keeps a cover of its own (its title over the picture): the frame a second in is the
+        // cover of a whole recording only, whose title is its file's name. An edit's recipe is called "edit" as well.
+        let alike = likeness(&jobs.join(id).join("clips"));
+        assert!(alike.is_some_and(|alike| alike < 0.9), "{id}: the edited clip's cover is a bare frame of its video ({alike:?})");
     }
     std::fs::remove_dir_all(root).unwrap();
 }
