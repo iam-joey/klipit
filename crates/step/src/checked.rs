@@ -21,9 +21,9 @@ pub const MOST_SIDE: u32 = 8192;
 /// The fields of a clip file that hold what people said, typed or what a model wrote, which may look like anything
 /// ("~2x faster", "/etc/passwd"). Every other string is looked at. A new field of words goes here, or its words stop the
 /// render: `packages/editdoc/test/lower.test.ts` holds this to the fields a person can type in.
-pub const PROSE: [&str; 18] = [
+pub const PROSE: [&str; 19] = [
     "text", "title", "lines", "short", "post", "reason", "description", "channel", "keywords", "highlight", "sub", "speaker", "words", "punchline", "line", "why",
-    "on_screen", "opening_note",
+    "on_screen", "opening_note", "share_reason",
 ];
 
 /// The files of a job that hold words and numbers only. The engine opens nothing they name, and what they hold is what was
