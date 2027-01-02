@@ -23,6 +23,8 @@ export interface Probed {
   title: string;
   width: number;
   height: number;
+  /** An upload asked about as one of several files that has no sound. */
+  silent?: true;
 }
 
 const side = (value: unknown): number => (Number.isInteger(value) && (value as number) > 0 && (value as number) <= 16384 ? (value as number) : 0);
@@ -35,8 +37,8 @@ const title = (value: unknown): string =>
     .slice(0, 200);
 
 type ProbeSource = { type: "youtube"; url: string } | { type: "upload"; key: string };
-/** What the engine is sent. It checks that an upload's key is that person's. */
-type ProbeRequest = { source: ProbeSource; userId?: string };
+/** What the engine is sent. It checks that an upload's key is that person's. `silentOk`: a file with no sound is not refused. */
+type ProbeRequest = { source: ProbeSource; userId?: string; silentOk?: true };
 
 /** No answer, or one that makes no sense (the engine's own 503 included): nothing was held, and asking again may work. */
 const unreachable = () =>
@@ -46,10 +48,10 @@ const unreachable = () =>
  * An answer, or none. Who asked about what is noted for a failure (the video only as a hash), so that one person, or one
  * video the engine chokes on, is not taken for the engine being out (watch.ts). Any answer clears them all.
  */
-async function ask(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
+async function ask(env: Env, userId: string, source: ProbeSource, silentOk: boolean): Promise<Probed> {
   const answered = () => env.DB.prepare("DELETE FROM probe_failures").run();
   try {
-    const found = await call(env, source.type === "upload" ? { source, userId } : { source });
+    const found = await call(env, source.type === "upload" ? { source, userId, ...(silentOk && { silentOk: true as const }) } : { source });
     await answered();
     return found;
   } catch (error) {
@@ -84,19 +86,19 @@ async function call(env: Env, request: ProbeRequest): Promise<Probed> {
     console.error("probe answered", status);
     throw unreachable();
   }
-  return { durationSeconds: seconds, title: title(body.title), width: side(body.width), height: side(body.height) };
+  return { durationSeconds: seconds, title: title(body.title), width: side(body.width), height: side(body.height), ...(body.sound === false && { silent: true as const }) };
 }
 
 /**
  * Asks the engine, unless it is paused or the day's cost cap is reached; one person gets only so many answers that were
  * not already kept. Every call is counted: it costs us, and the daily cap sees it.
  */
-async function askFor(env: Env, userId: string, source: ProbeSource): Promise<Probed> {
+async function askFor(env: Env, userId: string, source: ProbeSource, silentOk = false): Promise<Probed> {
   if (env.ADMISSION_PAUSED === "1" || (await spentToday(env)) >= limits(env).dailyCostCapUsd) throw paused();
   await limit(env.DB, `probe:hour:${userId}`, PROBES_AN_HOUR, 60 * 60);
   await limit(env.DB, `probe:day:${userId}`, PROBES_A_DAY, 24 * 60 * 60);
   await env.DB.prepare("INSERT INTO rate_events (key, at) VALUES (?1, ?2)").bind(await probeKey(), now()).run();
-  return ask(env, userId, source);
+  return ask(env, userId, source, silentOk);
 }
 
 /** `url` is the canonical link of `videoId` (see `youtubeUrl`). Throws the `Problem` to show when the video cannot be had. */
@@ -119,6 +121,10 @@ export interface Measured {
   id: string;
   key: string;
   duration_seconds: number | null;
+  /** Uploaded as one of several files to be joined. */
+  take?: number;
+  /** It has no sound. Known once its length is; `uploadSeconds` fills it in. */
+  silent?: number;
 }
 
 /**
@@ -128,7 +134,8 @@ export interface Measured {
 export async function uploadSeconds(env: Env, userId: string, upload: Measured): Promise<number> {
   if (!upload.key.startsWith(`u/${userId}/uploads/`)) throw notFound();
   if (upload.duration_seconds !== null) return upload.duration_seconds;
-  const { durationSeconds } = await askFor(env, userId, { type: "upload", key: upload.key });
-  await env.DB.prepare("UPDATE uploads SET duration_seconds = ?2 WHERE id = ?1").bind(upload.id, durationSeconds).run();
+  const { durationSeconds, silent } = await askFor(env, userId, { type: "upload", key: upload.key }, Boolean(upload.take));
+  upload.silent = silent ? 1 : 0;
+  await env.DB.prepare("UPDATE uploads SET duration_seconds = ?2, silent = ?3 WHERE id = ?1").bind(upload.id, durationSeconds, upload.silent).run();
   return durationSeconds;
 }

@@ -27,6 +27,9 @@ pub struct Video {
     /// that are there. None when that was not looked for or could not be told: such a recording is rendered in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_end: Option<f64>,
+    /// For a recording joined from several files: where each of them starts, in seconds of the video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<f64>,
 }
 
 /// One cost of a step, in the shape the API's events carry.

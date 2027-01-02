@@ -15,7 +15,7 @@ import { collectOwed, sendNotices } from "./payments";
 import { PROBE_CACHE_SECONDS, PROBE_FAILURE_SECONDS } from "./probe";
 import { sendReadyMails } from "./ready";
 import { scrub } from "./scrub";
-import { removeUpload } from "./uploads";
+import { readsUpload, removeUpload } from "./uploads";
 
 /** `start_job` answers in seconds; after this the Worker that called it is gone. */
 const STARTING_SECONDS = 2 * 60;
@@ -123,7 +123,7 @@ export async function maintain(env: Env): Promise<void> {
       `SELECT id, key, r2_upload_id, status FROM uploads u
        WHERE (status = 'pending' AND created_at < ?1)
          OR (status = 'complete' AND created_at < ?2 AND NOT EXISTS (
-           SELECT 1 FROM jobs j WHERE j.user_id = u.user_id AND j.status IN ${ACTIVE} AND json_extract(j.source_json, '$.key') = u.key))
+           SELECT 1 FROM jobs j WHERE j.user_id = u.user_id AND j.status IN ${ACTIVE} AND ${readsUpload("j.source_json", "u.key")}))
        LIMIT 100`,
     )
       .bind(at - DAY, at - UPLOAD_DAYS * DAY)

@@ -54,6 +54,11 @@ pub fn most_recording() -> f64 {
 pub fn longest_recording() -> f64 {
     most_recording() + limit("recordingSpareSeconds")
 }
+
+/// The most files one recording is joined from (take 1, take 2...).
+pub fn most_takes() -> usize {
+    limit("mostTakes") as usize
+}
 pub const MOST_SECONDS: f64 = 600.0;
 /// The most parts the video is kept in (the document takes 500, and the person may split some).
 const MOST_KEPT: usize = 450;

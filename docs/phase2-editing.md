@@ -367,6 +367,23 @@ video" with it, and an older engine refuses the job.
 - Website: Home has "Clips" and "Edit my video" (with "Motion graphics: On / Off", on by default, where `me.motion`); the job page shows the progress, then "Open in editor" and "Download".
   The editor shows what was cut (`doc.cuts`) and changes how hard.
 
+### Several files (take 1, take 2...)
+
+- Website: "Edit my video" takes up to 10 files (`mostTakes`, `crates/engine/limits.json`), listed in the order of their
+  names until the person rearranges them. Each uploads by itself and is retried by itself. Clips and links take one video.
+- API: `source: { type: "upload", keys: [...] }`, each the person's own finished upload. The 15 minute limit and the price
+  are of their lengths added up, and `estimate` also says `seconds`. `POST /api/uploads` takes `take: true` for one of
+  several, which may then have no sound (`uploads.silent`, migration `0021_takes.sql`); one of them must have some. The job
+  keeps `source.takes` and a new upload of its own, `u/<user>/uploads/<jobId>/joined.mp4`, which exports read. It is kept
+  and removed as any upload is.
+- Engine: `start_job` gets `source: { type: "upload", key, name, takes }`. `fetch` brings the files one at a time, writes
+  each in the shape and frame rate of the first (turned upright; another shape gets black around it; silence where there is
+  no sound, and exactly as much sound as picture), puts them end to end and stores the result at `key`. Everything after
+  sees one recording, so a cut may cross a join. A joined recording over 5 minutes is fetched on `fetch_big`.
+- The document has `takes`: the second of the joined video where each file starts. Nothing draws or changes it. It is
+  the place for a later "keep only the best take of a repeated line", which is not built.
+- **Deploy the engine image and the Modal app before the API**: an older engine refuses a job of several files.
+
 ### The whole flow on one computer
 
 `npm run test:e2e:editfull` (in `apps/web`) drives the dev stack through upload, the job, the editor (what was cut,

@@ -238,6 +238,32 @@ a.btn {
   overflow-wrap: anywhere;
 }
 
+/* Several takes, in the order they are joined: each in a box of its own that can be dragged. */
+.takes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.take {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: grab;
+}
+
+/* On a narrow screen the buttons go under the name, not beside a sliver of it. */
+.take > .row {
+  flex-wrap: wrap;
+}
+
+.take > .row > .grow {
+  flex-basis: 180px;
+}
+
 /* The drop box of Home is the big thing on the page. */
 .drop.big {
   flex-direction: column;

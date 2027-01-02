@@ -19,12 +19,14 @@ use crate::work::{Video, Work};
 
 /// The most streams a real video has.
 const MOST_STREAMS: u32 = 16;
+/// The most a take's sound packets may run past the length its file says and be no more than padding, in seconds.
+const PADDING: f64 = 0.25;
 /// The name of the job's sound in a work folder.
 pub const AUDIO: &str = "audio.m4a";
 pub fn run(job: &Job, store: &Store, work: &Work) -> Result<Value> {
     let video = match &job.source {
         Source::Youtube { .. } => youtube(job, store, work)?,
-        Source::Upload { key, name } => upload(job, key, name.as_deref(), store, work)?,
+        Source::Upload { key, name, takes } => upload(job, (key, takes), name.as_deref(), store, work)?,
         Source::Faceless => return Err(Problem::new(Code::BadInput, "There is no video to fetch.").into()),
     };
     store.put_json(&job.key("video.json"), &video, &work.scratch)?;
@@ -80,7 +82,7 @@ fn youtube(job: &Job, store: &Store, work: &Work) -> Result<Video> {
     let (format, _) = ffmpeg::container(&file)?;
     let mut info = manifest.info;
     info.duration = sound(job, store, work, &file, format, info.duration)?;
-    Ok(Video { info, audio: AUDIO.into(), format: None, picture_end: None })
+    Ok(Video { info, audio: AUDIO.into(), format: None, picture_end: None, takes: Vec::new() })
 }
 
 /// Refuses an upload that cannot be clipped, or is like no real video.
@@ -110,11 +112,70 @@ fn title_of(key: &str, name: Option<&str>) -> String {
     stem_of(name.filter(|name| !name.trim().is_empty()).unwrap_or(key)).0
 }
 
-fn upload(job: &Job, key: &str, name: Option<&str>, store: &Store, work: &Work) -> Result<Video> {
+/// What is said of one of several files, with its place among them, so that the person knows which to change.
+fn of_take(number: usize, error: anyhow::Error) -> anyhow::Error {
+    let mut problem = Problem::of(&error);
+    problem.message = format!("File {number}: {}", problem.message);
+    problem.into()
+}
+
+/// Brings the files the person uploaded and puts them end to end at `dest`, as one recording with the shape and frame rate of
+/// the first. Returns where each starts, in seconds. One file at a time is on the disk as it was uploaded.
+fn join(job: &Job, takes: &[String], store: &Store, work: &Work, dest: &Path) -> Result<Vec<f64>> {
+    let (mut starts, mut total, mut shape, mut heard) = (Vec::with_capacity(takes.len()), 0.0, None, false);
+    let mut list = String::new();
+    for (number, key) in (1..).zip(takes) {
+        let file = work.scratch.join(format!("take-{number}.{}", stem_of(key).1));
+        work.time("download", || store.get(key, &file))?;
+        let looked = || -> Result<_> {
+            let (format, streams) = ffmpeg::container(&file)?;
+            let probe = media::probe(&file)?;
+            // One with no sound gets silence; only all of them having none is refused.
+            acceptable(streams, (true, probe.has_video), (probe.width, probe.height))?;
+            ffmpeg::decodes(&file.to_string_lossy(), Duration::from_secs(120))?;
+            let shown = ffmpeg::shown(&file)?;
+            Ok((format, probe, shown))
+        };
+        let (format, probe, shown) = looked().map_err(|error| of_take(number, error))?;
+        heard |= probe.has_audio;
+        let (size, fps) = *shape.get_or_insert_with(|| (ffmpeg::part_size(shown.size.0, shown.size.1), ffmpeg::part_fps(probe.fps)));
+        // What the file says, unless its sound's packets go on well past that: a header cannot shorten what is priced. (By
+        // less than this they are only the encoder's own padding, which is no part of the take.)
+        let length = ffmpeg::scan(&file.to_string_lossy(), Duration::from_secs(60)).filter(|real| *real > probe.duration + PADDING).unwrap_or(probe.duration);
+        within(job, total + length)?;
+        let frames = (length * fps).round().max(1.0) as u64;
+        // (Not the name of any file as it was uploaded: a take may be a .mov itself.)
+        let made = format!("part-{number}.mov");
+        work.time("normalize", || ffmpeg::take(&file, (format, probe.has_audio, shown.wide_gamut), size, fps, frames, &work.scratch.join(&made))).map_err(|error| of_take(number, error))?;
+        std::fs::remove_file(&file)?;
+        list.push_str(&format!("file '{made}'\n"));
+        starts.push(total);
+        total += frames as f64 / fps;
+    }
+    if !heard {
+        return Err(Problem::no_speech("None of these videos has sound.").into());
+    }
+    let list_file = work.scratch.join("takes.txt");
+    std::fs::write(&list_file, list)?;
+    work.time("join", || ffmpeg::join(&list_file, dest))?;
+    for number in 1..=takes.len() {
+        std::fs::remove_file(work.scratch.join(format!("part-{number}.mov")))?;
+    }
+    Ok(starts)
+}
+
+/// The recording at `key`: one upload, or, with `takes`, the one that is joined from them here and kept at `key` for the
+/// renders to read.
+fn upload(job: &Job, (key, takes): (&str, &[String]), name: Option<&str>, store: &Store, work: &Work) -> Result<Video> {
     let extension = stem_of(key).1;
     let title = title_of(key, name);
     let file = work.scratch.join(format!("upload.{extension}"));
-    work.time("download", || store.get(key, &file))?;
+    let starts = if takes.is_empty() {
+        work.time("download", || store.get(key, &file))?;
+        Vec::new()
+    } else {
+        join(job, takes, store, work, &file)?
+    };
     // The container is looked at before anything else is made of the file.
     let (format, streams) = ffmpeg::container(&file)?;
     let probe = media::probe(&file)?;
@@ -141,7 +202,10 @@ fn upload(job: &Job, key: &str, name: Option<&str>, store: &Store, work: &Work) 
         description: None,
         language: None,
     };
-    Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()), picture_end })
+    if !takes.is_empty() {
+        work.time("keep", || store.put(key, &file))?;
+    }
+    Ok(Video { info, audio: AUDIO.into(), format: Some(format.to_string()), picture_end, takes: starts })
 }
 
 #[cfg(test)]
@@ -151,7 +215,7 @@ mod tests {
     #[test]
     fn an_upload_is_titled_by_the_persons_name_for_it_not_the_stores() {
         let source: Source = serde_json::from_str(r#"{"type":"upload","key":"u/u1/uploads/a1/video.mp4","name":"My talk.mov"}"#).unwrap();
-        let Source::Upload { key, name } = source else { panic!("an upload") };
+        let Source::Upload { key, name, .. } = source else { panic!("an upload") };
         assert_eq!(title_of(&key, name.as_deref()), "My talk");
         assert_eq!((title_of(&key, None), title_of(&key, Some(" "))), ("video".to_string(), "video".to_string()));
         // The stored file's ending is what the file is, whatever it was called.

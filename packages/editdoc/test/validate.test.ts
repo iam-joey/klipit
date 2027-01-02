@@ -200,3 +200,15 @@ test('cut records change nothing in what is drawn', () => {
   });
   assert.deepEqual(lower(recorded), lower(plain));
 });
+
+test('the starts of the files a video was joined from start at 0 and go forward', () => {
+  const joined = changed(example('podcast-clip'), (d) => {
+    d.takes = [0, 8, 20.5];
+  });
+  assert.ok(parseEditDoc(joined).ok);
+  const bad = (takes: unknown) => {
+    const answer = parseEditDoc(changed(example('podcast-clip'), (d) => Object.assign(d, { takes })));
+    return answer.ok ? 'taken' : answer.errors[0]!.path;
+  };
+  for (const takes of [[0], [1, 2], [0, 5, 5], [0, 9, 4], [0, 1e6], [0, -1], 'one', Array.from({ length: 11 }, (_, i) => i)]) assert.match(String(bad(takes)), /^takes/, JSON.stringify(takes));
+});

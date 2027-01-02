@@ -3,6 +3,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { admit } from "../src/admission";
+import { maintain } from "../src/maintenance";
 import { hmacHex } from "../src/crypto";
 import type { Env } from "../src/env";
 import { account, call, fakeOutside, grant, outside, read, type Account, type Options } from "./helpers";
@@ -439,5 +440,100 @@ describe("a recording cut short, as the person sees and pays for it", () => {
     expect((await run(1, 1.1)).charged).toBe(120);
     // A recording that was not cut pays its price, whatever the speech cost.
     expect((await run(0.01)).charged).toBe(120);
+  });
+});
+
+describe("an edit of several files", () => {
+  const several = (keys: unknown, more: object = {}) => ({ kind: "edit_full", source: { type: "upload", keys }, ...more });
+  const post = (who: Account, body: object, path = "") => call("POST", `/api/jobs${path}`, body, as(who));
+
+  it("is priced and limited by their length together, and only a person's own finished files are joined", async () => {
+    const who = await person();
+    const [one, two] = [await upload(who, 300), await upload(who, 250)];
+    const estimate = await read(await post(who, several([one, two]), "/estimate"));
+    expect(estimate).toMatchObject({ credits: 110, etaSeconds: 670, seconds: 550 });
+    // One file in the list is that file.
+    expect(await read(await post(who, several([one]), "/estimate"))).toEqual({ credits: 60, etaSeconds: 420 });
+
+    const long = await post(who, several([await upload(who, 600), await upload(who, 302)]));
+    expect(long.status).toBe(400);
+    expect(await read(long)).toMatchObject({ code: "too_long", message: expect.stringContaining("Together") });
+    const theirs = await upload(await person(), 10);
+    expect((await post(who, several([one, theirs]))).status).toBe(404);
+    expect((await post(who, several([one, `u/${who.id}/uploads/none/video.mp4`]))).status).toBe(404);
+    const eleven = await Promise.all(Array.from({ length: 11 }, () => upload(who, 5)));
+    for (const keys of [[], [one, one], [one, 5], "x", eleven]) expect((await post(who, several(keys))).status, JSON.stringify(keys)).toBe(400);
+    expect((await post(who, several(eleven.slice(1)), "/estimate")).status).toBe(200);
+    // Clips are made from one file.
+    expect((await post(who, { source: { type: "upload", keys: [one, two] } })).status).toBe(400);
+    expect(await balance(who)).toMatchObject({ held: 0 });
+    expect(outside.started).toHaveLength(0);
+  });
+
+  it("is sent to the engine in the person's order, to be kept as an upload of its own that the exports read", async () => {
+    const who = await person();
+    const [one, two] = [await upload(who, 300), await upload(who, 250)];
+    const made = await post(who, several([two, one], { autoEdit: { format: "16:9" } }));
+    expect(made.status).toBe(200);
+    const job = (await read(made)).jobId as string;
+    expect(await balance(who)).toMatchObject({ held: 110 });
+    const joined = `u/${who.id}/uploads/${job}/joined.mp4`;
+    const [sent] = outside.started as unknown as { body: Record<string, any> }[];
+    expect(sent!.body.source).toEqual({ type: "upload", key: joined, name: "talk.mp4", takes: [two, one] });
+    expect(sent!.body.maxSeconds).toBeGreaterThan(550);
+    const row = () => env.DB.prepare("SELECT user_id, status, size, name FROM uploads WHERE key = ?1").bind(joined).first();
+    expect(await row()).toMatchObject({ user_id: who.id, status: "complete", name: "talk.mp4", size: 10 });
+
+    // While the job runs none of the files can be taken away, by hand or by the weekly cleanup.
+    const remove = (key: string) => call("DELETE", `/api/uploads/${key.split("/")[3]}`, undefined, as(who));
+    for (const key of [one, two, joined]) expect((await remove(key)).status, key).toBe(409);
+    await env.DB.prepare("UPDATE uploads SET created_at = 0 WHERE user_id = ?1").bind(who.id).run();
+    await maintain(env);
+    expect(await count("SELECT COUNT(*) AS n FROM uploads WHERE user_id = ?1", who.id)).toBe(3);
+    await env.DB.prepare("UPDATE uploads SET created_at = unixepoch() WHERE user_id = ?1").bind(who.id).run();
+
+    await finished(who, job, { ...DOC, takes: [0, 300] });
+    const edit = await read(await open(who, job));
+    expect(edit.doc.takes).toEqual([0, 300]);
+    // Where the files start was measured: no change may touch it.
+    expect((await call("PATCH", `/api/edits/${edit.id}`, { rev: edit.rev, patch: { takes: [0, 5] } }, as(who))).status).toBe(400);
+    // The files that were joined can go once the job is over; the export reads the joined one.
+    expect((await remove(one)).status).toBe(200);
+    outside.started.length = 0;
+    const render = await call("POST", `/api/edits/${edit.id}/render`, { rev: edit.rev }, as(who));
+    expect(render.status).toBe(200);
+    const [again] = outside.started as unknown as { body: Record<string, any> }[];
+    expect(again!.body.source).toEqual({ type: "upload", key: joined });
+
+    const data = await read(await call("POST", "/api/me/export", undefined, as(who)));
+    expect(data.jobs.find((found: { id: string }) => found.id === job).source).toMatchObject({ files: [two, one].map((key) => key.slice(`u/${who.id}/`.length)) });
+  });
+
+  it("keeps a file with no sound only as one of several, and needs sound in one of them", async () => {
+    const who = await person();
+    const done = async (take: boolean) => {
+      const made = await read(await call("POST", "/api/uploads", { name: "b-roll.mp4", size: 4096, type: "video/mp4", take }, { cookie: who.cookie }));
+      const bytes = new Uint8Array(4096);
+      bytes.set([0, 0, 0, 24, 102, 116, 121, 112]);
+      const row = await env.DB.prepare("SELECT r2_upload_id FROM uploads WHERE key = ?1").bind(made.key).first<{ r2_upload_id: string }>();
+      const etag = (await env.FILES.resumeMultipartUpload(made.key, row!.r2_upload_id).uploadPart(1, bytes)).etag;
+      return { key: made.key as string, response: await call("POST", `/api/uploads/${made.uploadId}/complete`, { parts: [{ n: 1, etag }] }, as(who)) };
+    };
+    outside.probeAnswer = { durationSeconds: 20, sound: false };
+    const mute = await done(true);
+    expect(mute.response.status).toBe(200);
+    expect(outside.probed.at(-1)!.body).toMatchObject({ source: { type: "upload", key: mute.key }, silentOk: true });
+    outside.probeAnswer = { durationSeconds: 30 };
+    await done(false);
+    expect(outside.probed.at(-1)!.body).not.toHaveProperty("silentOk");
+
+    const talk = await upload(who, 300);
+    expect((await post(who, several([talk, mute.key]), "/estimate")).status).toBe(200);
+    const alone = await post(who, request(mute.key));
+    expect(await read(alone)).toMatchObject({ code: "no_speech" });
+    expect(await read(await post(who, { source: { type: "upload", key: mute.key } }))).toMatchObject({ code: "no_speech" });
+    outside.probeAnswer = { durationSeconds: 20, sound: false };
+    const other = await done(true);
+    expect(await read(await post(who, several([mute.key, other.key])))).toMatchObject({ code: "no_speech" });
   });
 });

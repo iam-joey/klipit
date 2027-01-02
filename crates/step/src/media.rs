@@ -299,6 +299,73 @@ pub fn cut(source: &str, format: &str, (start, length, needed): (f64, f64, f64),
     }
 }
 
+/// How a file's picture is shown.
+pub struct Shown {
+    /// Its stored size, widened by the shape of its pixels, and turned as a phone's note says.
+    pub size: (u32, u32),
+    /// Its colours are of the wide range a phone films in HDR (BT.2020).
+    pub wide_gamut: bool,
+}
+
+pub fn shown(file: &Path) -> Result<Shown> {
+    let mut command = Command::new(tool("ffprobe")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-v", "error", "-select_streams", "V:0", "-of", "json"]);
+    command.args(["-show_entries", "stream=width,height,sample_aspect_ratio,color_primaries:stream_side_data=rotation"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    let said: Value = serde_json::from_str(&out.stdout).map_err(|_| unreadable("ffprobe could not read it"))?;
+    let mut stream = said["streams"][0].clone();
+    let pixel = stream["sample_aspect_ratio"].as_str().and_then(|text| text.split_once(':')).and_then(|(wide, high)| Some(wide.parse::<f64>().ok()? / high.parse::<f64>().ok()?));
+    let width = stream["width"].as_u64().ok_or_else(|| unreadable("no picture"))?;
+    stream["width"] = ((width as f64 * pixel.filter(|pixel| (0.25..=4.0).contains(pixel)).unwrap_or(1.0)).round() as u64).into();
+    Ok(Shown { size: upright(&stream), wide_gamut: stream["color_primaries"] == "bt2020" })
+}
+
+/// The sound rate of a joined recording.
+const JOIN_RATE: u32 = 48_000;
+
+/// One of the files a recording is joined from, written as all of them are, so that they can be put end to end with nothing
+/// between and nothing out of step: `frames` pictures of `size` at `fps` frames a second (a smaller or other shape has black
+/// round it, never cut), and exactly as long a stretch of stereo sound (silence where it has none or stops early). Turned
+/// upright, as ffmpeg reads it. A take filmed in HDR (`wide_gamut`) is brought to the usual colours, so that takes of both
+/// kinds can stand side by side.
+pub fn take(file: &Path, (demuxer, has_audio, wide_gamut): (&str, bool, bool), (wide, high): (u32, u32), fps: f64, frames: u64, dest: &Path) -> Result<()> {
+    let samples = (frames as f64 * f64::from(JOIN_RATE) / fps).round() as u64;
+    // (Read as the picture an ordinary screen makes of it, which the HDR kind phones film in is made to allow.)
+    let colours = if wide_gamut { "colorspace=all=bt709:iprimaries=bt2020:ispace=bt2020ncl:itrc=bt2020-10:irange=tv:format=yuv420p," } else { "" };
+    let picture = format!(
+        "scale='trunc(iw*if(gt(sar,0),sar,1)/2)*2':ih,setsar=1,scale={wide}:{high}:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,\
+         pad={wide}:{high}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.3}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},{colours}format=yuv420p,\
+         setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    );
+    let sound = format!("aresample={JOIN_RATE}:async=1:first_pts=0,aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=end_sample={samples}");
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(OPEN_ONLY).args(["-format_whitelist", "mov,mp4,matroska,webm", "-f", demuxer, "-y", "-v", "error", "-i"]).arg(file);
+    if !has_audio {
+        command.args(["-f", "lavfi", "-i", &format!("anullsrc=r={JOIN_RATE}:cl=stereo")]);
+    }
+    command.args(["-map", "0:V:0", "-map", if has_audio { "0:a:0" } else { "1:a:0" }, "-map_metadata", "-1", "-map_chapters", "-1", "-vf", &picture, "-af", &sound]);
+    // No B frames, so that a copy of the pictures starts where its sound does.
+    command.args(["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-bf", "0", "-c:a", "pcm_s16le"]).arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    if !out.success {
+        return Err(if undecodable(&out.stderr, &file.to_string_lossy()) { unknown_codec() } else { unreadable(out.last_error_line()) });
+    }
+    Ok(())
+}
+
+/// The files `take` made, named in `list` (beside them), end to end as one MP4. The pictures are copied; the sound is encoded
+/// once over the whole, so no gap comes of the encoder at a join.
+pub fn join(list: &Path, dest: &Path) -> Result<()> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(OPEN_ONLY).args(["-f", "concat", "-y", "-v", "error", "-i"]).arg(list);
+    command.args(["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(dest);
+    let out = run(&mut command, None, LIMIT)?;
+    if !out.success {
+        return Err(Problem::new(Code::Unexpected, "The files could not be joined.").detail(out.last_error_line()).into());
+    }
+    Ok(())
+}
+
 /// Runs the ffmpeg that reads part of the upload at `source`.
 fn read_out(mut command: Command, source: &str) -> Result<()> {
     let out = run(&mut command, None, LIMIT)?;

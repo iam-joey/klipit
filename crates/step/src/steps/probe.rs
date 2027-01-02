@@ -19,8 +19,8 @@ const SCAN_WITHIN: Duration = Duration::from_secs(10);
 /// The longest one frame is tried for.
 const DECODE_WITHIN: Duration = Duration::from_secs(4);
 
-/// `store` is only there for an upload.
-pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value> {
+/// `store` is only there for an upload. `silent_ok`: one file of several to be joined, which may have no sound.
+pub fn run(source: &Source, silent_ok: bool, store: Option<&Store>, work: &Work) -> Result<Value> {
     match source {
         Source::Youtube { url } => {
             let id = youtube_id(url).ok_or_else(|| Problem::new(Code::BadInput, "That is not a link to a YouTube video."))?;
@@ -38,13 +38,13 @@ pub fn run(source: &Source, store: Option<&Store>, work: &Work) -> Result<Value>
             }
             let address = store.link(key)?;
             let look = work.time("lookup", || media::look(&address))?;
-            fetch::acceptable(look.streams, (look.has_audio, look.has_video), (look.width, look.height))?;
+            fetch::acceptable(look.streams, (look.has_audio || silent_ok, look.has_video), (look.width, look.height))?;
             work.time("decode", || media::decodes(&address, DECODE_WITHIN))?;
             // The header's length is the uploader's claim: the sound's packets are counted too, and the longer is the price.
             // A file too big to read through in time is priced by its header, and `fetch` refuses it if that was a lie.
             let real = work.time("scan", || Ok(media::scan(&address, SCAN_WITHIN)))?;
             let seconds = real.map_or(look.duration, |real| real.max(look.duration));
-            Ok(json!({ "durationSeconds": seconds, "title": fetch::stem_of(key).0, "width": look.width, "height": look.height }))
+            Ok(json!({ "durationSeconds": seconds, "title": fetch::stem_of(key).0, "width": look.width, "height": look.height, "sound": look.has_audio }))
         }
     }
 }

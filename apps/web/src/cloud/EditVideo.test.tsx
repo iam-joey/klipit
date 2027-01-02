@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { CloudError } from "../bridge/cloudApi";
 import { createMockCloud } from "../bridge/cloudMock";
 import { renderCloud } from "./testing";
 
@@ -14,7 +15,7 @@ function stopped() {
   let at = Date.now();
   return { mock: createMockCloud({ queueMs: 1000, stepMs: 1000, partSize: 1000, now: () => at }), pass: (ms: number) => void (at += ms) };
 }
-const video = (name: string) => new File([new Uint8Array(3000)], name, { type: "video/mp4" });
+const video = (name: string) => new File([new Uint8Array(3000)], name, { type: "video/mp4", lastModified: 1 });
 /** Home is up, with the upload box offering to edit. */
 const ready = async () => screen.findByText(/You get one finished video/);
 
@@ -160,5 +161,95 @@ describe("Edit my video on the Cloud website", () => {
     await screen.findByRole("group", { name: "Clips, at most" });
     expect(screen.queryByRole("button", { name: "Edit my video" })).toBeNull();
     expect(screen.queryByText(/are enough for/)).toBeNull();
+  });
+});
+
+describe("Edit my video of several takes", () => {
+  /** The names in the list, top to bottom. */
+  const listed = () => within(screen.getByRole("list", { name: "Files to join, in order" })).getAllByRole("listitem").map((item) => item.querySelector(".upload-name")!.textContent!);
+  const choose = (...names: string[]) => userEvent.upload(screen.getByLabelText("Video file"), names.map(video));
+  const done = (count: number) => waitFor(() => expect(screen.getAllByText("Uploaded")).toHaveLength(count));
+  const submit = () => screen.getByRole("button", { name: "Edit video" }) as HTMLButtonElement;
+
+  it("lists them in name order, lets them be rearranged and removed, and sends them in the order shown", async () => {
+    const { services } = await open();
+    const made = vi.spyOn(services.api, "createJob");
+    const created = vi.spyOn(services.api, "createUpload");
+    await ready();
+    expect((screen.getByLabelText("Video file") as HTMLInputElement).multiple).toBe(true);
+    await choose("take 10.mp4", "take 2.mp4", "take 1.mp4");
+    expect(listed()).toEqual(["1. take 1.mp4", "2. take 2.mp4", "3. take 10.mp4"]);
+    await done(3);
+    expect(created.mock.calls.map(([file]) => [file.name, file.take])).toEqual([["take 1.mp4", true], ["take 2.mp4", true], ["take 10.mp4", true]]);
+    // Several files are one video: there is nothing to choose but the editing.
+    expect(screen.queryByRole("group", { name: "What to make" })).toBeNull();
+    await screen.findByText(/3 files, 3:00 in all/);
+
+    await userEvent.click(screen.getByRole("button", { name: "Move take 10.mp4 up" }));
+    expect(listed()).toEqual(["1. take 1.mp4", "2. take 10.mp4", "3. take 2.mp4"]);
+    // And by dragging the last to the top.
+    const held = new Map<string, string>();
+    const dataTransfer = { get types() { return [...held.keys()]; }, setData: (type: string, value: string) => void held.set(type, value), files: [] };
+    const rows = within(screen.getByRole("list", { name: "Files to join, in order" })).getAllByRole("listitem");
+    fireEvent.dragStart(rows[2], { dataTransfer });
+    fireEvent.drop(rows[0], { dataTransfer });
+    expect(listed()).toEqual(["1. take 2.mp4", "2. take 1.mp4", "3. take 10.mp4"]);
+
+    // One added later goes last: the person's order is kept.
+    await choose("intro.mp4", "take 1.mp4");
+    expect(listed()).toEqual(["1. take 2.mp4", "2. take 1.mp4", "3. take 10.mp4", "4. intro.mp4"]);
+    await done(4);
+    await userEvent.click(screen.getByRole("button", { name: "Remove take 10.mp4" }));
+    expect(listed()).toEqual(["1. take 2.mp4", "2. take 1.mp4", "3. intro.mp4"]);
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    await userEvent.click(submit());
+    const request = made.mock.calls[0]![0];
+    expect(request).toMatchObject({ kind: "edit_full", options: { maxClips: 1 }, source: { type: "upload" } });
+    expect((request.source as { keys: string[] }).keys.map((key) => key.split("/").pop())).toEqual(["take 2.mp4", "take 1.mp4", "intro.mp4"]);
+  });
+
+  it("goes on past a file that fails, which is retried by itself", async () => {
+    const { services } = await open();
+    const create = services.api.createUpload.bind(services.api);
+    let failed = false;
+    const created = vi.spyOn(services.api, "createUpload").mockImplementation((file) => {
+      if (file.name === "take 2.mp4" && !failed) {
+        failed = true;
+        return Promise.reject(new CloudError(503, "service_down", "The service did not answer.", "Try again."));
+      }
+      return create(file);
+    });
+    await ready();
+    await choose("take 1.mp4", "take 2.mp4", "take 3.mp4");
+    await done(2);
+    screen.getByText("Upload stopped");
+    screen.getByText("Resume or remove the file that did not upload to see the price.");
+    expect(submit().disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Resume take 2.mp4" }));
+    await done(3);
+    expect(created.mock.calls.map(([file]) => file.name)).toEqual(["take 1.mp4", "take 2.mp4", "take 3.mp4", "take 2.mp4"]);
+    await waitFor(() => expect(submit().disabled).toBe(false));
+  });
+
+  it("takes up to 10, by choosing or dropping, and one alone is as before", async () => {
+    await open();
+    await ready();
+    await choose("take 1.mp4");
+    await done(1);
+    expect(screen.queryByRole("list", { name: "Files to join, in order" })).toBeNull();
+    screen.getByRole("group", { name: "What to make" });
+    fireEvent.drop(screen.getByRole("region", { name: "Upload" }), { dataTransfer: { types: ["Files"], files: Array.from({ length: 11 }, (_, n) => video(`more ${n + 1}.mp4`)) } });
+    await screen.findByText("Up to 10 files can be joined: 2 were left out.");
+    expect(listed()).toHaveLength(10);
+    expect(screen.queryByRole("button", { name: "Add another take" })).toBeNull();
+  });
+
+  it("takes one file only where nothing is edited", async () => {
+    await renderCloud("/", { signedIn: true, queueMs: 100, stepMs: 60, partSize: 1000 });
+    const input = (await screen.findByLabelText("Video file")) as HTMLInputElement;
+    expect(input.multiple).toBe(false);
+    fireEvent.drop(screen.getByText("Drop your video here"), { dataTransfer: { types: ["Files"], files: [video("one.mp4"), video("two.mp4")] } });
+    await screen.findByText("one.mp4");
+    expect(screen.queryByText("two.mp4")).toBeNull();
   });
 });

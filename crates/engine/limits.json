@@ -1,4 +1,5 @@
 {
   "mostRecordingSeconds": 900,
-  "recordingSpareSeconds": 1
+  "recordingSpareSeconds": 1,
+  "mostTakes": 10
 }
